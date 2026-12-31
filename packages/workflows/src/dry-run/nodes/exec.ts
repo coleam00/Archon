@@ -32,7 +32,7 @@ import type { NodeInputEnvironment } from '../../dag/references';
 import { currentNodeScratchDir } from '../../workflow-variables';
 import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import type { ExecNode } from '../../schemas';
-import type { DryRunContext } from '../context';
+import { DRY_RUN_ID, type DryRunContext } from '../context';
 import type { InvocationListings } from '../../invocation-listings';
 
 /**
@@ -49,6 +49,7 @@ export async function prepareCodeExecution(
 ): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
   await mkdir(ctx.artifactsDir, { recursive: true });
   await mkdir(ctx.stateDir, { recursive: true });
+  await ctx.store.open();
   const nodeScratchDir = currentNodeScratchDir();
   if (nodeScratchDir !== undefined) await mkdir(nodeScratchDir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
@@ -64,14 +65,16 @@ export async function prepareCodeExecution(
           artifactsDir: ctx.artifactsDir,
           stateDir: ctx.stateDir,
           logDir: ctx.logDir,
-          workflowId: 'dry-run',
+          workflowId: DRY_RUN_ID,
           baseBranch: 'dry-run-base',
           userMessage: ctx.userMessage,
           loopPrevOutput: probe?.loopPrevOutput ?? '',
-          issueContext: '',
           typedArtifactsFile: probe?.typedArtifactsFile ?? '',
           nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
-          nodeExecution: execution ?? null,
+          nodeExecution:
+            execution === undefined
+              ? null
+              : { ...execution, simulation: { storeRoot: ctx.store.root } },
           inputEnvKeys: Object.keys(inputs.env),
         }),
       },
@@ -147,8 +150,7 @@ function codeNodeFailure(
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
   const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
-  const { userMessage } = formatSubprocessFailure(err, label, command);
-  return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
+  return formatSubprocessFailure(err, label, command).userMessage;
 }
 
 /** A script node's named script, resolved as the run resolves it; undefined for inline code. */

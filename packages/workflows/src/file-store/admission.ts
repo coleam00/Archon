@@ -21,6 +21,7 @@ import {
   admittedStarts,
   drainableStarts,
   drainDecision,
+  runHeldStarts,
   usageLimitedStarts,
   type HostStartVerdict,
 } from '../host-start-decision';
@@ -289,6 +290,7 @@ export function createFileAdmissionStore(
       query(async tx =>
         usageLimitedStarts(await drainVerdicts(tx)).map(start => ({ ...start, queuedAt: null }))
       ),
+    listRunHeldStarts: () => query(async tx => runHeldStarts(await drainVerdicts(tx))),
     listDrainableStarts: () =>
       query(async tx => admittedStarts(await drainVerdicts(tx)).map(start => start.id)),
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),
@@ -299,7 +301,8 @@ export function createFileAdmissionStore(
     drainResourceStarts: options =>
       write(async (tx, runs) => {
         const admitted: ResourceStartDisposition[] = [];
-        for (const start of drainableStarts(await tx.occupancy(options.resource), options.hostId)) {
+        const slot = await tx.occupancy(options.resource);
+        for (const start of drainableStarts(slot, options.hostId, options.only)) {
           const row = await tx.request(start.id);
           if (!row) throw new Error('Queued resource request missing');
           admitted.push(await tx.admitExisting(row, runs));
@@ -309,6 +312,8 @@ export function createFileAdmissionStore(
     // No start names an item here (`FileStoreUnsupportedError('items')`).
     listSkippedItemStarts: async () => [],
     listWithdrawnItemStarts: async () => [],
+    refusedMessagesUpTo: async () => null,
+    keptMessage: async () => null,
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     getResourceStartRequest: id =>
       query(async tx => {

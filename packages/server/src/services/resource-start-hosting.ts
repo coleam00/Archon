@@ -16,6 +16,7 @@ import {
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { createLogger } from '@archon/paths';
+import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import {
   queuedStartDrainOf,
   type QueuedStartDrain,
@@ -101,7 +102,7 @@ export function createServerResourceStartHost(
               err: error as Error,
               requestId,
               runId: requestId,
-              recoveryCommand: `archon trigger inspect ${requestId}`,
+              recoveryCommand: `archon start inspect ${requestId}`,
             },
             'resource_start.start_failed'
           );
@@ -118,9 +119,24 @@ export function createServerResourceStartHost(
 
   let running: Promise<ResourceStartDrainOutcome> | undefined;
   let again = false;
+  let olderVersionReported = false;
+  // Once: the server goes on starting what it can, and drains every few seconds.
+  const reportOlderVersion = (): void => {
+    if (olderVersionReported || !engineChangedSinceLoad()) return;
+    olderVersionReported = true;
+    log.warn(
+      {
+        detail:
+          'This server runs an older Archon than the installed one. A start it cannot prepare or load waits for a process on the installed version.',
+        remedy: 'Restart `archon serve`.',
+      },
+      'resource_start.server_older_than_installed'
+    );
+  };
   // A request made during a pass is covered by the pass after it, so the last pass's
   // outcome is every waiting request's.
   const pass = async (): Promise<ResourceStartDrainOutcome> => {
+    reportOlderVersion();
     // Kept over the passes, unlike `failures`: a lasting failure recurs in the last one, and a
     // start is refused once.
     const refusedStarts: RefusedStartFields[] = [];

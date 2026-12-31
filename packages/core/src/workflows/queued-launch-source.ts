@@ -1,6 +1,6 @@
 /**
  * A queued start's captured source, and the rule that it goes once the start leaves the queue
- * without running: `withdrawQueuedStart` for an operator's withdrawal (`trigger withdraw`, a
+ * without running: `withdrawQueuedStart` for an operator's withdrawal (`start withdraw`, a
  * `--no-queue` start that queued), `releaseQueuedLaunchSource` for a start a host drain took
  * back to prepare again.
  */
@@ -31,9 +31,7 @@ export async function releaseQueuedLaunchSource(launch: {
  * release failed.
  */
 export type WithdrawnSource =
-  | { source: 'released' }
-  | { source: 'unreadable_launch' }
-  | { source: 'left'; problem: string };
+  { source: 'released' } | { source: 'unreadable_launch' } | { source: 'left'; problem: string };
 
 /**
  * Take queued request `requestId` off its queue and release the source its launch captured.

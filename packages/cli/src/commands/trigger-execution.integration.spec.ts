@@ -3,7 +3,7 @@
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, writeFile, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +17,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { startStateOf } from '@archon/core/workflows/start-state';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import {
@@ -31,7 +32,9 @@ import {
   writeTriggerProject,
 } from '../test-support/trigger-store-fixture';
 import { registerFolder } from '@archon/core/handlers/clone';
+import { startCommand } from './start';
 import { triggerCommand } from './trigger';
+import { printStartParseWarnings } from './workflow-run-preflight';
 
 const isolation = await import('@archon/isolation');
 
@@ -119,7 +122,7 @@ test('receipt preparation and real engine execution use supplied ports without S
     const prepared = await host.deps.store.getResourceStartRequest(id);
     expect(prepared?.launch.run.origin).toEqual({ userId: user.id });
     expect(prepared?.launch.version).toBe(2);
-    await triggerCommand(host, 'inspect', [id], {});
+    await startCommand(host, 'inspect', [id]);
     await triggerCommand(host, 'list', [], {});
     const execute = (): ReturnType<typeof startAdmittedResourceStart> =>
       startAdmittedResourceStart({
@@ -505,6 +508,93 @@ test('a triggered run pauses at two attention waits and continues after each ans
   }
 });
 
+test('a triggered run records the keys Archon ignored, and a start prints them also while queued', async () => {
+  const { host, project, userId, restore } = await fireFixture();
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Ignored key\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    env: { R: dropped }\n    bash: echo done\n'
+  );
+  const warned: string[] = [];
+  const warn = spyOn(console, 'warn').mockImplementation((line: unknown) => {
+    warned.push(String(line));
+  });
+  const printedFor = async (requestId: string): Promise<string> => {
+    warned.length = 0;
+    await printStartParseWarnings(host, requestId);
+    return warned.join('\n');
+  };
+  try {
+    const receipts = ['first', 'second'].map(delivery =>
+      acceptance(
+        {
+          bindingId: 'ignored',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: userId,
+          resource: 'portable',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: project,
+            workflowName: 'portable',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+        delivery
+      )
+    );
+    for (const receipt of receipts) await host.deps.store.acceptStartReceipt(receipt);
+    const admitted: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+    const [runId] = admitted;
+    const queued = startStateOf(
+      await host.deps.store.getStartReceipt(receipts[1].receipt.id),
+      'ignored'
+    );
+    if (!runId || queued.status !== 'queued')
+      throw new Error('Expected one admitted and one queued start');
+
+    const key = "Node 'result': unknown key 'env' will be ignored.";
+    expect(await printedFor(runId)).toContain(key);
+    expect(await printedFor(queued.requestId)).toContain(key);
+
+    const run = await startAdmittedResourceStart({
+      host,
+      hostId: 'host',
+      requestId: runId,
+      createDelivery: async (row, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run: row,
+      }),
+    });
+    expect(run.success).toBe(true);
+    const recorded = (await host.deps.store.listWorkflowEvents(runId)).filter(
+      event => event.event_type === 'workflow_parse_warnings'
+    );
+    expect(recorded.map(event => event.data)).toEqual([
+      { workflowName: 'portable', warnings: [expect.stringContaining(key)] },
+    ]);
+
+    // The start is recorded whatever this read finds, so it reports and does not throw.
+    const request = await host.deps.store.getResourceStartRequest(queued.requestId);
+    const source = request?.launch.run.metadata?.workflow_source as { root: string };
+    await rm(source.root, { recursive: true, force: true });
+    expect(await printedFor(queued.requestId)).toContain(queued.requestId);
+  } finally {
+    warn.mockRestore();
+    restore();
+  }
+});
+
 test("a fire's config and models are stored with the receipt, and the start it executes runs on them", async () => {
   // The file store keeps the whole host: a run config layer is sealed and unsealed there.
   const { host, project, configPath, restore } = await fireFixture(true);
@@ -535,7 +625,7 @@ test("a fire's config and models are stored with the receipt, and the start it e
     if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
     expect(await stat(join(project, 'proof')).catch(() => null)).toBeNull();
 
-    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    await startCommand(host, 'execute', [disposition.requestId], { host: 'host' });
     const deadline = Date.now() + 30_000;
     while (
       (await host.deps.store.getWorkflowRun(disposition.runId))?.status !== 'completed' &&
@@ -545,10 +635,10 @@ test("a fire's config and models are stored with the receipt, and the start it e
     expect((await host.deps.store.getWorkflowRun(disposition.runId))?.status).toBe('completed');
     expect(await readFile(join(project, 'proof'), 'utf8')).toBe('one-off');
 
-    // `trigger inspect` shows them, as the CLI reference promises: the operator reads a
+    // `start inspect` shows them, as the CLI reference promises: the operator reads a
     // start's config and models here rather than in the binding file the fire left alone.
     const inspected: PrintedReceipt = await printedJson(() =>
-      triggerCommand(host, 'inspect', [receipt.id], {})
+      startCommand(host, 'inspect', [receipt.id])
     );
     expect(inspected.bindings[0]?.intent?.startOverrides).toEqual({
       config: { path: layer },
@@ -559,7 +649,7 @@ test("a fire's config and models are stored with the receipt, and the start it e
   }
 }, 60_000);
 
-test('trigger execute accepts a start that ends at its own cancel node', async () => {
+test('start execute accepts a start that ends at its own cancel node', async () => {
   const { host, project, configPath, restore } = await fireFixture();
   await writeFile(
     join(project, '.archon/workflows/portable.yaml'),
@@ -572,7 +662,7 @@ test('trigger execute accepts a start that ends at its own cancel node', async (
       ?.disposition;
     if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
 
-    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    await startCommand(host, 'execute', [disposition.requestId], { host: 'host' });
     expect(await host.deps.store.getWorkflowRun(disposition.runId)).toMatchObject({
       status: 'cancelled',
       metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to start' } },
@@ -816,7 +906,7 @@ test('a CLI-drained run naming a web conversation leaves its start notice and re
   );
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await triggerCommand(host, 'execute', [id], { host: 'host' });
+    await startCommand(host, 'execute', [id], { host: 'host' });
 
     const forConv = recorded.filter(m => m.conversationId === webConversationId);
     expect(
@@ -844,7 +934,7 @@ test('a CLI-drained run naming a web conversation that fails leaves its start no
   );
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await expect(triggerCommand(host, 'execute', [id], { host: 'host' })).rejects.toThrow(
+    await expect(startCommand(host, 'execute', [id], { host: 'host' })).rejects.toThrow(
       `Run ${id} did not complete`
     );
 
@@ -882,7 +972,7 @@ test('a CLI-drained run with a hidden worker routes execution notices to the wor
 
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await triggerCommand(host, 'execute', [id], { host: 'host' });
+    await startCommand(host, 'execute', [id], { host: 'host' });
 
     const workerMessages = recorded.filter(m => m.conversationId === workerConversationId);
     expect(
@@ -915,7 +1005,7 @@ test('a CLI-drained run naming a non-web hosted conversation posts its result ca
   );
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await triggerCommand(host, 'execute', [id], { host: 'host' });
+    await startCommand(host, 'execute', [id], { host: 'host' });
 
     const forConv = recorded.filter(m => m.conversationId === webConversationId);
     expect(
@@ -944,7 +1034,7 @@ test('a CLI-drained run naming a headless cli conversation posts no result card,
   );
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    await triggerCommand(host, 'execute', [id], { host: 'host' });
+    await startCommand(host, 'execute', [id], { host: 'host' });
 
     const forConv = recorded.filter(m => m.conversationId === webConversationId);
     expect(
@@ -980,7 +1070,7 @@ test('a CLI-drained run still completes cleanly when conversation lookup throws,
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
   const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
   try {
-    await triggerCommand(failingHost, 'execute', [id], { host: 'host' });
+    await startCommand(failingHost, 'execute', [id], { host: 'host' });
 
     expect((await failingHost.deps.store.getWorkflowRun(id))?.status).toBe('completed');
     expect(warnSpy).toHaveBeenCalledTimes(1);

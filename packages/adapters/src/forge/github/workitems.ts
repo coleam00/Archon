@@ -1,5 +1,6 @@
 /** GitHub work items: reads, listing, creation, labels, body edits and closing. */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   contentDigest,
@@ -12,14 +13,8 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from '@archon/forge';
-import {
-  GitHubError,
-  githubPages,
-  githubRequest,
-  location,
-  readRepository,
-  type Fetch,
-} from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { githubPages, location, readRepository } from './api';
 import { namesRepository } from './api-url';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';
@@ -618,7 +613,7 @@ export async function handleGithubWorkItemList(
     fetchImpl,
     token,
     `${root}/repos/${path}/issues?state=open&labels=${encodeURIComponent(request.label)}`,
-    raw => z.array(issueSchema.extend({ updated_at: z.iso.datetime({ offset: true }) })).parse(raw)
+    raw => z.array(issueSchema.extend({ updated_at: isoTime({ offset: true }) })).parse(raw)
   );
   return {
     operationId: request.operationId,
@@ -640,7 +635,7 @@ export async function handleGithubWorkItemList(
 const issueEventSchema = z.object({
   id: z.number().int(),
   event: z.string(),
-  created_at: z.iso.datetime({ offset: true }),
+  created_at: isoTime({ offset: true }),
   actor: userSchema.optional(),
   label: z.object({ name: z.string().min(1) }).optional(),
 });
@@ -692,7 +687,7 @@ export async function handleGithubWorkItemLabelAdded(
   };
 }
 
-const openedIssueSchema = issueSchema.extend({ created_at: z.iso.datetime({ offset: true }) });
+const openedIssueSchema = issueSchema.extend({ created_at: isoTime({ offset: true }) });
 
 /**
  * The open issues created at or after `since`, newest first; the read stops at the first one

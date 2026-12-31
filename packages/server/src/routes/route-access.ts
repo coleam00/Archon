@@ -25,8 +25,7 @@ export const WHO_MAY_USE = 'x-archon-who-may-use';
  * user, for what is their own.
  */
 export type RouteAccess =
-  | Extract<OperationPermission, 'admin' | 'identified' | 'conversationAccess' | 'anyone'>
-  | 'self';
+  Extract<OperationPermission, 'admin' | 'identified' | 'conversationAccess' | 'anyone'> | 'self';
 
 /** States who may use a route, to spread into `createRoute`. An admin route is {@link createAdminRoute}. */
 export function whoMayUse(access: Exclude<RouteAccess, 'admin'>): {

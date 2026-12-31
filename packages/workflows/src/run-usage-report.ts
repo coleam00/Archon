@@ -1,7 +1,8 @@
 import { addUnreportedChildUsage } from './dag/child-usage';
-import { COST_TOLERANCE_USD } from './dag/usage';
+import { COST_TOLERANCE_USD, keptRunUsage } from './dag/usage';
 import {
   countedUsage,
+  uncountedChildNodes,
   type DagUsageFold,
   type DagUsageObservation,
   type UsageContribution,
@@ -65,10 +66,13 @@ interface MetricEvidence {
   limitations: UsageLimitation[];
 }
 export type ChildUsageReport =
-  | { evidence: UsageEvidence }
-  | { reason: 'child_unavailable' | 'child_cycle' };
+  { evidence: UsageEvidence } | { reason: 'child_unavailable' | 'child_cycle' };
 /** A child of a node that has not settled, and that node's path. */
 export type UnsettledChildReport = ChildUsageReport & { path: string };
+
+function perMetric<T>(of: (metric: UsageMetric) => T): Record<UsageMetric, T> {
+  return { usd: of('usd'), inputTokens: of('inputTokens'), outputTokens: of('outputTokens') };
+}
 
 export function validUsageAmount(metric: UsageMetric, value: unknown): value is number {
   return (
@@ -105,11 +109,7 @@ function reportableTotals(usage: PartialUsageFigures): UsageTotals {
   const totals = usageFiguresTotals(usage);
   const amount = (metric: UsageMetric): number | null =>
     validUsageAmount(metric, totals[metric]) ? totals[metric] : null;
-  return {
-    usd: amount('usd'),
-    inputTokens: amount('inputTokens'),
-    outputTokens: amount('outputTokens'),
-  };
+  return perMetric(amount);
 }
 
 function storedTotals(run: ReportRun): UsageTotals {
@@ -221,10 +221,7 @@ function allContributions(contributions: readonly UsageContribution[]): UsageCon
  * must not close a later start. Recording only the latest matching end index per key keeps
  * matching linear even when one path has thousands of alternating starts and ends.
  */
-function unfinishedObservations(
-  fold: DagUsageFold,
-  loopPaths: ReadonlySet<string>
-): DagUsageObservation[] {
+function unfinishedAiNodes(fold: DagUsageFold, loopPaths: ReadonlySet<string>): string[] {
   const lastDeferredByPathAndInvocation = new Map<string, number>();
   const lastNonDeferredByPath = new Map<string, number>();
   const lastNonDeferredByPathAndAttempt = new Map<string, number>();
@@ -249,12 +246,14 @@ function unfinishedObservations(
         : lastNonDeferredByPathAndAttempt.get(JSON.stringify([start.path, start.attemptId]));
     return endAt !== undefined && endAt > startAt;
   };
-  return fold.observations.filter(
-    (start, startAt) =>
-      start.eventType === 'node_started' &&
-      aiObservation(start, loopPaths) &&
-      !closedAfter(start, startAt)
-  );
+  return fold.observations
+    .filter(
+      (start, startAt) =>
+        start.eventType === 'node_started' &&
+        aiObservation(start, loopPaths) &&
+        !closedAfter(start, startAt)
+    )
+    .map(start => start.path);
 }
 
 function populationLimitations(
@@ -549,13 +548,20 @@ function wrapperPartial(
   return next;
 }
 
+/** Node paths the run left unfinished. */
+interface UnfinishedNodes {
+  ai: readonly string[];
+  /** An ended run's `workflow:` nodes whose children it never counted, or their AI nodes. */
+  uncounted: readonly string[];
+}
+
 function buildMetricEvidence(
   run: ReportRun,
   fold: DagUsageFold,
   totals: UsageTotals,
   metric: UsageMetric,
   sources: UsageSources,
-  unfinished: readonly DagUsageObservation[],
+  unfinished: UnfinishedNodes,
   loopPaths: ReadonlySet<string>
 ): MetricEvidence {
   const { reading, limitations: readLimitations } = sources;
@@ -586,12 +592,10 @@ function buildMetricEvidence(
       .filter(([, paths]) => ![...paths].every(path => reconciled.has(path)))
       .map(([childId]) => childId)
   );
+  const nodeOf = (path: string): UsageNodeIdentity => ({ runId: run.id, path });
   // One pass over the child reports, after attribution decides which are opaque.
   const population = uniqueNodes(
-    [...observations, ...unfinished].map(observation => ({
-      runId: run.id,
-      path: observation.path,
-    }))
+    [...observations.map(observation => observation.path), ...unfinished.ai].map(nodeOf)
   );
   const gaps: EvidenceGap[] = [...evidence.gaps];
   const partialNodes: UsageNodeIdentity[] = [...evidence.partial];
@@ -605,7 +609,7 @@ function buildMetricEvidence(
       : [];
   });
   const recordedNodes: UsageNodeIdentity[] = [...evidence.recordedNodes, ...legacyRecorded];
-  let childAiNodesUnknown = false;
+  let childAiNodesUnknown = unfinished.uncounted.length > 0;
   for (const report of child.reports) {
     const childEvidence = report.evidence;
     if (!opaque.has(report.childId)) contributors.push(...childEvidence.contributors);
@@ -620,8 +624,8 @@ function buildMetricEvidence(
     childAiNodesUnknown ||= childEvidence.aiNodes === null;
   }
   gaps.push(
-    ...unfinished.map(observation => ({
-      node: { runId: run.id, path: observation.path },
+    ...[...unfinished.ai, ...unfinished.uncounted].map(path => ({
+      node: nodeOf(path),
       reason: 'unfinished_execution' as const,
     }))
   );
@@ -713,28 +717,26 @@ export function unknownRunUsageEvidence(
   });
   return {
     runId: run.id,
-    figures: soFar ? {} : parseRunUsage(run.metadata),
+    figures: soFar ? (keptRunUsage(run, undefined) ?? {}) : parseRunUsage(run.metadata),
     totals,
-    coverage: {
-      usd: metric('usd'),
-      inputTokens: metric('inputTokens'),
-      outputTokens: metric('outputTokens'),
-    },
+    coverage: perMetric(metric),
   };
 }
 
-/** What the run's rows hold so far, plus what its unsettled children spent beyond it. */
+/** What the rows hold plus what unsettled children spent beyond it, or the total a failed run keeps. */
 function figuresSoFar(
+  run: ReportRun,
   fold: DagUsageFold,
   unsettledChildren: UsageSources['unsettledChildren']
 ): RunUsageFigures {
-  return addUnreportedChildUsage(
+  const recorded = addUnreportedChildUsage(
     countedUsage(fold),
     fold.reportedChildUsage,
     [...unsettledChildren].flatMap(([runId, child]) =>
       'evidence' in child ? [{ runId, usage: child.evidence.figures }] : []
     )
   );
+  return keptRunUsage(run, recorded) ?? recorded;
 }
 
 /**
@@ -755,23 +757,22 @@ export function collectRunUsageEvidence(
   };
   const soFar = sources.reading === 'so_far';
   const figures = soFar
-    ? figuresSoFar(fold, sources.unsettledChildren)
+    ? figuresSoFar(run, fold, sources.unsettledChildren)
     : parseRunUsage(run.metadata);
   const totals = soFar ? reportableTotals(figures) : storedTotals(run);
   // The same for every metric, so read once rather than once per metric.
   const loopPaths = aiLoopPaths(fold.observations);
-  const unfinished = unfinishedObservations(fold, loopPaths);
+  const unfinished: UnfinishedNodes = {
+    ai: unfinishedAiNodes(fold, loopPaths),
+    uncounted: soFar ? [] : [...uncountedChildNodes(fold)],
+  };
   const metric = (key: UsageMetric): MetricEvidence =>
     buildMetricEvidence(run, fold, totals, key, sources, unfinished, loopPaths);
   return {
     runId: run.id,
     figures,
     totals,
-    coverage: {
-      usd: metric('usd'),
-      inputTokens: metric('inputTokens'),
-      outputTokens: metric('outputTokens'),
-    },
+    coverage: perMetric(metric),
   };
 }
 
@@ -842,11 +843,7 @@ export function toRunUsageReport(evidence: UsageEvidence): RunUsageReport {
     reportedCoverage(evidence.runId, evidence.coverage[key]);
   return {
     totals: evidence.totals,
-    coverage: {
-      usd: metric('usd'),
-      inputTokens: metric('inputTokens'),
-      outputTokens: metric('outputTokens'),
-    },
+    coverage: perMetric(metric),
   };
 }
 

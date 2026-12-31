@@ -10,8 +10,10 @@
  * against real git by the CLI's `workflow-restart.integration.spec.ts`.
  */
 import { describe, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -146,6 +148,7 @@ export function runRestartConformance(host: ConformanceHost): void {
           {
             runId,
             workflowName,
+            startId: expect.any(String),
             receiptId: expect.any(String),
             status,
             newRunId: expect.any(String),
@@ -278,7 +281,7 @@ export function runRestartConformance(host: ConformanceHost): void {
       });
       expect(await queuedOn(failed.workflow)).toEqual([first.newRunId ?? '']);
 
-      expect(await call('triggerWithdraw', { request: first.newRunId ?? '' })).toMatchObject({
+      expect(await call('startWithdraw', { start: first.newRunId ?? '' })).toMatchObject({
         ok: true,
       });
       const outcome = await call('runRestart', { run: failed.runId });
@@ -318,18 +321,19 @@ export function runRestartConformance(host: ConformanceHost): void {
       const { newRunId, receiptId } = restartOf(await call('runRestart', { run: failed.runId }));
       const run = await abandonedOf(failed.runId);
       expect(run.openRestart).toEqual({
+        startId: newRunId,
         receiptId,
         status: 'queued',
         runId: newRunId,
-        withdrawCommand: `archon trigger withdraw --request ${String(newRunId)}`,
+        withdrawCommand: `archon start withdraw --start ${String(newRunId)}`,
       });
       // A restart would only answer with the open one, so it is not offered.
       expect(run).not.toHaveProperty('restartCommand');
       expect(await statusOf(failed.runId)).toBe('cancelled');
       expect(await queuedOn(failed.workflow)).toEqual([newRunId ?? '']);
 
-      const request = run.openRestart?.withdrawCommand?.split(' ').at(-1) ?? '';
-      expect(await call('triggerWithdraw', { request })).toMatchObject({ ok: true });
+      const start = run.openRestart?.withdrawCommand?.split(' ').at(-1) ?? '';
+      expect(await call('startWithdraw', { start })).toMatchObject({ ok: true });
       expect(await queuedOn(failed.workflow)).toEqual([]);
       await host.store.cancelWorkflowRun(holder);
       // The withdrawn start was the only one to use its captured source. End with a run that
@@ -343,22 +347,33 @@ export function runRestartConformance(host: ConformanceHost): void {
       const { newRunId, receiptId } = restartOf(outcome);
       await host.store.claimPendingWorkflowRun(newRunId ?? '');
       const run = await abandonedOf(failed.runId);
-      expect(run.openRestart).toEqual({ receiptId, status: 'admitted', runId: newRunId });
+      expect(run.openRestart).toEqual({
+        startId: newRunId,
+        receiptId,
+        status: 'admitted',
+        runId: newRunId,
+      });
       expect(run).not.toHaveProperty('restartCommand');
       expect((await admitted(outcome)).run?.status).toBe('running');
     });
 
-    test('retrying a refused restart while a later one is open starts nothing', async () => {
+    test('retrying a refused restart that a later one replaced is refused, names it, and starts nothing', async () => {
       const failed = await failedRun();
       const definition = join(failed.source, '.archon', 'workflows', `${failed.workflow}.yaml`);
       await rm(definition);
       const { receiptId } = refusedRestart(await call('runRestart', { run: failed.runId }));
       await writeFile(definition, PROBE(failed.workflow));
       const outcome = await call('runRestart', { run: failed.runId });
-      expect(await call('triggerRetry', { receipt: receiptId })).toMatchObject({
-        ok: true,
-        result: { receiptId: restartOf(outcome).receiptId, retries: receiptId, replay: true },
+      const { newRunId } = restartOf(outcome);
+      expect(await call('startRetry', { start: receiptId })).toMatchObject({
+        ok: false,
+        refusal: {
+          code: 'not_refused',
+          message: expect.stringContaining(`later work replaced it: ${newRunId ?? ''}`),
+        },
       });
+      // The later restart is admitted at once, so a start the retry made would wait here.
+      expect(await queuedOn(failed.workflow)).toEqual([]);
       await admitted(outcome);
     });
 
@@ -481,6 +496,17 @@ export function runRestartConformance(host: ConformanceHost): void {
     test("a record that cannot describe the run's start is refused with why", async () => {
       const prHead = await failedRun({ metadata: { pr_head: { pr: { number: 7 } } } });
       expect(await call('runRestart', { run: prHead.runId })).toEqual(refused('pr_head'));
+      // A run no binding started is never restarted on the base branch either, and is told what works.
+      const commented = await failedRun({
+        metadata: {
+          pr_head: { pr: { number: 7 } },
+          resource_start: { receiptId: randomUUID(), bindingId: OPERATOR_START_BINDING_ID },
+        },
+      });
+      const answer = await call('runRestart', { run: commented.runId });
+      expect(answer).toEqual(refused('pr_head'));
+      expect(JSON.stringify(answer)).toContain('with a new request on that pull request');
+      expect(JSON.stringify(answer)).not.toContain('binding');
       const unreadable = await failedRun({ metadata: { workflow_source: 'not a record' } });
       expect(await call('runRestart', { run: unreadable.runId })).toEqual(
         refused('source_unreadable')
@@ -500,6 +526,7 @@ export function runRestartConformance(host: ConformanceHost): void {
       const outcome = await call('runRestart', { run: failed.runId });
       expect(outcome).toEqual(
         refused('refused', {
+          startId: expect.any(String),
           receiptId: expect.any(String),
           reason: missing,
           refusal: { reason: 'workflow_unknown', problem: missing },

@@ -10,12 +10,14 @@ import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { createHash } from 'crypto';
 
 import {
+  commitOf,
   execFileAsync,
+  fetchBaseBranch,
   fetchWithRetry,
   inspectRemoteBranch,
   landingBranchRef,
   listWorktrees,
-  syncWorkspace,
+  localBranchExists,
   toBranchName,
   toRepoPath,
   type RepoPath,
@@ -109,20 +111,6 @@ function slugify(input: string): string {
     .replace(/^-|-$/g, '');
 }
 
-async function localBranchExists(repoPath: string, branchName: string): Promise<boolean> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`],
-      { timeout: GIT_TREE_TIMEOUT_MS }
-    );
-    return stdout.trim().length > 0;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) return false;
-    throw error;
-  }
-}
-
 async function remoteBranchExists(
   repoPath: string,
   remote: string,
@@ -198,16 +186,17 @@ async function createFromSameRepoPR(
   remote: string
 ): Promise<boolean> {
   try {
-    await syncWorkspace(toRepoPath(repoPath), toBranchName(prBranch), {
-      mode: 'fetch-only',
-      remote,
-    });
+    await fetchBaseBranch(toRepoPath(repoPath), toBranchName(prBranch), { remote });
   } catch (error) {
     const err = error as Error;
     throw new Error(`Fetch ${remote}/${prBranch} failed: ${err.message}`, { cause: err });
   }
 
-  const branchExisted = await localBranchExists(repoPath, prBranch);
+  const branchExisted = await localBranchExists(
+    toRepoPath(repoPath),
+    toBranchName(prBranch),
+    GIT_TREE_TIMEOUT_MS
+  );
   if (branchExisted) {
     await addLockedWorktree(repoPath, worktreePath, setupLockReason, prBranch);
   } else {
@@ -317,21 +306,6 @@ async function deleteUnusedBranch(
   );
 }
 
-/** The commit a revision names in this repository, or undefined when it names none. */
-export async function commitOf(repoPath: RepoPath, rev: string): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`],
-      { timeout: 10000 }
-    );
-    return stdout.trim() || undefined;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) return undefined;
-    throw error;
-  }
-}
-
 /**
  * Bring a pull request's head into the repository: fetch the ref the forge keeps at the
  * head from `remote` unless the commit is already here. A head the fetch does not bring
@@ -376,7 +350,9 @@ async function createFromForkPR(
   await fetchPrHead(toRepoPath(repoPath), remote, head);
   await addLockedWorktree(repoPath, worktreePath, setupLockReason, head.commit);
   await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
-    if (await localBranchExists(repoPath, reviewBranch)) {
+    if (
+      await localBranchExists(toRepoPath(repoPath), toBranchName(reviewBranch), GIT_TREE_TIMEOUT_MS)
+    ) {
       await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: reviewBranch });
     }
     await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
@@ -504,7 +480,11 @@ async function checkOutNewBranch(
     startCommit?.commit ??
     landingBranchRef(remote.kind === 'remote' ? remote.name : null, baseBranch);
 
-  const localExists = await localBranchExists(repoPath, branchName);
+  const localExists = await localBranchExists(
+    toRepoPath(repoPath),
+    toBranchName(branchName),
+    GIT_TREE_TIMEOUT_MS
+  );
   const remoteExists =
     remote.kind === 'remote' &&
     (await remoteBranchExists(repoPath, remote.name, branchName, remoteEnv));
@@ -604,7 +584,14 @@ export async function deleteBranchTracked(
   } catch (error) {
     const err = error as Error;
     try {
-      if (!(await localBranchExists(repoPath, branchName))) return true;
+      if (
+        !(await localBranchExists(
+          toRepoPath(repoPath),
+          toBranchName(branchName),
+          GIT_TREE_TIMEOUT_MS
+        ))
+      )
+        return true;
       const checkedOut = (await listWorktrees(toRepoPath(repoPath))).some(
         w => w.branch === branchName
       );

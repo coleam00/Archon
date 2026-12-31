@@ -11,9 +11,7 @@ interface StoredCredentialRow {
 
 /** What the install spends for a vendor outside any project (`selectCredential`). */
 type InstallSelection =
-  | { state: 'named'; name: string }
-  | { state: 'native' }
-  | { state: 'refused'; message: string };
+  { state: 'named'; name: string } | { state: 'native' } | { state: 'refused'; message: string };
 
 export interface ProviderDeps {
   listCredentials: () => Promise<StoredCredentialRow[]>;

@@ -2,7 +2,7 @@
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
-import { validateStructuredOutput } from './structured-output';
+import { validateNodeOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,7 +12,12 @@ import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import {
   resolveRunStartInputs,
   type PackSettingsSource,
@@ -44,7 +49,12 @@ import {
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
+import { formatDryRunFire } from './dry-run/fires';
+import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
+import { shownDryRunResult } from './dry-run/shown-result';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
+import { configCredentialValues } from './config-credentials';
 
 export {
   dryRunResultSchema,
@@ -124,7 +134,7 @@ function resolveDryRunOutcome(
   const structured = selectedOutput.structuredOutput;
   if (
     selectedNode?.output_format === undefined ||
-    !validateStructuredOutput(structured, selectedNode.output_format).valid
+    !validateNodeOutput(selectedNode, structured).valid
   ) {
     return null;
   }
@@ -168,6 +178,8 @@ interface DryRunOptions {
   /** Where a `file` setting's path is looked for. Undefined means `cwd`. */
   settingFiles?: SettingFiles;
   execCode?: boolean;
+  /** The project's state documents executed code starts with, by name; none when omitted. */
+  state?: DryRunState;
   /** Fill reached nodes without explicit stubs using schema-valid deterministic placeholders. */
   defaultStubs?: boolean;
   /**
@@ -194,7 +206,12 @@ function createDryRunContext(
     userMessage: options.userMessage,
     cwd: options.cwd,
     execWorkspace: options.execWorkspace ?? options.cwd,
-    sourceRoots: options.sourceRoots ?? liveSourceRoots(options.cwd),
+    sourceRoots:
+      options.sourceRoots ??
+      liveSourceRoots(
+        options.cwd,
+        options.config ? workflowSourceConfigFrom(options.config) : DEFAULT_WORKFLOW_SOURCE_CONFIG
+      ),
     stubs: options.stubs ?? {},
     iterationStubs: options.iterationStubs ?? {},
     checkoutProducers: collectCheckoutProducers(options.workflow.nodes),
@@ -207,6 +224,11 @@ function createDryRunContext(
     artifactsDir: join(tempRoot, 'artifacts'),
     stateDir: join(tempRoot, 'state'),
     logDir: join(tempRoot, 'logs'),
+    store: dryRunStore(join(tempRoot, 'store'), {
+      workflowName: options.workflow.name,
+      cwd: options.cwd,
+      state: options.state,
+    }),
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
     trace: [],
@@ -241,7 +263,7 @@ export class DryRunProbeTreeSurvivedError extends Error {
   }
 }
 
-/** A walk's public result, and what only the fixture check reads from the same walk. */
+/** A walk's result, and what only the fixture check reads from the same walk. */
 export interface DryRunSimulation {
   readonly result: DryRunResult;
   /**
@@ -253,10 +275,21 @@ export interface DryRunSimulation {
   readonly computed: ReadonlyMap<string, JsonValue>;
 }
 
+/**
+ * Simulate a workflow and return what an operator may see of it. Only executed code can read
+ * a secret, so a simulation of stubs alone is returned as it is.
+ */
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
-  return (await simulateWorkflow(options)).result;
+  const { result } = await simulateWorkflow(options);
+  return options.execCode
+    ? shownDryRunResult(result, configCredentialValues(options.config ?? {}))
+    : result;
 }
 
+/**
+ * The simulation as it ran, for a caller that compares values: failure reasons are masked, and
+ * outputs and resolved text are not. What it shows of those goes through `shownDryRunResult`.
+ */
 export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
   assertDisjointStubs(options.stubs ?? {}, iterationStubs);
@@ -283,13 +316,18 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
           },
   });
   const outputs = new Map<string, NodeOutput>();
+  let notices: DryRunResult['notices'];
+  let fires: DryRunResult['fires'];
   try {
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
     const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
-    await runWithRunRepository(repository, () =>
-      simulateNodes(options.workflow.plan, outputs, ctx)
+    const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
+    await runWithSecrets(secrets, () =>
+      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
     );
+    notices = await ctx.store.notices();
+    fires = await ctx.store.fires();
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }
@@ -314,6 +352,8 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     unusedStubs: [...new Set([...Object.keys(ctx.stubs), ...Object.keys(ctx.iterationStubs)])]
       .filter(id => !ctx.consumedStubs.has(id))
       .sort(),
+    notices,
+    fires,
     ...(summary ? { summary } : {}),
   });
   return { result, computed: ctx.computed };
@@ -356,6 +396,8 @@ export function formatDryRunTrace(result: DryRunResult): string {
     '',
     ...result.trace.flatMap(formatDryRunTraceEntry),
   ];
+  if (result.notices.length > 0) lines.push('', ...result.notices.map(formatDryRunNotice));
+  if (result.fires.length > 0) lines.push('', ...result.fires.flatMap(formatDryRunFire));
   lines.push(
     '',
     `Simulation outcome: ${result.outcome}`,
@@ -395,6 +437,12 @@ export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const suffix = entry.reason ? ` — ${entry.reason}` : '';
   const iteration = entry.iteration ? ` [iteration ${String(entry.iteration)}]` : '';
   return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${suffix}`;
+}
+
+function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {
+  const from = node === null ? '' : ` from ${node}`;
+  const tags = Object.entries(labels).map(([key, value]) => ` [${key}=${value}]`);
+  return `Notice (not sent)${from}: ${text}${tags.join('')}`;
 }
 
 function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {

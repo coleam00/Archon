@@ -19,6 +19,8 @@
  *       review: { area: delivery }
  *     session-continues:         # the session a named resume's first reached turn
  *       report: fix              # continues: its source, or a newer upstream resumer
+ *     state:                     # state documents executed code finds, by name (exec-code only)
+ *       review/ledger: { seen: [] }
  *     outputs:                   # what executed code must return, or part of it
  *       check: { answer: "" }
  *     returns: { answer: "" }    # what the workflow must return, or part of it
@@ -40,7 +42,6 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -60,6 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
+import { configCredentialValues } from './config-credentials';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
@@ -85,6 +87,7 @@ import {
   fixtureWaitLabelsFailure,
 } from './fixture-expectations';
 import { assertDisjointStubs } from './dry-run/stubs';
+import { dryRunStateSchema } from './dry-run/store';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -111,6 +114,7 @@ export const fixtureDeclarationSchema = z
     'iteration-stubs': dryRunIterationStubsSchema.optional(),
     outputs: z.record(z.string(), jsonValueSchema).optional(),
     returns: jsonValueSchema.optional(),
+    state: dryRunStateSchema.optional(),
   })
   .strict()
   .refine(decl => decl.expect !== 'failed' || decl['fail-node'] !== undefined, {
@@ -137,33 +141,25 @@ export function parseFixtureFile(text: string, path: string): ParsedFixtureFile 
     throw new Error(`Invalid fixture '${path}': expected one YAML mapping`);
   }
 
-  const entries = Object.entries(parsed as Record<string, unknown>);
-  const rest: [string, unknown][] = [];
-  let declaration: FixtureDeclaration = { expect: 'completed' };
-  let execCode = false;
-  for (const [key, value] of entries) {
-    if (!RESERVED_FIXTURE_KEYS.has(key)) {
-      rest.push([key, value]);
-      continue;
-    }
-    if (key === 'exec-code') {
-      if (typeof value !== 'boolean') {
-        throw new Error(`Invalid fixture '${path}': 'exec-code' must be true or false`);
-      }
-      execCode = value;
-      continue;
-    }
-    const result = fixtureDeclarationSchema.safeParse(value ?? {});
-    if (!result.success) {
-      const issues = result.error.issues
-        .map(issue => `${issue.path.join('.')}: ${issue.message}`)
-        .join('; ');
-      throw new Error(`Invalid fixture '${path}': 'fixture' block — ${issues}`);
-    }
-    declaration = result.data;
+  const { fixture, 'exec-code': execCode = false } = parsed as Record<string, unknown>;
+  if (typeof execCode !== 'boolean') {
+    throw new Error(`Invalid fixture '${path}': 'exec-code' must be true or false`);
   }
+  const block = fixtureDeclarationSchema.safeParse(fixture ?? {});
+  if (!block.success) {
+    const issues = block.error.issues
+      .map(issue => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid fixture '${path}': 'fixture' block — ${issues}`);
+  }
+  const declaration = block.data;
+  if (declaration.state !== undefined && !execCode)
+    throw new Error(
+      `Invalid fixture '${path}': 'state' needs 'exec-code: true'; without it no code runs that could read it`
+    );
 
-  const stubsResult = dryRunStubsSchema.safeParse(Object.fromEntries(rest));
+  const nodeStubs = Object.entries(parsed).filter(([key]) => !RESERVED_FIXTURE_KEYS.has(key));
+  const stubsResult = dryRunStubsSchema.safeParse(Object.fromEntries(nodeStubs));
   if (!stubsResult.success) {
     const issues = stubsResult.error.issues
       .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
@@ -190,6 +186,11 @@ function validateFixtureStubOwnership(
     throw new Error(`Invalid fixture '${path}': ${(error as Error).message}`);
   }
   return iterationStubs;
+}
+
+/** The named target has no fixture to run. */
+export class NoFixturesError extends Error {
+  override readonly name = 'NoFixturesError';
 }
 
 export interface FixtureCheckResult {
@@ -297,9 +298,6 @@ async function withCapturedFixtureSource<T>(
     capture = await captureWorkflowSource({
       sourceRoot: cwd,
       captureRoot,
-      ...(sourceConfig.command_folder !== undefined
-        ? { commandFolder: sourceConfig.command_folder }
-        : {}),
       sourceConfig,
     });
   } catch (error) {
@@ -399,7 +397,7 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
  * warning, not a failure — stubs for conditionally-skipped branches are legitimate.
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
-  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
+  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd, options.sourceConfig);
   // Same scopes discovery reads; bundled only when enabled, or its fixtures fail unloaded.
   // A binary embeds its packs without fixtures, so it has no bundled folder to walk.
   const all = await discoverFixtures([
@@ -450,9 +448,10 @@ async function selectFixtures(
       isCallerRelativePathTarget(targetName) && (await exists(targetFromInvocation))
         ? targetFromInvocation
         : resolve(options.cwd, targetName);
-    // Discovery reports fixture paths as real paths, so canonicalize the target
-    // before the containment check; a nonexistent target can never contain a
-    // fixture, so keeping its resolved spelling there is safe.
+    // Canonicalize the target before the containment checks; a nonexistent target can
+    // never contain a fixture, so keeping its resolved spelling there is safe. A target
+    // that is a linked pack resolves to the link's destination, which holds only the real
+    // path; one above the link holds only the walked path.
     const targetReal = await realpath(targetDir).catch(() => targetDir);
     // Name matching is gated on catalog membership: a workflow file can sit on disk with
     // a `fixtures/` dir beside it and still never load. Without the gate its name would
@@ -464,7 +463,8 @@ async function selectFixtures(
       fixture =>
         (targetIsLoadedWorkflow && fixture.workflowNames.includes(targetName)) ||
         fixture.dirs.includes(targetName) ||
-        isPathInside(targetReal, fixture.path, { lexical: true })
+        isPathInside(targetReal, fixture.path, { lexical: true }) ||
+        isPathInside(targetReal, fixture.realPath, { lexical: true })
     );
     if (matching.every(entry => entry.ignored)) {
       const fixtures = all.filter(entry => !entry.ignored);
@@ -482,7 +482,7 @@ async function selectFixtures(
           : fixtures.length === 0
             ? ' No workflow in any discovery scope declares fixtures.'
             : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(
+      throw new NoFixturesError(
         [
           `No fixtures found for '${targetName}'.${hint}`,
           ...ignoredFixtureLines(ignoredLabels(matching)),
@@ -563,7 +563,7 @@ async function checkFixture(
   };
   try {
     const execCode = parsed.execCode;
-    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs);
+    const inputs = resolveTopLevelInputs(ws.workflow, parsed.declaration.inputs, '');
     const config = await resolveFixtureConfig(options, execCode);
     const run = (workspace: string): Promise<DryRunSimulation> =>
       simulateWorkflow({
@@ -574,6 +574,7 @@ async function checkFixture(
         iterationStubs: parsed.iterationStubs,
         ...(inputs ? { inputs } : {}),
         execCode,
+        ...(parsed.declaration.state ? { state: parsed.declaration.state } : {}),
         execWorkspace: workspace,
         sourceRoots: captured,
         ...(config ? { config } : {}),
@@ -593,11 +594,7 @@ async function checkFixture(
         { result, computed },
         parsed.declaration,
         ws.workflow.returns,
-        collectCredentialValues(
-          { ...process.env, ...config?.envVars },
-          config?.protectedEnvKeys,
-          config?.protectedCredentialValues
-        )
+        configCredentialValues(config ?? {})
       );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)

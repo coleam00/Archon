@@ -103,7 +103,7 @@ export async function runLimitFact(
   const trees = await countedTrees(query);
   const root = runId === undefined ? undefined : await treeRoot(query, runId);
   if (root !== undefined && trees.includes(root)) return undefined;
-  return { limit, live: trees.length, oldest: trees[0] };
+  return { limit, trees };
 }
 
 /**
@@ -118,9 +118,8 @@ export async function newStartRunLimitFact(
   resource: string
 ): Promise<RunLimitFact | undefined> {
   const fact = await runLimitFact(query, facts.config);
-  if (fact === undefined || 'unreadable' in fact || fact.live >= fact.limit) return fact;
-  const room = fact.limit - fact.live;
-  const ahead = (await readHostDecision(query, facts, hostId, room)).flatMap(verdict =>
+  if (fact === undefined || 'unreadable' in fact || fact.trees.length >= fact.limit) return fact;
+  const ahead = (await readHostDecision(query, facts, hostId, fact)).flatMap(verdict =>
     verdict.verdict === 'admit' && verdict.resource !== resource ? [verdict.start] : []
   );
   return { ...fact, ahead };

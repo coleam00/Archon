@@ -38,8 +38,13 @@ mock.module('./defaults/bundled-defaults', () => ({
   isBinaryBuild: () => binary,
 }));
 const { discoverScriptsForCwd } = await import('./script-discovery');
-const { captureWorkflowSource, capturedSourceRoots, liveSourceRoots, loadWorkflowSource } =
-  await import('./workflow-source');
+const {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  captureWorkflowSource,
+  capturedSourceRoots,
+  liveSourceRoots,
+  loadWorkflowSource,
+} = await import('./workflow-source');
 
 async function treeContents(root: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
@@ -102,7 +107,7 @@ describe('pack shared modules across source and binary distributions (#3251)', (
   it('runs identical Bun and Python sources from project, global, bundled, cache and frozen roots', async () => {
     const source = join(root, 'authoring');
     const roots = {
-      ...liveSourceRoots(source),
+      ...liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG),
       bundledWorkflows: join(root, 'bundled-source'),
       bundledCommands: join(root, 'bundled-commands', 'defaults'),
     };

@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry --ref stopped:<run-id>`: a trigger file that did not read when a run
+ * `archon trigger retry-hand-off --ref stopped:<run-id>`: a trigger file that did not read when a run
  * completed is fixed, and the retry hands the run's end, or its settled asks, on to it as it
  * reads now, once. Real SQLite; every command and every start it hands off run in this process.
  */
@@ -48,7 +48,7 @@ function breakFile(fixture: Fixture, name: string): string {
 
 async function retry(fixture: Fixture, runId: string) {
   const done = await fixture.attempt(route.retry, [
-    ...['trigger', 'retry', '--ref', `stopped:${runId}`, '--json'],
+    ...['trigger', 'retry-hand-off', '--ref', `stopped:${runId}`, '--json'],
   ]);
   return { exitCode: done.exitCode, body: JSON.parse(done.stdout) as Record<string, unknown> };
 }
@@ -81,7 +81,7 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
 
     // Attention offers the retry on the stop instead of a start by hand.
     const attention = await fixture.cli(route.attention, ['workflow', 'attention']);
-    expect(attention).toContain(`archon trigger retry --ref stopped:${runId}`);
+    expect(attention).toContain(`archon trigger retry-hand-off --ref stopped:${runId}`);
     expect(attention).not.toContain('by hand or run this workflow again');
 
     // While the file still does not read, nothing starts, and the refusal says why.
@@ -174,6 +174,32 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
       exitCode: 2,
       body: { ok: false, refusal: { code: 'not_incomplete' } },
     });
+  });
+
+  test('a file fixed with an input the asking workflow does not declare is handed on as a refused start', async () => {
+    const fixture = await makeFixture(track, 'handoff-asks-mistyped');
+    const file = breakFile(fixture, 'build-after-answers');
+    await fixture.cli(route.run, [
+      ...runOf('ask-plan'),
+      ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
+    ]);
+    await fixture.settle();
+    await answerAll(fixture);
+    const runId = completedRuns(fixture, 1)[0]?.id ?? '';
+    fixture.bind(
+      'build-after-answers',
+      { asksSettled: { ...ASKS_SETTLED.asksSettled, inputs: { issue: { input: 'isue' } } } },
+      { workflowName: 'repair' }
+    );
+    const reason = expect.stringContaining(
+      "input 'issue' reads 'isue', which 'ask-plan' does not declare"
+    );
+    expect(await retry(fixture, runId)).toMatchObject({
+      exitCode: 0,
+      body: { files: [{ file, status: 'handed_on', starts: [{ outcome: 'unmatched', reason }] }] },
+    });
+    await fixture.settle();
+    completedRuns(fixture, 1);
   });
 
   test('a file fixed while the asks are open waits for their settlement, which hands the set on to it once', async () => {

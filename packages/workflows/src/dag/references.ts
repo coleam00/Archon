@@ -80,7 +80,6 @@ export interface ShellInputContext {
   stateDir: string;
   baseBranch: string;
   docsDir: string;
-  issueContext?: string;
   nodeOutputs: Map<string, NodeOutput>;
   loopBodyScopes: readonly LoopBodyScope[];
 }
@@ -243,9 +242,10 @@ export function resolveWorkflowValue(
 }
 
 /**
- * Resolve a value template (a `with:` value that is not one whole reference) to text:
- * workflow variables — never shell-safe, a value is delivered as data, not shell source —
- * and `$node.output` references, in one pass.
+ * Resolve a value template to text: a `with:` value that is not one whole reference,
+ * `fan_out.items`, or a `workflow:` node's `input:`. It replaces workflow variables — never
+ * shell-safe, a value is delivered as data, not shell source — and `$node.output`
+ * references, in one pass.
  */
 export function resolveValueTemplate(
   template: string,
@@ -259,14 +259,13 @@ export function resolveValueTemplate(
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     undefined,
     {
       stateDir: ctx.stateDir,
       inputs: runInputs,
       references: nodeTemplateReferences(template, ctx),
     }
-  ).prompt;
+  );
 }
 
 /**
@@ -727,6 +726,7 @@ export function resolveAttentionDeclaration(
     ...(declared !== undefined ? { options: declared } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(condition.other === true ? { other: true } : {}),
+    ...(condition.deadlineMs !== undefined ? { deadline: true } : {}),
   });
   if (problem !== undefined) throw new Error(`Wait node '${nodeId}': ${problem}`);
   const options =
@@ -751,7 +751,6 @@ export function aiConfigTextResolver(
     | 'artifactsDir'
     | 'baseBranch'
     | 'docsDir'
-    | 'issueContext'
     | 'stateDir'
     | 'nodeOutputs'
     | 'loopBodyScopes'
@@ -766,7 +765,6 @@ export function aiConfigTextResolver(
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
       undefined,
       {
         stateDir: ctx.stateDir,
@@ -774,5 +772,5 @@ export function aiConfigTextResolver(
         ...listings,
         references: nodeTemplateReferences(text, ctx),
       }
-    ).prompt;
+    );
 }

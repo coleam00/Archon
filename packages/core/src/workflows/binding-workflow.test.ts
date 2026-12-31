@@ -7,14 +7,14 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { asksSettledBindingCheck } from './asks-settled';
 import {
+  BindingMissingInputsError,
   resolveBindingInputs,
   selectStartedWorkflow,
   startedWorkflowInputProblems,
 } from './binding-workflow';
-import { runEndedBindingCheck } from './run-ended-checks';
-import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
+import { onBindingCheck } from './on-binding-checks';
+import { missingInputsText, WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 
 const track = trackTempRoots();
 
@@ -98,6 +98,7 @@ describe('trigger check refuses what a fire refuses', () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
+    isKnownUser: async () => true,
     projectOf: async () => null,
     githubDeps: () => ({ store: { getCodebase: async () => null } }),
   };
@@ -140,23 +141,25 @@ describe('trigger check refuses what a fire refuses', () => {
       const problems =
         kind === 'runEnded'
           ? (
-              await runEndedBindingCheck(
+              await onBindingCheck(
                 {
                   file: 'b.json',
                   sourceInstanceId: 'b',
                   binding,
-                  runEnded: { workflowName: 'plan', outcome: 'ready' },
+                  kind: 'runEnded',
+                  trigger: { workflowName: 'plan', outcome: 'ready' },
                 },
                 deps
               )
             ).problems
           : (
-              await asksSettledBindingCheck(
+              await onBindingCheck(
                 {
                   file: 'b.json',
                   sourceInstanceId: 'b',
                   binding,
-                  asksSettled: { workflowName: 'plan', settled: 'any' },
+                  kind: 'asksSettled',
+                  trigger: { workflowName: 'plan', settled: 'any' },
                 },
                 deps
               )
@@ -179,7 +182,7 @@ describe('trigger check refuses what a fire refuses', () => {
     );
     const check = async (inputs: Record<string, string>, mapped: string[]) =>
       (
-        await runEndedBindingCheck(
+        await onBindingCheck(
           {
             file: 'b.json',
             sourceInstanceId: 'b',
@@ -192,7 +195,8 @@ describe('trigger check refuses what a fire refuses', () => {
               overlap: 'queue' as const,
               launch: { cwd: root, workflowName: 'build', inputs, isolation: { kind: 'default' } },
             },
-            runEnded: {
+            kind: 'runEnded',
+            trigger: {
               workflowName: 'plan',
               outcome: 'ready',
               inputs: Object.fromEntries(mapped.map(name => [name, { input: name }])),
@@ -223,7 +227,7 @@ describe('trigger check refuses what a fire refuses', () => {
     );
     const check = async (option: string) =>
       (
-        await asksSettledBindingCheck(
+        await onBindingCheck(
           {
             file: 'b.json',
             sourceInstanceId: 'b',
@@ -241,7 +245,8 @@ describe('trigger check refuses what a fire refuses', () => {
                 isolation: { kind: 'default' },
               },
             },
-            asksSettled: { workflowName: 'plan', settled: 'answered', option },
+            kind: 'asksSettled',
+            trigger: { workflowName: 'plan', settled: 'answered', option },
           },
           deps
         )
@@ -289,4 +294,52 @@ test('CHECK-12 INTEG-3 rejects trigger binding and fire for a session-input bloc
   expect(startedWorkflowInputProblems({ workflow }, undefined, 'at-fire')).toEqual([
     expect.stringMatching(error),
   ]);
+});
+
+describe('a workflow that needs a message', () => {
+  const { workflow } = makeTestWorkflowWithSource(
+    { name: 'fix', inputs: { task: { required: true, from: 'message', description: 'The bug' } } },
+    'project'
+  );
+  const text = missingInputsText(workflow, ['task'], () => '');
+  const start = (
+    inputs: Record<string, string>,
+    startOverrides?: { message?: string; restart?: { runId: string } }
+  ) =>
+    resolveBindingInputs(
+      { launch: { inputs }, ...(startOverrides && { startOverrides }) },
+      workflow
+    );
+
+  test('takes the message of a start, and refuses one with none or with both', () => {
+    expect(start({}, { message: 'the bug' })).toEqual({ task: 'the bug' });
+    for (const message of [undefined, '', ' \n'])
+      expect(() => start({}, { message })).toThrow(
+        new BindingMissingInputsError(workflow, ['task'], { restart: false })
+      );
+    expect(() => start({}, {})).toThrow(text);
+    expect(() => start({ task: 'a' }, { message: 'b' })).toThrow('gives both');
+  });
+
+  test('a trigger fills the input itself, and its check reports a binding that does not', () => {
+    expect(start({ task: 'the bug' })).toEqual({ task: 'the bug' });
+    expect(startedWorkflowInputProblems({ workflow }, {}, { mapped: [] })).toEqual([text]);
+    expect(startedWorkflowInputProblems({ workflow }, { task: ' ' }, { mapped: [] })).toEqual([
+      text,
+    ]);
+    expect(startedWorkflowInputProblems({ workflow }, {}, { mapped: ['task'] })).toEqual([]);
+    expect(startedWorkflowInputProblems({ workflow }, {}, 'at-fire')).toEqual([]);
+  });
+
+  test('a restart replays the input and the message together, or says a new start is needed', () => {
+    const restart = { runId: 'old' };
+    expect(start({ task: 'the bug' }, { message: 'the bug', restart })).toEqual({
+      task: 'the bug',
+    });
+    // A run recorded before the workflow declared the input.
+    expect(start({}, { message: 'the bug', restart })).toEqual({ task: 'the bug' });
+    expect(() => start({}, { message: ' ', restart })).toThrow(
+      `A restart repeats the old start, which had no message: start the workflow anew with one. ${text}`
+    );
+  });
 });

@@ -1,35 +1,37 @@
 /**
  * What the run id given to a by-id read names. `workflow get`, `artifacts`, `logs` and `wait`
- * all read it here, so an id that one of them knows is never missing to another. Where the start
- * of an id with no run stands is core's to say (`readStartById`): a start a drain sent back to
- * preparation goes on under a new id, and the old one still answers for it.
+ * all read it here, so an id that one of them knows is never missing to another. Which start an id
+ * with no run names, and where it stands, is core's to say (`startNamed`).
  */
 import type { CliReaders } from '../utils/command-host';
 import { resolveProjectRun } from '@archon/core/workflows/run-id';
-import { readStartById, type StartState } from '@archon/core/workflows/start-state';
+import { replacedStartText } from '@archon/workflows/start-commands';
+import { type NamedStart, startNamed, type StartState } from '@archon/core/workflows/start-state';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { chatProjectScope, resolveRunIdArg } from './workflow-shared';
+import { chatProjectScope, resolveRunIdArg, RunIdRefusedError } from './workflow-shared';
 import { TRANSCRIPT_POLL_INTERVAL_MS } from './workflow-transcript';
 
 /** The states a start ends in without a run. */
 export type EndedStart = Exclude<StartState, { status: 'pending' | 'queued' | 'admitted' }>;
 
-/**
- * A start sent back from the queue to preparation, `request` as it was queued: that is `withdrawn`
- * and says nothing of where the start stands, which is `start`.
- */
-export interface ReturnedStart {
-  request: ResourceStartRequestInspection;
+/** A start that waits to be prepared; `startId` is null for one an older binary recorded. */
+export type UnpreparedStart = Pick<NamedStart, 'workflow' | 'hostId' | 'codebaseId'> & {
+  startId: string | null;
   start: Extract<StartState, { status: 'pending' }>;
-}
+};
 
-/** A run, a start that still waits, queued or to be prepared again, or no run and how its start ended. */
+/** A run, a start that still waits, queued or to be prepared, or no run and how its start ended. */
 export type RunTarget =
   | { kind: 'run'; run: WorkflowRun }
   | { kind: 'queued'; request: ResourceStartRequestInspection }
-  | ({ kind: 'pending' } & ReturnedStart)
+  | ({ kind: 'pending'; startId: string } & UnpreparedStart)
   | { kind: 'missing'; start?: { state: EndedStart; receiptId: string | null } };
+
+/** A start that waits, one no id names included. */
+export type WaitingStart =
+  | { kind: 'queued'; request: ResourceStartRequestInspection }
+  | ({ kind: 'pending' } & UnpreparedStart);
 
 export type WaitingTarget = Extract<RunTarget, { kind: 'queued' | 'pending' }>;
 export type MissingTarget = Extract<RunTarget, { kind: 'missing' }>;
@@ -40,23 +42,22 @@ async function findRun(
   runId: string,
   cwd: string | undefined,
   scope: string | undefined
-): Promise<{ run: WorkflowRun | null; refusal?: string }> {
+): Promise<{ run: WorkflowRun | null; refusal?: RunIdRefusedError }> {
   const { store } = host.deps;
   if (scope === undefined) {
     const id = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
     return { run: await store.getWorkflowRun(id) };
   }
   const resolution = await resolveProjectRun(store, runId, scope);
-  if (resolution.kind === 'ambiguous') throw new Error(resolution.message);
+  if (resolution.kind === 'ambiguous') throw new RunIdRefusedError(resolution);
   return resolution.kind === 'found'
     ? { run: resolution.run }
-    : { run: null, refusal: resolution.message };
+    : { run: null, refusal: new RunIdRefusedError(resolution) };
 }
 
 /**
  * Read what `runId`, as typed, names: a run, or else a start. Under `--chat-project-id` the
- * start of another project is refused in the words of an unknown id, whatever its status. An id
- * whose start was sent back answers for the request or run that start has now.
+ * start of another project is refused in the words of an unknown id, whatever its status.
  */
 export async function readRunTarget(
   host: CliReaders,
@@ -66,30 +67,29 @@ export async function readRunTarget(
   const scope = chatProjectScope();
   const found = await findRun(host, runId, cwd, scope);
   if (found.run) return { kind: 'run', run: found.run };
-  const named = await readStartById(host.deps.store, runId);
-  if (found.refusal !== undefined && named?.request.launch.run.codebase_id !== scope)
-    throw new Error(found.refusal);
+  const named = await startNamed(host.deps.store, runId);
+  if (found.refusal !== undefined && named?.codebaseId !== scope) throw found.refusal;
   if (named === null) return { kind: 'missing' };
   const { request, receiptId, start } = named;
-  if (request.status === 'queued') return { kind: 'queued', request };
-  if (request.status === 'admitted') {
-    // A drain admitted it between the two reads, so its run exists now.
-    const { run } = await findRun(host, runId, cwd, scope);
-    return run ? { kind: 'run', run } : { kind: 'missing' };
-  }
   switch (start.status) {
-    // Its start has another id now. This ends: a request that was sent back is never a binding's
-    // again, so no id comes twice.
     case 'queued':
-      return readRunTarget(host, start.requestId, cwd);
-    case 'admitted':
-      return readRunTarget(host, start.runId, cwd);
+      // Null only when it left the queue between the reads, which the next read tells.
+      return request === null ? readRunTarget(host, runId, cwd) : { kind: 'queued', request };
+    case 'admitted': {
+      // Admitted between the two reads, or run by an older binary under an id of its own.
+      const { run } = await findRun(host, start.runId, cwd, scope);
+      return run ? { kind: 'run', run } : { kind: 'missing' };
+    }
     case 'pending':
-      return { kind: 'pending', request, start };
+      return { kind: 'pending', ...named, start };
     default:
       return { kind: 'missing', start: { state: start, receiptId } };
   }
 }
+
+/** The id of a start that waits, by which it is read again. */
+export const waitingId = (waiting: WaitingTarget): string =>
+  waiting.kind === 'queued' ? waiting.request.id : waiting.startId;
 
 /**
  * Re-read a start that waits until it no longer does, or `deadlineAt` passes, which returns it
@@ -114,7 +114,7 @@ export async function awaitAdmission(
     const left = deadlineAt - Date.now();
     if (left <= 0) break;
     await Bun.sleep(Math.min(TRANSCRIPT_POLL_INTERVAL_MS, left));
-    target = await readRunTarget(host, target.request.id);
+    target = await readRunTarget(host, waitingId(target));
   }
   return target;
 }
@@ -124,6 +124,8 @@ export function endedStartText(state: EndedStart): string {
   switch (state.status) {
     case 'withdrawn':
       return 'The start was withdrawn before it ran.';
+    case 'replaced':
+      return `The start ${replacedStartText(state.by)}.`;
     case 'skipped':
       return 'The start was skipped, so it will not run.';
     case 'refused':
@@ -135,15 +137,9 @@ export function endedStartText(state: EndedStart): string {
   }
 }
 
-/** The `--json` fields a `not_found` answer gains when a start had the id. */
-export function missingStartFields({ start }: Pick<MissingTarget, 'start'>) {
-  return start === undefined
-    ? {}
-    : {
-        message: endedStartText(start.state),
-        start: { status: start.state.status, receiptId: start.receiptId },
-      };
-}
+/** The `start` a `--json` answer about an id with no run gains when a start had the id. */
+export const missingStartField = ({ start }: Pick<MissingTarget, 'start'>) =>
+  start === undefined ? {} : { start: { status: start.state.status, receiptId: start.receiptId } };
 
 /** How the start of an id with no run ended; none when no start had the id. */
 export const endedStartLines = ({ start }: Pick<MissingTarget, 'start'>): string[] =>
@@ -151,4 +147,10 @@ export const endedStartLines = ({ start }: Pick<MissingTarget, 'start'>): string
 
 export function missingRunLines(runId: string, target: Pick<MissingTarget, 'start'>): string[] {
   return [`Workflow run not found: ${runId}`, ...endedStartLines(target)];
+}
+
+/** The refusal of an id with no run. Null is a start that an older binary recorded without one. */
+export function missingRunRefusal(runId: string | null, target: Pick<MissingTarget, 'start'>) {
+  const lines = runId === null ? endedStartLines(target) : missingRunLines(runId, target);
+  return { code: 'unknown_run', message: lines.join('\n') } as const;
 }

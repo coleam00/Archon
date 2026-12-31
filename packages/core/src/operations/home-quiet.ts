@@ -26,7 +26,7 @@ import {
   wakerStanding,
   type WakerNotAbsent,
 } from '../workflows/wake-last-pass';
-import { refuse } from './home-backup';
+import { refuse } from './home-backup-refusal';
 import { recordedActorName, type RunActor } from './run-authorization';
 import { isSqliteStoreOpen } from './sqlite-backup';
 

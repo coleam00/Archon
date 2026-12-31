@@ -165,8 +165,8 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop needs someone is
- * the engine's own words for it (`cause` on the stopped question).
+ * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop, a lost owner or a
+ * run nothing continues needs someone is the engine's own words for it (the question's `cause`).
  */
 export function decisionReason(
   read: ItemRead,
@@ -178,10 +178,14 @@ export function decisionReason(
   if (read.standing.state === 'failed') return `${stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
-  const [givenUp] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  const [cannotContinue] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' &&
+    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
+      ? [question]
+      : []
   );
-  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
+  if (cannotContinue !== undefined)
+    return `${stage} cannot continue: ${cannotContinue.cause ?? ''}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -230,9 +234,7 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
     losses[0];
   if (lost === undefined) return undefined;
   if (lost.kind === 'preparation_lost') return 'A start lost the process preparing it';
-  return 'start' in lost && lost.start !== undefined
-    ? `${stage} was admitted and no process runs it`
-    : `${stage} lost the process running it`;
+  return `${stage}: ${lost.cause ?? ''}`;
 }
 
 /**

@@ -47,7 +47,7 @@ This also lists `no_waker` and the other entries that no run event announces, wh
 | `unmatched` | A label changed, and the entry no longer fits your `--label` |
 | `terminal` | A run ended, with `status`, `outcome` and `cause` |
 | `resumed` | A failed or paused run goes on |
-| `owner_lost` | The process of a run is gone |
+| `owner_lost` | The process of a run is gone. `cause` says why the run is stuck and `moves` what can be done now. `stopRequested` is there when the run was asked to stop |
 | `notice` | A workflow reported something it did |
 | `ready` | The entries that were open at the start are complete |
 | `bookmark` | 30 seconds passed without another line, and everything up to `cursor` was read |
@@ -71,7 +71,7 @@ Save a cursor only from a `bookmark` you have handled. One event can produce two
 archon workflow attention --watch --protocol --all --json --after <cursor>
 ```
 
-You get the open entries, `ready`, and then the changes after the cursor. If the last line is an `error`, start again without `--after`. `owner_lost` is not repeated after a reconnect.
+You get the open entries, `ready`, and then the changes after the cursor. If the last line is an `error`, start again without `--after`. `owner_lost` is not repeated after a reconnect. An `owner_elsewhere` entry is: it is an `attention` line like any other entry, and is among the open entries while it is open.
 
 ### Notice when it is stuck
 

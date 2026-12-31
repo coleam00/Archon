@@ -11,7 +11,6 @@ export const descriptor = {
     runEvents: true,
     stallNotices: true,
   },
-  workflowCommand: { prefix: '/archon-workflow ' },
   policy: {
     workspaceRetention: 'age-based',
     streaming: { defaultMode: 'batch', envVar: 'CHAT_STREAMING' },

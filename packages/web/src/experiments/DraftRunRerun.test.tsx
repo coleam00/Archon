@@ -4,7 +4,8 @@ import { act } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { invalidate, set } from './console/store/cache';
 import { K } from './console/store/keys';
-import { toRun } from './console/primitives/run';
+import { toDetailRun } from './console/primitives/run';
+import { detailRun, listedRun, type ListedRun } from './console/primitives/run.test-fixtures';
 import { toWorkflow } from './console/primitives/workflow';
 import { continuePath, rerunPath, startRunPath } from './console/lib/rerun';
 import { RunsPage } from './console/routes/RunsPage';
@@ -35,6 +36,17 @@ let started: Record<string, unknown>[] = [];
 /** Resolves when the runs feed may answer; a test that holds it sees the feed loading. */
 let feedAnswers: Promise<void> = Promise.resolve();
 let feedFails = false;
+let feedRuns: ListedRun[] = [];
+/** The feed holds only completed runs. */
+const feedCounts = () => ({
+  all: feedRuns.length,
+  running: 0,
+  completed: feedRuns.length,
+  failed: 0,
+  cancelled: 0,
+  pending: 0,
+  paused: 0,
+});
 let detailRequests: string[] = [];
 let detailFails = false;
 /** How the workflows list answers when no test `offer`ed it; null leaves it loading. */
@@ -44,6 +56,7 @@ beforeEach(() => {
   started = [];
   feedAnswers = Promise.resolve();
   feedFails = false;
+  feedRuns = [];
   detailRequests = [];
   detailFails = false;
   workflowsAnswer = null;
@@ -65,7 +78,7 @@ beforeEach(() => {
         await feedAnswers;
         return feedFails
           ? Response.json({ error: 'feed down' }, { status: 500 })
-          : Response.json({ runs: [], counts: {}, total: 0 });
+          : Response.json({ runs: feedRuns, counts: feedCounts(), total: feedRuns.length });
       }
       if (url.startsWith('/api/runs/attention'))
         return Response.json({ runs: [], items: [], answerRefusals: [] });
@@ -74,19 +87,15 @@ beforeEach(() => {
         return detailFails
           ? Response.json({ error: 'detail unavailable' }, { status: 500 })
           : Response.json({
-              run: {
+              run: detailRun({
                 id: 'run-1',
                 workflow_name: 'build',
                 codebase_id: 'p1',
                 status: 'completed',
                 started_at: '2026-11-24T10:00:00Z',
                 completed_at: '2026-11-24T10:05:00Z',
-                user_message: '',
-                metadata: {},
                 supplied_inputs: { issue: '42' },
-                nodes: [],
-                known_paths: [],
-              },
+              }),
               events: [],
             });
       }
@@ -129,8 +138,10 @@ afterAll(async () => {
   }
 });
 
+type OfferedInput = NonNullable<Parameters<typeof toWorkflow>[0]['workflow']['inputs']>[string];
+
 /** The workflows the card offers now; `inputs` is each one's current declaration. */
-function offer(...workflows: { name: string; inputs: Record<string, { default?: string }> }[]) {
+function offer(...workflows: { name: string; inputs: Record<string, OfferedInput> }[]) {
   set(K.workflows(projectCwd), {
     workflows: workflows.map(workflow => toWorkflow({ workflow, source: 'project' })),
     recommended: [],
@@ -138,15 +149,17 @@ function offer(...workflows: { name: string; inputs: Record<string, { default?: 
 }
 
 function rerunLink(run: { message: string; supplied: Record<string, string> }): string {
-  const original = toRun({
-    id: 'run-1',
-    workflow_name: 'build',
-    codebase_id: 'p1',
-    status: 'completed',
-    started_at: '2026-11-24T10:00:00Z',
-    user_message: run.message,
-    supplied_inputs: run.supplied,
-  });
+  const original = toDetailRun(
+    detailRun({
+      id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: 'p1',
+      status: 'completed',
+      started_at: '2026-11-24T10:00:00Z',
+      user_message: run.message,
+      supplied_inputs: run.supplied,
+    })
+  );
   return rerunPath({ ...original, projectId: 'p1' });
 }
 
@@ -199,23 +212,16 @@ async function settle(): Promise<void> {
 }
 
 /** A list row: a list response never carries a run's supplied inputs. */
-function warmSummaryList(): void {
-  set(K.runs('p1'), {
-    runs: [
-      toRun({
-        id: 'run-1',
-        workflow_name: 'build',
-        codebase_id: 'p1',
-        status: 'completed',
-        started_at: '2026-11-24T10:00:00Z',
-        completed_at: '2026-11-24T10:05:00Z',
-        user_message: '',
-        metadata: {},
-      }),
-    ],
-    counts: { all: 1, running: 0, paused: 0, failed: 0, cancelled: 0, completed: 1, pending: 0 },
-    total: 1,
-  });
+function serveSummaryList(): void {
+  feedRuns = [
+    listedRun({
+      id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: 'p1',
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:05:00Z',
+    }),
+  ];
 }
 
 // `a-other` sorts first, so the card's default pick competes with the re-run's workflow.
@@ -290,7 +296,7 @@ test('the card does not start a re-run until it knows the workflow declares its 
 
 test('re-running a summary list row reads the detail first and restores its supplied inputs', async () => {
   offer({ name: 'build', inputs: { issue: {} } });
-  warmSummaryList();
+  serveSummaryList();
   await follow('/console/p/p1');
   await click(
     [...container.querySelectorAll('button')].find(button =>
@@ -311,7 +317,7 @@ test('re-running a summary list row reads the detail first and restores its supp
 
 test('a failed detail read for a summary re-run stays on the list and shows the error', async () => {
   offer({ name: 'build', inputs: { issue: {} } });
-  warmSummaryList();
+  serveSummaryList();
   detailFails = true;
   await follow('/console/p/p1');
   await click(
@@ -382,16 +388,19 @@ test('after the workflows fail to load, Retry loads them and the re-run starts w
 
 test('continue-with-note opens draft card in adopt mode, submits adopt + note + inputs, and clears on workflow switch', async () => {
   offer({ name: 'a-other', inputs: { work: {} } }, { name: 'archon-plan', inputs: { work: {} } });
-  const prior = toRun({
-    id: 'run-plan-abc12345',
-    workflow_name: 'archon-plan',
-    codebase_id: 'p1',
-    status: 'completed',
-    outcome: 'failed',
-    started_at: '2026-11-24T10:00:00Z',
-    user_message: '',
-    supplied_inputs: { work: '5891' },
-  });
+  const prior = toDetailRun(
+    detailRun({
+      id: 'run-plan-abc12345',
+      workflow_name: 'archon-plan',
+      codebase_id: 'p1',
+      status: 'completed',
+      outcome: 'failed',
+      displayed_outcome: 'failed',
+      started_at: '2026-11-24T10:00:00Z',
+      user_message: '',
+      supplied_inputs: { work: '5891' },
+    })
+  );
   const link = continuePath({ ...prior, projectId: 'p1' });
   const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {
     initialEntries: [link],
@@ -426,15 +435,18 @@ test('continue-with-note opens draft card in adopt mode, submits adopt + note + 
 
 test('shows server refusal inline when continuing a run is rejected', async () => {
   offer({ name: 'archon-plan', inputs: { work: {} } });
-  const prior = toRun({
-    id: 'run-live-1',
-    workflow_name: 'archon-plan',
-    codebase_id: 'p1',
-    status: 'completed',
-    outcome: 'failed',
-    started_at: '2026-11-24T10:00:00Z',
-    supplied_inputs: { work: '5891' },
-  });
+  const prior = toDetailRun(
+    detailRun({
+      id: 'run-live-1',
+      workflow_name: 'archon-plan',
+      codebase_id: 'p1',
+      status: 'completed',
+      outcome: 'failed',
+      displayed_outcome: 'failed',
+      started_at: '2026-11-24T10:00:00Z',
+      supplied_inputs: { work: '5891' },
+    })
+  );
   const original = globalThis.fetch;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -462,15 +474,18 @@ test('shows server refusal inline when continuing a run is rejected', async () =
 
 test('preserves unavailable continuation workflow and disables start instead of substituting a default', async () => {
   offer({ name: 'a-other', inputs: {} }, { name: 'build', inputs: {} });
-  const prior = toRun({
-    id: 'run-removed-wf',
-    workflow_name: 'retired-plan',
-    codebase_id: 'p1',
-    status: 'completed',
-    outcome: 'failed',
-    started_at: '2026-11-24T10:00:00Z',
-    supplied_inputs: {},
-  });
+  const prior = toDetailRun(
+    detailRun({
+      id: 'run-removed-wf',
+      workflow_name: 'retired-plan',
+      codebase_id: 'p1',
+      status: 'completed',
+      outcome: 'failed',
+      displayed_outcome: 'failed',
+      started_at: '2026-11-24T10:00:00Z',
+      supplied_inputs: {},
+    })
+  );
   const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {
     initialEntries: [continuePath({ ...prior, projectId: 'p1' })],
   });
@@ -501,4 +516,71 @@ test('a start-run link fills the message and keeps the workflow the card would p
   expect(body?.workflow).toBe('a-other');
   expect(body?.message).toBe(item);
   expect(body?.inputs).toBeUndefined();
+});
+
+const TASK = { required: true, from: 'message', description: 'The bug to fix' } as const;
+
+test('the message box is the field of the input the message fills, labelled with what to write', async () => {
+  offer({ name: 'build', inputs: { task: TASK, issue: {} } });
+  // A run started with a message records it as the input too; only the message is sent again.
+  await rerun({ message: 'the bug', supplied: { task: 'the bug', issue: '42' } });
+
+  expect(field('task')).toBeNull();
+  const box = container.querySelector('textarea');
+  expect(box?.value).toBe('the bug');
+  const label = container.querySelector(`label[for="${box?.id ?? ''}"]`);
+  expect(label?.textContent).toBe('message*The bug to fix');
+  const body = await start();
+  expect(body?.message).toBe('the bug');
+  expect(body?.inputs).toEqual({ issue: '42' });
+});
+
+test('a re-run of a run a trigger started shows its input in the message box and sends it as the message', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await rerun({ message: '', supplied: { task: 'from the event' } });
+
+  expect(container.querySelector('textarea')?.value).toBe('from the event');
+  const body = await start();
+  expect(body?.message).toBe('from the event');
+  expect(body?.inputs).toBeUndefined();
+});
+
+test('continuing a run whose message filled an input starts with an empty box', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await follow(
+    continuePath({
+      id: 'run-1',
+      workflow: 'build',
+      suppliedInputs: { task: 'the old bug' },
+      projectId: 'p1',
+    })
+  );
+  expect(container.querySelector('textarea')?.value).toBe('');
+});
+
+test('a start refused for want of a message shows the engine text and marks the box until it is typed in', async () => {
+  offer({ name: 'build', inputs: { task: TASK } });
+  await rerun({ message: '', supplied: {} });
+  const refusal = "Workflow 'build' needs a message.";
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json(
+        { error: refusal, refusal: { code: 'missing_inputs', message: refusal, inputs: ['task'] } },
+        { status: 400 }
+      ),
+    { preconnect: originalFetch.preconnect }
+  );
+  await click(startButton());
+  await settle();
+
+  const box = container.querySelector('textarea');
+  expect(container.textContent).toContain(refusal);
+  expect(box?.getAttribute('aria-invalid')).toBe('true');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+    setter?.call(box, 'the bug');
+    box?.dispatchEvent(new dom.Event('input', { bubbles: true }) as unknown as Event);
+  });
+  expect(box?.hasAttribute('aria-invalid')).toBe(false);
+  expect(container.textContent).not.toContain(refusal);
 });

@@ -1,6 +1,7 @@
 /**
- * A pack graph's nodes: their schema, each stage's nodes under the step names its runs record, and the
- * bodies its fan-out includes reach (`pack-graph.ts` serves both).
+ * A workflow graph's nodes: their schema, a workflow's nodes under the step names its runs record, and
+ * the bodies its fan-out includes reach. `pack-graph.ts` serves both for a pack's stages; a run's
+ * graph (`GET /api/workflows/runs/{runId}/graph`) serves the nodes of the workflow the run ran.
  */
 import { readComposedMeta } from './compiled-command';
 import { loopBodyStepNamePrefix } from './graph-plan';
@@ -10,7 +11,7 @@ import { nodeDisplaySchema } from './schemas/display';
 import { isComposeFanOutNode, isLoopGroupNode } from './schemas/node-guards';
 import { nodeTypeName, workflowNodeKindSchema } from './node-type-name';
 
-/** A node of a pack graph's stage or fan-out body. */
+/** A node of a pack graph's stage or fan-out body, or of a run's workflow. */
 export const packGraphNodeSchema = z.object({
   /** The id the engine runs the node under: `<include>__<id>` for an included node. */
   id: z.string(),
@@ -37,7 +38,7 @@ export const packGraphNodeSchema = z.object({
 type GraphNode = z.infer<typeof packGraphNodeSchema>;
 
 /**
- * A stage's nodes, with each loop group's body after the group, recursively. Body nodes
+ * A stage's nodes, or those of the workflow a run ran, with each loop group's body after the group, recursively. Body nodes
  * take the step names the engine runs them under (`loopBodyStepNamePrefix`).
  */
 export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = null): GraphNode[] {

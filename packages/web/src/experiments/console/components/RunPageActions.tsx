@@ -1,9 +1,7 @@
 import type { ReactElement } from 'react';
 import { CardResults, useKeptResults, type ActedCard } from '../lib/action-results';
-import type { Run, RunsAttention, StuckRun } from '../primitives/run';
-import * as skill from '../skills';
-import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { useInstallAttention } from '../lib/pending-input';
+import type { Run, StuckRun } from '../primitives/run';
 import { ClosedCardResults } from './ClosedCardResults';
 import { RunActionBar } from './RunActionBar';
 import { StuckRunActions } from './StuckRunActions';
@@ -21,9 +19,7 @@ export function RunPageActions({
   stuck: StuckRun | undefined;
 }): ReactElement {
   // The list `stuck` comes from (`useStuckRun`); when it was read says which bar it speaks for.
-  const { data: attention } = useEntity<RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data: attention } = useInstallAttention();
   const bar: ActedCard = { key: stuck === undefined ? 'bar' : 'stuck', projectName: null };
   const { closed, keep, dismiss } = useKeptResults(new Set([bar.key]), attention?.askedAt);
   return (

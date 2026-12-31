@@ -5,13 +5,13 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { archonCliInvocation } from '@archon/paths/cli-command';
+import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
   resolveInstallKind,
   type InstallKindInput,
 } from '@archon/paths/install-kind';
-import { stableExecutable } from '../utils/cli-program-arguments';
+import { pathFrom } from '../routes/context';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
 import { releaseLookup } from './update-pages';
@@ -33,21 +33,25 @@ function defaultBackupDir(archonHome: string): string {
   return join(dirname(home), `${basename(home)}-backups`);
 }
 
-export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
+export function parseUpdateFlags(
+  values: Record<string, unknown>,
+  archonHome: string,
+  cwd: string
+): UpdateFlags {
   const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
   const waitMinutes = Number(text('wait-minutes') ?? '60');
   if (!Number.isFinite(waitMinutes) || waitMinutes < 0)
     throw new Error(`--wait-minutes takes a number of minutes, got '${text('wait-minutes')}'`);
-  const source = text('workflow-source');
+  const source = pathFrom(cwd, values['workflow-source']);
   return {
     dryRun: values['dry-run'] === true,
     ref: text('ref'),
-    backupDir: resolve(text('backup-dir') ?? defaultBackupDir(archonHome)),
+    backupDir: pathFrom(cwd, values['backup-dir']) ?? defaultBackupDir(archonHome),
     waitMinutes,
     pollSeconds: 30,
     restartSeconds: 120,
     databaseBackedUp: values['database-backed-up'] === true,
-    workflowSources: source === undefined ? [] : [resolve(source)],
+    workflowSources: source === undefined ? [] : [source],
   };
 }
 
@@ -117,9 +121,11 @@ export function updateEntry(
 export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,
+  /** The invocation's directory, which a relative path flag is read from. */
+  cwd: string,
   running: RunningArchon,
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): Promise<PlainExit> {
-  const flags = parseUpdateFlags(values, archonHome);
+  const flags = parseUpdateFlags(values, archonHome, cwd);
   return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }

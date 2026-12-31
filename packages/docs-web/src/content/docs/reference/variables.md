@@ -14,7 +14,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 
 | Variable | What it is |
 |---|---|
-| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with |
+| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with. Empty when there was none; to [require one](/reference/workflow-language/#require-a-message), declare an input `from: message` |
 | `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:` |
 | `$<id>.output` | All of node `<id>`'s output, as text |
 | `$<id>.output.<a>.<b>` | One field of an output that is a JSON object. Fields of objects only, no array index |
@@ -25,19 +25,17 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$BASE_BRANCH` | The branch the work goes back to |
 | `$DOCS_DIR` | `docs.path` from the config, or `docs/` |
 | `$WORKFLOW_ID` | The run's id |
-| `$CONTEXT`, `$EXTERNAL_CONTEXT`, `$ISSUE_CONTEXT` | The issue or pull request text, when the run came from one. Else empty |
 | `$ADOPTED_RUN_DIR` | The files of the run this one continues with `--adopt`. An error otherwise |
 | `$LOOP_PREV_OUTPUT` | In a `loop:`, the last round's output. Empty in round one |
 | `$LOOP_PREV.<id>.output` | In a `loop_group:`, what body node `<id>` returned last round. Empty in round one, and when that round skipped the node |
 | `$TYPED_ARTIFACTS_FILE` | A JSON file that lists every output with an `output_type` |
 | `$NODE_OUTCOMES_FILE` | A JSON file that lists what each node did; see [below](#report-what-other-nodes-did) |
 
-Four things to know:
+Three things to know:
 
 - A text is replaced once. When a message or an output itself contains `$plan.output`, it stays as written.
 - The question of a [wait](/guides/waits/) and its labels fill only `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR` of the run's variables, beside node outputs, `$LOOP_PREV` and `$INPUTS`. Every run has these three and a resume keeps them, so the question does not change while it waits. `archon validate workflows` warns about each other one.
 - There is no `$1` to `$9`. Declare inputs instead.
-- When a run has issue text and the prompt does not name `$CONTEXT`, Archon adds the text at the end of the prompt.
 
 ### `$BASE_BRANCH` fail fast
 
@@ -90,7 +88,7 @@ echo "$check.output.verdict"        # wrong: prints 'ok', with the quotes
 
 `archon validate workflows` warns about the wrong form.
 
-**Free text arrives as environment variables:** `$ARGUMENTS`, `$CONTEXT` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. An input `base-branch` is `$INPUTS_BASE_BRANCH`: upper case, with `_` for `-`. Archon never puts these texts into the script itself, so a message cannot run as code.
+**Free text arrives as environment variables:** `$ARGUMENTS` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. An input `base-branch` is `$INPUTS_BASE_BRANCH`: upper case, with `_` for `-`. Archon never puts these texts into the script itself, so a message cannot run as code.
 
 ## In `script:`
 
@@ -111,7 +109,7 @@ Bind the value with `with:` and read it by name:
 
 `input()` always returns text: a value that is not text arrives as JSON, so parse it. In Python, read `os.environ['INPUTS_LIMIT']`.
 
-- `$ARGUMENTS`, `$CONTEXT` and `$INPUTS.x` are not replaced in a script. Read `process.env.ARGUMENTS`, or `input('x')`.
+- `$ARGUMENTS` and `$INPUTS.x` are not replaced in a script. Read `process.env.ARGUMENTS`, or `input('x')`.
 - A `$node.output` inside an inline script is pasted raw, without quotes. Output with a quote in it breaks the code. Use `with:`.
 - A script in a file is never rewritten, so there only `with:` and the environment work.
 

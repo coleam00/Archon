@@ -89,9 +89,9 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 `archon workflow resume --run <run-id>` continues a failed run, always because you say so. It uses the workflow files, inputs and base branch the run started with. To run changed workflow files, start a new run. With `--adopt <run-id>` it continues in the failed run's checkout, so the files are there, but every node runs again.
 
-- Nodes that completed are skipped, and their output is used again.
+- Nodes that completed are skipped, and their output is used again. One whose input changed runs again.
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
-- A `loop` or `loop_group` goes on in the round it stopped in. Used rounds still count.
+- A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
 - Files that nodes changed in the worktree are still there.
 - A cancelled or abandoned run cannot resume. `archon workflow restart --run <run-id>` starts a new run from its record.
 

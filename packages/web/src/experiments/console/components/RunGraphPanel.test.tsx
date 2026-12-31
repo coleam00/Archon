@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { invalidate, set } from '../store/cache';
+import { K } from '../store/keys';
 import type { WorkflowGraphNode, WorkflowNodeKind } from '../primitives/workflow-graph';
 import { installDom } from '../factory/test-dom.test-helpers';
 
@@ -26,22 +27,16 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  invalidate('workflow-graph:');
+  invalidate('run-graph');
 });
 
 test("the run graph draws each node under the kind the server served, with that kind's glyph", async () => {
   const kinds = Object.keys(GLYPHS) as WorkflowNodeKind[];
   const graph: WorkflowGraphNode[] = kinds.map(kind => ({ id: `n-${kind}`, dependsOn: [], kind }));
-  set('workflow-graph:deliver:/repo', graph);
+  set(K.runGraph('run-1', null), graph);
 
   const mounted = await mount(
-    <RunGraphPanel
-      workflowName="deliver"
-      projectCwd="/repo"
-      nodes={[]}
-      live={false}
-      selectedNodeId={null}
-    />
+    <RunGraphPanel runId="run-1" knownPaths={[]} nodes={[]} live={false} selectedNodeId={null} />
   );
   unmount = mounted.unmount;
 

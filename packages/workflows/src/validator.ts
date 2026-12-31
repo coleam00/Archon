@@ -46,6 +46,7 @@ import { validateSkills } from './validator/skills';
 import type { ValidationConfig, ValidationIssue } from './validator/types';
 import { validateWaitQuestion } from './validator/wait-question';
 import { validateBundledWorkflowTarget } from './validator/workflow-targets';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 export {
   makeWorkflowResult,
@@ -58,7 +59,7 @@ export {
 export { validateProjectPackSettings } from './pack-settings';
 export { discoverAvailableCommands, validateCommand } from './validator/commands';
 export { discoverAvailableScripts, validateScript } from './validator/scripts';
-export { workflowCycleIssues } from './validator/workflow-targets';
+export { childSettingsIssues, workflowTargetIssues } from './validator/workflow-targets';
 
 /**
  * Validate a workflow's external resource references (Level 3).
@@ -75,11 +76,12 @@ export async function validateWorkflowResources(
   defaultProvider?: string
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
-  const sourceRoot = config?.sourceRoot ?? cwd;
-  const availableCommands = await discoverAvailableCommands(sourceRoot, config);
+  const sourceRoots = config?.sourceRoots ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const availableCommands = await discoverAvailableCommands(sourceRoots);
   const validation: ResourceValidation = {
     cwd,
-    sourceRoot,
+    sourceRoots,
+    sourceRoot: sourceRoots.project ?? cwd,
     providers,
     config,
     defaultProvider,

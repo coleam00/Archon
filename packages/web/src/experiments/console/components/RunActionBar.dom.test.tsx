@@ -3,8 +3,8 @@ import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { runStatusLabel } from '../lib/run-status';
-import { toRun, type Run } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { type Run, toDetailRun } from '../primitives/run';
+import { detailFixture, detailRun, type DetailRun } from '../primitives/run.test-fixtures';
 import { RunActionBar } from './RunActionBar';
 
 const { mount, settle } = await installDom();
@@ -23,13 +23,15 @@ afterEach(async () => {
   unmount = undefined;
 });
 
-const run = toRun({
-  id: 'failed-run',
-  workflow_name: 'deliver',
-  codebase_id: null,
-  status: 'failed',
-  started_at: '2026-12-07T10:00:00.000Z',
-});
+const run = toDetailRun(
+  detailRun({
+    id: 'failed-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'failed',
+    started_at: '2026-12-07T10:00:00.000Z',
+  })
+);
 
 async function clickResume(): Promise<HTMLElement> {
   const mounted = await mount(
@@ -108,13 +110,15 @@ test('an accepted resume shows what the server started', async () => {
   expect(container.querySelector('.text-error')).toBeNull();
 });
 
-const runningRun = toRun({
-  id: 'running-run',
-  workflow_name: 'deliver',
-  codebase_id: null,
-  status: 'running',
-  started_at: '2026-12-07T10:00:00.000Z',
-});
+const runningRun = toDetailRun(
+  detailRun({
+    id: 'running-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-07T10:00:00.000Z',
+  })
+);
 
 /** Click the button labelled `label` in a mounted tree, answering its confirmation with yes. */
 async function press(container: HTMLElement, label: string): Promise<void> {
@@ -261,7 +265,7 @@ test('a running run offers Pause, which asks for the pause of that run and says 
   expect(posted?.init?.method?.toUpperCase()).toBe('POST');
   expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    'Pause requested; the run pauses when its running nodes finish.'
+    'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.'
   );
 });
 
@@ -278,24 +282,26 @@ test('a pause refused because no owner answered shows the reason', async () => {
 });
 
 test('a running run whose pause is already requested offers no Pause', async () => {
-  const requested = toRun({
-    id: 'running-run',
-    workflow_name: 'deliver',
-    codebase_id: null,
-    status: 'running',
-    started_at: '2026-12-07T10:00:00.000Z',
-    operator_pause: {
-      state: 'requested',
-      requested: {
-        at: '2026-12-07T10:05:00.000Z',
-        by: null,
-        byProof: null,
-        via: 'web',
-        fromRun: null,
+  const requested = toDetailRun(
+    detailRun({
+      id: 'running-run',
+      workflow_name: 'deliver',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-12-07T10:00:00.000Z',
+      operator_pause: {
+        state: 'requested',
+        requested: {
+          at: '2026-12-07T10:05:00.000Z',
+          by: null,
+          byProof: null,
+          via: 'web',
+          fromRun: null,
+        },
+        pausedAt: null,
       },
-      pausedAt: null,
-    },
-  });
+    })
+  );
   const mounted = await mount(
     <MemoryRouter>
       <RunActionBar run={requested} />
@@ -304,6 +310,41 @@ test('a running run whose pause is already requested offers no Pause', async () 
   unmount = mounted.unmount;
   expect(buttonsOf(mounted.container)).toContain('Cancel');
   expect(buttonsOf(mounted.container)).not.toContain('Pause');
+});
+
+test('a running sub-run offers no Pause and links the parent run, until it is stopping', async () => {
+  const subRun = detailRun({
+    id: 'sub-run',
+    workflow_name: 'deliver',
+    codebase_id: 'project-1',
+    status: 'running',
+    started_at: '2026-12-07T10:00:00.000Z',
+    parent_run_id: '4f035b1e-1111-4111-8111-111111111111',
+  });
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={toDetailRun(subRun)} />
+    </MemoryRouter>
+  );
+  expect(buttonsOf(mounted.container)).toEqual(['Cancel']);
+  expect(mounted.container.textContent).toContain('Only the root run can be paused.');
+  const link = mounted.container.querySelector('a');
+  expect(link?.textContent).toBe('Open parent run 4f035b1e');
+  expect(link?.getAttribute('href')).toBe(
+    '/console/p/project-1/r/4f035b1e-1111-4111-8111-111111111111'
+  );
+  await mounted.unmount();
+
+  const stopping = await mount(
+    <MemoryRouter>
+      <RunActionBar
+        run={toDetailRun({ ...subRun, stop_request: { at: '2026-12-07T10:05:00.000Z', by: null } })}
+      />
+    </MemoryRouter>
+  );
+  unmount = stopping.unmount;
+  expect(buttonsOf(stopping.container)).toEqual([]);
+  expect(stopping.container.textContent).toBe('');
 });
 
 test('a cancel says the run is stopping and which sub-runs it could not reach', async () => {
@@ -342,14 +383,16 @@ test('a cancel says the run is stopping and which sub-runs it could not reach', 
 });
 
 test('a run asked to stop reads stopping and offers neither Pause nor Cancel', async () => {
-  const stopping = toRun({
-    id: 'running-run',
-    workflow_name: 'deliver',
-    codebase_id: null,
-    status: 'running',
-    started_at: '2026-12-07T10:00:00.000Z',
-    stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
-  });
+  const stopping = toDetailRun(
+    detailRun({
+      id: 'running-run',
+      workflow_name: 'deliver',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-12-07T10:00:00.000Z',
+      stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
+    })
+  );
   expect(runStatusLabel(stopping)).toBe('Running · stopping');
   const mounted = await mount(
     <MemoryRouter>
@@ -362,26 +405,28 @@ test('a run asked to stop reads stopping and offers neither Pause nor Cancel', a
 
 test('a paused run asked to stop offers only Abandon, and only once its owner is gone', async () => {
   const stopping = (owner_observation: 'reachable' | 'unreachable') =>
-    toRun({
-      id: 'paused-run',
-      workflow_name: 'deliver',
-      codebase_id: null,
-      status: 'paused',
-      started_at: '2026-12-07T10:00:00.000Z',
-      stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
-      owner_observation,
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'gate',
-          kind: 'attention',
-          form: 'approval',
-          pauseId: 'gate-1',
-          waitingSince: '2026-12-07T10:01:00.000Z',
-          message: 'ok?',
+    toDetailRun(
+      detailRun({
+        id: 'paused-run',
+        workflow_name: 'deliver',
+        codebase_id: null,
+        status: 'paused',
+        started_at: '2026-12-07T10:00:00.000Z',
+        stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
+        owner_observation,
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'gate',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'gate-1',
+            waitingSince: '2026-12-07T10:01:00.000Z',
+            message: 'ok?',
+          },
         },
-      },
-    });
+      })
+    );
   for (const [owner, label, buttons] of [
     ['reachable', 'Paused · stopping', []],
     ['unreachable', 'Paused · owner not answering', ['Abandon']],
@@ -399,17 +444,17 @@ test('a paused run asked to stop offers only Abandon, and only once its owner is
   }
 });
 
-type RawRun = Parameters<typeof toRun>[0];
-
-const pausedRun = (raw: Partial<RawRun>): Run =>
-  toRun({
-    id: 'paused-run',
-    workflow_name: 'deliver',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-12-07T10:00:00.000Z',
-    ...raw,
-  });
+const pausedRun = (raw: Partial<DetailRun>): Run =>
+  toDetailRun(
+    detailRun({
+      id: 'paused-run',
+      workflow_name: 'deliver',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T10:00:00.000Z',
+      ...raw,
+    })
+  );
 
 const waitFacts = {
   owner: 'node',
@@ -564,24 +609,31 @@ test('a paused run no process executes is ended from the same bar, by the abando
 });
 
 const receiptId = 'receipt-1';
-const withdraw = 'archon trigger withdraw --request';
+const withdraw = 'archon start withdraw --start';
 const pendingRestart = {
+  startId: 'run-2',
   receiptId,
   status: 'pending',
   runId: null,
-  withdrawCommand: `${withdraw} receipt-1`,
+  withdrawCommand: `${withdraw} run-2`,
 } as const;
 const queuedRestart = {
+  startId: 'run-2',
   receiptId,
   status: 'queued',
   runId: 'run-2',
   withdrawCommand: `${withdraw} run-2`,
 } as const;
-const admittedRestart = { receiptId, status: 'admitted', runId: 'run-2' } as const;
+const admittedRestart = {
+  startId: 'run-2',
+  receiptId,
+  status: 'admitted',
+  runId: 'run-2',
+} as const;
 
 test.each([
   ['no open restart', undefined, true, null, null],
-  ['a pending restart', pendingRestart, false, 'receipt receipt-1', null],
+  ['a pending restart', pendingRestart, false, 'run-2', null],
   ['a queued restart', queuedRestart, false, 'run-2', null],
   ['an admitted restart', admittedRestart, false, 'run-2', '/console/r/run-2'],
 ] as const)(
@@ -590,14 +642,16 @@ test.each([
     const mounted = await mount(
       <MemoryRouter>
         <RunActionBar
-          run={toRun({
-            id: 'failed-run',
-            workflow_name: 'deliver',
-            codebase_id: null,
-            status: 'failed',
-            started_at: '2026-12-07T10:00:00.000Z',
-            open_restart,
-          })}
+          run={toDetailRun(
+            detailRun({
+              id: 'failed-run',
+              workflow_name: 'deliver',
+              codebase_id: null,
+              status: 'failed',
+              started_at: '2026-12-07T10:00:00.000Z',
+              open_restart,
+            })
+          )}
         />
       </MemoryRouter>
     );

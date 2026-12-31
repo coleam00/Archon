@@ -82,14 +82,20 @@ test("a member's shell reads runs, and every other command off the table is refu
 
   // `forge` routes before the project gate; `--internal-resume-run` names the `runStart`
   // command but runs a resume's owner, which continues any run unchecked.
+  const asJson = await asMember(['metrics', '--json']);
+  expect(asJson.status).toBe(2);
+  expect(JSON.parse(asJson.stdout)).toEqual({
+    ok: false,
+    refusal: { code: 'not_permitted', message: expect.stringMatching(/^'metrics' is not/) },
+  });
   for (const argv of [
     ['user', 'role', 'someone', 'admin'],
     ['forge', 'pr.view'],
     ['workflow', 'run', '--internal-resume-run', otherUsersRun],
   ]) {
     const refused = await asMember(argv);
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('is not available under a chat turn');
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toMatch(/^Error: '.*' is not available under a chat turn/);
   }
 });
 

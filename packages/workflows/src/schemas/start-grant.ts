@@ -1,8 +1,9 @@
 /**
  * An operator's grant of one more start past the start limit that refused a start
- * (`archon trigger retry --grant`), and what it needs: a refusal that still stops its item
+ * (`archon start retry --grant`), and what it needs: a refusal that still stops its item
  * (`RefusalStanding`, which the SQL store's `refusalStanding` decides).
  */
+import { startText, type StartName } from '../start-commands';
 import type { ItemAct } from './item-act';
 import type { ItemEndBlocker } from './item-end';
 import type { SourceReceiptAcceptance } from './resource-start';
@@ -10,14 +11,14 @@ import type { WorkflowItem } from './workflow-run';
 
 /**
  * Why `acceptGrantedRetry` wrote nothing: the refusal was already retried (`retried`, naming
- * that retry's receipt, which a replay of the same retry returns), or an operator's grant of
+ * that retry's start), or an operator's grant of
  * its retry chain was already used (`used`). The write rolled back.
  */
 export class StartGrantRefusedError extends Error {
-  constructor(readonly refused: { kind: 'retried'; receiptId: string } | { kind: 'used' }) {
+  constructor(readonly refused: { kind: 'retried'; retry: StartName } | { kind: 'used' }) {
     super(
       refused.kind === 'retried'
-        ? `This refusal was already retried as receipt ${refused.receiptId}; grant that one if it was refused again.`
+        ? `This refusal was already retried as ${startText(refused.retry)}; grant that one if it was refused again.`
         : 'A grant of one more start past this limit was already used by this refusal or a retry of it.'
     );
     this.name = 'StartGrantRefusedError';
@@ -26,8 +27,9 @@ export class StartGrantRefusedError extends Error {
 
 /**
  * Whether a refused start still stops its item, as the SQL store's `refusalStanding` decides.
- * `outstanding`: nothing on the item has answered it. `moved_on`: a step it did not see started
- * on the item, or a run it saw was resumed. `held`: something on the item is active or waiting,
+ * `outstanding`: nothing on the item has answered it. `replaced`: later work ended it, which its
+ * record says, and names that run or start. `moved_on`: a step it did not see started
+ * on the item, or a run it saw was resumed, and no end was recorded. `held`: something on the item is active or waiting,
  * as an end is refused on, a run or queued start of its own workflow, observing ones included,
  * or an item it depends on that is open or has a live step (`dependencyHold`). `ended`: an end
  * holds on the item. A start still in preparation holds nothing: which project its checkout is
@@ -35,8 +37,14 @@ export class StartGrantRefusedError extends Error {
  * start is queued or runs.
  */
 export type RefusalStanding =
-  | { state: 'outstanding' }
+  | { state: 'replaced'; by: string }
   | { state: 'moved_on'; runId: string }
+  /** `laterRun`: a later run on the item that did not answer the start, as an event made it. */
+  | (OpenRefusalStanding & { laterRun?: string });
+
+/** Where a refused start stands that no later work answered. */
+export type OpenRefusalStanding =
+  | { state: 'outstanding' }
   | {
       state: 'held';
       blocker:
@@ -53,6 +61,8 @@ export function refusalStandingText(
   itemKey: string
 ): string {
   switch (standing.state) {
+    case 'replaced':
+      return `later work on item '${itemKey}' replaced it: ${standing.by}`;
     case 'moved_on':
       return `item '${itemKey}' moved on since the refusal: run ${standing.runId} started there`;
     case 'ended':

@@ -4,7 +4,6 @@
  * item with no run yet, and an item it depends on.
  */
 import type { IWorkflowStore, StoppedItemRunsScope } from '@archon/workflows/store';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
 import { itemStoppedMetadata, readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -14,14 +13,14 @@ import * as connection from '../db/connection';
 import * as itemStopsDb from '../db/item-stops';
 import * as refusedStartsDb from '../db/refused-starts';
 import type { TransactionQuery } from '../db/resource-slots';
-import { failuresUnderRepair } from '../db/run-repairs';
+import { runsOfOneFailure, runsUnderRepair } from '../db/run-repairs';
 
 const query: TransactionQuery = (sql, params) => connection.getDatabase().query(sql, params);
 
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those held back.
  *
- * A failed run is held back only while a repair of it waits or runs (`failuresUnderRepair`): no
+ * A failed run is held back only while a repair of it waits or runs (`runsUnderRepair`): no
  * other start on the item hides a failure.
  *
  * A stop that is no failure and names a refused start on its item stands by the standing of each
@@ -50,7 +49,8 @@ export async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
 ): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
   const candidates = await itemStopsDb.listStoppedItemRuns(scope);
-  const underRepair = await failuresUnderRepair(knownFailureIds(candidates));
+  if (candidates.length === 0) return [];
+  const underRepair = await runsUnderRepair();
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   // The runs these checks decide on, each mapped to whether one of them held it back.
   const heldBack = new Map<string, boolean>();
@@ -78,51 +78,38 @@ export async function listStoppedItemRuns(
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule, and a
   // repair that ended since ended the failure.
-  const stillStopped = await stillListed(itemStopsDb.listStoppedItemRuns, unheld);
+  const again =
+    unheld.length === 0 ? [] : await itemStopsDb.listStoppedItemRuns({ runs: unheld, items: [] });
+  const stillStopped = new Set(again.map(run => ('type' in run ? run.runId : run.id)));
   return candidates
     .filter(run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id))
     .map(run => ('type' in run ? run : (shown.get(run.id) ?? run)));
 }
 
-/** The failed runs on an item among `runs` that a repair can hold back. */
-const knownFailureIds = (runs: readonly AttentionRead<WorkflowRun>[]): string[] =>
-  runs.flatMap(run =>
-    'type' in run || run.status !== 'failed' || run.item_id === null || isOutcomeUnknownRun(run)
-      ? []
-      : [run.id]
-  );
-
-/** Which of the runs `ids` the list `read` still holds, read again after what holds them back. */
-async function stillListed(
-  read: (scope: StoppedItemRunsScope) => Promise<AttentionRead<WorkflowRun>[]>,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  const runs = ids.length === 0 ? [] : await read({ runs: ids, items: [] });
-  return new Set(runs.map(run => ('type' in run ? run.runId : run.id)));
-}
-
 /**
- * The failed runs no stop shows (`itemStopsDb.listRunFailures`), less those on an item that a
- * repair holds back, by the rule and in the read order of `listStoppedItemRuns`. A run on no
- * item stays listed beside its restart until that restart's run starts.
+ * The failures no stop shows (`itemStopsDb.listRunFailures`), less those a repair holds back
+ * (`runsUnderRepair`). A repair holds back its own failure only: the other failures of its timer
+ * stay in the timer's entry. The repairs are read first, so the entry's count leaves theirs out;
+ * one that ends in between ended its failure before the failures are read.
+ *
+ * A run `scope` names covers every run of the same failure (`runsOfOneFailure`), so a repair that
+ * ends without completing lists the failure it held back, on no item too.
  */
 export async function listRunFailures(
   scope?: StoppedItemRunsScope
 ): ReturnType<IWorkflowStore['listRunFailures']> {
-  const candidates = await itemStopsDb.listRunFailures(scope);
-  const onItem = knownFailureIds(candidates);
-  const underRepair = await failuresUnderRepair(onItem);
-  const stillFailed = await stillListed(
-    itemStopsDb.listRunFailures,
-    onItem.filter(id => !underRepair.has(id))
-  );
-  return candidates.filter(run => 'type' in run || run.item_id === null || stillFailed.has(run.id));
+  if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
+  const held = await runsUnderRepair();
+  if (scope === undefined) return itemStopsDb.listRunFailures(held);
+  const failures = await runsOfOneFailure(query, scope.runs);
+  const runs = [...new Set([...failures.values()].flatMap(ids => [...ids]))];
+  return itemStopsDb.listRunFailures(held, { ...scope, runs });
 }
 
 /**
  * Run `run`'s stop as it reads now on item `itemId`: each refused start it names on that item
  * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
- * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
+ * One held by work on the item, replaced, or moved on from, leaves the stop; the rest stay, so one
  * refusal held by an unrelated run never hides another that still asks for a decision. `run`
  * is null when a completed run's stop named such refusals and none still stops the item: what
  * it recorded is what made it a stop. A cancelled or failed run is a stop by its status, so it
@@ -140,7 +127,7 @@ async function outstandingStop(
     const start = { ...refusal, itemId };
     if (!(await refusedStartsDb.refusedOnItem(query, start))) return false;
     const { state } = await refusedStartsDb.refusalStanding(query, start);
-    const isAnswered = state === 'held' || state === 'moved_on';
+    const isAnswered = state === 'held' || state === 'replaced' || state === 'moved_on';
     refused ||= !isAnswered;
     return isAnswered;
   };

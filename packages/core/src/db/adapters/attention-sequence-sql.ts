@@ -42,12 +42,14 @@ interface CountedTable {
  * requests and the items' changes too, and
  * a run hold keeps an ended run's slots and checkout occupied (`liveAdmissionRunsSql`).
  *
- * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows. When
+ * A run's `last_activity_at` (`updateWorkflowActivity`) and `owner_seen_at` (`recordOwnerSeen`)
+ * change while it runs well. An item shows them only once its owner on another host was not seen
+ * for a while, which no write announces: the host's observer finds it. When
  * an awaited pull request was read, and how often it failed, changes on every read; what an item
  * shows of it changes with its other columns (`asks_since` when the failures need a person).
  */
 export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
-  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at'] },
+  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at', 'owner_seen_at'] },
   { table: 'remote_agent_items' },
   { table: 'remote_agent_item_links' },
   { table: 'remote_agent_item_priorities' },
@@ -92,6 +94,11 @@ export const ATTENTION_SEQUENCE_EXCLUDED_TABLES: readonly UncountedTable[] = [
   {
     table: 'remote_agent_conversations',
     reason: 'only its platform id and type are read, which never change',
+  },
+  {
+    table: 'remote_agent_kept_messages',
+    reason:
+      'a message is kept, and removed once started or withdrawn, in the transaction of a counted receipt or binding write; the cleanup sweep removes only what no entry shows',
   },
 ];
 

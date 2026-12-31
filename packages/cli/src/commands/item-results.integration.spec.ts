@@ -218,6 +218,39 @@ nodes:
     output_format: { type: object, properties: { read: {}, self: {} }, required: [read, self] }
 `;
 
+// Returns the item of its own run, null on none, and what a refused read throws.
+const READ_ITEM = `name: read-item
+description: Read this run's item and an unknown run through archon:script.
+mutates_checkout: false
+returns: read
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      import { emit, item, runResult } from 'archon:script';
+      let refused;
+      try {
+        runResult('${crypto.randomUUID()}');
+      } catch (error) {
+        refused = { exitCode: error.exitCode, unknown: error.message.includes(': unknown_run: ') };
+      }
+      emit({ item: item()?.item.key ?? null, refused });
+    output_format: { type: object, properties: { item: {}, refused: {} }, required: [item, refused] }
+`;
+
+test('a script reads its item, null on a run with none, and a refusal by its code', async () => {
+  const fixture = await makeFixture(track, 'read-item', { 'read-item': READ_ITEM });
+  const read = async (args: string[]) => {
+    await fixture.start(args);
+    const id = fixture.rows().at(-1)?.id;
+    return (await detail(fixture, id)).terminal_record.returns.value;
+  };
+  const refused = { exitCode: 2, unknown: true };
+  expect(await read(run('read-item'))).toEqual({ item: 'issue-1', refused });
+  const onNone = ['workflow', 'run', '--workflow', 'read-item', '--no-worktree'];
+  expect(await read(onNone)).toEqual({ item: null, refused });
+});
+
 test("a script reads another run's result and outcome by id, only in its own project", async () => {
   const fixture = await makeFixture(track, 'run-result', {
     give: GIVE,
@@ -271,12 +304,34 @@ test("a script reads another run's result and outcome by id, only in its own pro
     ['workflow', 'result', String(otherRun?.id), '--project-of', String(given?.id), '--json'],
     other
   );
-  expect(refused.exitCode).toBe(1);
+  expect(refused.exitCode).toBe(2);
   expect(JSON.parse(refused.stdout)).toEqual({
     ok: false,
     runId: otherRun?.id,
-    error: 'other_project',
+    refusal: {
+      code: 'other_project',
+      message: `${String(otherRun?.id)}: the run is not in the project of the run --project-of names`,
+    },
   });
+
+  // Either id may name no run, and the run --project-of names may be in no project.
+  const result = (id: string | undefined, of: string | undefined) =>
+    fixture.attempt(route.result, [
+      ...['workflow', 'result', String(id), '--project-of', String(of), '--json'],
+    ]);
+  const unknown = crypto.randomUUID();
+  for (const [id, of] of [
+    [unknown, given?.id],
+    [given?.id, unknown],
+  ]) {
+    const answer = await result(id, of);
+    expect(answer.exitCode).toBe(2);
+    expect(JSON.parse(answer.stdout)).toEqual({
+      ok: false,
+      runId: id,
+      refusal: { code: 'unknown_run', message: `${unknown}: no run has this id` },
+    });
+  }
 
   // A selected chat project holds the read, as it holds `workflow get`: another project's
   // run is refused even when `--project-of` names a run of that same project.

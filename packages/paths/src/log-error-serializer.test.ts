@@ -17,8 +17,8 @@ describe('serializeLoggedError', () => {
       code: 50035,
       requestBody: { files: undefined, json: { content: 'Help @alice' } },
     });
-    // Octokit RequestError: request holds the comment body.
-    const octokit = Object.assign(new Error('Validation Failed'), {
+    // An HTTP client's error: request holds the comment body.
+    const http = Object.assign(new Error('Validation Failed'), {
       name: 'HttpError',
       status: 422,
       request: { method: 'POST', url: 'https://api.github.com/x', body: '{"body":"Help @alice"}' },
@@ -35,7 +35,7 @@ describe('serializeLoggedError', () => {
       client: { user: 'archon_user', host: 'db.internal', secretKey: 987654321 },
     });
 
-    const logged = JSON.stringify([grammy, discord, octokit, pg, pgPool].map(serializeLoggedError));
+    const logged = JSON.stringify([grammy, discord, http, pg, pgPool].map(serializeLoggedError));
 
     expect(logged).not.toContain('alice');
     expect(logged).not.toContain('123456789');
@@ -43,7 +43,7 @@ describe('serializeLoggedError', () => {
     expect(logged).not.toContain('archon_user');
     expect(serializeLoggedError(grammy)).toMatchObject({ name: 'GrammyError', error_code: 400 });
     expect(serializeLoggedError(discord)).toMatchObject({ code: 50035 });
-    expect(serializeLoggedError(octokit)).toMatchObject({ status: 422 });
+    expect(serializeLoggedError(http)).toMatchObject({ status: 422 });
     expect(serializeLoggedError(pg)).toMatchObject({
       message: 'duplicate key value violates unique constraint',
       code: '23505',
@@ -52,6 +52,49 @@ describe('serializeLoggedError', () => {
       message: 'terminating connection',
       code: '57P01',
     });
+  });
+
+  test('drops those fields from every error inside the logged one', () => {
+    const sdk = (): Error =>
+      Object.assign(new Error('sdk failed'), { payload: 'payload-text', code: 1 });
+    const group = new AggregateError([sdk()], 'all failed');
+    const holder = Object.assign(new Error('held'), { inner: sdk(), errors: [sdk()] });
+    for (const error of [group, holder, new Error('outer', { cause: sdk() })]) {
+      const logged = JSON.stringify(serializeLoggedError(error));
+      expect(logged).toContain('sdk failed');
+      expect(logged).not.toContain('payload-text');
+    }
+  });
+
+  test('joins causes into the message and the stack, and survives errors that hold each other', () => {
+    const inner = new Error('inner');
+    const outer = Object.assign(new Error('outer', { cause: inner }), {
+      self: undefined as unknown,
+    });
+    outer.self = outer;
+    inner.cause = outer;
+    expect(serializeLoggedError(outer)).toMatchObject({
+      message: 'outer: inner',
+      stack: expect.stringMatching(/outer[\s\S]*\ncaused by: [\s\S]*inner/),
+    });
+    const group = new AggregateError([], 'loop');
+    group.errors.push(group);
+    expect(serializeLoggedError(group)).toMatchObject({ message: 'loop', aggregateErrors: [] });
+  });
+
+  test('says a wrapped database error once, with its code and without its row values', () => {
+    const pg = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+      detail: 'Key (id)=(private-value) already exists.',
+    });
+    const wrapped = new Error('Failed to cancel workflow run: duplicate key', { cause: pg });
+    const outer = new Error(`Failed to end: ${wrapped.message}`, { cause: wrapped });
+    const logged = serializeLoggedError(outer);
+    expect(logged).toMatchObject({
+      message: 'Failed to end: Failed to cancel workflow run: duplicate key',
+      code: '23505',
+    });
+    expect(JSON.stringify(logged)).not.toContain('private-value');
   });
 
   test('passes a thrown non-object through', () => {

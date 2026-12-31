@@ -18,6 +18,7 @@ const mockFollowStartedRun = mock(
     _host: unknown,
     _start: RunStarted,
     _cwd: string,
+    _callingRunId: string | undefined,
     _onAdmitted?: (runId: string) => Promise<void>
   ): Promise<number> => Promise.resolve(0)
 );
@@ -42,6 +43,7 @@ const host = {
 // Any existing folder outside a checkout.
 const cwd = tmpdir();
 const started: RunStarted = {
+  startId: 'run-1',
   receiptId: 'receipt-1',
   workflowName: 'build',
   status: 'admitted',
@@ -88,7 +90,13 @@ describe('chatCommand', () => {
 
     await following.promise;
     expect(returned).toBeUndefined();
-    expect(mockFollowStartedRun).toHaveBeenCalledWith(host, started, cwd, expect.any(Function));
+    expect(mockFollowStartedRun).toHaveBeenCalledWith(
+      host,
+      started,
+      cwd,
+      undefined,
+      expect.any(Function)
+    );
     run.resolve(1);
     await chat;
     expect(returned).toBe(1);
@@ -101,12 +109,14 @@ describe('chatCommand', () => {
         context.onRunStarted?.({ ...started, status: 'queued' });
         return 'answered';
       });
-      mockFollowStartedRun.mockImplementationOnce(async (_host, _start, _cwd, onAdmitted) => {
-        // A queued start is announced when the follow sees it admitted.
-        expect(sent).not.toHaveBeenCalled();
-        await onAdmitted?.('run-1');
-        return 0;
-      });
+      mockFollowStartedRun.mockImplementationOnce(
+        async (_host, _start, _cwd, _caller, onAdmitted) => {
+          // A queued start is announced when the follow sees it admitted.
+          expect(sent).not.toHaveBeenCalled();
+          await onAdmitted?.('run-1');
+          return 0;
+        }
+      );
 
       await chatCommand('run the workflow', host, unusedOperatorDeps, cwd);
 
@@ -116,6 +126,16 @@ describe('chatCommand', () => {
     } finally {
       sent.mockRestore();
     }
+  });
+
+  test('exits 1, not its own 2, when a start it followed was refused', async () => {
+    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onRunStarted?.(started);
+      return 'answered';
+    });
+    mockFollowStartedRun.mockResolvedValueOnce(2);
+
+    expect(await chatCommand('run the workflow', host, unusedOperatorDeps, cwd)).toBe(1);
   });
 
   test('refuses a --project that names no project before sending the message', async () => {

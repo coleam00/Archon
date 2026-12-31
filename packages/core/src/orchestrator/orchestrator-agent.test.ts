@@ -2,11 +2,7 @@
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
-import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtemp, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
@@ -25,7 +21,6 @@ import {
   mockDiscoverWorkflowsWithConfig,
   mockEnsureArchonWorkspacesPath,
   mockExistsSync,
-  mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
@@ -42,13 +37,13 @@ import {
   mockSelectConversationProject,
   mockSendQuery,
   mockTransitionSession,
+  mockUpdateConversation,
   mockUpdateWorkflowRun,
   operator,
   makeDispatchConversation,
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
-import { startOperatorDeps } from '../test/start-operator-deps';
-import type { Codebase, IPlatformAdapter } from '../types';
+import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
 import type { RunStarted } from '../operations/run-start-operation';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
@@ -285,130 +280,21 @@ describe('provider cwd resolution', () => {
     });
   });
 
-  // ─── chat commands in a directory that is gone (#8522) ──────────────────────
-
-  describe('chat commands when the directory is gone', () => {
-    const track = trackTempRoots();
+  test('/setproject still switches to another project when the directory is gone (#8522)', async () => {
     const project = makeCodebaseForSync();
-
-    beforeEach(() => {
-      mockDiscoverWorkflowsWithConfig.mockClear();
-      mockSelectConversationProject.mockClear();
-      mockGetActiveSession.mockResolvedValue(null);
+    const beta = makeCodebase({ id: 'beta-id', name: 'beta', default_cwd: '/repos/beta' });
+    mockSelectConversationProject.mockClear();
+    mockGetActiveSession.mockResolvedValue(null);
+    mockGetOrCreateConversation.mockResolvedValue(makeConversation({ codebase_id: project.id }));
+    mockGetCodebase.mockResolvedValue(project);
+    mockExistsSync.mockImplementation((p: string) => p !== project.default_cwd);
+    mockListCodebaseClaims.mockResolvedValue([project, beta]);
+    await handleMessage(makePlatform(), 'conv-1', '/setproject beta', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
     });
 
-    /** Send `message` in a conversation of `scoped`, with every path in `gone` missing. */
-    async function send(
-      message: string,
-      where: { cwd?: string; scoped?: Codebase | null; gone: string[] },
-      platform: IPlatformAdapter = makePlatform(),
-      deps: OperatorDeps = unusedOperatorDeps
-    ): Promise<string> {
-      const scoped = where.scoped === undefined ? project : where.scoped;
-      mockGetOrCreateConversation.mockResolvedValue(
-        makeConversation({ codebase_id: scoped?.id ?? null, cwd: where.cwd ?? null })
-      );
-      mockGetCodebase.mockResolvedValue(scoped);
-      mockExistsSync.mockImplementation((p: string) => !where.gone.includes(p));
-      await handleMessage(platform, 'conv-1', message, { operatorDeps: deps, actor: operator });
-      const calls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls;
-      return calls.map(call => call[1] as string).join('\n');
-    }
-
-    /** An empty real directory, and the path of a folder in it that does not exist. */
-    async function missingFolder(): Promise<{ parent: string; folder: string }> {
-      const parent = track(await mkdtemp(join(tmpdir(), 'archon-missing-project-')));
-      return { parent, folder: join(parent, 'alpha') };
-    }
-
-    const commands = [
-      '/workflow run hello',
-      '/workflow list',
-      '/workflow ls',
-      '/workflow reload',
-      '/commands',
-      '/init',
-    ];
-
-    test.each(commands)('%s says the project is gone and how to move it', async command => {
-      const sent = await send(command, { gone: [project.default_cwd] });
-
-      expect(sent).toContain('project directory no longer exists');
-      expect(sent).toContain(project.default_cwd);
-      expect(sent).toContain('archon project move --project codebase-1');
-      expect(mockDiscoverWorkflowsWithConfig).not.toHaveBeenCalled();
-    });
-
-    test('/init creates nothing where the project was', async () => {
-      const { parent, folder } = await missingFolder();
-      const scoped = { ...project, default_cwd: folder };
-      const sent = await send('/init', { scoped, gone: [folder] });
-
-      expect(sent).toContain('project directory no longer exists');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/init creates nothing where a removed worktree was', async () => {
-      const { parent, folder } = await missingFolder();
-      const sent = await send('/init', { cwd: folder, gone: [folder] });
-
-      expect(sent).toContain('working directory no longer exists');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/init creates nothing at the stale path of a removed project', async () => {
-      const { parent, folder } = await missingFolder();
-      const sent = await send('/init', { scoped: null, cwd: folder, gone: [folder] });
-
-      expect(sent).toContain('Failed to initialize');
-      expect(await readdir(parent)).toEqual([]);
-    });
-
-    test('/setproject still switches to another project', async () => {
-      const beta = makeCodebase({ id: 'beta-id', name: 'beta', default_cwd: '/repos/beta' });
-      mockListCodebaseClaims.mockResolvedValue([project, beta]);
-      await send('/setproject beta', { gone: [project.default_cwd] });
-
-      expect(mockSelectConversationProject).toHaveBeenCalledWith('conv-1-db', 'beta-id', 'clear');
-    });
-
-    test('/workflow list still answers from a live cwd override', async () => {
-      const sent = await send('/workflow list', {
-        cwd: '/worktrees/healthy',
-        gone: [project.default_cwd],
-      });
-
-      expect(sent).not.toContain('no longer exists');
-      expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
-        '/worktrees/healthy',
-        expect.any(Function)
-      );
-    });
-
-    test('/workflow run still starts a bundled workflow when only the cwd override is gone', async () => {
-      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'archon-plan' }, 'bundled')],
-        errors: [],
-      });
-      const start = startOperatorDeps(project, makeConversation({ codebase_id: project.id }));
-      await send(
-        '/workflow run archon-plan',
-        { cwd: '/worktrees/removed', gone: ['/worktrees/removed'] },
-        makePlatform(),
-        start.deps
-      );
-
-      expect(start.written).toHaveLength(1);
-    });
-
-    test('/workflow run is refused when the cwd override and the project are both gone', async () => {
-      const sent = await send('/workflow run hello', {
-        cwd: '/worktrees/removed',
-        gone: ['/worktrees/removed', project.default_cwd],
-      });
-
-      expect(sent).toContain('project directory no longer exists');
-    });
+    expect(mockSelectConversationProject).toHaveBeenCalledWith('conv-1-db', 'beta-id', 'clear');
   });
 
   describe('a project whose stored path is not absolute', () => {
@@ -523,22 +409,34 @@ describe('typed chat tools', () => {
     return (options?.nativeTools ?? []).map(t => t.name);
   }
 
-  /** The agent calls `invoke_workflow` with each input in turn, then replies `reply`. */
-  function agentInvokes(inputs: Record<string, unknown>[], sink: string[], reply = 'On it.'): void {
+  /** Call the running turn's `runStart` tool, and read its reply. */
+  async function callRunStart(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
+    const tool = options.nativeTools.find(t => t.name === 'runStart');
+    if (tool === undefined) throw new Error('the turn has no runStart tool');
+    return JSON.parse(await tool.handler(input)) as Record<string, unknown>;
+  }
+
+  /** The agent calls `runStart` with each input in turn, then replies. */
+  function agentStarts(
+    inputs: Record<string, unknown>[],
+    sink: Record<string, unknown>[] = []
+  ): void {
     mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      const tool = options.nativeTools.find(t => t.name === 'invoke_workflow');
-      for (const input of inputs) sink.push(await tool!.handler(input));
-      yield { type: 'agent_message_chunk', text: reply };
+      for (const input of inputs) sink.push(await callRunStart(input));
+      yield { type: 'agent_message_chunk', text: 'On it.' };
       yield { type: 'result', sessionId: 'session-1' };
     });
   }
 
-  const launch = { workflow: 'test-workflow', project: 'test-repo', prompt: task };
+  const sentTexts = (platform: ReturnType<typeof makePlatform>): string[] =>
+    platform.sendMessage.mock.calls.map(call => String(call[1]));
+
+  const launch = { workflow: 'test-workflow', project: 'test-repo', message: task };
 
   /** Deps that record the starts a launch in test-repo for the turn's conversation writes. */
-  function launchStarts() {
-    return startOperatorDeps(makeCodebase(), makeConversation());
+  function launchStarts(answer?: StartAnswer) {
+    return startOperatorDeps(makeCodebase(), makeConversation(), answer);
   }
 
   test.each(['stream', 'batch'] as const)(
@@ -559,7 +457,7 @@ describe('typed chat tools', () => {
             turnId: TURN_ID,
             callId: 'launch',
             namespace: null,
-            tool: 'invoke_workflow',
+            tool: 'runStart',
             arguments: launch,
           },
         ],
@@ -571,10 +469,7 @@ describe('typed chat tools', () => {
       );
       const start = launchStarts();
       mockSendQuery.mockImplementationOnce(async function* (prompt, cwd, sessionId, options) {
-        for await (const chunk of provider.sendQuery(prompt, cwd, sessionId, options)) {
-          expect(start.written).toHaveLength(0);
-          yield chunk;
-        }
+        yield* provider.sendQuery(prompt, cwd, sessionId, options);
       });
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
@@ -584,7 +479,7 @@ describe('typed chat tools', () => {
       });
       expect(server.processes[0].toolResponses[0].result).toMatchObject({
         success: true,
-        contentItems: [{ text: expect.stringContaining('Queued test-workflow') }],
+        contentItems: [{ text: expect.stringContaining('"status":"admitted"') }],
       });
       expect(start.written).toHaveLength(1);
       expect(start.written[0]?.bindings[0]?.startOverrides?.message).toBe(task);
@@ -592,7 +487,7 @@ describe('typed chat tools', () => {
   );
 
   test.each(['stream', 'batch'] as const)(
-    'Codex reports an unanswered invoke_workflow exception (%s)',
+    'Codex reports an unanswered runStart exception (%s)',
     async mode => {
       const { CodexProvider } = await import('@archon/providers/codex/provider');
       const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
@@ -607,7 +502,7 @@ describe('typed chat tools', () => {
             turnId: TURN_ID,
             callId: 'failure',
             namespace: null,
-            tool: 'invoke_workflow',
+            tool: 'runStart',
             arguments: launch,
           },
         ],
@@ -615,7 +510,7 @@ describe('typed chat tools', () => {
           itemCompleted({
             type: 'dynamicToolCall',
             id: 'failure',
-            tool: 'invoke_workflow',
+            tool: 'runStart',
             namespace: null,
             arguments: {},
             status: 'failed',
@@ -629,11 +524,11 @@ describe('typed chat tools', () => {
       mockGetOrCreateConversation.mockResolvedValueOnce(
         makeConversation({ ai_assistant_type: 'codex' })
       );
-      mockSendQuery.mockImplementationOnce(async function* (...args) {
-        mockListCodebaseClaims.mockRejectedValueOnce(new Error('registry unavailable'));
-        yield* provider.sendQuery(...args);
-      });
+      mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
       const start = launchStarts();
+      spyOn(start.deps.runTargets.codebases, 'listCodebaseClaims').mockRejectedValue(
+        new Error('registry unavailable')
+      );
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
       await handleMessage(platform, 'conv-1', 'launch the workflow', {
@@ -679,10 +574,10 @@ describe('typed chat tools', () => {
     expect(start.written).toHaveLength(0);
   });
 
-  test('scoped and unscoped chats get the same tools: launch and every operator operation a model may call', async () => {
+  test('scoped and unscoped chats get the same tools: every operator operation a model may call', async () => {
     const { operatorOperations } = await import('../operations/operator-operations');
     const { modelOperationNames } = await import('./operation-tools');
-    const chatTools = ['invoke_workflow', ...modelOperationNames(operatorOperations)];
+    const chatTools = modelOperationNames(operatorOperations);
     await handleMessage(makePlatform(), 'conv-1', 'hello', {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
@@ -715,143 +610,277 @@ describe('typed chat tools', () => {
     expect(userOf).toHaveBeenCalledWith('member-1');
   });
 
-  test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
-    const results: string[] = [];
+  test('a start runs during the reply for this conversation, and names its run to the caller', async () => {
+    const results: Record<string, unknown>[] = [];
     const started: RunStarted[] = [];
     const start = launchStarts();
-    agentInvokes([launch], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+    agentStarts([{ ...launch, inputs: { base_branch: 'dev' } }], results);
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
       onRunStarted: run => started.push(run),
     });
 
-    expect(results[0]).toContain('Queued test-workflow on test-repo');
-    // As a typed start does, so a chat host can mark the message that started the run.
+    expect(results).toMatchObject([{ ok: true, status: 'admitted', runId: start.runId }]);
+    // The host announces an admitted run; the start itself posts nothing.
+    expect(sentTexts(platform)).toEqual(['On it.']);
+    // So a chat host can mark the message that started the run.
     expect(started.map(run => run.runId)).toEqual([start.runId]);
     expect(start.written).toHaveLength(1);
-    expect(start.written[0]?.bindings[0]?.startOverrides?.message).toBe(task);
+    const binding = start.written[0]?.bindings[0];
+    expect(binding?.startOverrides).toMatchObject({ message: task, conversation: 'conv-1-db' });
+    expect(binding?.launch.inputs).toEqual({ base_branch: 'dev' });
   });
 
-  test('inputs supplied on the launch reach the start', async () => {
-    const results: string[] = [];
-    const start = launchStarts();
-    agentInvokes([{ ...launch, inputs: '{"base_branch":"dev"}' }], results);
-    await handleMessage(makePlatform(), 'conv-1', 'release from dev', {
-      operatorDeps: start.deps,
-      actor: operator,
-    });
-
-    expect(results[0]).toContain('with inputs: base_branch=dev');
-    expect(start.written[0]?.bindings[0]?.launch.inputs).toEqual({ base_branch: 'dev' });
-  });
-
-  test('a launch from a conversation about a pull request starts on its head', async () => {
+  test("a start in a pull request's thread works on its head, unless it names a checkout", async () => {
     const pullRequest = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 42 };
     const start = launchStarts();
-    agentInvokes([launch], []);
+    agentStarts([launch, { ...launch, branch: 'release' }]);
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
       pullRequest,
     });
 
-    expect(start.written[0]?.bindings[0]?.checkoutPr).toEqual(pullRequest);
+    const [onHead, onBranch] = start.written.map(written => written.bindings[0]);
+    expect(onHead?.checkoutPr).toEqual(pullRequest);
+    expect(onBranch?.checkoutPr).toBeUndefined();
+    expect(onBranch?.launch.isolation).toEqual({ kind: 'worktree', branch: 'release' });
   });
 
-  test('a launch sees a project registered earlier in the same turn', async () => {
-    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
-    const results: string[] = [];
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      mockListCodebaseClaims.mockImplementation(() => Promise.resolve([makeCodebase()]));
-      results.push(
-        await options.nativeTools.find(t => t.name === 'invoke_workflow')!.handler(launch)
-      );
-      yield { type: 'result', sessionId: 'session-1' };
+  test("the conversation moves to the run's project, named by its key, before the start is recorded", async () => {
+    const renamed = makeCodebase({ name: 'new-name', storage_key: 'acme/widgets' });
+    const start = startOperatorDeps(renamed, makeConversation());
+    const recordedAtMove: number[] = [];
+    mockSelectConversationProject.mockImplementationOnce(async () => {
+      recordedAtMove.push(start.written.length);
     });
-    const start = launchStarts();
-    await handleMessage(makePlatform(), 'conv-1', 'clone and fix', {
-      operatorDeps: start.deps,
-      actor: operator,
-    });
-
-    expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(start.written).toHaveLength(1);
-  });
-
-  test('a second launch in the same turn is refused and only the first dispatches', async () => {
-    const results: string[] = [];
-    const start = launchStarts();
-    agentInvokes([launch, { ...launch, prompt: 'something else' }], results);
-    const outcome = await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
-      operatorDeps: start.deps,
-      actor: operator,
-    });
-
-    expect(outcome).toBe('answered');
-    expect(results[1]).toContain('Only one workflow launch per reply');
-    expect(start.written).toHaveLength(1);
-    expect(start.written[0]?.bindings[0]?.startOverrides?.message).toBe(task);
-  });
-
-  test.each(['stream', 'batch'] as const)(
-    'a turn that ends in an error result fails its message and drops its queued launch (%s)',
-    async mode => {
-      mockSendQuery.mockImplementationOnce(async function* () {
-        const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-        await options.nativeTools.find(t => t.name === 'invoke_workflow')!.handler(launch);
-        yield { type: 'result', isError: true, errorSubtype: 'error_max_turns' };
-      });
-      const start = launchStarts();
-      const platform = makePlatform();
-      platform.getStreamingMode.mockReturnValue(mode);
-      const outcome = await handleMessage(platform, 'conv-1', 'fix the login bug', {
-        operatorDeps: start.deps,
-        actor: operator,
-      });
-
-      expect(outcome).toBe('failed');
-      expect(start.written).toHaveLength(0);
-    }
-  );
-
-  test('a turn that throws after queueing a launch dispatches nothing', async () => {
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      await options.nativeTools.find(t => t.name === 'invoke_workflow')!.handler(launch);
-      yield { type: 'agent_message_chunk', text: 'On it.' };
-      throw new Error('provider crashed');
-    });
-    const start = launchStarts();
+    agentStarts([{ ...launch, project: 'acme/widgets' }]);
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
     });
 
-    expect(start.written).toHaveLength(0);
+    expect(mockSelectConversationProject).toHaveBeenCalledWith(
+      'conv-1-db',
+      renamed.id,
+      'keep-same-project'
+    );
+    expect(recordedAtMove).toEqual([0]);
+    expect(start.written).toHaveLength(1);
   });
 
-  test('a turn the operator stops after queueing a launch dispatches nothing', async () => {
-    const controller = new AbortController();
+  test('a refusal is the reply of the tool alone: the assistant reports it, and nothing is posted', async () => {
+    const results: Record<string, unknown>[] = [];
+    const start = launchStarts({
+      status: 'refused',
+      refusal: { reason: 'inputs_missing', inputs: ['diff'], problem: "It requires input 'diff'." },
+    });
+    agentStarts([{ ...launch, project: 'nowhere' }, launch], results);
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'fix the login bug', {
+      operatorDeps: start.deps,
+      actor: operator,
+    });
+
+    expect(results).toMatchObject([
+      { ok: false, refusal: { code: 'unknown_project' } },
+      { ok: false, refusal: { code: 'missing_inputs', message: "It requires input 'diff'." } },
+    ]);
+    expect(sentTexts(platform)).toEqual(['On it.']);
+    // The unknown project moved the conversation nowhere.
+    expect(mockSelectConversationProject).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failure after the start was recorded leaves the conversation on its project', async () => {
+    const start = launchStarts();
+    start.deps.runStart.started = () => Promise.reject(new Error('the drain failed'));
     mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      await options.nativeTools.find(t => t.name === 'invoke_workflow')!.handler(launch);
+      await callRunStart(launch).catch(() => undefined);
+      yield { type: 'result', sessionId: 'session-1' };
+    });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: start.deps,
+      actor: operator,
+    });
+
+    expect(start.written).toHaveLength(1);
+    expect(mockSelectConversationProject).toHaveBeenCalledTimes(1);
+    expect(mockUpdateConversation).not.toHaveBeenCalled();
+  });
+
+  test('two starts in one reply are both made and both handed to the caller', async () => {
+    const started: RunStarted[] = [];
+    const start = launchStarts();
+    agentStarts([launch, { ...launch, message: 'something else' }]);
+    await handleMessage(makePlatform(), 'conv-1', 'fix both', {
+      operatorDeps: start.deps,
+      actor: operator,
+      onRunStarted: run => started.push(run),
+    });
+
+    expect(start.written.map(w => w.bindings[0]?.startOverrides?.message)).toEqual([
+      task,
+      'something else',
+    ]);
+    expect(started).toHaveLength(2);
+  });
+
+  test('a start for another conversation neither moves this one nor posts here, and is still followed', async () => {
+    const started: RunStarted[] = [];
+    const start = startOperatorDeps(
+      makeCodebase(),
+      { ...makeConversation(), id: 'other-db' },
+      { status: 'pending' }
+    );
+    agentStarts([{ ...launch, conversation: 'other-db' }]);
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'start it there', {
+      operatorDeps: start.deps,
+      actor: operator,
+      onRunStarted: run => started.push(run),
+    });
+
+    expect(started).toHaveLength(1);
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
+    expect(sentTexts(platform)).toEqual(['On it.']);
+  });
+
+  const waiting = [
+    { answer: { status: 'queued', behindRun: 'holder-1' }, notice: 'behind run `holder-1`' },
+    { answer: { status: 'pending' }, notice: 'no host has prepared it yet' },
+    { answer: { status: 'damaged', error: 'Unreadable' }, notice: 'is recorded, but it does not' },
+  ] as const satisfies { answer: StartAnswer; notice: string }[];
+  const endings = ['error result', 'throw', 'stop'] as const;
+  test.each(endings.flatMap(ending => waiting.map(row => ({ ending, ...row }))))(
+    'a reply that ends in $ending after the call keeps the $answer.status start and its notice',
+    async ({ ending, answer, notice }) => {
+      const controller = new AbortController();
+      mockSendQuery.mockImplementationOnce(async function* () {
+        await callRunStart(launch);
+        yield { type: 'agent_message_chunk', text: 'On it.' };
+        if (ending === 'error result')
+          return yield { type: 'result', isError: true, errorSubtype: 'error_max_turns' };
+        if (ending === 'stop') controller.abort();
+        throw new Error('the query ended');
+      });
+      const start = launchStarts(answer);
+      const platform = makePlatform();
+      const outcome = await handleMessage(platform, 'conv-1', 'fix the login bug', {
+        operatorDeps: start.deps,
+        actor: operator,
+        abortSignal: controller.signal,
+      });
+
+      expect(outcome).toBe(ending === 'stop' ? 'answered' : 'failed');
+      expect(start.written).toHaveLength(1);
+      const posted = platform.sendMessage.mock.calls.filter(call =>
+        String(call[1]).includes(notice)
+      );
+      expect(posted.map(call => call[2])).toEqual([
+        { category: 'workflow_dispatch_status', segment: 'new' },
+      ]);
+      // A start that is not waiting for a run is looked up by its id.
+      if (answer.status !== 'queued') expect(posted[0]?.[1]).toContain(start.startId);
+    }
+  );
+
+  test('a call after the operator stopped the reply starts nothing', async () => {
+    const controller = new AbortController();
+    const refused: unknown[] = [];
+    mockSendQuery.mockImplementationOnce(async function* () {
       yield { type: 'agent_message_chunk', text: 'On it.' };
       controller.abort();
+      await callRunStart(launch).catch((error: unknown) => refused.push(error));
       throw new Error('Query aborted');
     });
     const start = launchStarts();
-    const outcome = await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
       abortSignal: controller.signal,
     });
 
-    // The operator chose to stop it: not a failure.
-    expect(outcome).toBe('answered');
+    expect(refused).toHaveLength(1);
     expect(start.written).toHaveLength(0);
   });
+
+  test('a start still being prepared when the reply is stopped is handed over before the message ends', async () => {
+    const controller = new AbortController();
+    const prepared = Promise.withResolvers<void>();
+    const started: RunStarted[] = [];
+    const start = launchStarts();
+    // Assigned, since `spyOn` installs nothing on these proxied deps.
+    start.deps.runStart.started = () => prepared.promise;
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield { type: 'agent_message_chunk', text: 'On it.' };
+      void callRunStart(launch);
+      while (start.written.length === 0) await Bun.sleep(1);
+      controller.abort();
+      setTimeout(prepared.resolve, 20);
+      throw new Error('Query aborted');
+    });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: start.deps,
+      actor: operator,
+      abortSignal: controller.signal,
+      onRunStarted: run => started.push(run),
+    });
+
+    expect(started.map(run => run.runId)).toEqual([start.runId]);
+  });
+
+  test('a notice that cannot be sent does not fail the call, so the assistant starts nothing twice', async () => {
+    const results: Record<string, unknown>[] = [];
+    const start = launchStarts({ status: 'pending' });
+    agentStarts([launch], results);
+    const platform = makePlatform();
+    platform.sendMessage.mockImplementation(async (_id: string, text: string) => {
+      if (text.includes('no host has prepared it')) throw new Error('rate limited');
+    });
+    await handleMessage(platform, 'conv-1', 'fix the login bug', {
+      operatorDeps: start.deps,
+      actor: operator,
+    });
+
+    expect(results).toMatchObject([{ ok: true, status: 'pending' }]);
+  });
+
+  test.each(['the conversation has', 'the conversation does not have'])(
+    'deprecation and ignored keys are reported for a workflow of a project %s',
+    async where => {
+      const other = makeCodebase({ id: 'other', name: 'other', default_cwd: '/repos/other' });
+      const target = where === 'the conversation has' ? makeCodebase() : other;
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockImplementation(async id => (id === other.id ? other : makeCodebase()));
+      const warned = {
+        ...makeTestWorkflowWithSource({
+          name: 'only-there',
+          deprecated: { message: 'Use the new one.' },
+        }),
+        parseWarnings: ["Node 'plan': unknown key 'interactive' will be ignored."],
+      };
+      mockDiscoverWorkflowsWithConfig.mockImplementation(async cwd => ({
+        workflows: cwd === target.default_cwd ? [warned] : [],
+        errors: [],
+      }));
+      const start = startOperatorDeps(target, makeDispatchConversation());
+      agentStarts([{ ...launch, workflow: 'only-there', project: target.name }]);
+      const platform = makePlatform();
+      await handleMessage(platform, 'conv-1', 'run it', {
+        operatorDeps: start.deps,
+        actor: operator,
+      });
+
+      expect(start.written).toHaveLength(1);
+      expect(sentTexts(platform)).toEqual([
+        expect.stringContaining("unknown key 'interactive'"),
+        expect.stringContaining('Use the new one.'),
+        'On it.',
+      ]);
+    }
+  );
 });
 
 // ─── Removed chat commands ──────────────────────────────────────────────────
@@ -859,21 +888,75 @@ describe('typed chat tools', () => {
 describe('removed chat commands', () => {
   beforeEach(resetDispatchMocks);
 
-  test.each([
-    ['/worktree list', 'archon isolation list'],
-    ['/workflow cancel abc', 'archon workflow cancel --run <run-id>'],
-  ])('%s is answered with the CLI command, without an AI turn', async (command, cli) => {
+  const ask = 'the assistant';
+  // Every removed name, listed here and not read from `removed.ts`, so a dropped row or a name
+  // turned back into a command fails. `webUi`: the run page has a control for it.
+  test.each<{ typed: string; as?: string; names: string[]; webUi?: true }>([
+    { typed: '/workflow', names: [ask, 'archon workflow list', 'archon workflow --help'] },
+    { typed: '/workflow nonsense', as: '/workflow', names: [ask, 'archon workflow --help'] },
+    {
+      typed: '/workflow run hello "do it" --force',
+      as: '/workflow run',
+      names: [ask, 'archon workflow run --workflow <name> --project <id|name|key>'],
+    },
+    { typed: '/workflow list', names: [ask, 'archon workflow list'] },
+    { typed: '/workflow ls', names: [ask, 'archon workflow list'] },
+    { typed: '/workflow reload', names: ['read on every use', 'archon workflow list'] },
+    { typed: '/commands', names: [ask, 'archon validate commands'] },
+    { typed: '/init', names: [ask, '`.archon` folder'] },
+    { typed: '/workflow status', names: ['archon workflow status'] },
+    { typed: '/workflow get abc', as: '/workflow get', names: ['archon workflow get <run-id>'] },
+    {
+      typed: '/workflow cancel abc',
+      as: '/workflow cancel',
+      names: ['archon workflow cancel --run <run-id>'],
+      webUi: true,
+    },
+    {
+      typed: '/workflow resume abc',
+      as: '/workflow resume',
+      names: ['archon workflow resume --run <run-id>'],
+      webUi: true,
+    },
+    {
+      typed: '/workflow abandon --run abc',
+      as: '/workflow abandon',
+      names: ['archon workflow abandon --run <run-id>'],
+      webUi: true,
+    },
+    ...['approve', 'reject', 'respond'].map(verb => ({
+      typed: `/workflow ${verb} abc ok`,
+      as: `/workflow ${verb}`,
+      names: ['archon workflow answer --ref <ref>'],
+      webUi: true as const,
+    })),
+    {
+      typed: '/workflow reset-sessions deploy',
+      as: '/workflow reset-sessions',
+      // The reply names the conversation it was typed in, so the command runs as shown.
+      names: [ask, `archon workflow reset-sessions --workflow <name> --scope conv-1-db`],
+    },
+    { typed: '/worktree list', as: '/worktree', names: ['archon isolation list'] },
+    {
+      typed: '/remove-project my-app',
+      as: '/remove-project',
+      names: [ask, 'archon project remove --project <id|name|key>'],
+    },
+  ])('$typed only answers with what replaces it', async ({ typed, as, names, webUi }) => {
     mockSendQuery.mockClear();
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', command, {
+    // Any operation the command reached, a start included, would throw.
+    await handleMessage(platform, 'conv-1', typed, {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
     expect(mockSendQuery).not.toHaveBeenCalled();
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-    expect(sent).toContain('Unknown command');
-    expect(sent).toContain(cli);
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(sent).toStartWith(`Unknown command: ${as ?? typed}\n`);
+    for (const name of names) expect(sent).toContain(name);
+    expect(sent.includes('Web UI')).toBe(webUi === true);
   });
 });
 
@@ -949,8 +1032,6 @@ describe('paused run routing', () => {
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
     mockListCodebaseClaims.mockReset();
     mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
     mockUpdateWorkflowRun.mockClear();
     mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
     mockSendQuery.mockClear();
@@ -1098,7 +1179,13 @@ describe('paused run routing', () => {
     expect(mockGetPausedWorkflowRun).not.toHaveBeenCalled();
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
     // The platform rides along so command suggestions use its spelling.
-    expect(mockHandleCommand).toHaveBeenCalledWith(conversation, '   /status', operator, platform);
+    expect(mockHandleCommand).toHaveBeenCalledWith(
+      conversation,
+      '   /status',
+      operator,
+      unusedOperatorDeps,
+      platform
+    );
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
   });
 });

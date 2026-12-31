@@ -105,18 +105,18 @@ if (command === 'forge') {
   answer({ name: args[2], revision: 4, args: args.slice(3), stdin: await Bun.stdin.text() });
 } else if (command === 'workflow' && sub === 'notice') {
   const text = args.at(-1)!;
-  if (text === 'too many') answer({ ok: false, action: 'notice', error: 'limit reached', reason: 'run_limit' }, 1);
+  if (text === 'too many') answer({ ok: false, action: 'notice', refusal: { code: 'run_limit', message: 'limit reached' } }, 2);
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
 } else if (command === 'workflow' && sub === 'runs') {
   const runId = args[args.indexOf('--item-of') + 1];
   if (runId === 'on-item') answer({ item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
-  else if (runId === 'no-item') answer({ ok: false, error: 'not_found', run: runId }, 1);
+  else if (runId === 'no-item') answer({ ok: false, run: runId, refusal: { code: 'no_item', message: 'on no item' } }, 2);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
   if (args.includes('broken')) answer({ ok: false, error: 'after is not a cursor this read returned' }, 1);
   else answer({ window: { since: 'a', until: 'b' }, items: [], next: null, args: args.slice(2) });
 } else if (command === 'workflow' && sub === 'result') {
-  if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
+  if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], refusal: { code: 'other_project', message: 'not in the project' } }, 2);
   else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
 } else if (command === 'link' && sub === 'record') {
   writeFileSync(${JSON.stringify(join(root, 'link.json'))}, JSON.stringify(args.slice(2)));
@@ -125,7 +125,8 @@ if (command === 'forge') {
 } else if (command === 'item' && sub === 'title-set') {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args));
   const title = args[args.indexOf('--title') + 1];
-  if (title === '') answer({ ok: false, refusal: { code: 'input_invalid', message: 'A title needs text' } }, 2);
+  if (title === 'dry') answer({ ok: false, refusal: { code: 'dry_run', message: 'not in a dry run' } }, 2);
+  else if (title === '') answer({ ok: false, refusal: { code: 'input_invalid', message: 'A title needs text' } }, 2);
   else answer({ ok: true, item: { id: 'i-7', projectKey: 'acme/web', key: args[args.indexOf('--item') + 1], title } });
 } else if (command === 'landing' && sub === 'record') {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args));
@@ -137,7 +138,13 @@ if (command === 'forge') {
 } else if (command === 'trigger') {
   const inputs = readFileSync(args[args.indexOf('--inputs') + 1]!, 'utf8');
   writeFileSync(${JSON.stringify(join(root, 'trigger.json'))}, JSON.stringify(args.slice(2, -2)));
-  answer({ id: 'receipt-1', bindings: [{ disposition: { status: 'admitted', requestId: 'q', runId: inputs } }] });
+  if (inputs.includes('refused')) {
+    console.error('its start was refused');
+    process.exitCode = 1;
+  } else {
+    const run = { id: inputs, status: 'running', error: null, inspectCommand: 'archon workflow get' };
+    answer({ id: 'receipt-1', bindings: [{ disposition: { status: 'admitted', requestId: 'q', runId: inputs }, run }] });
+  }
 }
 `
   );
@@ -378,10 +385,15 @@ test("state.update reads and writes the install's document with install", () => 
   ]);
 });
 
-test('trigger.fire hands the binding its inputs in a stable order and returns the admission', () => {
+test('trigger.fire hands the binding its inputs in a stable order and returns the admission and the run', () => {
   expect(trigger.fire('/bindings/next.json', { b: 2, a: 1 }, { deliveryId: 'pr-7' })).toEqual({
     receiptId: 'receipt-1',
     disposition: { status: 'admitted', requestId: 'q', runId: '{"a":1,"b":2}' },
+    run: { id: '{"a":1,"b":2}', status: 'running' },
+  });
+  expect(thrownBy(() => trigger.fire('/bindings/next.json', { order: 'refused' }))).toMatchObject({
+    command: 'trigger fire',
+    message: expect.stringContaining('its start was refused'),
   });
 });
 
@@ -439,8 +451,8 @@ test('notice sends its text after the labels, and a refusal is the host error', 
   ]);
   const refused = thrownBy(() => notice('too many'));
   expect(refused).toBeInstanceOf(HostCommandError);
-  expect(refused).toMatchObject({ command: 'workflow notice', exitCode: 1 });
-  expect((refused as Error).message).toContain('limit reached');
+  expect(refused).toMatchObject({ command: 'workflow notice', exitCode: 2 });
+  expect((refused as Error).message).toEndWith(': run_limit: limit reached');
 });
 
 test("item reads this run's item, null when the run is on none, and a host failure throws", () => {
@@ -547,6 +559,8 @@ test('recordTitle titles the item item() reads, by its project and key, and retu
     reason: 'input_invalid',
   });
   expect((invalid as Error).message).toContain('A title needs text');
+  // So is the CLI's own refusal of a write a dry run makes.
+  expect(thrownBy(() => recordTitle('dry'))).toMatchObject({ exitCode: 2, reason: 'dry_run' });
   // A run on no item sends no write.
   rmSync(join(root, 'write.json'));
   process.env.WORKFLOW_ID = 'no-item';
@@ -665,8 +679,8 @@ test("runResult reads a run in this run's project, and a refusal or a container 
   } as never);
   const refused = thrownBy(() => runResult('elsewhere'));
   expect(refused).toBeInstanceOf(HostCommandError);
-  expect(refused).toMatchObject({ command: 'workflow result', exitCode: 1 });
-  expect((refused as Error).message).toContain('other_project');
+  expect(refused).toMatchObject({ command: 'workflow result', exitCode: 2 });
+  expect((refused as Error).message).toEndWith(': other_project: not in the project');
   const cli = process.env.ARCHON_CLI_COMMAND;
   delete process.env.ARCHON_CLI_COMMAND;
   try {

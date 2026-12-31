@@ -9,6 +9,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { answered } from '../test-support/answered';
 import { queuedStartJson, queuedStartLines } from './queued-start-text';
 import { workflowWaitCommand } from './workflow-query';
 
@@ -190,20 +191,48 @@ describe('workflowWaitCommand', () => {
     });
   });
 
-  it('renders owner loss as an unchanged non-terminal run with an abandon action', async () => {
+  it('renders owner loss as an unchanged non-terminal run with the moves that are left', async () => {
     mockWaitForRunAttention.mockResolvedValueOnce({
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'running',
+      lost: { id: FULL_ID, status: 'running' },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain(`archon workflow resume --run ${FULL_ID}`);
     expect(printed).toContain(`lost its execution owner while still running`);
     expect(printed).toContain('The run was not changed');
     expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
+  });
+
+  it('names only abandon for a run asked to stop, and for the sub-run a parent waits on', async () => {
+    const stopRequested = { at: '2026-12-01T10:00:00.000Z', by: null };
+    const lostRuns = [
+      { id: FULL_ID, status: 'running', stopRequested },
+      { id: 'child-1', status: 'running', stopRequested },
+      { id: 'child-1', status: 'pending' },
+    ] as const;
+    for (const lost of lostRuns) {
+      consoleSpy.mockClear();
+      mockWaitForRunAttention.mockResolvedValueOnce({
+        kind: 'owner_lost',
+        runId: FULL_ID,
+        observedStatus: lost.id === FULL_ID ? 'running' : 'paused',
+        lost,
+      });
+      expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+        0
+      );
+      const printed = consoleSpy.mock.calls.flat().join(' ');
+      expect(printed).toContain(`archon workflow abandon --run ${lost.id}`);
+      expect(printed).not.toContain('resume');
+      if (lost.id !== FULL_ID)
+        expect(printed).toContain(`waits on its sub-run child-1, which is ${lost.status}`);
+    }
   });
 
   it('emits owner_lost JSON without inventing attention or terminal status', async () => {
@@ -211,6 +240,11 @@ describe('workflowWaitCommand', () => {
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'paused',
+      lost: {
+        id: 'child-1',
+        status: 'running',
+        stopRequested: { at: '2026-12-01T10:00:00.000Z', by: null },
+      },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');
@@ -226,6 +260,38 @@ describe('workflowWaitCommand', () => {
     });
     expect(payload).not.toHaveProperty('status');
     expect(payload).not.toHaveProperty('attention');
+  });
+
+  it('says where a quiet sub-run on another host ran and what to do, as text and as JSON', async () => {
+    const elsewhere = {
+      run: { id: 'far-child', parentRunId: FULL_ID },
+      owner: { host: 'other-host', pid: 7 },
+      lastSeenAt: '2026-12-30T07:00:00.000Z',
+      lastActivityAt: null,
+    };
+    const result = {
+      kind: 'owner_elsewhere',
+      runId: FULL_ID,
+      observedStatus: 'paused',
+      elsewhere,
+    } as const;
+    mockWaitForRunAttention.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+      0
+    );
+    const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain('on other-host: archon workflow resume --run far-child');
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(0);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+      ok: true,
+      action: 'wait',
+      runId: FULL_ID,
+      result: 'owner_elsewhere',
+      observedStatus: 'paused',
+      elsewhere,
+    });
   });
 
   it('announces the attachment on stderr, leaving stdout one --json document', async () => {
@@ -416,16 +482,17 @@ describe('workflowWaitCommand', () => {
     ).rejects.toThrow('Failed to wait for workflow run: database unreachable');
   });
 
-  it('exits 1 without waiting for an id that names neither a run nor a start', async () => {
+  it('refuses an id that names neither a run nor a start without waiting', async () => {
     mockLookupWorkflowRun.mockResolvedValue(null);
 
-    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(1);
+    const refused = workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');
+    expect(await answered(refused)).toBe(2);
 
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       action: 'wait',
       runId: FULL_ID,
-      error: 'not_found',
+      refusal: { code: 'unknown_run', message: `Workflow run not found: ${FULL_ID}` },
     });
     expect(mockWaitForRunAttention).not.toHaveBeenCalled();
   });
@@ -458,21 +525,23 @@ describe('workflowWaitCommand', () => {
       expect(deadlineMs).toBeLessThan(60_000);
     });
 
-    it('exits 1 and says how the start ended when it is withdrawn meanwhile', async () => {
+    it('is refused and says how the start ended when it is withdrawn meanwhile', async () => {
       const { host, getResourceStartRequest } = queueStart(createTestWorkflowHost(), {
         status: 'withdrawn',
       });
       getResourceStartRequest.mockResolvedValueOnce(QUEUED_START.request);
 
-      expect(await workflowWaitCommand(host, id, true, '/repo')).toBe(1);
+      expect(await answered(workflowWaitCommand(host, id, true, '/repo'))).toBe(2);
 
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
         action: 'wait',
         runId: id,
-        error: 'not_found',
-        message: 'The start was withdrawn before it ran.',
         start: { status: 'withdrawn', receiptId: null },
+        refusal: {
+          code: 'unknown_run',
+          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+        },
       });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
     });

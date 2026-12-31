@@ -292,16 +292,16 @@ bindings:
       }),
     ]);
     expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-      `archon trigger execute ${stranded.id} --host ${HOST}`
+      `archon start execute ${stranded.id} --host ${HOST}`
     );
     const listed = JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
       awaitingExecution: unknown[];
     }[];
     expect(listed.flatMap(receipt => receipt.awaitingExecution)).toEqual([waiting]);
 
-    const execute = ['trigger', 'execute', stranded.id, '--host', HOST];
-    await fixture.cli(route.trigger, execute);
-    expect((await fixture.attempt(route.trigger, execute)).exitCode).not.toBe(0);
+    const execute = ['start', 'execute', stranded.id, '--host', HOST];
+    await fixture.cli(route.start, execute);
+    expect((await fixture.attempt(route.start, execute)).exitCode).not.toBe(0);
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
       ['stage-a', 'completed'],
       ['stage-b', 'completed'],

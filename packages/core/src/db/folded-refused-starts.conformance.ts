@@ -5,16 +5,24 @@
  * lists the item once, and on its own only while no stop of its item is listed.
  */
 import { expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
+import {
+  RESOURCE_START_METADATA_KEY,
+  RUN_ENDED_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { StartGrant } from '@archon/workflows/schemas/start-grant';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { itemDeps, type Harness } from './item-asks.conformance';
+import { completeOnItem, failOnItem } from './item-stops.conformance';
+import { acceptRestart } from './refused-restart-stops.conformance';
 import { starts } from './start-limits.conformance';
 
 export function describeSqlFoldedRefusedStartConformance(
@@ -29,8 +37,8 @@ export function describeSqlFoldedRefusedStartConformance(
 
   /**
    * A fire's start limit of one on item `key`, its first round admitted and running. Its
-   * binding's checkout is the conformance project's: a start no run caused is placed on its
-   * item by its checkout alone, which must exist. A second round in one harness takes the
+   * binding's checkout is the conformance project's: a start no run caused records the project
+   * of its checkout, which must exist then. A second round in one harness takes the
    * first's `checkout`, so the first item stays in the project.
    */
   const fireRound = async (
@@ -94,13 +102,14 @@ export function describeSqlFoldedRefusedStartConformance(
         }),
       ]);
       const [entry] = entries;
+      const read = await harness.store.getStartReceipt(refused.receiptId);
       if (entry === undefined || !('kind' in entry) || entry.kind !== 'stopped')
         throw new Error('Expected the stop');
       expect(entry.cause).toContain("was refused at start limit 'check'");
       expect(entry.cause).not.toContain('its start of');
       expect(attentionItemWithoutRunLines(entry)).toContainEqual(
         expect.stringContaining(
-          `archon trigger retry --receipt ${refused.receiptId} --binding binding --grant`
+          `archon start retry --start ${read?.bindings[0]?.startId ?? ''} --grant`
         )
       );
     } finally {
@@ -198,7 +207,6 @@ export function describeSqlFoldedRefusedStartConformance(
       const quiet = await fireRound(harness, 'once-quiet', stopped.checkout);
       await quiet.complete(false);
       const standalone = (await quiet.fire()).receiptId;
-      // Last: a later start of the binding would replace a refusal on no item.
       const noItem = await quiet.fireRefusedBeforeLaunch(false);
       const ids: string[] = [folded, standalone, noItem];
 
@@ -222,6 +230,94 @@ export function describeSqlFoldedRefusedStartConformance(
         ])
       );
       expect(shown.filter(entry => ids.includes(entry.receiptId))).toHaveLength(3);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a start whose binding cannot start shows as every refusal does: on its stop, by itself once a sibling stepped past, not at all while a restart waits', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      /** Hand run `cause`'s end on to one trigger file, whose binding starts or cannot. */
+      const handOn = async (
+        cause: { source: string; id: string },
+        key: string,
+        bindingId: string,
+        cannotStart: boolean
+      ) => {
+        const receiptId = randomUUID();
+        const refusal = {
+          status: 'rejected' as const,
+          reason: 'the binding cannot start',
+          refused: {
+            workflow: bindingId,
+            reason: 'inputs_unmapped' as const,
+            binding: { file: 'next.json', reason: 'reads an undeclared input', fix: 'declare it' },
+          },
+        };
+        await store.acceptStartReceipt({
+          receipt: {
+            id: receiptId,
+            sourceInstanceId: bindingId,
+            deliveryId: cause.id,
+            contentDigest: receiptId,
+            receivedAt: new Date().toISOString(),
+            occurredAt: null,
+            sourceActor: cause,
+            itemKey: key,
+          },
+          outcome: 'unmatched',
+          bindings: [],
+          evaluatedBindings: [
+            {
+              bindingId,
+              bindingRevision: null,
+              ...(cannotStart
+                ? refusal
+                : { status: 'unmatched' as const, reason: 'started below' }),
+            },
+          ],
+        });
+        return receiptId;
+      };
+      /** Where attention shows the refused start of `receiptId`. */
+      const shown = async (key: string, receiptId: string) =>
+        (await entriesOn(harness, key)).flatMap(entry => {
+          if (!('kind' in entry)) return [];
+          if (entry.kind === 'refused_start')
+            return entry.start.receiptId === receiptId ? ['self'] : [];
+          if (entry.kind !== 'stopped') return [];
+          return [...(entry.refused ?? []), ...(entry.refusedStarts ?? [])].flatMap(start =>
+            start.receiptId === receiptId ? [`stop of ${entry.stoppedIn.runId}`] : []
+          );
+        });
+
+      const ended = await completeOnItem(harness, 'plan', 'done', undefined, 'cs');
+      const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
+      const refused = await handOn(cause, 'cs', 'next', true);
+      expect(await shown('cs', refused)).toEqual([`stop of ${ended}`]);
+      // A sibling file of the same end starts a step, which is no answer to the refusal.
+      const siblingReceipt = await handOn(cause, 'cs', 'sibling', false);
+      const sibling = await store.createWorkflowRun({
+        workflow_name: 'sibling',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        item_key: 'cs',
+        metadata: {
+          [RESOURCE_START_METADATA_KEY]: { receiptId: siblingReceipt, bindingId: 'sibling' },
+        },
+      });
+      await store.claimPendingWorkflowRun(sibling.id);
+      await store.completeWorkflowRun(sibling.id, { duration_ms: 1 });
+      expect(await shown('cs', refused)).toEqual(['self']);
+
+      const failed = await failOnItem(harness, 'plan', 'cf');
+      const afterFailure = { source: RUN_FAILED_SOURCE_ACTOR, id: failed };
+      const refusedToo = await handOn(afterFailure, 'cf', 'next', true);
+      expect(await shown('cf', refusedToo)).toEqual([`stop of ${failed}`]);
+      await acceptRestart(harness, failed, 'cf');
+      expect(await shown('cf', refusedToo)).toEqual([]);
     } finally {
       await harness.close();
     }

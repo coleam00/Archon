@@ -1,6 +1,7 @@
 import type { ReadExecutionEvent } from '../../../node-record-reader';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
-import type { NodeCredential, NodeExecutionRecord } from '../../../schemas/node-execution';
+import type { FailureSource } from '../../../executor-shared';
+import type { LoopCheckpoint, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
   DagNode,
   LoopGroupNode,
@@ -20,15 +21,12 @@ import type { RunLayersContext, SequentialSessionCursor } from '../../run-contex
 
 export type LoopGroupBodyResult = NodeExecutionResult &
   (
-    | {
-        state: 'failed';
-        loopIterations: number;
-        failureProvider?: string;
-        failureCredential?: NodeCredential;
-      }
+    | ({ state: 'failed'; loopIterations: number } & FailureSource)
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
-    suspensionPoint?: 'wait';
+    suspensionPoint?: 'wait' | 'iteration';
+    /** Set with `suspensionPoint: 'iteration'`. */
+    loopCheckpoint?: LoopCheckpoint;
     /** The iteration limit the group ran out at; set only when it exhausted. */
     maxIterations?: number;
     /** Owner branches a completed group's export gave up (`resolveGroupExport`). */
@@ -48,13 +46,21 @@ export interface LoopGroupProgress {
  */
 export type BodyRounds = ReadonlyMap<number, ReadonlyMap<string, ReadExecutionEvent>>;
 
-/** The round a failed or interrupted group invocation stopped in, read from its body rows. */
+/**
+ * The round a failed, interrupted or operator-paused group invocation stopped in, read from
+ * its body rows.
+ */
 export interface InterruptedIteration {
   iteration: number;
   /** Every body node finished in it, so its body does not run again. */
   finished: boolean;
-  /** The group failed because it ran out of rounds, so it has none left. */
-  exhausted: boolean;
+  /**
+   * The round's completion check already ran and did not pass, so it does not run again: the
+   * group failed because it ran out of rounds, or an operator paused it after the round.
+   */
+  checked: boolean;
+  /** The conversation an operator's pause kept; a failure or kill keeps none. */
+  session?: SequentialSessionCursor;
   rounds: BodyRounds;
 }
 
@@ -62,17 +68,21 @@ export interface InterruptedIteration {
  * Where a loop group starts. Two resume shapes are recognized:
  *  - a body terminal wait this group owns; its answer flows to the next iteration via
  *    `$LOOP_PREV.<waitId>.output`, like any other body node's output.
- *  - a group that failed or was interrupted outside any pause (`interruptedRound`):
+ *  - a group that failed, was interrupted outside any pause, or was paused by an operator
+ *    between two rounds (`interruptedRound`):
  *    earlier rounds stay done and the rounds already used count against max_iterations.
  *    max_iterations is raised to the round the run reached, which an answer authorized.
  *    A round whose body did not finish runs again in full, with `$LOOP_PREV` read from
- *    the round before. A round whose body finished re-runs only its completion check and
- *    the group goes on to the next round.
+ *    the round before. A round whose body finished re-runs only its completion check, unless
+ *    that is known to have run (`checked`), and the group goes on to the next round.
  */
 export interface LoopGroupResume {
   loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
   isEscalatedWaitResume: boolean;
-  /** Set only for the failure or kill shape; `done` means the round does not run again. */
+  /**
+   * Set only for the failure, kill or operator-pause shape; `done` means the round does not
+   * run again.
+   */
   interruptedRound: (Omit<InterruptedIteration, 'rounds'> & { done: boolean }) | undefined;
   /** Named owner sessions of body nodes that resume a session context; undefined when none do. */
   bodySessionCursors: Map<string, SessionCursor> | undefined;

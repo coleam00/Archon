@@ -25,6 +25,7 @@ import {
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
 import { limitFields } from './attention-queue-item';
+import { unreadableAnswer } from './stuck-run';
 import type { LimitFailure } from './node-record-reader';
 
 /**
@@ -165,6 +166,7 @@ function pausedRunItem(
         ...(attention.recommendation !== undefined
           ? { recommendation: attention.recommendation }
           : {}),
+        ...(attention.deadline !== undefined ? { deadline: attention.deadline } : {}),
       };
     case 'usage_limit':
       return {
@@ -183,6 +185,7 @@ function pausedRunItem(
         run: held,
         reason: attention.reason,
         detail: attention.detail,
+        ...unreadableAnswer(run, attention),
       };
   }
 }

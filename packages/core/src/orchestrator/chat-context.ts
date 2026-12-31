@@ -5,7 +5,12 @@ import * as codebaseDb from '../db/codebases';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { getDefaultRemote, syncWorkspace, toBranchName, toRepoPath } from '@archon/git';
 import type { WorkspaceSyncResult } from '@archon/git';
-import { discoverWorkflowsWithConfig, liveSourceRoots } from '@archon/workflows/workflow-discovery';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type LiveWorkflowSourceRoots,
+} from '@archon/workflows/workflow-source';
 import type { WorkflowWithSource, WorkflowLoadError } from '@archon/workflows/schemas/workflow';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { loadConfig, loadRepoConfig } from '../config/config-loader';
@@ -102,28 +107,67 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
     // as it does for a run start, instead of listing no repository workflows.
     const loadedConfig = await loadConfig(workflowCwd);
     config = loadedConfig;
-    try {
-      // Read workflows from the authoring repo rather than copying its `.archon` into
-      // this worktree first. Config still comes from `workflowCwd` — settings belong to
-      // the workspace being acted on.
-      const workflowSourceRoot = await resolveWorkflowSourceRoot(workflowCwd);
-      const repoResult = await discoverWorkflowsWithConfig(
-        workflowCwd,
-        () => Promise.resolve(loadedConfig),
-        workflowSourceRoot === undefined ? undefined : liveSourceRoots(workflowSourceRoot)
-      );
-      const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
-      for (const rw of repoResult.workflows) {
-        workflowMap.set(rw.workflow.name, rw);
+    const sourceRoots = await repositorySourceRoots(workflowCwd, loadedConfig);
+    if (sourceRoots !== undefined) {
+      try {
+        const repoResult = await discoverWorkflowsWithConfig(workflowCwd, loadConfig, sourceRoots);
+        const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
+        for (const rw of repoResult.workflows) {
+          workflowMap.set(rw.workflow.name, rw);
+        }
+        workflows = Array.from(workflowMap.values());
+        allErrors.push(...repoResult.errors);
+      } catch (error) {
+        getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
       }
-      workflows = Array.from(workflowMap.values());
-      allErrors.push(...repoResult.errors);
-    } catch (error) {
-      getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
     }
   }
 
   return { workflows, errors: allErrors, syncResult, syncError, config, codebase, remote };
+}
+
+/**
+ * The workflow `name` as project `codebaseId` has it now, for the notices of a start: the turn's
+ * own list is of the conversation's current project, which a start may leave. Undefined when
+ * there is none or it cannot be read; the start then goes on without notices and gives its own
+ * refusal.
+ */
+export async function projectWorkflow(
+  codebaseId: string,
+  name: string
+): Promise<WorkflowWithSource | undefined> {
+  try {
+    const codebase = await codebaseDb.getCodebase(codebaseId);
+    if (codebase === null) return undefined;
+    const { workflows } = await discoverWorkflowsWithConfig(codebase.default_cwd, loadConfig);
+    return workflows.find(({ workflow }) => workflow.name === name);
+  } catch (error) {
+    getLog().warn({ err: error as Error, codebaseId }, 'start_notice_discovery_failed');
+    return undefined;
+  }
+}
+
+/**
+ * Where the repository's workflows are read: the authoring repo, rather than a copy of its
+ * `.archon` in this worktree, under that repo's own source settings, as a started run reads
+ * them. `config` is `cwd`'s, which governs everything else. Undefined, with a warning, when
+ * the authoring repo cannot be told. Its config failing to load is thrown: it fails the turn,
+ * as `cwd`'s does.
+ */
+async function repositorySourceRoots(
+  cwd: string,
+  config: MergedConfig
+): Promise<LiveWorkflowSourceRoots | undefined> {
+  let sourceRoot: string | undefined;
+  try {
+    sourceRoot = await resolveWorkflowSourceRoot(cwd);
+  } catch (error) {
+    getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+    return undefined;
+  }
+  return sourceRoot === undefined
+    ? liveSourceRoots(cwd, workflowSourceConfigFrom(config))
+    : liveSourceRoots(sourceRoot, workflowSourceConfigFrom(await loadConfig(sourceRoot)));
 }
 
 async function syncCodebaseBeforeDiscovery(

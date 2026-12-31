@@ -26,6 +26,9 @@ import type {
   WorkflowInputSpec,
   WorkflowResultContract,
 } from '../schemas/workflow';
+import type { PackSettingSpec } from '../schemas/pack-settings';
+import { messageInput } from '../workflow-inputs';
+import type { numbersAsWritten } from './yaml';
 import { getLog } from './log';
 
 /**
@@ -200,8 +203,8 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 
 /**
  * Parse optional requires — the external-capability enum list (today only
- * `github`) that hard-blocks invocation when the originating user hasn't connected
- * that identity (see assertWorkflowRequirementsMet). Same warn-and-drop policy as
+ * `github`) that refuses a start or a resume when the run's user hasn't connected
+ * that identity (see unmetRequirement). Same warn-and-drop policy as
  * `tags`: invalid entries are dropped with a warning; an absent/empty list leaves
  * `requires` undefined. Without this parser the field is silently discarded at load and
  * the capability gate can never fire for a discovered workflow.
@@ -223,19 +226,34 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
   return deduped.length > 0 ? deduped : undefined;
 }
 
+/** What reading the default of an input that is also a setting of the workflow's pack needs. */
+interface PackSettingInputs {
+  /** Undefined without a pack, or when the pack declares none. */
+  readonly settings: Readonly<Record<string, PackSettingSpec>> | undefined;
+  /** Of the workflow file. */
+  readonly asWritten: ReturnType<typeof numbersAsWritten>;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun: boolean | undefined;
+}
+
 /**
  * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
  * an invalid spec, a non-identifier name (env mangling needs identifier names), or
  * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
  * filled from the item (`result_of`, `history_of`) that also declares `required`,
- * `default` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
- * is a load error: either reading would silently pick one meaning. The
+ * `default`, `from` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
+ * is a load error: either reading would silently pick one meaning. An input that declares
+ * `from` is never dropped: every mistake in it is a load error, since dropping it would let
+ * the workflow start without the message it needs. A number default of an input that is also a
+ * setting of the workflow's pack becomes its text as written, as in the pack's declaration and
+ * the project's file; where that text is not certain it is a load error. The
  * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
   raw: unknown,
-  filename: string
+  filename: string,
+  packSettings: PackSettingInputs
 ): ParsedField<Record<string, WorkflowInputSpec>> {
   if (raw === undefined) return { value: undefined };
   if (
@@ -247,11 +265,33 @@ export function parseInputs(
     getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
     return { value: undefined };
   }
-  const valid = validInputSpecs(raw as Record<string, unknown>, filename);
+  const authored = settingDefaultsAsWritten(raw as Record<string, unknown>, packSettings);
+  if ('error' in authored) return authored;
+  const valid = validInputSpecs(authored.inputs, filename);
   if (typeof valid === 'string') return { error: valid };
   const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
+}
+
+/** The authored inputs, with a number default of each pack setting as its written text. */
+function settingDefaultsAsWritten(
+  rawInputs: Record<string, unknown>,
+  { settings = {}, asWritten, admittedRun }: PackSettingInputs
+): { inputs: Record<string, unknown> } | { error: string } {
+  const inputs = { ...rawInputs };
+  for (const name of Object.keys(settings)) {
+    const spec = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
+    if (spec === null || typeof spec !== 'object' || !('default' in spec)) continue;
+    const written = asWritten(spec.default, 'inputs', name, 'default');
+    // A run already admitted keeps the parsed number: a refusal now would strand it.
+    if (typeof written === 'number' && admittedRun !== true)
+      return {
+        error: `Input '${name}' is a setting of this workflow's pack, and its number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes`,
+      };
+    inputs[name] = { ...spec, default: written };
+  }
+  return { inputs };
 }
 
 function validInputSpecs(
@@ -260,6 +300,8 @@ function validInputSpecs(
 ): Record<string, WorkflowInputSpec> | string {
   const valid: Record<string, WorkflowInputSpec> = {};
   for (const [name, spec] of Object.entries(rawInputs)) {
+    const mistake = messageInputMistake(name, spec, valid);
+    if (mistake !== null) return mistake;
     if (!INPUT_NAME_PATTERN.test(name)) {
       getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
       continue;
@@ -285,19 +327,42 @@ function validInputSpecs(
   return valid;
 }
 
+/**
+ * What is wrong with an input that declares `from`, where another input would be dropped
+ * with a warning; null for an input without it. `earlier` are the inputs read before it.
+ */
+function messageInputMistake(
+  name: string,
+  spec: unknown,
+  earlier: Readonly<Record<string, WorkflowInputSpec>>
+): string | null {
+  if (spec === null || typeof spec !== 'object' || !Object.hasOwn(spec, 'from')) return null;
+  if (!INPUT_NAME_PATTERN.test(name))
+    return `Input '${name}' declares 'from', but its name is invalid: a name must start with a letter or underscore and contain only letters, digits, underscores, and hyphens`;
+  const parsed = workflowInputSpecSchema.safeParse(spec);
+  if (!parsed.success)
+    return `Input '${name}' declares 'from', but is invalid (${z.prettifyError(parsed.error)})`;
+  if (parsed.data.required === true && parsed.data.default !== undefined)
+    return `Input '${name}' declares both 'required' and 'default': with a default the message is optional, so keep one`;
+  const other = messageInput(earlier);
+  return other === undefined
+    ? null
+    : `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+}
+
 function sessionInputContradiction(name: string, spec: unknown): string | null {
   if (spec === null || typeof spec !== 'object' || !('session' in spec) || spec.session !== true)
     return null;
   const conflict =
-    ['default', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
+    ['default', 'from', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
       Object.hasOwn(spec, key)
     ) ?? ('required' in spec && spec.required === false ? 'required' : undefined);
   return conflict === undefined ? null : `Session input '${name}' cannot declare '${conflict}'`;
 }
 
 /**
- * An input filled from the item (`result_of`, `history_of`) takes no `required` or
- * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
+ * An input filled from the item (`result_of`, `history_of`) takes no `required`, `default` or
+ * `from`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
  */
 function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   return qualifierContradiction(name, spec) ?? filledInputContradiction(name, spec);
@@ -317,7 +382,7 @@ function qualifierContradiction(name: string, spec: WorkflowInputSpec): string |
     : null;
 }
 
-/** An input filled from the item takes no `required` or `default`. */
+/** An input filled from the item takes no `required`, `default` or `from`. */
 function filledInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   const key =
     spec.result_of !== undefined
@@ -326,7 +391,14 @@ function filledInputContradiction(name: string, spec: WorkflowInputSpec): string
         ? 'history_of'
         : null;
   if (key === null) return null;
-  const other = spec.required === true ? 'required' : spec.default !== undefined ? 'default' : null;
+  const other =
+    spec.required === true
+      ? 'required'
+      : spec.default !== undefined
+        ? 'default'
+        : spec.from !== undefined
+          ? 'from'
+          : null;
   return other === null
     ? null
     : `Input '${name}' declares both '${key}' and '${other}': a ${key} input is filled from the run's item, so it takes no '${other}'`;

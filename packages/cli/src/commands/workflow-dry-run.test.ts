@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { missingInputsText } from '@archon/workflows/workflow-inputs';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
 import { workflowDryRunCommand } from './workflow-run-owned';
 import { dryRunDefinitions } from './workflow-run-definitions';
-import { readSuppliedInputs } from './workflow-dry-run';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowRunOptions } from './workflow-shared';
 
@@ -475,6 +475,10 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
           },
           'project'
         ),
+        makeTestWorkflowWithSource(
+          { name: 'fix', inputs: { task: { required: true, from: 'message' } } },
+          'project'
+        ),
       ],
       errors: [],
     });
@@ -491,7 +495,7 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
     const dryRun = await import('@archon/workflows/dry-run');
 
     await dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
-      inputs: ['diff=D1'],
+      inputs: { diff: 'D1' },
     });
 
     expect(dryRun.dryRunWorkflow).toHaveBeenCalledTimes(1);
@@ -511,37 +515,34 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
     expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
   });
 
+  it('gives the message to the input it fills', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await dryRunOn(createTestWorkflowHost(), '/repo/root', 'fix', 'the bug', {});
+    expect((dryRun.dryRunWorkflow as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({
+      inputs: { task: 'the bug' },
+    });
+  });
+
+  it('refuses a workflow that needs a message without one, like a real run', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await expect(dryRunOn(createTestWorkflowHost(), '/repo/root', 'fix', ' ', {})).rejects.toThrow(
+      missingInputsText({ name: 'fix', inputs: { task: { from: 'message' } } }, ['task'], () => '')
+    );
+    expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+  });
+
   it('refuses an undeclared --input name', async () => {
     const dryRun = await import('@archon/workflows/dry-run');
 
     await expect(
       dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
-        inputs: ['diff=D1', 'stlye=terse'],
+        inputs: { diff: 'D1', stlye: 'terse' },
       })
     ).rejects.toThrow(/does not declare input 'stlye'/);
 
     expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
-  });
-});
-
-describe('readSuppliedInputs (#5678)', () => {
-  it('keeps an --input value that names an existing file as that string', async () => {
-    const path = import.meta.path; // this test file: it exists
-    expect(await readSuppliedInputs({ inputs: [`big=${path}`] })).toEqual({ big: path });
-  });
-
-  it('reads --input-file as the file contents beside --input', async () => {
-    const path = import.meta.path;
-    expect(await readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { b: path } })).toEqual({
-      a: 'typed',
-      b: await Bun.file(path).text(),
-    });
-  });
-
-  it('refuses an input both flags name', async () => {
-    await expect(
-      readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { a: import.meta.path } })
-    ).rejects.toThrow("Input 'a' is given by both --input and --input-file");
   });
 });
 
@@ -591,7 +592,7 @@ describe('workflowDryRunCommand — workflow selection', () => {
     expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
   });
 
-  // #2213 — `--json` silences Pino entirely (cli.ts sets the level to 'silent'),
+  // #2213 — `--json` silences the logger entirely (cli.ts sets the level to 'silent'),
   // so stderr is the only channel left. This asserts only the CHANNEL
   // (console.warn, not console.log).
   it('warns on stderr about keys the engine drops, even in json mode', async () => {

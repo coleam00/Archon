@@ -11,8 +11,7 @@ import type { DashboardRunsResult } from '@archon/workflows/schemas/workflow-run
 
 /** A start a hold keeps: a trigger's or queued start, or a waiting hand start. */
 export type StatusHeldStart =
-  | HeldStart
-  | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
+  HeldStart | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
 
 /**
  * The store reads held starts and live runs take. A `WorkflowHost` carries them; so does a

@@ -47,6 +47,7 @@ import {
   itemRunConfigViewSchema,
 } from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -55,7 +56,6 @@ import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
-import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -89,7 +89,7 @@ import {
 } from './schemas/run-metadata';
 import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
-import { runFields, runFieldsSchema } from './run-fields';
+import { runFields, runFieldsSchema, runRowSpend, runRowSpendSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
@@ -131,15 +131,10 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
-  spend: z.object({
-    usd: z.number().nullable(),
-    inputTokens: z.number().nullable(),
-    outputTokens: z.number().nullable(),
-  }),
+  spend: runRowSpendSchema,
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
-   * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
+   * item, and kept on a sub-run that was refused for it, which is cancelled.
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**
@@ -149,8 +144,8 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   capacityWait: capacityWaitSchema.nullable().optional(),
   /**
-   * An operator's pause: requested on a running run, which pauses once its running nodes
-   * finish, or the pause a paused run is in. Null otherwise.
+   * An operator's pause: requested on a running run, which pauses once what it runs now
+   * finishes, or the pause a paused run is in. Null otherwise.
    */
   operatorPause: operatorPauseSchema.nullable(),
   /**
@@ -242,8 +237,8 @@ export const itemOpenWaitSchema = z.object({
  * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
- * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * `queued` are the item's starts still waiting, which have no run yet; `archon start withdraw
+ * --start <startId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
  * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
@@ -273,7 +268,7 @@ export const itemOpenWaitSchema = z.object({
  * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
  * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
  * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`trigger inspect`).
+ * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
@@ -406,18 +401,13 @@ async function itemRun(
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
-  const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
     observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: {
-      usd: usage.costUsd ?? null,
-      inputTokens: usage.tokens?.input ?? null,
-      outputTokens: usage.tokens?.output ?? null,
-    },
+    spend: runRowSpend(run),
     heldBehind,
     capacityWait: await readCapacityWaitNow(source.store, run),
     operatorPause: operatorPause(run),
@@ -713,7 +703,12 @@ export async function placeItem(
     // A merge row that does not read still says the change merged.
     merged: merge !== null,
     // An end row that does not read does not hold: the item stands as it would without it.
-    ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
+    ended:
+      end === null || 'type' in end
+        ? null
+        : end.via === ENGINE_RECORD_SURFACE
+          ? 'outcome'
+          : 'operator',
     parts,
     dependsOn,
   });

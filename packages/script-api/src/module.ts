@@ -123,9 +123,9 @@ export class HostCommandError extends Error {
 
 /**
  * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
- * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
- * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
- * hand-written command (its message; exit 1).
+ * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from the operator
+ * operation (`input_invalid`, `not_permitted`, ...; exit 2), or `dry_run` when a dry run makes
+ * the call (exit 2). When the CLI was called wrongly, it is that error's text (exit 1).
  */
 export class ItemWriteError extends HostCommandError {
   constructor(
@@ -181,13 +181,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The host's own account of a failure: the `error` it printed, else its stderr. */
+/** The refusal an answer carries: the host looked and decided no (exit 2). */
+function refusalOf(answer: HostAnswer): { code: string; reason: string } | undefined {
+  const refusal = isRecord(answer.value) ? answer.value.refusal : undefined;
+  if (answer.code !== 2 || !isRecord(refusal) || typeof refusal.code !== 'string') return undefined;
+  return { code: refusal.code, reason: `${refusal.code}: ${String(refusal.message)}` };
+}
+
+/** The host's own account of a failure: its refusal or the `error` it printed, else its stderr. */
 function failed(command: string, answer: HostAnswer): HostCommandError {
   const error = isRecord(answer.value) ? answer.value.error : undefined;
   return new HostCommandError(
     command,
     answer.code,
-    typeof error === 'string' ? error : answer.stderr
+    refusalOf(answer)?.reason ?? (typeof error === 'string' ? error : answer.stderr)
   );
 }
 
@@ -470,8 +477,7 @@ export function outcomes(): NodeOutcomesListing {
 export function item(): ItemRead | null {
   const answer = archon('workflow runs', ['--item-of', runId(), '--json']);
   if (answer.code === 0 && isRecord(answer.value)) return answer.value as ItemRead;
-  if (answer.code === 1 && isRecord(answer.value) && answer.value.error === 'not_found')
-    return null;
+  if (refusalOf(answer)?.code === 'no_item') return null;
   throw failed('workflow runs --item-of', answer);
 }
 
@@ -530,15 +536,9 @@ function ownItemWrite(
     const { ok: _, ...result } = value;
     return result;
   }
-  // Exit 2 is the operation's refusal; exit 1 with an `error` is a usage error.
-  const refusal = isRecord(value.refusal) ? value.refusal : undefined;
-  if (answer.code === 2 && typeof refusal?.code === 'string')
-    throw new ItemWriteError(
-      command,
-      2,
-      refusal.code,
-      `${refusal.code}: ${String(refusal.message)}`
-    );
+  // A refusal is the operation's, or `dry_run`; exit 1 with an `error` is a usage error.
+  const refusal = refusalOf(answer);
+  if (refusal !== undefined) throw new ItemWriteError(command, 2, refusal.code, refusal.reason);
   if (answer.code === 1 && typeof value.error === 'string')
     throw new ItemWriteError(command, 1, value.error);
   throw failed(command, answer);
@@ -663,8 +663,9 @@ export function items(
  * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
  * the reason, for a run still active, one that did not complete, one with no `returns:`,
  * and one whose result is text past the output cap. Throws `HostCommandError` when the
- * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
- * answer. A container run cannot call it, as it cannot call `item()`.
+ * host refuses (`unknown_run`, or `other_project` for a run of another project; `exitCode` is
+ * then 2 and the message ends with the code and its text) or gives no answer. A container run
+ * cannot call it, as it cannot call `item()`.
  */
 export function runResult(id: string): RunResult {
   const answer = archon('workflow result', [id, '--project-of', runId(), '--json']);
@@ -677,7 +678,8 @@ export function runResult(id: string): RunResult {
  * one short line, with labels a reader filters and counts by. It asks nothing of anyone:
  * the run does not pause and nobody can answer. Emit one when something real happened,
  * not for a pass that found nothing to do. Throws `HostCommandError` when the host
- * refuses it: text over the length bound or with a line break, or a run past its notice limit.
+ * refuses it, with `exitCode` 2: text over the length bound or with a line break, or a run past
+ * its notice limit.
  */
 export function notice(text: string, labels: Readonly<Record<string, string>> = {}): void {
   const pairs = Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
@@ -687,7 +689,12 @@ export function notice(text: string, labels: Readonly<Record<string, string>> = 
 }
 
 export interface TriggerFireOptions {
-  /** One delivery id starts at most one run; build it from values a retry repeats. */
+  /**
+   * One delivery id starts at most one run; build it from values a retry repeats. A repeat with
+   * the same inputs answers for the start the first fire made: it returns while that start waits
+   * or runs and once it completed, and throws, starting nothing, while it stands refused or its
+   * run failed or was cancelled.
+   */
   readonly deliveryId?: string;
   /**
    * The item the started run is on (`--item`), or `null` for no item (`--no-item`).
@@ -708,10 +715,17 @@ export interface TriggerFireOptions {
   readonly priority?: boolean;
 }
 
-/** A fire's receipt and the admission its binding's request got; null when it got none. */
+/**
+ * Where a fire's start stands now. In a dry run nothing starts: `receiptId` names no receipt, and
+ * `disposition` and `run` are null.
+ */
 export interface TriggerFired {
+  /** Its newest receipt: a retry's or a restart's, once one took the first start on. */
   readonly receiptId: string;
+  /** The admission its request got; null before it is prepared, as while a hold keeps it. */
   readonly disposition: StartDisposition | null;
+  /** Its run as it stands now; null when it has none, or the run was deleted. */
+  readonly run: { readonly id: string; readonly status: RunResult['status'] } | null;
 }
 
 export const trigger = {
@@ -720,7 +734,9 @@ export const trigger = {
    * node's pack, and `{ rule: '<pack>/<rule>' }` one of another, as registered for this run's
    * project; a string is the path of a binding file no pack registered. `inputs` are its event
    * inputs. The run starts under the binding's resource, capacity and overlap policy, and
-   * records this run and node as its source.
+   * records this run and node as its source. Throws `HostCommandError`, with what happened and
+   * what starts the work again, when the start was refused (`exitCode` 2) or its run failed or
+   * was cancelled (`exitCode` 1).
    */
   fire(
     binding: string | { readonly rule: string },
@@ -757,6 +773,11 @@ export const trigger = {
       throw failed('trigger fire', answer);
     const fired: unknown = Array.isArray(receipt.bindings) ? receipt.bindings[0] : undefined;
     const disposition = isRecord(fired) && isRecord(fired.disposition) ? fired.disposition : null;
-    return { receiptId: receipt.id, disposition: disposition as StartDisposition | null };
+    const run = isRecord(fired) && isRecord(fired.run) ? (fired.run as RunResult) : null;
+    return {
+      receiptId: receipt.id,
+      disposition: disposition as StartDisposition | null,
+      run: run && { id: run.id, status: run.status },
+    };
   },
 };

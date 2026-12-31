@@ -29,6 +29,7 @@ beforeEach(() => {
     capacity: [{ resource: 'checks', stages: ['check'], declared: 2 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -113,6 +114,7 @@ test('a resource only paused runs wait for shows how many, and names them in the
   const since = '2026-12-28T21:39:22.000Z';
   const waiters = ['run-b', 'run-a'].map(runId => ({ runId, workflowName: 'check', since }));
   listed = {
+    attempts: [],
     resources: [
       { resource: 'checks', limit: 1, source: 'start', holders: [], waiters, queued: [] },
     ],
@@ -148,6 +150,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
   const { container, unmount } = await page();
   const reads = capacityReads;
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -175,6 +178,7 @@ test('a limit that loads after mount fills the untouched field, and Set without 
     capacity: [{ resource: 'checks', stages: ['check'], declared: 1 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -228,6 +232,7 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     drainedHosts: [],
     refusedStarts: [
       {
+        startId: 'start-1',
         receiptId: 'r-1',
         bindingId: 'timer',
         hostId: 'server-host',
@@ -239,7 +244,10 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
         lines: ['the start of hello was refused: gone.', 'start it again: retry r-1'],
       },
     ],
-    failures: [{ hostId: 'server-host', error: 'the queue did not read.' }],
+    failures: [
+      { hostId: 'server-host', error: 'the queue did not read.' },
+      { notRun: true, error: 'the settings conflict.' },
+    ],
     slot: {
       resource: 'checks',
       limit: 4,
@@ -260,6 +268,9 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
   expect(lines[2]).toContain('archon trigger drain --host server-host');
   expect(lines[2]).toEndWith('The cause: the queue did not read.');
   // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
-  expect(lines[3]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
-  expect(lines).toHaveLength(4);
+  expect(lines[3]).toBe(
+    'The drain could not run, so no waiting start was drained: the settings conflict.'
+  );
+  expect(lines[4]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
+  expect(lines).toHaveLength(5);
 });

@@ -25,7 +25,6 @@ export interface ExecNodeEnvironmentContext {
   baseBranch: string;
   userMessage: string;
   loopPrevOutput: string;
-  issueContext?: string;
   adoptedRunDir?: string | undefined;
   /**
    * This invocation's typed-artifact listing. Required so a real invocation cannot
@@ -99,6 +98,7 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
     invocation: execution.invocation,
     attempt: execution.attempt,
     ...(scope === undefined || scope.kind === 'none' ? {} : { pack: { key: scope.pack.key } }),
+    simulation: execution.simulation,
   };
   return JSON.stringify(identity);
 }

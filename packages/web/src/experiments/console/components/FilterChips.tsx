@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
-import type { RunStatus } from '../lib/run-status';
 import type { RunCounts } from '../skills/runs';
+import { storedStatuses, type RunsTabQuery } from '../primitives/run';
 
-export type Filter = 'all' | RunStatus;
+export type Filter = RunsTabQuery['filter'];
 
 interface FilterChipsProps {
   value: Filter;
@@ -27,12 +27,10 @@ const ORDER: readonly { filter: Filter; label: string }[] = [
 /** The tabs in display order; the runs page binds its number keys to the same order. */
 export const FILTER_ORDER: readonly Filter[] = ORDER.map(tab => tab.filter);
 
-/**
- * How many runs a tab holds. A `pending` run is shown as running (see `toRun`), so
- * the Running tab counts both.
- */
+/** How many runs a tab holds: those in every stored status it shows. */
 export function filterCount(counts: RunCounts, filter: Filter): number {
-  return filter === 'running' ? counts.running + counts.pending : counts[filter];
+  if (filter === 'all') return counts.all;
+  return storedStatuses(filter).reduce((sum, status) => sum + counts[status], 0);
 }
 
 export function FilterChips({ value, onChange, counts }: FilterChipsProps): ReactElement {

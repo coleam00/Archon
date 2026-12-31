@@ -1,6 +1,6 @@
 ---
-title: Notifications
-description: Read this when you want to hear about questions and results in a browser, a chat channel or on the issue.
+title: Notifications, mail and messages
+description: Read this when you want to hear about questions and results in a browser, a chat channel or on the issue, or a workflow must send or receive mail or other messages.
 category: guides
 area: server
 audience: [user, operator]
@@ -63,6 +63,66 @@ Now item `issue-42` is issue 42. An item whose key matches no prefix gets no com
 - Things that happened before you turned it on are not posted.
 - No server is needed. The server and the commands that start or end runs bring the comments up to date, and so does `archon tracker sync`, which also says what is wrong with the setup.
 - `archon tracker release` frees a pass that another machine still holds. First confirm that the process there is gone. Otherwise both may post.
+
+## Send and receive messages in a workflow
+
+Archon has no mail step. Use one of these:
+
+| You want | Do this |
+|---|---|
+| Send something exactly once | A script that calls the mail or chat API and [records that it did](/guides/script-nodes/#act-outside-archon-once) |
+| Let an agent send or read messages | An agent node with an [MCP server](/guides/agent-nodes/#connect-mcp-servers) for the mailbox or chat |
+| Start a run when a message arrives | A [signed webhook](/guides/event-sources/#receive-any-signed-webhook) from the mail service, or a script that [polls the mailbox](/guides/event-sources/#poll-a-system-that-cannot-send-webhooks) |
+
+- **An agent node cannot promise to send once.** After a dropped connection it starts again, and the model decides whether to call the tool.
+- **An MCP server cannot start a run.** Archon talks to it only while its node runs.
+
+This workflow asks by mail and looks for the reply every half hour, for a day:
+
+```yaml
+name: ask-by-mail
+description: Ask by mail, then look for the reply every half hour
+provider: claude
+inputs:
+  to: { required: true }
+  question: { required: true }
+nodes:
+  - id: ask
+    mcp: .archon/mcp/mail.json
+    allowed_tools: []
+    prompt: |
+      Send one mail to $INPUTS.to with the mail tools. Subject: "Question $WORKFLOW_ID".
+      Text, unchanged: $INPUTS.question
+  - id: reply
+    depends_on: [ask]
+    loop_group:
+      max_iterations: 49          # now, then every half hour until a day has passed
+      until_bash: 'answered=$look.output.answered; [ "$answered" = true ]'
+      nodes:
+        - id: look
+          mcp: .archon/mcp/mail.json
+          allowed_tools: []
+          prompt: |
+            Find a reply from $INPUTS.to to the mail "Question $WORKFLOW_ID" with the mail tools.
+            Send nothing. Return its text, or answered: false when there is none.
+          output_format:
+            type: object
+            properties: { answered: { type: boolean }, text: { type: string } }
+            required: [answered, text]
+            additionalProperties: false
+        - id: keep
+          depends_on: [look]
+          bash: text=$look.output.text; printf '%s' "$text" > "$ARTIFACTS_DIR/reply.txt"
+        - id: later
+          depends_on: [keep]
+          when: "$look.output.answered == false"
+          wait: { duration_ms: 1800000 }
+  - id: use
+    depends_on: [reply]
+    bash: cat "$ARTIFACTS_DIR/reply.txt"
+```
+
+It needs a [waker](/guides/starts/#who-starts-the-work). The last look comes a day after the question, or a little later. Without a reply by then, the run fails after one more wait. If another program sees the reply, let it [signal the run](/guides/waits/#wait-for-an-event) instead of looking. A message is [untrusted text](/guides/event-sources/#event-text-is-untrusted), and a sender's address can be forged.
 
 ## Notices from your own workflows
 

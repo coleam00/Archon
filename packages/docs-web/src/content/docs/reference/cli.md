@@ -40,11 +40,14 @@ The exit code says what happened:
 |---|---|---|
 | 0 | The result | Go on |
 | 1 | `{ "ok": false, "error": "..." }` | The command was used wrongly, or Archon failed. Fix the command, or run `archon doctor`. The text is for reading, not for parsing |
-| 2 | `{ "ok": false, "refusal": { "code": "...", "message": "..." } }` | Archon understood and refused. Branch on `code`, never on `message` |
+| 2 | `{ "ok": false, "refusal": { "code": "...", "message": "..." } }` | The command was well formed, and Archon refused: what you named is not there or not unique, its state does not allow it, or you may not do it. Branch on `code`, never on `message` |
 
-- `--help` lists each `code` with its meaning. Some refusals carry more fields, such as `candidates` when a project's name is not unique.
-- A command can have more codes, such as 3 when a `--timeout` passed. `state`, `metrics`, `forge` and `chat` give 2 a meaning of their own. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
-- Test the exit code, not `ok`: reads such as `workflow get` and `workflow runs` print the data without it.
+- This holds for every command, with two exceptions: [`state`](/reference/state/) and [`forge`](/reference/forge/) print answers of their own when a call does not work, and give 2 a meaning of their own.
+- `--help` lists each `code` with its meaning. Some refusals carry more fields, such as `candidates` when a project's name is not unique. Some commands also print fields beside `refusal`, such as the `runId` you passed.
+- The exit code is the same without `--json`.
+- A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
+- A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
+- Test the exit code, not `ok`: reads such as `workflow get` and `workflow status` print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
@@ -55,8 +58,8 @@ If a call that starts work was cut off, look before you repeat it: `archon workf
 
 ## Name a project, run, item or ask
 
-- **Project:** its id, name or key, as `archon project list` prints them. Upper and lower case matter. The id never changes. The key is set when the project is registered and stays the same after a rename. When two projects share a name, the command refuses with both ids. The commands that change a project take its id or name, not its key.
-- **Run:** its full id. Commands that change a run accept nothing shorter. `workflow get`, `logs`, `artifacts` and `wait` also take the short id that `workflow runs` prints, but only in the run's project. `archon workflow runs --json` has the full ids.
+- **Project:** its id, name or key, as `archon project list` prints them. Upper and lower case matter. The id never changes. The key is set when the project is registered and stays the same after a rename. A name or key that matches several projects is refused with their ids.
+- **Run:** its full id. Commands that change a run accept nothing shorter. `workflow get`, `logs`, `artifacts` and `wait` also take the short id that `workflow runs` prints, but only in the run's project. `archon workflow runs --json` has the full ids. It prints a page, 20 runs or `--limit` up to 500. While `next` is not null, pass it as `--after` for the following page.
 - **Item:** its key together with its project, such as `--project my-app --item issue-42`. Most commands that act on a run take this in place of `--run`. When several runs match, they refuse and list them.
 - **Ask, or any other entry of attention:** its `ref`, copied whole from `archon workflow attention`. It names one question at one moment, so an answer that comes too late is refused and changes nothing. `archon workflow attention --all --json | jq '.items[] | select(.kind == "ask")'` lists the questions that wait for an answer.
 
@@ -71,11 +74,11 @@ These commands read the project of the folder you are in:
 
 In a script, do not depend on the folder:
 
-- `--cwd <checkout>` works on all of them.
+- `--cwd <checkout>` works on all of them. A relative path in a flag or an argument is read from `--cwd`, or from your current directory when you leave it out. Only `--stubs` and `--stubs-init` of `workflow dry-run` differ: they are read from the checkout root.
 - `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
-- `--project` works on `workflow attention` and `state`.
+- `--project` works on `workflow runs`, `workflow attention` and `state`.
 
-**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. `workflow runs` and `status` do the same in a repository that is not registered. The text output of `workflow runs --open` lists the whole install there without a note. With `--json`, all three set `scopeFallback: true` when they fall back this way, and `false` with `--all`. These have no such field: `workflow attention --watch`, which writes a note to stderr instead, and the reads of one run or item, such as `workflow attention <run-id>` and `workflow runs --item-of <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`, and their JSON has no `scopeFallback`.
+**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow status` does the same in a git repository that is not registered; in any other folder it fails. `workflow runs` lists the whole install, and `--json` says so with `project: null`. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 
@@ -108,8 +111,8 @@ archon workflow get "$id" --json | jq -e '.status == "completed" and .outcome !=
 ```
 
 - **In CI, keep `--no-worktree`.** The run then works on the commit that is checked out, also in a shallow clone. Without it, a run gets a new worktree cut from the base branch. It checks that code and not yours, and can pass. In a shallow clone it is refused.
-- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine.
-- Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` exits 1.
+- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine. Workflow keys that Archon ignores are named on stderr, so stdout stays one JSON document.
+- Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` fails.
 - `workflow wait` returns when the run ends or needs someone. Without `--timeout <seconds>` it waits as long as that takes. If your shell gives up first, call it again. The run does not notice.
 - `outcome` is `succeeded`, `failed`, or null when the workflow declares no verdict. A workflow that ends in one of several named outcomes has the name in `completed_outcome`.
 - To wait for many runs, use one stream in place of many waits: `archon workflow attention --watch --all --json`. [Watch runs](/getting-started/operate/#stream-the-queue) explains its lines, and [the attention stream](/reference/attention-stream/) is the contract for a program that must not miss one.

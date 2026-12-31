@@ -456,3 +456,25 @@ test('legacy snapshots and log replay without phase time retain creation across 
   expect(resumed.active_phase_started_at).toBeInstanceOf(Date);
   expect(await (await createFileWorkflowStore({ root })).getWorkflowRun(run.id)).toEqual(resumed);
 });
+
+test('a run whose files do not read is reported in the run list and hides no other', async () => {
+  const { root, store, run } = await fixture();
+  const healthy = await store.createWorkflowRun({
+    workflow_name: 'healthy',
+    user_message: '',
+    codebase_id: 'project',
+  });
+  for (const file of ['run.json', 'log.jsonl'])
+    await writeFile(join(root, 'runs', run.id, file), '{"private-sentinel"\n');
+  const listed = await store.listRuns({ limit: 10 });
+  // Its start is not known, so it comes last, and the place it leaves still pages.
+  expect(listed.map(({ position }) => position.id)).toEqual([healthy.id, run.id]);
+  expect(listed[1]?.run).toEqual({ type: 'degraded', reason: 'run_unreadable', runId: run.id });
+  expect(await store.listRuns({ after: listed[1]?.position, limit: 10 })).toEqual([]);
+  expect(await store.countRuns({})).toMatchObject({ all: 2, pending: 1 });
+  // Its project and status are not known either, so a list by one of them leaves it out.
+  expect(await store.listRuns({ codebaseId: 'project', limit: 10 })).toHaveLength(1);
+  expect(await store.listRuns({ statuses: ['pending'], limit: 10 })).toHaveLength(1);
+  expect(await store.countRuns({ codebaseId: 'project' })).toMatchObject({ all: 1 });
+  expect(await store.listOpenRunCandidates({})).toEqual([]);
+});

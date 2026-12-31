@@ -138,7 +138,12 @@ nodes:
         execution_owner: { pid: number };
       };
       for (const pid of [owner.pid, ...items]) {
-        if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch (error) {
+          // Once its owner is gone an item can end by itself before this kill.
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
         await until(`process ${String(pid)} to exit`, () => processHasExited(pid) || undefined);
       }
       writeFileSync(crashed, '');

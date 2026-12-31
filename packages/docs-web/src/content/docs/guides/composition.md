@@ -75,7 +75,7 @@ When the node behind a value may be skipped, pass `{ from: $fix.output.summary, 
 ```
 
 - **The child pauses:** your run pauses too. Answer the child: `archon workflow attention` lists it. An answer is only recorded: `archon serve` or `archon workflow wake` then continues the child. Without one, run `archon workflow resume --run <child-run-id>`: the child, not your run. When the child ends, your run continues.
-- **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
+- **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again, from the child's workflow file as it is now, so you can fix that file first. If your run has its own worktree, fix it there: a resume does not read the project's copy. A child from an installed pack keeps the version your run started with. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
 - **You cancel or abandon your run:** its children end too.
 - Children can start children, five levels deep. A workflow cannot start itself, directly or through another one: `archon validate workflows` reports it with the path, and a run refuses that start.
 
@@ -96,7 +96,7 @@ By default a child works in your run's checkout and sees its uncommitted files. 
 
 ## Run once per item of a list
 
-`fan_out` runs the workflow once for each item of a JSON array that an earlier node made:
+`fan_out` runs the workflow once for each item of a JSON array. An earlier node makes it, as here, or a workflow input holds it (`items: $INPUTS.areas`):
 
 ```yaml
 name: review-files
@@ -122,7 +122,7 @@ nodes:
 
 | Key | What it does |
 |---|---|
-| `items` | A whole output or one field that is a JSON array. Anything else fails the node. An empty array is fine |
+| `items` | A whole output, one field of it, or an input (`$INPUTS.<name>`) that is a JSON array. Anything else fails the node. An empty array is fine |
 | `as` | The input that gets the item. Required on `include`. On `workflow` the child also gets the item as `$ARGUMENTS` |
 | `max_parallel` | How many run at the same time. Default 5. On `workflow`, also `all` |
 | `join` | `all_done` (default) or `all_success` |
@@ -135,7 +135,9 @@ nodes:
 
 Use `include` for small steps that belong to your run. An included workflow that fans out cannot hold a `wait:`, and you cannot [dry-run](/guides/testing-workflows/) the node. Use `workflow` when each item needs its own run, may pause, or needs its own worktree.
 
-On a resume, completed items are not run again, and interrupted ones are. Failed items run again when the fan-out node itself failed or a crash interrupted it. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
+`archon workflow pause` takes effect between items: the running ones finish and no other starts until you resume. The resume goes on with the items that had not had their turn. An item that failed in its turn stays failed.
+
+On a resume, completed items are not run again, and interrupted ones are. Failed items run again when the fan-out node itself failed or a crash interrupted it. If you pause while they do, the next resume runs the ones that are left. Keep the list the same between tries: make it once and do not set `always_run` on that node. After a crash, see [the process of a run is gone](/guides/stop-and-resume/#the-process-of-a-run-is-gone).
 
 ### One by one, until something fails
 
@@ -204,4 +206,4 @@ nodes:
       form: approval
 ```
 
-Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as asks is usually better: see [items and stages](/guides/items-and-stages/).
+Your run goes on when every child has ended. Each answered child needs a waker or a resume, as [above](#start-a-child-run). If the questions belong to one issue and the work can stop until then, leaving them as [asks](/guides/asks/) is usually better.

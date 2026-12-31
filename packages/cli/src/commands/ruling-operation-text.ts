@@ -11,7 +11,7 @@ import type {
 } from '@archon/core/operations/ruling-operations';
 import { projectLabel, projectSelector } from '@archon/workflows/schemas/registered-project';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { startText, withdrawCommand } from '@archon/workflows/start-commands';
 
 type RulingEntries = typeof rulingOperationEntries;
 type RulingResult = Parameters<OperationText<RulingEntries['rulingRecord']>['text']>[0];
@@ -20,8 +20,8 @@ type RulingResult = Parameters<OperationText<RulingEntries['rulingRecord']>['tex
 function unreachedLine(start: UnreachedStart, project: string, itemKey: string): string {
   const workflow = start.workflow ?? 'unreadable launch';
   return start.phase === 'queued'
-    ? `  ${workflow}, queued (received ${start.receivedAt}): \`${withdrawCommand(start.requestId)}\` stops it`
-    : `  ${workflow}, not yet prepared (receipt ${start.receiptId}, received ${start.receivedAt}): \`${withdrawCommand(start.receiptId, start.bindingId)}\` stops it, or \`archon hold set --project ${project} --item ${itemKey}\` keeps it from starting meanwhile`;
+    ? `  ${workflow}, queued (received ${start.receivedAt}): \`${withdrawCommand({ startId: start.requestId })}\` stops it`
+    : `  ${workflow}, not yet prepared (${startText(start)}, received ${start.receivedAt}): \`${withdrawCommand(start)}\` stops it, or \`archon hold set --project ${project} --item ${itemKey}\` keeps it from starting meanwhile`;
 }
 
 /** What the ruling did (`done`) and to which item, then `none` or `lead` and a line per unreached start. */

@@ -26,12 +26,24 @@ export const validationErrorHook: DefaultHook = (result, c): Response | undefine
 
 /** App-wide error handler: turns an error thrown during a request into the `{ error }` response. */
 export const appErrorHandler: ErrorHandler = (err, c) => {
-  // The only HTTPException a route raises is the JSON body validator's 400 for an
-  // unparsable body: no route validates a form body at runtime, and Archon code
-  // throws none. Its message is not forwarded, so no exception text reaches the client.
+  // The only HTTPExceptions a route raises are about its body: the validator's 400 for
+  // unparsable JSON, and `@hono/zod-openapi`'s 415 for a body whose Content-Type is missing
+  // or not one the route declares. No route validates a form body at runtime, and Archon code
+  // throws none. Their messages are not forwarded, so no exception text reaches the client.
+  // Both answer 400, the status the routes document for a refused body.
   if (err instanceof HTTPException && err.status === 400) {
     getLog().warn({ path: c.req.path, method: c.req.method }, 'request_body_malformed_json');
     return c.json({ error: 'Malformed JSON in request body' } satisfies ErrorResponse, 400);
+  }
+  if (err instanceof HTTPException && err.status === 415) {
+    getLog().warn({ path: c.req.path, method: c.req.method }, 'request_body_media_type_refused');
+    return c.json(
+      {
+        error:
+          'Missing or unsupported Content-Type for the request body; send JSON as application/json',
+      } satisfies ErrorResponse,
+      400
+    );
   }
   getLog().error({ err, path: c.req.path, method: c.req.method }, 'unhandled_request_error');
   return c.json({ error: 'Internal server error' } satisfies ErrorResponse, 500);

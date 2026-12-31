@@ -1,51 +1,59 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
 import {
-  assertWorkflowRequirementsMet,
+  assertStartRequirements,
+  unmetRequirement,
   WorkflowRequirementError,
   resolveTopLevelInputs,
   WorkflowMissingInputsError,
 } from './workflow-requirements';
-import { WorkflowInputContractError } from '../workflow-inputs';
+import { missingInputsText, WorkflowInputContractError } from '../workflow-inputs';
 
-describe('assertWorkflowRequirementsMet', () => {
-  test('passes when there are no requirements', () => {
-    expect(() => assertWorkflowRequirementsMet({}, { githubConnected: false })).not.toThrow();
-    expect(() =>
-      assertWorkflowRequirementsMet({ requires: [] }, { githubConnected: false })
-    ).not.toThrow();
+describe('unmetRequirement', () => {
+  const github = { requires: ['github' as const] };
+  const host = (token?: string) => ({
+    isPerUserGitHubEnabled: () => true,
+    getUserGithubToken: mock(async (_userId: string) => token),
   });
 
-  test('passes when github is required and the user is connected', () => {
-    expect(() =>
-      assertWorkflowRequirementsMet({ requires: ['github'] }, { githubConnected: true })
-    ).not.toThrow();
+  test('is met by a usable connection of the user it is asked for, and by nothing else', async () => {
+    const connected = host('token');
+    expect(await unmetRequirement(connected, github, 'user-a')).toBeUndefined();
+    expect(connected.getUserGithubToken.mock.calls).toEqual([['user-a']]);
+    // The host answers undefined both for no connection and for one it cannot read.
+    expect(await unmetRequirement(host(), github, 'user-a')).toBe('github');
   });
 
-  test('throws WorkflowRequirementError when github is required but not connected', () => {
-    let thrown: unknown;
-    try {
-      assertWorkflowRequirementsMet({ requires: ['github'] }, { githubConnected: false });
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeInstanceOf(WorkflowRequirementError);
-    expect((thrown as WorkflowRequirementError).requirement).toBe('github');
-    // user-facing message names a connect path
-    expect((thrown as WorkflowRequirementError).message).toContain('archon auth github');
+  test('refuses a start with the step that connects', async () => {
+    const refused = assertStartRequirements(host(), github, 'user-a');
+    await expect(refused).rejects.toBeInstanceOf(WorkflowRequirementError);
+    await expect(refused).rejects.toThrow('archon auth github');
+    await assertStartRequirements(host('token'), github, 'user-a');
+  });
+
+  test('reads no connection where there is nothing to check', async () => {
+    const deps = host();
+    expect(await unmetRequirement(deps, {}, 'user-a')).toBeUndefined();
+    expect(await unmetRequirement(deps, { requires: [] }, 'user-a')).toBeUndefined();
+    // A run with no user spends the server's credentials.
+    expect(await unmetRequirement(deps, github, null)).toBeUndefined();
+    const solo = { ...deps, isPerUserGitHubEnabled: () => false };
+    expect(await unmetRequirement(solo, github, 'user-a')).toBeUndefined();
+    expect(deps.getUserGithubToken).not.toHaveBeenCalled();
   });
 });
 
 describe('resolveTopLevelInputs (#2470, #2554)', () => {
   test('returns undefined with no declared inputs and nothing supplied', () => {
-    expect(resolveTopLevelInputs({}, undefined)).toBeUndefined();
-    expect(resolveTopLevelInputs({ inputs: {} }, undefined)).toBeUndefined();
+    expect(resolveTopLevelInputs({}, undefined, '')).toBeUndefined();
+    expect(resolveTopLevelInputs({ inputs: {} }, undefined, '')).toBeUndefined();
   });
 
   test('passes when all declared inputs are optional or defaulted', () => {
     expect(
       resolveTopLevelInputs(
         { inputs: { a: { default: 'x' }, b: { description: 'opt' } } },
-        undefined
+        undefined,
+        ''
       )
     ).toBeUndefined();
   });
@@ -56,7 +64,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     expect(
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, style: { default: 'strict' } } },
-        { diff: 'D' }
+        { diff: 'D' },
+        ''
       )
     ).toEqual({ diff: 'D' });
   });
@@ -65,7 +74,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     expect(
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, plan: { required: true } } },
-        { diff: 'D', plan: 'P' }
+        { diff: 'D', plan: 'P' },
+        ''
       )
     ).toEqual({ diff: 'D', plan: 'P' });
   });
@@ -78,7 +88,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
           name: 'block',
           inputs: { diff: { required: true }, plan: { required: true }, style: { default: 's' } },
         },
-        undefined
+        undefined,
+        ''
       );
     } catch (err) {
       thrown = err;
@@ -98,7 +109,8 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
     try {
       resolveTopLevelInputs(
         { name: 'block', inputs: { diff: { required: true }, plan: { required: true } } },
-        { diff: 'D' }
+        { diff: 'D' },
+        ''
       );
     } catch (err) {
       thrown = err;
@@ -109,7 +121,7 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
   test('rejects an undeclared key the same way a composing `with:` map is rejected', () => {
     let thrown: unknown;
     try {
-      resolveTopLevelInputs({ name: 'block', inputs: { style: {} } }, { stlye: 'terse' });
+      resolveTopLevelInputs({ name: 'block', inputs: { style: {} } }, { stlye: 'terse' }, '');
     } catch (err) {
       thrown = err;
     }
@@ -121,8 +133,21 @@ describe('resolveTopLevelInputs (#2470, #2554)', () => {
   });
 
   test('a workflow declaring no inputs keeps Phase-1 passthrough for supplied values', () => {
-    expect(resolveTopLevelInputs({ name: 'legacy' }, { anything: 'goes' })).toEqual({
+    expect(resolveTopLevelInputs({ name: 'legacy' }, { anything: 'goes' }, '')).toEqual({
       anything: 'goes',
     });
+  });
+
+  test('the message fills its input, and a start without one is refused with the shared text', () => {
+    const workflow = {
+      name: 'fix',
+      inputs: { task: { required: true, from: 'message' as const } },
+    };
+    expect(resolveTopLevelInputs(workflow, undefined, 'the bug')).toEqual({ task: 'the bug' });
+    expect(resolveTopLevelInputs(workflow, { task: 'the bug' }, '')).toEqual({ task: 'the bug' });
+    expect(() => resolveTopLevelInputs(workflow, undefined, '  ')).toThrow(
+      missingInputsText(workflow, ['task'], () => '')
+    );
+    expect(() => resolveTopLevelInputs(workflow, { task: 'a' }, 'b')).toThrow('gives both');
   });
 });

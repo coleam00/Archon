@@ -15,14 +15,14 @@ const registrar = new SqliteAdapter(join(root, 'test.db'));
 // The registrar waits on the deletion that shares its event loop: with a zero busy
 // timeout it waits in the adapter's async backoff instead of blocking that loop.
 await registrar.query('PRAGMA busy_timeout = 0');
-let afterContainerRead: (() => Promise<void>) | undefined;
+let afterFirstRead: (() => Promise<void>) | undefined;
 const withTransaction: IDatabase['withTransaction'] = fn =>
   db.withTransaction(query =>
     fn(async <U>(sql: string, params?: unknown[]) => {
       const result = await query<U>(sql, params);
-      if (sql.includes("provider = 'container'") && afterContainerRead) {
-        const hook = afterContainerRead;
-        afterContainerRead = undefined;
+      if (afterFirstRead) {
+        const hook = afterFirstRead;
+        afterFirstRead = undefined;
         await hook();
       }
       return result;
@@ -102,9 +102,8 @@ test('a registration racing deletion waits for it and cannot leave an orphan', a
     default_cwd: '/repos/concurrent-delete',
   });
   let registration: Promise<unknown> | undefined;
-  afterContainerRead = async () => {
-    // Issued after the guard read; the deletion holds the write lock, so it cannot land
-    // between that read and the delete.
+  afterFirstRead = async () => {
+    // The deletion holds the write lock from its start, so this cannot land before the delete.
     // Settled to its error here: on Windows, Bun's `.rejects` on a promise started inside
     // the adapter's transaction scope can block the event loop (see sqlite-resources.ts).
     registration = registrar
@@ -120,7 +119,7 @@ test('a registration racing deletion waits for it and cannot leave an orphan', a
       );
   };
   await deleteCodebase(project.id);
-  expect(afterContainerRead).toBeUndefined();
+  expect(afterFirstRead).toBeUndefined();
   expect(await getCodebase(project.id)).toBeNull();
   expect(await registration).toMatchObject({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' });
 });

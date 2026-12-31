@@ -74,7 +74,6 @@ mock.module('node:fs/promises', () => ({
 /** The real implementations, for a test that needs one behind its spy. */
 export const realGit = {
   getCanonicalRepoPath: git.getCanonicalRepoPath,
-  readWorktreeRegistration: git.readWorktreeRegistration,
   syncWorkspace: git.syncWorkspace,
 };
 
@@ -93,7 +92,9 @@ export const readWorktreeLockSpy = spyOn(git, 'readWorktreeLock');
 export const readWorktreeRegistrationSpy = spyOn(git, 'readWorktreeRegistration');
 export const getDefaultBranchSpy = spyOn(git, 'getDefaultBranch');
 export const inspectRemoteBranchSpy = spyOn(git, 'inspectRemoteBranch');
+export const localBranchExistsSpy = spyOn(git, 'localBranchExists');
 export const chooseRemoteSpy = spyOn(git, 'chooseRemote');
+export const fetchBaseBranchSpy = spyOn(git, 'fetchBaseBranch');
 export const syncWorkspaceSpy = spyOn(git, 'syncWorkspace');
 export const refreshWorktreeIndexSpy = spyOn(git, 'refreshWorktreeIndex');
 
@@ -113,19 +114,6 @@ export const ranGitOn = (token: string, path: string): boolean =>
       args.includes(token) &&
       args.some(arg => path === arg || path.startsWith(`${arg}/`) || path.startsWith(`${arg}\\`))
   );
-
-export const syncResult = (
-  branch = 'main',
-  mode: git.WorkspaceSyncMode = 'fetch-only'
-): git.WorkspaceSyncResult => ({
-  branch: git.toBranchName(branch),
-  synced: true,
-  mode,
-  state: 'in_sync',
-  previousHead: '',
-  newHead: '',
-  updated: false,
-});
 
 export const REPO = git.toRepoPath('/workspace/repo');
 export const issueRequest: IsolationRequest = {
@@ -205,7 +193,9 @@ export function resetWorktreeMocks(): void {
     readWorktreeRegistrationSpy,
     getDefaultBranchSpy,
     inspectRemoteBranchSpy,
+    localBranchExistsSpy,
     chooseRemoteSpy,
+    fetchBaseBranchSpy,
     syncWorkspaceSpy,
     refreshWorktreeIndexSpy,
   ]) {
@@ -240,10 +230,19 @@ export function resetWorktreeMocks(): void {
   // Git lists no worktree at the target path unless a test says otherwise.
   readWorktreeRegistrationSpy.mockResolvedValue(null);
   getDefaultBranchSpy.mockResolvedValue(git.toBranchName('main'));
-  // The remote has none of a test's branches unless the test says otherwise.
+  // Neither the remote nor the repository has any of a test's branches unless the test says otherwise.
   inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: false });
+  localBranchExistsSpy.mockResolvedValue(false);
   chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'origin' });
-  syncWorkspaceSpy.mockResolvedValue(syncResult());
+  fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('main'));
+  syncWorkspaceSpy.mockResolvedValue({
+    branch: git.toBranchName('main'),
+    synced: true,
+    state: 'in_sync',
+    previousHead: '',
+    newHead: '',
+    updated: false,
+  });
   // The real refresh waits for the next wall-clock second.
   refreshWorktreeIndexSpy.mockResolvedValue(undefined);
 }

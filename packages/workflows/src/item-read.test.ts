@@ -737,7 +737,10 @@ describe('reading an item', () => {
       ...source,
       // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
-        const stop = await stoppedQueueItem(source.store, failed);
+        const stop = await stoppedQueueItem(
+          { ...source.store, readCheckoutRefusal: async () => undefined },
+          failed
+        );
         return stop === null || holding !== null ? [] : [stop];
       },
       store: {
@@ -806,6 +809,7 @@ describe('reading an item', () => {
         listAllHeldItemStarts: async () => [
           {
             ...heldFields,
+            startId: 'ambiguous-start',
             receiptId: 'ambiguous',
             itemKey: item.key,
             projectKey: null,
@@ -814,6 +818,7 @@ describe('reading an item', () => {
           // Another key's unplaced start is not this item's to report.
           {
             ...heldFields,
+            startId: 'elsewhere-start',
             receiptId: 'elsewhere',
             itemKey: 'issue-99',
             projectKey: null,
@@ -827,6 +832,7 @@ describe('reading an item', () => {
     expect(read?.degraded).toContainEqual({
       type: 'degraded',
       reason: 'held_start_unplaced',
+      startId: 'ambiguous-start',
       receiptId: 'ambiguous',
       workflow: 'deliver',
       message: 'the checkout matches two projects',
@@ -1258,6 +1264,21 @@ describe('reading an item', () => {
     expect(read?.skipped.map(start => [start.requestId, start.heldBehind])).toEqual([
       ['skipped-deliver', behindSecond],
     ]);
+    // Asked to stop, the holder says so: only abandon then ends it as asked.
+    const stopRequested = { at: '2026-11-01T13:00:00.000Z', by: 'ana' };
+    const stopping = { ...second, metadata: { ...second.metadata, stop_requested: stopRequested } };
+    const asked = await readItem(
+      {
+        ...held,
+        store: {
+          ...held.store,
+          getItemRuns: async () => ({ item, runs: [first, stopping, waiting], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(asked?.runs.at(-1)?.heldBehind).toEqual({ ...behindSecond, stopRequested });
     // The lost owner is also the item's open question, as attention lists it, and the item
     // stands stopped at that run rather than running.
     expect(read?.questions).toMatchObject([{ kind: 'owner_lost', run: { id: 'second' } }]);

@@ -7,9 +7,14 @@ import {
 } from '@archon/workflows/terminal-record';
 import type { RunTerminalStatus, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
-import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
+import {
+  NODE_STATE_EVENT_TYPES,
+  runEndUsageWrite,
+  type RunEndUsage,
+} from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
-import { getDatabase } from './connection';
+import { getDatabase, getDialect } from './connection';
+import { mergeMetadata } from './metadata-merge';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
@@ -22,6 +27,27 @@ export async function observeRunTerminalArtifacts(id: string): Promise<TerminalA
     [id]
   );
   return observeTerminalArtifacts(result.rows);
+}
+
+/**
+ * Store what a run ended in this transaction has spent (`runEndUsageWrite`), before its
+ * terminal event. `run` is its row as locked before that end, so this takes no further lock.
+ */
+export async function writeEndUsage(
+  query: IDatabase['query'],
+  run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'> | undefined,
+  usage: RunEndUsage | undefined,
+  end?: 'cancelled' | 'failed'
+): Promise<void> {
+  const write = run && runEndUsageWrite(run, usage, end);
+  if (!run || !write) return;
+  await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id: run.id },
+    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
+    [run.id, JSON.stringify(write.metadata)],
+    { query }
+  );
+  for (const row of write.rows) await insertWorkflowEvent(query, row);
 }
 
 /**

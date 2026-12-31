@@ -28,9 +28,13 @@ const mockListDueWorkflowContinuations = mock(
 const mockDeferWorkflowContinuation = mock(async () => undefined);
 const mockUpdateWorkflowRun = mock(async () => undefined);
 const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true }));
+const mockExpireAttentionWait = mock<IWorkflowStore['expireAttentionWait']>(async () => ({
+  expired: true,
+}));
 const store = {
   listDueWorkflowContinuations: mockListDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
+  expireAttentionWait: mockExpireAttentionWait,
   updateWorkflowRun: mockUpdateWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
 };
@@ -181,6 +185,56 @@ describe('continuation host scanner', () => {
     expect(resume).not.toHaveBeenCalled();
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
+  describe('a question past its deadline', () => {
+    const now = new Date('2026-08-24T11:00:01.000Z');
+    const cursor = { kind: 'answered' as const, nodeId: 'ask', pauseId: 'ask-1' };
+    beforeEach(() => {
+      mockExpireAttentionWait.mockReset();
+      mockListDueWorkflowContinuations.mockResolvedValue([
+        run('overdue', 'paused', {
+          wait: {
+            owner: 'node',
+            nodeId: 'ask',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'ask-1',
+            message: 'Ship it?',
+            waitingSince: '2026-08-24T10:00:00.000Z',
+            deadlineAt: '2026-08-24T11:00:00.000Z',
+          },
+        }),
+      ]);
+    });
+    // `expired: false`: an operator's answer landed first, and the run continues with it.
+    test.each([true, false])(
+      'is expired before its run continues as an answered one (expired: %s)',
+      async expired => {
+        const order: string[] = [];
+        mockExpireAttentionWait.mockImplementation(async () => {
+          order.push('expire');
+          return { expired };
+        });
+        const resume = mock(async (_run: WorkflowRun, _cursor: WorkflowResumeCursor) => {
+          order.push('resume');
+          return true;
+        });
+        await expect(scanDueWorkflowContinuations(now, resume)).resolves.toBe(1);
+        expect(order).toEqual(['expire', 'resume']);
+        expect(mockExpireAttentionWait).toHaveBeenCalledWith('overdue', 'ask-1', now);
+        expect(resume.mock.calls[0]?.[1]).toEqual(cursor);
+      }
+    );
+    test('is neither continued nor deferred when the expiry could not be written', async () => {
+      const error = new Error('database is locked');
+      mockExpireAttentionWait.mockRejectedValue(error);
+      const resume = mock(async () => ({ kind: 'unavailable' as const, reason: 'not reached' }));
+      expect(await wakeDueWorkflowContinuations(store, now, resume)).toEqual([
+        { runId: 'overdue', kind: 'failed', error },
+      ]);
+      expect(resume).not.toHaveBeenCalled();
+      expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+    });
+  });
   test('resumes a paused wait even when the run retains historical quota metadata', async () => {
     const scheduled = {
       reason: 'quota' as const,
@@ -229,7 +283,8 @@ describe('continuation host scanner', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       'wait-poison',
       '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -292,7 +347,8 @@ describe('a refused continuation keeps the wake report kinds', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       id,
       kind === 'waiting_for_capacity' ? '2026-08-24T11:00:00.000Z' : '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -355,6 +411,37 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
       metadata: { scheduled_resume: null, stop_reason: { reason: 'outcome_unknown' } },
     });
     expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
+  test('a failed run whose user lacks a required connection loses its scheduled resume', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('unconnected-quota', 'failed', {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-08-24T11:00:00.000Z',
+          deadlineAt: '2026-08-25T11:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 2,
+          error: 'usage limit reached',
+        },
+      }),
+    ]);
+    const outcomes = await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: {
+        kind: 'requirement_unmet',
+        message: 'connect first',
+        requirement: 'github',
+        userId: 'user-a',
+      },
+    }));
+    expect(outcomes).toEqual([
+      { runId: 'unconnected-quota', kind: 'requirement_unmet', message: 'connect first' },
+    ]);
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('unconnected-quota', {
+      metadata: { scheduled_resume: null },
+    });
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
 
@@ -422,7 +509,8 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
     'full',
     '2026-08-24T11:00:00.000Z',
-    timeCursor
+    timeCursor,
+    undefined
   );
 });
 
@@ -506,7 +594,8 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
         expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
           candidate.id,
           new Date(now.getTime() + 60_000).toISOString(),
-          timeCursor
+          timeCursor,
+          undefined
         );
       } finally {
         reader.mockRestore();
@@ -578,7 +667,8 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     } finally {
       reader.mockRestore();
@@ -856,7 +946,8 @@ async function expectDiscoveryRecovery(
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     }
   } finally {

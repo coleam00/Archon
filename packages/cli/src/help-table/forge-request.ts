@@ -87,7 +87,11 @@ export function exampleTemplates(schema: unknown, name = 'value'): string[] {
   if (!isSchema(schema)) throw new Error(`request schema at '${name}' is not an object`);
   if ('const' in schema) return [JSON.stringify(schema.const)];
   if (Array.isArray(schema.enum)) return [choiceTemplate(name, schema.enum)];
-  const alternatives = schema.anyOf ?? schema.oneOf;
+  // `type: ['string', 'null']` states the same choice as an `anyOf` of the two.
+  const alternatives =
+    schema.anyOf ??
+    schema.oneOf ??
+    (Array.isArray(schema.type) ? schema.type.map(type => ({ ...schema, type })) : undefined);
   if (Array.isArray(alternatives)) {
     // A `null` alternative adds no template: the request type above the example shows `| null`.
     const valued = alternatives.filter(

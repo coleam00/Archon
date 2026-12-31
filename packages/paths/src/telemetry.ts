@@ -53,7 +53,7 @@ export function captureWorkflowInvoked(props: WorkflowInvokedProperties): void {
  * the process that reports them. This (not just `workflow_invoked`) is what makes
  * active-install / DAU metrics honest, since users who only run
  * `doctor`/`serve`/chat would otherwise be invisible. Machine context rides
- * along via the registered super-properties. Also shows the first-run notice.
+ * along on every event. Also shows the first-run notice.
  */
 export function captureArchonStarted(props: ArchonStartedProperties): void {
   if (isTelemetryDisabled()) return;

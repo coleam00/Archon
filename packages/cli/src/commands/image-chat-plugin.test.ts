@@ -142,14 +142,14 @@ for (const mutation of ['identity', 'executable', 'files', 'descriptor'] as cons
 }
 
 dockerTest(
-  'existing Slack from another source is retained byte for byte, without reading the bundle',
+  'existing Slack from another source is retained byte for byte, whatever its version',
   async () => {
     const data = await fixture();
     await data.install();
     const original = receiptPath(data.pluginsDir, IMAGE_SLACK_PLUGIN);
     const installed = chatReceiptSchema.parse(JSON.parse(await readFile(original, 'utf8')));
     installed.id = 'operator/slack';
-    installed.tag = 'operator-pin';
+    installed.tag = 'v0.0.1';
     const selected = receiptPath(data.pluginsDir, installed.id);
     await mkdir(dirname(selected), { recursive: true });
     await writeFile(selected, JSON.stringify(installed));
@@ -161,7 +161,7 @@ dockerTest(
     await data.install();
     expect(await readFile(selected)).toEqual(before);
     expect(await Bun.file(data.marker).exists()).toBe(false);
-    expect(JSON.stringify(log.mock.calls)).toContain('retained operator/slack@operator-pin');
+    expect(JSON.stringify(log.mock.calls)).toContain('retained operator/slack@v0.0.1');
   }
 );
 
@@ -237,6 +237,123 @@ dockerTest('unrelated broken receipts do not prevent fresh or retained Slack', a
   expect(await readFile(selected)).toEqual(before);
 });
 
+/** An install of the image's plugin at `installedTag`, then an image that carries `v0.21.2`. */
+async function upgradeFixture(installedTag: string) {
+  const data = await fixture();
+  data.receipt.tag = installedTag;
+  await data.saveBundle();
+  await data.install();
+  const binary = join(data.pluginsDir, 'archon-chat-slack');
+  const receiptFile = receiptPath(data.pluginsDir, IMAGE_SLACK_PLUGIN);
+  const state = async () => ({
+    binary: await readFile(binary, 'utf8'),
+    receipt: await readFile(receiptFile, 'utf8'),
+  });
+  const before = await state();
+  const bytes = Buffer.from(`${before.binary}# the image's version\n`);
+  await writeFile(join(data.bundleDir, 'archon-chat-slack'), bytes);
+  data.receipt.tag = 'v0.21.2';
+  data.receipt.commit = 'b'.repeat(40);
+  data.receipt.files[0]!.sha256 = createHash('sha256').update(bytes).digest('hex');
+  await data.saveBundle();
+  return { ...data, bytes, before, state };
+}
+
+dockerTest('an older Slack of the image source is updated from the bundle, offline', async () => {
+  const data = await upgradeFixture('v0.12.1');
+  const fetch = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected network'));
+  const log = spyOn(console, 'log').mockImplementation(() => undefined);
+  await data.install();
+  const [installed] = await readReceipts(data.pluginsDir);
+  expect(installed).toEqual({ ...data.receipt, installedAt: expect.any(String) });
+  expect((await data.state()).binary).toBe(data.bytes.toString());
+  expect(fetch).not.toHaveBeenCalled();
+  expect(log.mock.calls.flat().filter(line => String(line).startsWith('Updated '))).toEqual([
+    expect.stringMatching(/v0\.12\.1 .* -> .* v0\.21\.2 /),
+  ]);
+});
+
+for (const tag of ['v0.21.2', 'v0.22.0', 'operator-build']) {
+  dockerTest(`Slack at ${tag} is not replaced by the image's v0.21.2`, async () => {
+    const data = await upgradeFixture(tag);
+    await data.install();
+    expect(await data.state()).toEqual(data.before);
+  });
+}
+
+for (const failure of ['tampered bundle', 'missing bundle', 'held lock', 'publication'] as const) {
+  dockerTest(`a failed update (${failure}) keeps the installed Slack and the start`, async () => {
+    const data = await upgradeFixture('v0.12.1');
+    if (failure === 'tampered bundle')
+      await writeFile(join(data.bundleDir, 'archon-chat-slack'), 'tampered');
+    if (failure === 'missing bundle') await rm(data.bundleDir, { recursive: true });
+    if (failure === 'held lock') await mkdir(join(data.pluginsDir, '.mutation-lock'));
+    if (failure === 'publication') {
+      const realRename = fs.rename;
+      const binary = join(data.pluginsDir, 'archon-chat-slack');
+      let refused = false;
+      spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+        if (target === binary && !refused) {
+          refused = true;
+          throw new Error('injected publication failure');
+        }
+        return realRename(source, target);
+      });
+    }
+    const error = spyOn(console, 'error').mockImplementation(() => undefined);
+    await data.install();
+    expect(await data.state()).toEqual(data.before);
+    expect(error.mock.calls.flat().join('\n')).toContain(
+      `Slack was not updated and stays at ${IMAGE_SLACK_PLUGIN}@v0.12.1`
+    );
+  });
+}
+
+dockerTest(
+  'a start after one stopped between the two moves ends with a working Slack',
+  async () => {
+    const data = await upgradeFixture('v0.12.1');
+    const start = `
+    const { provisionImageSlack } = await import(${JSON.stringify(join(import.meta.dir, 'image-chat-plugin.ts'))});
+    await provisionImageSlack(${JSON.stringify(data.bundleDir)}, ${JSON.stringify(data.env)});
+  `;
+    const preload = join(
+      import.meta.dir,
+      '../../../../scripts/fixtures/stop-plugin-change.preload.ts'
+    );
+    const child = Bun.spawn([process.execPath, '--preload', preload, '-e', start], {
+      env: { ...process.env, STOP_BEFORE_RENAME_TO: 'archon-chat-slack' },
+      stdout: 'ignore',
+      stderr: 'inherit',
+    });
+    await child.exited;
+    expect(child.signalCode).toBe('SIGKILL');
+    expect(await Bun.file(join(data.pluginsDir, 'archon-chat-slack')).exists()).toBe(false);
+    await data.install();
+    expect((await data.state()).binary).toBe(data.bytes.toString());
+    expect(await readReceipts(data.pluginsDir)).toMatchObject([{ tag: 'v0.21.2' }]);
+  }
+);
+
+dockerTest(
+  'an update that cannot be undone stops the start, and the next one recovers',
+  async () => {
+    const data = await upgradeFixture('v0.12.1');
+    const realRename = fs.rename;
+    const binary = join(data.pluginsDir, 'archon-chat-slack');
+    const rename = spyOn(fs, 'rename').mockImplementation((source, target) =>
+      target === binary ? Promise.reject(new Error('injected failure')) : realRename(source, target)
+    );
+    const error = spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(data.install()).rejects.toThrow('could not be undone');
+    await expect(data.install()).rejects.toThrow('could not be undone');
+    expect(error).not.toHaveBeenCalled();
+    rename.mockRestore();
+    await data.install();
+    expect((await data.state()).binary).toBe(data.bytes.toString());
+  }
+);
+
 dockerTest('retained Slack does not require the mutation lock', async () => {
   const data = await fixture();
   await data.install();
@@ -305,11 +422,9 @@ dockerTest(
     expect(refused).toBe(true);
     expect(await readReceipts(data.pluginsDir)).toEqual([]);
     expect(await Bun.file(join(data.pluginsDir, 'archon-chat-slack')).exists()).toBe(false);
-    expect(
-      (await readdir(data.pluginsDir)).filter(
-        path => path === '.mutation-lock' || path.includes('.partial')
-      )
-    ).toEqual([]);
+    expect((await readdir(data.pluginsDir)).filter(path => path.startsWith('.'))).toEqual([
+      '.mutation-lock.db',
+    ]);
   }
 );
 

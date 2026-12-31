@@ -622,7 +622,8 @@ export class SqliteAdapter implements IDatabase {
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
         completed_outcome TEXT,
-        files_retired_at TEXT
+        files_retired_at TEXT,
+        owner_seen_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.
@@ -911,6 +912,14 @@ export class SqliteAdapter implements IDatabase {
           REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
+      -- The content of a refused message; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
+        receipt_id TEXT PRIMARY KEY REFERENCES remote_agent_start_receipts(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        headers TEXT NOT NULL,
+        kept_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
         resource_key TEXT PRIMARY KEY,
         capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
@@ -1039,6 +1048,22 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      -- MCP clients' webhook subscriptions to events; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_mcp_event_subscriptions (
+        id TEXT PRIMARY KEY NOT NULL,
+        principal TEXT NOT NULL,
+        event_name TEXT NOT NULL,
+        arguments TEXT NOT NULL,
+        callback_url TEXT NOT NULL,
+        secret_encrypted TEXT NOT NULL,
+        previous_secret_encrypted TEXT,
+        previous_secret_expires_at TEXT,
+        token_kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
       -- Workflow events table
       CREATE TABLE IF NOT EXISTS remote_agent_workflow_events (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -1100,7 +1125,6 @@ export class SqliteAdapter implements IDatabase {
       CREATE INDEX IF NOT EXISTS idx_isolation_codebase ON remote_agent_isolation_environments(codebase_id);
       CREATE INDEX IF NOT EXISTS idx_isolation_workflow ON remote_agent_isolation_environments(workflow_type, workflow_id);
       CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation ON remote_agent_workflow_runs(conversation_id);
-      CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON remote_agent_workflow_runs(status);
       CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id ON remote_agent_workflow_events(workflow_run_id);
       CREATE INDEX IF NOT EXISTS idx_workflow_events_type ON remote_agent_workflow_events(event_type);
       CREATE INDEX IF NOT EXISTS idx_workflow_events_run_type ON remote_agent_workflow_events(workflow_run_id, event_type);
@@ -1165,6 +1189,10 @@ export const sqliteDialect: SqlDialect = {
 
   timestamp(at: Date): string {
     return at.toISOString().replace('T', ' ').replace('Z', '');
+  },
+
+  instant(expr: string): string {
+    return `julianday(${expr})`;
   },
 
   jsonMerge(column: string, paramIndex: number): string {

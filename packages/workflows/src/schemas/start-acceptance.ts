@@ -1,12 +1,21 @@
 import { z } from 'zod';
-import { operatorStartCommand, withdrawCommand } from '../trigger-commands';
+import type { RecordedStart } from '../recorded-starts';
+import {
+  operatorStartCommand,
+  replacedStartText,
+  startSubject,
+  withdrawCommand,
+} from '../start-commands';
+import type { KeptSourceMessage } from '../webhook-source-plugin';
 import type { SourceReceiptAcceptance } from './resource-start';
+import { startIdSchema } from './start-id';
 
 /**
  * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
- * `runId` is the run it admitted or queued, else null.
+ * `runId` is the run it admitted or queued, else null: the start's id, which it has all along.
  */
 export const startStandingSchema = z.object({
+  startId: startIdSchema,
   status: z.enum(['admitted', 'queued', 'pending']),
   runId: z.string().nullable(),
 });
@@ -17,7 +26,9 @@ export type StartStanding = z.infer<typeof startStandingSchema>;
  * or the run it admitted is live. `receiptId` is the restart's. See
  * `IStartAcceptanceStore.openRestarts`.
  */
-export const openRestartSchema = startStandingSchema.extend({ receiptId: z.string() });
+export const openRestartSchema = startStandingSchema.extend({
+  receiptId: z.string(),
+});
 export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /**
@@ -29,11 +40,11 @@ export const reportedOpenRestartSchema = openRestartSchema.extend({
 });
 export type ReportedOpenRestart = z.infer<typeof reportedOpenRestartSchema>;
 
-/** The one place that decides whether an open restart can be withdrawn, and by which id. */
+/** The one place that decides whether an open restart can be withdrawn. */
 export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
   return restart.status === 'admitted'
     ? restart
-    : { ...restart, withdrawCommand: withdrawCommand(restart.runId ?? restart.receiptId) };
+    : { ...restart, withdrawCommand: withdrawCommand(restart) };
 }
 
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */
@@ -44,14 +55,29 @@ export class ItemStartsMovedError extends Error {
   }
 }
 
+/** What starts the work of a refused start that is not retried any more. */
+function startAnewText({ bindingId }: RecordedStart): string {
+  const command = operatorStartCommand(bindingId);
+  return `If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event, or start its workflow by hand (on the CLI: archon workflow run)' : `start it anew (on the CLI: ${command})`}.`;
+}
+
 /** The refused start a retry names was withdrawn, so nobody wants it: nothing was recorded. */
 export class RefusedStartWithdrawnError extends Error {
-  constructor(receiptId: string, bindingId: string) {
-    const command = operatorStartCommand(bindingId);
+  constructor(refused: RecordedStart) {
     super(
-      `The refused start of binding ${bindingId} on receipt ${receiptId} was withdrawn, so it is not retried. If the work is wanted after all, ${command === undefined ? 'let its binding start again, from a fire or its own event' : `start it anew (on the CLI: ${command})`}.`
+      `${startSubject(refused)} was refused and then withdrawn, so it is not retried. ${startAnewText(refused)}`
     );
     this.name = 'RefusedStartWithdrawnError';
+  }
+}
+
+/** The refused start a retry names was replaced by later work, run or start `by`: nothing was recorded. */
+export class RefusedStartReplacedError extends Error {
+  constructor(refused: RecordedStart, by: string) {
+    super(
+      `${startSubject(refused)} ${replacedStartText(by)}, so it is not retried. ${startAnewText(refused)}`
+    );
+    this.name = 'RefusedStartReplacedError';
   }
 }
 
@@ -69,10 +95,16 @@ export interface IStartAcceptanceStore {
    *
    * A retry (`retries`) of a refused start that was withdrawn throws
    * `RefusedStartWithdrawnError` and writes nothing. It takes turns with that withdrawal
-   * (`withdrawStartBinding`), so of the two only one takes effect.
+   * (`withdrawStartBinding`), so of the two only one takes effect. A retry of one that later work
+   * replaced throws `RefusedStartReplacedError`.
+   *
+   * `keep` is the verified message the acceptance is of. It is kept, with the receipt, when a
+   * binding was refused before its start was recorded (`refusalRedelivers`), until each such
+   * refusal is started or withdrawn (`keptMessage`). A store without items keeps none.
    */
   acceptStartReceipt(
-    input: SourceReceiptAcceptance
+    input: SourceReceiptAcceptance,
+    keep?: KeptSourceMessage
   ): Promise<{ receiptId: string; replay: boolean }>;
   /**
    * Record whether the caller of start `receiptId` is owed its outcome: it is when it was

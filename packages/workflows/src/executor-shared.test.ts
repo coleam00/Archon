@@ -17,6 +17,7 @@ import {
   RATE_LIMIT_RETRY_DELAY_MS,
   rateLimitResumeAt,
   aggregateProviderFailure,
+  failureSource,
   createProviderLimitDeadlineResolver,
   rootFailures,
   nodeFailureKindOf,
@@ -102,6 +103,20 @@ describe('formatSubprocessFailure', () => {
     );
     expect(formatSubprocessFailure(err, 'Script').userMessage).toBe(
       'Script failed [exit 7]: no diagnostic output'
+    );
+  });
+
+  it.each([
+    ['', 'no diagnostic output'],
+    ['step 1 done\n', 'step 1 done'],
+  ])('names the signal that ended a process which printed %j', (stdout, diagnostic) => {
+    const { userMessage } = formatSubprocessFailure(
+      { stdout, stderr: '', code: null, signal: 'SIGKILL', commandFailed: true },
+      "Script node 'n1'",
+      'bun'
+    );
+    expect(userMessage).toBe(
+      `Script node 'n1' failed [signal SIGKILL] running 'bun': ${diagnostic}`
     );
   });
 
@@ -414,21 +429,43 @@ describe('rateLimitResumeAt', () => {
   });
 });
 
+describe('failureSource', () => {
+  const work = { vendor: 'anthropic', source: 'archon', name: 'work' } as const;
+
+  it('takes provider and credential from one place: the forwarded pair, else the binding', () => {
+    const binding = { provider: 'claude', credential: work };
+    expect(failureSource({}, binding)).toEqual({
+      failureProvider: 'claude',
+      failureCredential: work,
+    });
+    // A forwarded provider that names no credential does not take the binding's.
+    expect(failureSource({ failureProvider: 'pi' }, binding)).toEqual({ failureProvider: 'pi' });
+  });
+});
+
 describe('aggregateProviderFailure', () => {
   const now = Date.parse('2026-10-16T12:00:00Z');
+  const noReset = { providerFailure: { class: 'rate_limited' as const, evidence: '429' } };
   const sooner = {
-    class: 'rate_limited' as const,
-    evidence: '429',
-    resetAt: '2026-10-16T12:10:00Z',
+    providerFailure: {
+      class: 'rate_limited' as const,
+      evidence: '429',
+      resetAt: '2026-10-16T12:10:00Z',
+    },
+    failureProvider: 'codex',
+    failureCredential: { vendor: 'openai', source: 'archon' as const, name: 'team' },
   };
   const later = {
-    class: 'quota_exhausted' as const,
-    evidence: 'session limit',
-    resetAt: '2026-10-16T13:00:00Z',
+    providerFailure: {
+      class: 'quota_exhausted' as const,
+      evidence: 'session limit',
+      resetAt: '2026-10-16T13:00:00Z',
+    },
+    failureProvider: 'claude',
+    failureCredential: { vendor: 'anthropic', source: 'archon' as const, name: 'work' },
   };
 
   it('reuses the selected deadline across nested aggregates within a pass only', () => {
-    const noReset = { class: 'rate_limited' as const, evidence: '429' };
     const resolve = createProviderLimitDeadlineResolver();
     const realRandom = Math.random;
     try {
@@ -436,51 +473,53 @@ describe('aggregateProviderFailure', () => {
       expect(aggregateProviderFailure([sooner, noReset], now, resolve)).toBe(noReset);
       Math.random = () => 0.1;
       expect(aggregateProviderFailure([noReset, sooner], now + 60_000, resolve)).toBe(noReset);
-      expect(resolve(noReset, now + 60_000)).toBe(now + 12 * 60_000);
-      expect(createProviderLimitDeadlineResolver()(noReset, now)).toBe(now + 6 * 60_000);
+      expect(resolve(noReset.providerFailure, now + 60_000)).toBe(now + 12 * 60_000);
+      expect(createProviderLimitDeadlineResolver()(noReset.providerFailure, now)).toBe(
+        now + 6 * 60_000
+      );
     } finally {
       Math.random = realRandom;
     }
   });
 
   it('reports a lone failed descendant unchanged, whatever its class', () => {
-    const auth = { class: 'auth' as const, evidence: 'bad key' };
+    const auth = { providerFailure: { class: 'auth' as const, evidence: 'bad key' } };
     expect(aggregateProviderFailure([auth], now, createProviderLimitDeadlineResolver())).toBe(auth);
-    expect(
-      aggregateProviderFailure([undefined], now, createProviderLimitDeadlineResolver())
-    ).toBeUndefined();
+    expect(aggregateProviderFailure([{}], now, createProviderLimitDeadlineResolver())).toEqual({});
   });
 
   it('reports nothing when a provider limit sits beside any other failure', () => {
     expect(
-      aggregateProviderFailure([sooner, undefined], now, createProviderLimitDeadlineResolver())
-    ).toBeUndefined();
+      aggregateProviderFailure([sooner, {}], now, createProviderLimitDeadlineResolver())
+    ).toEqual({});
     expect(
       aggregateProviderFailure(
-        [later, { class: 'transient', evidence: 'socket hang up' }],
+        [later, { providerFailure: { class: 'transient', evidence: 'socket hang up' } }],
         now,
         createProviderLimitDeadlineResolver()
       )
-    ).toBeUndefined();
+    ).toEqual({});
   });
 
-  it('reports the latest resume deadline among several limits, and a resetless usage limit over any', () => {
-    const noReset = { class: 'rate_limited' as const, evidence: '429' };
+  it('reports the latest resume deadline among several limits with its own source, and a resetless usage limit over any', () => {
     expect(
       aggregateProviderFailure([noReset, sooner, later], now, createProviderLimitDeadlineResolver())
     ).toBe(later);
-    const unwaitable = { class: 'quota_exhausted' as const, evidence: 'session limit' };
+    const unwaitable = {
+      providerFailure: { class: 'quota_exhausted' as const, evidence: 'session limit' },
+    };
     expect(
       aggregateProviderFailure([later, unwaitable], now, createProviderLimitDeadlineResolver())
     ).toBe(unwaitable);
   });
 
   it('ranks a resetless rate limit by its backoff, so an expired usage limit beside it still waits', () => {
-    const noReset = { class: 'rate_limited' as const, evidence: '429' };
     const expired = {
-      class: 'quota_exhausted' as const,
-      evidence: 'session limit',
-      resetAt: '2026-10-16T11:00:00Z',
+      providerFailure: {
+        class: 'quota_exhausted' as const,
+        evidence: 'session limit',
+        resetAt: '2026-10-16T11:00:00Z',
+      },
     };
     expect(
       aggregateProviderFailure([expired, noReset], now, createProviderLimitDeadlineResolver())

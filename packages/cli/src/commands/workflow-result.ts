@@ -9,29 +9,10 @@ import type { CliReaders } from '../utils/command-host';
 import { projectRefForRun } from '@archon/workflows/project-ref';
 import { runResultOf } from '@archon/workflows/run-result-document';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { writeJsonLine } from '../utils/stdout';
+import { type CommandRefused, type RefusalCode, refused } from '../utils/print-refusal';
 import { assertInheritedWorkflowCodebase } from './workflow-shared';
 import type { PlainExit } from '../utils/exit-codes';
-
-type Refusal = 'not_found' | 'no_project' | 'other_project';
-
-const REFUSALS: Record<Refusal, string> = {
-  not_found: 'no run has this id',
-  no_project: 'the run --project-of names belongs to no project',
-  other_project: 'the run is not in the project of the run --project-of names',
-};
-
-/** `runId` is the run read; `about` is the id the refusal is about, which may be `--project-of`'s. */
-async function refuse(
-  json: boolean | undefined,
-  runId: string,
-  error: Refusal,
-  about = runId
-): Promise<PlainExit> {
-  if (json) await writeJsonLine({ ok: false, runId, error });
-  else await writeStderr(`Error: ${about}: ${REFUSALS[error]}\n`);
-  return 1;
-}
 
 async function projectKeyOf(host: CliReaders, run: WorkflowRun): Promise<string | null> {
   const codebase = run.codebase_id ? await host.deps.store.getCodebase(run.codebase_id) : null;
@@ -47,16 +28,23 @@ export async function workflowResultCommand(
   const { store } = host.deps;
   // Full ids only: a prefix would resolve in the directory's project, not the run's.
   const caller = await store.getWorkflowRun(projectOf);
-  if (!caller) return refuse(json, runId, 'not_found', projectOf);
+  const refuse = (code: RefusalCode<'workflow result'>, message: string): CommandRefused =>
+    refused('workflow result', { code, message }, { beside: { runId } });
+  if (!caller) throw refuse('unknown_run', `${projectOf}: no run has this id`);
   const project = await projectKeyOf(host, caller);
-  if (project === null) return refuse(json, runId, 'no_project', projectOf);
+  if (project === null)
+    throw refuse('no_project', `${projectOf}: the run --project-of names belongs to no project`);
   const run = await store.getWorkflowRun(runId);
-  if (!run) return refuse(json, runId, 'not_found');
+  if (!run) throw refuse('unknown_run', `${runId}: no run has this id`);
   // A selected chat project (`--chat-project-id`) holds both runs, as it holds `workflow get`.
   await assertInheritedWorkflowCodebase(host, caller.codebase_id);
   await assertInheritedWorkflowCodebase(host, run.codebase_id);
   // Nothing about a run of another project is printed, not even its status.
-  if ((await projectKeyOf(host, run)) !== project) return refuse(json, runId, 'other_project');
+  if ((await projectKeyOf(host, run)) !== project)
+    throw refuse(
+      'other_project',
+      `${runId}: the run is not in the project of the run --project-of names`
+    );
   // A tolerant read turns a malformed record into an empty one, which would read as no result.
   const events = await store.listEventsForRuns([run.id], ['workflow_completed'], { strict: true });
   const read = runResultOf(run, events.get(run.id) ?? []);

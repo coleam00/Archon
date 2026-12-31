@@ -3,7 +3,7 @@
  * A trigger start whose checkout is found held only at its claim: a read-only run joined it after
  * admission, or a run works in a worktree Archon has no record of, so admission knew the branch
  * and not the path. It waits, keeping the slot and item admission gave it, and runs once the
- * holder ends. Real git and SQLite; the admitted start runs here as its `trigger execute` owner
+ * holder ends. Real git and SQLite; the admitted start runs here as its `start execute` owner
  * would.
  */
 import { expect, test } from 'bun:test';

@@ -14,32 +14,35 @@ A start is one piece of work that is owed. Archon records it before anything run
 ## The words
 
 - A **rule** says "when X happens, start Y on Z". [Rules](/guides/triggers/) hold no state.
-- A **start** is one record of owed work. It waits, is prepared, may queue, and is handed to a process. From then on it is a run with its own status.
+- A **start** is one record of owed work. It waits, is prepared, may queue, and is handed to a process. From then on it is a run with its own status. It has one id, printed when it is recorded, and its run has the same id.
 - A **hold** keeps starts back until someone withdraws it, or until the item it waits for has landed.
 - A **resource** is a named slot. Runs that must not overlap share one.
 - A **blocker** is another run that a start waits behind. It is never the start's own run.
 
-A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or later work replaces it. **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
+A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or [later work replaces it](#what-replaces-a-refused-start). **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
 
 ## Why a start has not run
 
 ```bash
 archon workflow attention --all      # refused starts, lost owners, hosts nobody drains
-archon trigger list                  # the latest starts, with refusals and holds
-archon trigger inspect <id>          # one start: its state, its blocker, what to do
+archon trigger list                  # the latest starts and their ids, with refusals and holds
+archon start inspect <start-id>      # one start: its state, its blocker, what to do
 archon workflow runs --item <key>    # everything started or waiting on one item
 ```
 
-`trigger inspect` takes the receipt id that `workflow run` and `trigger list` print, or the request id of a queued start. For a queued start, the request id is also the id its run will have, so `archon workflow get <id>` says what it waits for.
+The start id is `startId` in what `workflow run --json`, `trigger list` and attention print. It stays the same when the start waits under a hold, queues or is prepared again, so `archon workflow get <start-id>` says what it waits for, and later shows the run.
+
+One event can make several starts, one for each rule it matched. They share a receipt, and each has its own id. Every `archon start` command except `execute` also takes a receipt id; if the receipt made several starts, `retry`, `withdraw` and `recover-preparation` ask which with `--binding <binding-id>`. With a start id you need no binding, and one that did not make that start is refused. A start that Archon recorded before 0.22 may have no id of its own: name it by its receipt.
 
 | What you see | Why | What to do |
 |---|---|---|
 | Waiting under a hold | An install, project or item hold keeps it | `archon hold list`, then withdraw the hold or allow this work through |
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
+| Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. The reason names what failed. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
-| Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon trigger execute <request-id> --host <host-id>` |
+| Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon start execute <start-id> --host <host-id>` |
 | Nothing recorded | No watcher runs, the label was there before the first read, someone not in `labellers` added it, or no rule matched | `archon event list`, then [event sources](/guides/event-sources/) or [triggers](/guides/triggers/) |
 
 Archon never decides that a run or a start is dead because time passed. When it cannot prove that an owner is gone, you decide.
@@ -47,10 +50,13 @@ Archon never decides that a run or a start is dead because time passed. When it 
 ### Retry a refused start
 
 ```bash
-archon trigger retry --receipt <receipt-id>
+archon start retry --start <start-id>
 ```
 
-A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it: fire the rule again to use them.
+A retry repeats the start as it was recorded. When a timer, an event or a fire made the start, later edits to the rule are not in it.
+
+- To use the edits when a timer or a fire made the start, fire the rule again, with a new delivery id if the first fire had one.
+- When an event made it, neither a fire nor the same event sent again starts it. Start the right workflow by hand with the inputs that `archon start inspect <start-id>` shows, in `binding.intent.launch.inputs` and `binding.intent.eventInputs`, or have the sender send the event as a new one, with a new id.
 
 When the end of a run or an answer made the start, a retry works only while its trigger file is unchanged. If you fixed the file, start the stage by hand with the inputs the rule would have passed:
 
@@ -58,19 +64,34 @@ When the end of a run or an answer made the start, a retry works only while its 
 archon trigger fire --binding <trigger-file> --item <key> --inputs inputs.json
 ```
 
-A fire refuses a rule that takes another run's checkout. For one of those, use `archon workflow run --workflow <name> --project <project> --item <key> --adopt <run-id>`, naming the run whose branch holds the work.
+A fire refuses a rule that takes the checkout of another run: one that ended, failed or left asks. For one of those, use `archon workflow run --workflow <name> --project <project> --item <key> --adopt <run-id>`, naming the run whose branch holds the work.
 
 A start refused at its limit needs `--grant`, which allows one more.
+
+A [message that did not fit its event binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding) has no recorded start. If Archon kept the message, a retry maps it with the binding as it is now. With `--same-fault`, one retry starts every kept message of the attention entry, each once.
+
+### What replaces a refused start
+
+- A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry or [withdraw it](#withdraw-a-start).
+- Any other start on an item: a run that starts or resumes there later. A start with the same cause does not count, and neither does a run of a workflow with `observes: true`.
+- A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
+- Any other start on no item: nothing. Each start stays in attention until you retry or withdraw it.
+
+`archon start inspect <start-id>` then shows the state `replaced` and, in `by`, the id of the run or start that replaced it. `archon workflow get <id>` shows that one. A replaced start cannot be retried. If its work is still wanted, start it by hand.
 
 ### Withdraw a start
 
 ```bash
-archon trigger withdraw --request <id>
+archon start withdraw --start <start-id>
 ```
 
-This drops a start that has no run yet, by its receipt id or its request id. `workflow cancel` refuses such a start, because there is no run to cancel. If one receipt has several starts, name one with `--binding <binding-id>`.
+This drops a start that has no run yet. `workflow cancel` refuses such a start, because there is no run to cancel.
 
-It also takes a refused start off attention, by its receipt id, when that start stops no item. One that stops its item is refused with `stops_item`: retry it, or end the item with `archon item end`.
+It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`, which hides the start until work opens the item.
+
+A refused start that an event made stays after later runs on its item, for example when you started the right workflow by hand. Once there is such a run, you can withdraw the start.
+
+With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 
 ## Who starts the work
 

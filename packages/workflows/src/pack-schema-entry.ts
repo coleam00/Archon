@@ -7,8 +7,7 @@ import { compileOutputSchema } from './structured-output';
  * schema by the same rule discovery does without importing discovery.
  */
 export type PackSchemaEntry =
-  | { readonly schema: Record<string, unknown> }
-  | { readonly error: string };
+  { readonly schema: Record<string, unknown> } | { readonly error: string };
 
 export function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

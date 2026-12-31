@@ -503,8 +503,8 @@ test('a withdrawal names each start its drain refused with its retry, and no dra
     receipts.map(id => [id, 'fired'])
   );
   const text = await HOLD_OPERATION_TEXT.holdWithdraw.text(result, operationTextStore());
-  for (const id of receipts)
-    expect(text).toContain(`archon trigger retry --receipt ${id} --binding fired`);
+  for (const { startId } of result.refusedStarts)
+    expect(text).toContain(`archon start retry --start ${startId ?? ''}`);
   expect(text).toContain("workflow 'portable' is not in this project");
   expect(text).not.toContain('trigger drain');
   expect(text).not.toContain('..');

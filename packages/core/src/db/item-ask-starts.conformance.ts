@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { asksResultMetadata } from '@archon/workflows/schemas/run-metadata';
+import { asksResultMetadata, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { AttentionAnswerWrite, IWorkflowStore } from '@archon/workflows/store';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { openAskItems } from '@archon/workflows/queue-items-without-run';
@@ -87,6 +87,12 @@ async function storeWithBindings(
     triggersDirectory: () => directory,
     getItem: id => harness.store.getItem(id),
     getItemAsk: id => harness.store.getItemAsk(id),
+    // `plan` declares `issue`, as `completePlan` gives it.
+    runInputsOf: async id => {
+      const run = await harness.store.getWorkflowRun(id);
+      const inputs = readSubrunMetadata(run?.metadata ?? {}).inputs ?? {};
+      return { run: { workflow_name: 'plan' }, declaredInputs: ['issue'], inputs };
+    },
     projectKeyOf: async () => {
       const [item] = (
         await harness.db.query<{ project_key: string }>(
@@ -198,20 +204,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       'build-after-answers.json': asksSettledFile('build-after-answers', 'answered'),
     });
     try {
-      const run = await harness.store.createWorkflowRun({
-        workflow_name: 'plan',
-        user_message: '',
-        codebase_id: CONFORMANCE_CODEBASE_ID,
-        item_key: 'issue-1',
-        metadata: { inputs: { issue: 'Fix the login page' } },
-      });
-      await harness.store.claimPendingWorkflowRun(run.id);
-      await harness.store.completeWorkflowRun(
-        run.id,
-        { duration_ms: 1 },
-        asksResultMetadata({ summary: 'half planned' }),
-        { asks: [ask('Keep the flag?'), ask('Rename it?')] }
-      );
+      const runId = await completePlan(harness, [ask('Keep the flag?'), ask('Rename it?')]);
       const deps = itemDeps(harness, store);
       const [one, two] = await openRefs(harness);
       const first = await answerAttentionItem(
@@ -222,7 +215,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         'cli'
       );
       expect(first).toMatchObject({ kind: 'ask_answered', settled: false, startReceipts: [] });
-      expect(await receiptsFor(harness, run.id)).toEqual([]);
+      expect(await receiptsFor(harness, runId)).toEqual([]);
 
       const last = await answerAttentionItem(
         deps,
@@ -243,7 +236,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         )
       ).toMatchObject({ kind: 'unchanged' });
 
-      const receipts = await receiptsFor(harness, run.id);
+      const receipts = await receiptsFor(harness, runId);
       expect(receipts).toHaveLength(1);
       // Nothing followed the commit here, as if the process died: the start waits as one
       // pending binding for its host's next drain.
@@ -257,7 +250,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         sourceInstanceId: 'build-after-answers',
         outcome: 'matched',
         itemKey: 'issue-1',
-        sourceActor: { source: 'archon-asks-settled', id: run.id, display: 'answered' },
+        sourceActor: { source: 'archon-asks-settled', id: runId, display: 'answered' },
       });
       expect(receipt?.bindings).toHaveLength(1);
       // The binding's inputs, and nothing else: the answers, the run's result and its inputs.
@@ -754,11 +747,15 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
     }
   });
 
-  test('a broken trigger file refuses no close: the set settles and the readable binding starts', async () => {
+  test('a trigger file that does not read, or reads an undeclared input, refuses no close: the set settles and the other binding starts', async () => {
     const harness = await makeHarness();
     const { store, directory } = await storeWithBindings(harness, {
       'build-after-answers.json': asksSettledFile('build-after-answers', 'answered'),
       'broken.json': '{ "on": ',
+      'mistyped.json': JSON.stringify(asksSettledFile('mistyped', 'answered')).replace(
+        '"input":"issue"',
+        '"input":"isue"'
+      ),
     });
     try {
       const deps = itemDeps(harness, store);
@@ -769,8 +766,10 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         await answerAttentionItem(deps, b ?? '', { choose: ['keep'] }, operator, 'cli')
       ).toMatchObject({ kind: 'ask_answered', settled: true });
       expect(await openRefs(harness)).toEqual([]);
-      expect(await startsFor(harness, runId)).toMatchObject([
-        { sourceInstanceId: 'build-after-answers', outcome: 'matched' },
+      const starts = await startsFor(harness, runId);
+      expect(starts.map(start => [start.sourceInstanceId, start.outcome]).sort()).toEqual([
+        ['build-after-answers', 'matched'],
+        ['mistyped', 'unmatched'],
       ]);
     } finally {
       await removeTempTree(directory);

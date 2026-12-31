@@ -3,6 +3,7 @@
  * call, or two for a token with no user account.
  */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   REPO_OVERVIEW_DEFAULT_LIMIT,
@@ -11,13 +12,8 @@ import {
   type RepoOverview,
 } from '@archon/forge/operations';
 import { GRAPHQL_ACTOR_FIELDS, graphqlActor, graphqlActorSchema } from './actor';
-import {
-  GitHubError,
-  githubGraphqlDocument,
-  githubGraphqlRefusal,
-  githubRepository,
-  type Fetch,
-} from './api';
+import { GitHubError, type Fetch } from '@archon/core/github-auth/github-client';
+import { githubGraphqlDocument, githubGraphqlRefusal, githubRepository } from './api';
 
 type OverviewRequest = Extract<ForgeRequest, { op: 'repo.overview' }>;
 type Stat = keyof RepoOverview['stats'];
@@ -88,7 +84,7 @@ const itemSchema = z.object({
   number: z.number().int().positive(),
   title: z.string(),
   url: z.url(),
-  updatedAt: z.iso.datetime({ offset: true }),
+  updatedAt: isoTime({ offset: true }),
   author: graphqlActorSchema,
   labels: z.object({ nodes: z.array(z.object({ name: z.string().min(1) })) }).nullable(),
 });

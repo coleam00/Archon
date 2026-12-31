@@ -21,12 +21,12 @@ import {
 } from '@archon/isolation';
 import { offBranchPhrase } from '@archon/workflows/schemas/start-checkout';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { readOffBranch } from '../workflows/ended-checkout';
+import { operatorDeclarations } from './operator-declarations';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
 export class WorkflowAdoptionError extends Error {
@@ -92,24 +92,6 @@ export async function adoptRegisteredWorktree(
 export interface ResolvedWorkflowAdoption {
   adoptedRun: WorkflowRun;
   lane: AdoptionLane;
-}
-
-/**
- * A lane other than in-place inherits a worktree or branch estate; a workflow that opted out of
- * worktrees runs in the parent checkout and has nothing to inherit, so honoring the adoption
- * would mean silently dropping the lane. `workflow` is the definition this start resolved, so
- * every surface that starts a run refuses the same adoption with the same reason.
- */
-export function assertAdoptionWorktreePolicy(
-  { adoptedRun, lane }: ResolvedWorkflowAdoption,
-  workflow: Pick<ResolvedWorkflow, 'name' | 'worktree'>
-): void {
-  if (lane.kind === 'in-place' || workflow.worktree?.enabled !== false) return;
-  throw new WorkflowAdoptionError(
-    `Cannot adopt run '${adoptedRun.id}': workflow '${workflow.name}' disables ` +
-      'worktrees, so there is no worktree or branch estate to inherit. ' +
-      'Drop the adoption or run a worktree-isolated workflow.'
-  );
 }
 
 export interface ResolveWorkflowAdoptionArgs {
@@ -185,7 +167,9 @@ async function loadAdoptableRun(
   const adoptedRun = await args.deps.getRun(args.adoptedRunId);
   if (!adoptedRun) {
     throw new WorkflowAdoptionError(
-      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. Check the id with \`workflow runs\`.`
+      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. ` +
+        `${operatorDeclarations.runList.name} lists each run with its id ` +
+        '(on the CLI: `archon workflow runs --json`).'
     );
   }
   if (!TERMINAL_WORKFLOW_STATUSES.includes(adoptedRun.status)) {

@@ -26,7 +26,7 @@ import { usageLimitHolder, type UsageLimit } from './provider-usage-limits';
 import { readAdmissionCheckoutGuard, type ResourceStartIntent } from './schemas/resource-start';
 import { readStartProviders } from './schemas/prepared-launch';
 import type { Hold } from './schemas/hold';
-import type { RunLimit } from './schemas/run-limit';
+import type { CountedRunLimit, RunLimit } from './schemas/run-limit';
 import {
   readCapacityWait,
   type RunResumableStatus,
@@ -54,7 +54,7 @@ export interface ResourceFacts {
  */
 export type RunLimitFact =
   | { unreadable: unknown }
-  | (RunLimit & { oldest?: string; ahead?: readonly Pick<QueuedStart, 'id' | 'itemId'>[] });
+  | (CountedRunLimit & { ahead?: readonly Pick<QueuedStart, 'id' | 'itemId'>[] });
 
 /**
  * An admitted resumable run taking a unit of its resource back, with the resource as its
@@ -87,9 +87,23 @@ export type StartHeldBy =
   | { holds: 'hold'; by: readonly Hold[] }
   | StartBlocker
   | { holds: 'usage-limit'; usageLimit: UsageLimit }
-  | { holds: 'run-limit'; runLimit: RunLimit; blocker: ResourceBlocker | null };
+  | {
+      holds: 'run-limit';
+      runLimit: RunLimit;
+      /** The run trees that count, as the fact gave them (`CountedRunLimit`). */
+      trees: readonly string[];
+      blocker: ResourceBlocker;
+    };
+
+/** What holds a queued start decided in its host's queue order: a run, never its turn or a hold. */
+export type QueuedStartHeldBy =
+  | { kind: 'run'; id: string; holds: Exclude<StartBlocker['holds'], 'turn'> }
+  | Extract<StartHeldBy, { holds: 'usage-limit' | 'run-limit' }>;
 
 /** What keeps the start described by `facts` from running now, or null when it may run. */
+export function decideStart(
+  facts: StartFacts & { holds?: undefined; resource: ResourceFacts & { queued: true } }
+): QueuedStartHeldBy | null;
 export function decideStart(
   facts: StartFacts & { holds?: undefined; runLimit?: undefined; resource?: undefined }
 ): StartBlocker | null;
@@ -139,14 +153,27 @@ function itemTurnOrCheckout(
   return checkout === undefined ? null : { kind: 'run', id: checkout, holds: 'checkout' };
 }
 
+/**
+ * The runs whose end a new start waits for on a full slot, the one it reports as its blocker
+ * first; none while the slot has room. Holders that fill the slot alone are the whole answer: a
+ * waiter cannot go on before one of them ends either.
+ */
+export function slotOccupants({
+  capacity,
+  holders,
+  waiters,
+}: Pick<ResourceSlotOccupancy, 'capacity' | 'holders' | 'waiters'>): readonly { id: string }[] {
+  if (holders.length >= capacity) return holders;
+  const all = [...holders, ...waiters];
+  return all.length >= capacity ? all : [];
+}
+
 /** The resource step: a new start's slot, or a resume's (`resumeSlotHolder`). */
 function slotHolder(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
   let blocker: ResourceBlocker | null = null;
   if (start) {
-    const { slot } = start;
-    const first = slot.holders[0] ?? slot.waiters[0];
-    if (first && slot.holders.length + slot.waiters.length >= slot.capacity)
-      blocker = { kind: 'run', id: first.id };
+    const first = slotOccupants(start.slot)[0];
+    if (first) blocker = { kind: 'run', id: first.id };
   } else if (facts.resume) blocker = resumeSlotHolder(facts.resume);
   return blocker && { ...blocker, holds: 'slot' };
 }
@@ -191,31 +218,27 @@ export function resumeRunHolder(
 }
 
 /**
- * The run-limit step: full while `live >= limit`, its blocker the oldest counted tree; else
+ * The run-limit step: full once `limit` trees count, its blocker the oldest of them; else
  * held by the host's first start admitted on another resource. Only a priority start there
  * holds a start on an item with priority.
  */
 function runLimitHold(fact: RunLimitFact, resource: ResourceFacts | undefined): StartHeldBy | null {
   if ('unreadable' in fact) throw fact.unreadable;
-  const runLimit = { limit: fact.limit, live: fact.live };
-  if (fact.live >= fact.limit) {
-    const blocker = fact.oldest === undefined ? null : { kind: 'run' as const, id: fact.oldest };
-    return { holds: 'run-limit', runLimit, blocker };
-  }
+  const { limit, trees } = fact;
+  const held = { holds: 'run-limit' as const, runLimit: { limit, live: trees.length }, trees };
+  // A limit is at least 1, so a full one has an oldest tree.
+  if (trees.length >= limit) return { ...held, blocker: { kind: 'run', id: trees[0] } };
   const priority =
     resource && hasPriority(resource.slot, resource.itemId) ? resource.slot : undefined;
   const first = fact.ahead?.find(start => !priority || hasPriority(priority, start.itemId));
-  return first
-    ? { holds: 'run-limit', runLimit, blocker: { kind: 'request', id: first.id } }
-    : null;
+  return first ? { ...held, blocker: { kind: 'request', id: first.id } } : null;
 }
 
 /**
  * The blocker a queued or skipped request stores for `held`: the run or request that holds it,
  * for a usage limit the paused run that waits for it.
- * A full run limit names its oldest counted tree; only the queue walk, which stores nothing,
- * meets a full limit with no tree to name. A binding checks the holds before it asks, so a
- * hold never reaches a stored request.
+ * A full run limit names its oldest counted tree. A binding checks the holds before it asks, so
+ * a hold never reaches a stored request.
  */
 export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null {
   if (held === null) return null;

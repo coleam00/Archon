@@ -4,7 +4,7 @@
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
 import type { RetentionReport } from './reports';
-import type { PrLookup } from '@archon/isolation';
+import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import {
   getLastCommitDate,
   toBranchName,
@@ -18,12 +18,7 @@ import * as isolationEnvDb from '../../db/isolation-environments';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { assertAbsoluteDefaultCwd } from '../../utils/codebase-path';
-import {
-  judgeBranchForRemoval,
-  NO_MERGE_REMOTE_REASON,
-  resolveMergeRemote,
-  skipReasonFor,
-} from './merge-verdict';
+import { judgeBranchForRemoval, NO_MERGE_REMOTE_REASON, resolveMergeRemote } from './merge-verdict';
 import {
   checkOnRemoteRemoval,
   checkRemoval,
@@ -50,8 +45,8 @@ export interface CleanupReport {
 /** State one scheduled cycle shares across every environment it sweeps. */
 export interface ScheduledSweep {
   staleDays: number;
-  /** Invocation cache shared across every registered repository. */
-  prStateCache: Map<string, PrLookup>;
+  /** Asks forge plugins, found once per cycle (branchPullRequestReads). */
+  readBranchPullRequests: ReadBranchPullRequests;
   /** Each repository's remote tips, listed once per cycle (sweepRemoteTips). */
   remoteTips: RemoteTipsReader;
   report: CleanupReport;
@@ -132,18 +127,17 @@ export async function sweepScheduledEnvironment(
   const verdict = await judgeBranchForRemoval({
     repoPath: mainRepoPath,
     branchName: toBranchName(env.branch_name),
-    prStateCache: sweep.prStateCache,
+    codebaseId: env.codebase_id,
+    readBranchPullRequests: sweep.readBranchPullRequests,
     remote,
     worktreePath: toWorktreePath(env.working_path),
   });
 
-  if (verdict === 'merged' || verdict === 'pr-closed') {
+  if (verdict.kind === 'merged' || verdict.kind === 'pr-closed') {
     await sweepMerged(env, mainRepoPath, sweep);
     return;
   }
-  // Only `unmerged`: every tip was found and no open PR was seen. Under `unknown-commit` a
-  // commit the repository lacks is on none of its refs, so nothing here could remove it.
-  if (verdict === 'unmerged' && (await sweepOnRemote(env, mainRepoPath, sweep))) {
+  if (verdict.kind === 'unmerged' && (await sweepOnRemote(env, mainRepoPath, sweep))) {
     return;
   }
 
@@ -152,10 +146,8 @@ export async function sweepScheduledEnvironment(
   // unverifiable merge state is reported and kept. The exception is a failed
   // run's environment with both worktree and branch gone: nothing local is
   // left to lose, so only the stale window settles its lock.
-  const nothingLocalLeft = !pathExists && verdict === 'unjudgeable';
-  const skipReason = nothingLocalLeft ? null : skipReasonFor(verdict);
-  if (skipReason) {
-    sweep.report.skipped.push({ id: env.id, reason: skipReason });
+  if (verdict.kind === 'kept' || (verdict.kind === 'unjudgeable' && pathExists)) {
+    sweep.report.skipped.push({ id: env.id, reason: verdict.reason });
     return;
   }
 

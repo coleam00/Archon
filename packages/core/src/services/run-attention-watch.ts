@@ -25,10 +25,14 @@ import {
   needsOwnProcess,
   resolveRunAttention,
   runExecutor,
+  runNeedingProcess,
   type RunAttentionReadStore,
   type RunExecutorReadStore,
   type RunResolution,
 } from '@archon/workflows/run-attention-resolution';
+import { ownerLostRun, type OwnerLostRun } from '@archon/workflows/owner-lost-text';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import { standsForElsewhere, type ElsewhereFacts } from '@archon/workflows/owner-observation';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { RunOwnerLossWatch } from '@archon/workflows/attention-watch';
 
@@ -59,7 +63,20 @@ export const DEFAULT_ATTENTION_POLL_INTERVAL_MS = 1000;
 
 export type RunWaitResult =
   | { kind: 'attention'; attention: RunAttention }
-  | { kind: 'owner_lost'; runId: string; observedStatus: LiveRunStatus }
+  | {
+      kind: 'owner_lost';
+      runId: string;
+      observedStatus: LiveRunStatus;
+      /** The run to move on (`lostRunOf`), for the text only: `workflow wait --json` leaves it out. */
+      lost: OwnerLostRun;
+    }
+  /** It stands for a sub-run on another host whose process went quiet, as attention lists it. */
+  | {
+      kind: 'owner_elsewhere';
+      runId: string;
+      observedStatus: WorkflowRunStatus;
+      elsewhere: ElsewhereFacts;
+    }
   | { kind: 'deadline'; runId: string; observedStatus: WorkflowRunStatus }
   | { kind: 'aborted'; runId: string }
   | { kind: 'not_found'; runId: string };
@@ -142,6 +159,12 @@ function executionsKey({ activeRuns }: OwnerRequired): string {
 
 type OwnerAttachmentKind = RunLiveOwnerWatchResult['kind'] | 'unknown';
 
+/** What a read of the row and its sub-run tree ends the wait with, or what it still waits for. */
+type Answer = Extract<RunWaitResult, { kind: 'attention' | 'owner_elsewhere' }>;
+type Waiting = Exclude<RunResolution, { kind: 'attention' }>;
+const isAnswer = (read: Answer | Waiting): read is Answer =>
+  read.kind === 'attention' || read.kind === 'owner_elsewhere';
+
 /** What one read of the row settled: an end of the wait, or the status to keep waiting on. */
 type Settled = RunWaitResult | { kind: 'waiting'; observedStatus: WorkflowRunStatus };
 
@@ -155,8 +178,13 @@ type OwnerRecheck =
       ownerAttachment: OwnerAttachmentKind;
     };
 
+/** Finds the quiet sub-run on another host a run stands for; null when there is none. */
+type FindElsewhere = (run: WorkflowRun) => Promise<ElsewhereFacts | null>;
+
 /**
- * Block until durable attention, owner loss, deadline, or caller abort. An open wait keeps its
+ * Block until durable attention, owner loss, a sub-run gone quiet on another host, deadline, or
+ * caller abort. A process goes quiet by time alone; the host's attention observer moves the
+ * signal then, or the next poll of a store without one finds it. An open wait keeps its
  * process alive until then. Nothing else has to: the attention signal's timers do not, and a
  * run nobody executes yet has no owner connection.
  */
@@ -165,9 +193,18 @@ export async function waitForRunAttention(
   runId: string,
   opts: RunAttentionWaitOptions = {}
 ): Promise<RunWaitResult> {
+  return waitForRun(store, runId, opts, run => standsForElsewhere(store, run));
+}
+
+async function waitForRun(
+  store: RunAttentionWaitStore,
+  runId: string,
+  opts: RunAttentionWaitOptions,
+  findElsewhere: FindElsewhere
+): Promise<RunWaitResult> {
   const deadlineAt = opts.deadlineMs === undefined ? undefined : Date.now() + opts.deadlineMs;
   if (opts.signal?.aborted) return { kind: 'aborted', runId };
-  const wait = openAttentionWait(store, runId, opts, deadlineAt);
+  const wait = openAttentionWait(store, runId, opts, deadlineAt, findElsewhere);
   await wait.subscribe();
   // The period is arbitrary: only the open timer matters.
   const keepAlive = setInterval(() => undefined, 60_000);
@@ -197,7 +234,8 @@ function openAttentionWait(
   store: RunAttentionWaitStore,
   runId: string,
   opts: RunAttentionWaitOptions,
-  deadlineAt: number | undefined
+  deadlineAt: number | undefined,
+  findElsewhere: FindElsewhere
 ): {
   subscribe: () => Promise<void>;
   settle: (wakeSource: WakeSource) => Promise<Settled>;
@@ -297,28 +335,45 @@ function openAttentionWait(
     else await opts.onAttached?.(observedStatus);
   };
 
-  /** No owner answered: a control handoff holds the wait open, a local unreachable owner ends it. */
+  /**
+   * No owner answered: a control handoff holds the wait open, a local unreachable owner ends it
+   * with the status the run was lost in.
+   */
   const ownerLoss = (
     ownerAttachment: OwnerAttachmentKind,
     status: WorkflowRunStatus
-  ): RunWaitResult | undefined => {
+  ): LiveRunStatus | undefined => {
     if (controlHandoffUntil !== undefined && Date.now() < controlHandoffUntil) {
       pendingWake = undefined;
       return undefined;
     }
     if (ownerAttachment !== 'unreachable' || !isLiveRunStatus(status)) return undefined;
     controlHandoffUntil = undefined;
-    return { kind: 'owner_lost', runId, observedStatus: status };
+    return status;
+  };
+
+  /**
+   * What the row and its sub-run tree say: the answer that ends the wait, or what to wait for.
+   * A stall is an answer only while the process that could end it is not quiet elsewhere.
+   */
+  const read = async (run: WorkflowRun): Promise<Answer | Waiting> => {
+    const resolution = await resolveRunAttention(store, run);
+    const stalled =
+      resolution.kind === 'attention' && resolution.attention.kind === 'stalled_tool_calls';
+    if (stalled || resolution.kind === 'owner_required') {
+      const elsewhere = await findElsewhere(run);
+      if (elsewhere !== null)
+        return { kind: 'owner_elsewhere', runId, observedStatus: run.status, elsewhere };
+    }
+    return resolution;
   };
 
   /** Re-read the row before trusting a failed attach: the owner may have just written it. */
   const recheckOwner = async (ownerAttachment: OwnerAttachmentKind): Promise<OwnerRecheck> => {
     const latestRun = await store.getWorkflowRun(runId);
     if (!latestRun) return { kind: 'not_found', runId };
-    const resolution = await resolveRunAttention(store, latestRun);
-    if (resolution.kind === 'attention') {
-      return { kind: 'attention', attention: resolution.attention };
-    }
+    const resolution = await read(latestRun);
+    if (isAnswer(resolution)) return resolution;
     const observedStatus = latestRun.status;
     if (resolution.kind !== 'owner_required') {
       discardOwnerWatch();
@@ -326,18 +381,19 @@ function openAttentionWait(
       return { kind: 'rechecked', observedStatus, resolution, ownerAttachment };
     }
     const reattached = await attachOwner(resolution);
-    const lost = reattached === 'attached' ? undefined : ownerLoss(reattached, observedStatus);
-    return lost ?? { kind: 'rechecked', observedStatus, resolution, ownerAttachment: reattached };
+    const lostIn = reattached === 'attached' ? undefined : ownerLoss(reattached, observedStatus);
+    if (lostIn === undefined)
+      return { kind: 'rechecked', observedStatus, resolution, ownerAttachment: reattached };
+    const lost = ownerLostRun(await lostRunOf(store, latestRun));
+    return { kind: 'owner_lost', runId, observedStatus: lostIn, lost };
   };
 
   /** The first attach is trusted only after a re-read still asks for that owner. */
   const verifyAttached = async (): Promise<Settled> => {
     const verifiedRun = await store.getWorkflowRun(runId);
     if (!verifiedRun) return { kind: 'not_found', runId };
-    const verified = await resolveRunAttention(store, verifiedRun);
-    if (verified.kind === 'attention') {
-      return { kind: 'attention', attention: verified.attention };
-    }
+    const verified = await read(verifiedRun);
+    if (isAnswer(verified)) return verified;
     if (verified.kind !== 'owner_required') {
       discardOwnerWatch();
       await deliverAttached(verifiedRun.status);
@@ -374,13 +430,12 @@ function openAttentionWait(
     if (ownerWatchEnded) discardOwnerWatch();
     const run = await store.getWorkflowRun(runId);
     if (!run) return { kind: 'not_found', runId };
-    const resolution = await resolveRunAttention(store, run);
-    if (resolution.kind === 'attention') {
-      getLog().debug(
-        { runId, wakeSource, attention: resolution.attention.kind },
-        'run_attention.resolved'
-      );
-      return { kind: 'attention', attention: resolution.attention };
+    const resolution = await read(run);
+    if (isAnswer(resolution)) {
+      const attention =
+        resolution.kind === 'attention' ? resolution.attention.kind : resolution.kind;
+      getLog().debug({ runId, wakeSource, attention }, 'run_attention.resolved');
+      return resolution;
     }
     if (resolution.kind === 'owner_required') return settleOwnerRequired(resolution, run.status);
     controlHandoffUntil = undefined;
@@ -422,12 +477,19 @@ export function runOwnerLossWatch(store: RunAttentionWaitStore): RunOwnerLossWat
       },
     };
     for (;;) {
-      const result = await waitForRunAttention(ownerStore, runId, { signal });
+      // A quiet owner on another host is not a lost one: the stream reads those by itself.
+      const result = await waitForRun(ownerStore, runId, { signal }, async () => null);
       if (result.kind !== 'owner_lost') return null;
       const current = await ownerStore.getWorkflowRun(runId);
       if (current === null || !(await needsOwnProcess(ownerStore, current))) return null;
       const observed = await observeRunOwner(ownerStore, current);
-      if (observed === 'unreachable') return { observedStatus: result.observedStatus };
+      if (observed === 'unreachable') {
+        const stopRequested = runStopRequest(current);
+        return {
+          observedStatus: result.observedStatus,
+          ...(stopRequested === undefined ? {} : { stopRequested }),
+        };
+      }
       if (observed === null || signal.aborted) return null;
     }
   };
@@ -516,6 +578,14 @@ function provesAbsence(record: StartExecutorRecord | undefined): boolean {
   if (record === undefined) return false;
   if (record.kind === 'hand_off_failed') return true;
   return isOwnerEndpointLocal(record) && isPidProvablyGone(record.pid);
+}
+
+/**
+ * The run to move on when `run`'s owner is gone: `run` itself, or the sub-run it waits on whose
+ * process was lost.
+ */
+export function lostRunOf(store: RunExecutorReadStore, run: WorkflowRun): Promise<WorkflowRun> {
+  return runNeedingProcess(ownerReads(store), run);
 }
 
 /**

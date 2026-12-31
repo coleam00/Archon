@@ -28,7 +28,6 @@ const commandArgOptions = {
   'base-branch': { type: 'string' },
   'workflow-source': { type: 'string' },
   folder: { type: 'boolean' },
-  open: { type: 'boolean' },
   spawn: { type: 'boolean' },
   providers: { type: 'string' },
   quiet: { type: 'boolean', short: 'q' },
@@ -51,7 +50,6 @@ const commandArgOptions = {
   data: { type: 'string' },
   'data-file': { type: 'string' },
   reason: { type: 'string' },
-  occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
@@ -84,7 +82,6 @@ const commandArgOptions = {
   all: { type: 'boolean' },
   // `workflow status --lost`: only the runs whose recorded owner does not answer.
   lost: { type: 'boolean' },
-  status: { type: 'string' },
   limit: { type: 'string' },
   'if-revision': { type: 'string' },
   prefix: { type: 'string' },

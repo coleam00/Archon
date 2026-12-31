@@ -163,6 +163,8 @@ export const store: WorkflowOperationsDeps['store'] = {
   }),
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   listResumableRunsForConversation: mockListResumableRunsForConversation,
+  getWorkflowRunsByIds: async () => [],
+  listUsageHistories: async () => new Map(),
   findChildRuns: mockFindChildRuns,
   getRunAncestry: mockGetRunAncestry,
   answerAttentionWait: async () => {

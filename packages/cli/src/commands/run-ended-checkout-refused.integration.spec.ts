@@ -109,6 +109,7 @@ nodes:
     // The refusal stops the item on the build run, in the item read and in attention.
     const refused = [
       {
+        startId: expect.any(String),
         receiptId: expect.any(String),
         bindingId: 'check-after-build',
         workflow: 'check',

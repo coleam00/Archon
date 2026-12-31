@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { mcpScopeFor, mcpScopesCover, oauthClientEndpoint, resolveMcpOAuth } from './mcp-oauth';
+import {
+  mcpScopeFor,
+  mcpScopesCover,
+  mcpTokenHash,
+  oauthClientEndpoint,
+  resolveMcpOAuth,
+} from './mcp-oauth';
 
 const WEB_LOGIN = {
   DATABASE_URL: 'postgresql://nobody@127.0.0.1/never',
@@ -70,4 +76,9 @@ describe('operator scopes', () => {
     expect(mcpScopesCover(['operator:read'], 'operator:write')).toBe(false);
     expect(mcpScopesCover(['offline_access'], 'operator:read')).toBe(false);
   });
+});
+
+test("a token's hash is the provider's own 'hashed' form, so tokens stored before Archon hashed them still work", () => {
+  // SHA-256 of `abc` (FIPS 180-4), as unpadded base64url.
+  expect(mcpTokenHash('abc')).toBe('ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0');
 });

@@ -76,6 +76,39 @@ export function describeRunItemListingConformance(
     }
   });
 
+  test('the run list reports a run it cannot read in its place, and pages past it', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      const ids: string[] = [];
+      for (let minute = 0; minute < 4; minute++) {
+        const { id } = await store.createWorkflowRun({ workflow_name: 'build', user_message: '' });
+        await harness.backdate(id, { started_at: new Date(Date.UTC(2026, 11, 1, 10, minute)) });
+        ids.unshift(id);
+      }
+      const [newest = '', badStatus = '', badOrigin = '', oldest = ''] = ids;
+      await db.query('UPDATE remote_agent_workflow_runs SET status = $1 WHERE id = $2', [
+        'from-later',
+        badStatus,
+      ]);
+      await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+        JSON.stringify({ conversationId: 7 }),
+        badOrigin,
+      ]);
+      const first = await store.listRuns({ limit: 2 });
+      const second = await store.listRuns({ after: first[1]?.position, limit: 2 });
+      const listed = [...first, ...second];
+      expect(listed.map(({ position }) => position.id)).toEqual(ids);
+      const { values, degraded } = splitAttentionRead(listed.map(({ run }) => run));
+      expect(values.map(run => run.id)).toEqual([newest, oldest]);
+      expect(degraded.map(({ runId }) => runId)).toEqual([badStatus, badOrigin]);
+      // A status this build does not know counts as a run and as no status.
+      expect(await store.countRuns({})).toMatchObject({ all: 4, pending: 3 });
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("joined run reads name a run's own item, and a sub-run of it names none", async () => {
     const harness = await makeHarness();
     try {
@@ -115,6 +148,11 @@ export function describeRunItemListingConformance(
         item_key: null,
         item_title: null,
       });
+      for (const search of ['ACME/web#7', 'VERSION history']) {
+        const found = await store.listWorkflowRuns({ search });
+        expect(found.runs.map(run => run.id)).toEqual([onItem.id]);
+        expect([found.total, found.counts.all]).toEqual([1, 1]);
+      }
 
       // The paused-run read the attention queue uses joins the item the same way.
       for (const id of [onItem.id, child.id]) {

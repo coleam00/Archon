@@ -31,7 +31,7 @@ async function logContents(root: string): Promise<string> {
 // in place, and a drained start in a worktree the engine creates. Which author a user
 // resolves to, and that none resolves when per-user GitHub is off or the user never
 // connected, is decided in process and tested there (`executor.run-env.test.ts`,
-// `user-github-token-store.test.ts`).
+// `user-github-token-store.sqlite.integration.test.ts`).
 for (const mode of ['cli', 'resource', 'worktree'] as const) {
   test(`${mode}: connected commit author, ambient committer and private logs`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-commit-author-'));

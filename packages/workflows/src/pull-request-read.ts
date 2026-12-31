@@ -2,8 +2,8 @@
  * How a pull request is read from its forge: which pull request a URL names (`resolve`), what
  * the forge shows of it (`pr.view`), and the facts of its merge. Every reader asks through here,
  * each over its own way to the forge (`AskForge`): a run's end through `archon forge`
- * (`observeItemMerge`), and a host through dispatch (`changeMergeState`, `pullRequestReader` in
- * `@archon/adapters`). A failure keeps the forge's own kind and message; no message is matched.
+ * (`observeItemMerge`), and a host through dispatch (`changeMergeState` and
+ * `pull-request-reader` in `@archon/adapters`). A failure keeps the forge's own kind and message; no message is matched.
  */
 import type { CliForgeResponse, ForgeRequest, PrRef } from '@archon/forge';
 import type { ForgeMergeFacts } from './item-merge-record';
@@ -21,9 +21,11 @@ export type PullRequestView = NonNullable<ResultOf<'pr.view'>>;
 export type ForgeResolved = Extract<ResultOf<'resolve'>, { kind: 'resolved' }>;
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
+/** A request for one of `Op`, without the id that whoever sends it gives it. */
+export type ForgeAsk<Op extends ForgeRequest['op']> = WithoutId<Extract<ForgeRequest, { op: Op }>>;
 /** Ask the forge one of the two reads; the caller owns the transport and the credential. */
 export type AskForge = (
-  request: WithoutId<Extract<ForgeRequest, { op: 'resolve' | 'pr.view' }>>
+  request: ForgeAsk<'resolve' | 'pr.view'>
 ) => Promise<{ result: ForgeResult } | Failed>;
 
 /** The kind of a URL that names no pull request: no forge reads it, or it names an issue. */
@@ -57,6 +59,33 @@ export async function viewPullRequest(
   return answer.result.value === null
     ? failed('not_found', 'the forge finds no such pull request')
     : { view: answer.result.value };
+}
+
+/**
+ * The pull request opened from branch `head` of `repo`, or a null view when the forge shows
+ * none. Without `state` it is the open one; `any` takes the newest in any state. With
+ * `anyHeadRepo` the branch may be in any repository, a fork included. A plugin must declare
+ * both (`PR_VIEW_ANY_STATE`, `PR_VIEW_ANY_HEAD_REPO`).
+ */
+export async function viewPullRequestOfHead(
+  ask: AskForge,
+  repo: PrRef['repo'],
+  head: string,
+  { state, anyHeadRepo = false }: { state?: 'any'; anyHeadRepo?: boolean } = {}
+): Promise<{ view: PullRequestView | null } | Failed> {
+  const answer = await ask({
+    op: 'pr.view',
+    selector: {
+      kind: 'head',
+      repo,
+      ...(anyHeadRepo ? {} : { headRepo: repo }),
+      head,
+      ...(state === undefined ? {} : { state }),
+    },
+  });
+  if ('failure' in answer) return answer;
+  if (answer.result.op !== 'pr.view') return answeredAnother('pr.view');
+  return { view: answer.result.value };
 }
 
 const UPDATE_PLUGIN =
@@ -100,3 +129,40 @@ export async function readPullRequestState(ask: AskForge, url: string): Promise<
  * person's. It never throws: what it could not do is the failure.
  */
 export type ReadPullRequest = (url: string, codebaseId: string) => Promise<PullRequestAnswer>;
+
+/** A merged or closed pull request, and the commit its head was at. */
+export interface EndedPullRequest {
+  state: 'merged' | 'closed';
+  headSha: string;
+}
+
+/**
+ * What a forge knows about a branch and its local commits. An open pull request ends the
+ * question. `ended` holds candidates: whether one covers the local work is the caller's to
+ * prove. `commits` says whether the forge was asked about the commits, `unknown` when it does not
+ * have one of them; a plugin that cannot
+ * be asked gives no candidates, and `reason` says so with the operator's next step. `no_forge` means that
+ * no forge serves the remote's host, so there was nobody to ask.
+ */
+export type BranchPullRequests =
+  | { state: 'open'; url: string }
+  | {
+      state: 'none_open';
+      ended: readonly EndedPullRequest[];
+      commits: { kind: 'answered'; unknown: boolean } | { kind: 'unsupported'; reason: string };
+    }
+  | { state: 'no_forge' }
+  | Failed;
+
+/** A branch, and the full ids of the commits its local work ends at. */
+export interface BranchPullRequestQuery {
+  /** The git remote URL whose forge is asked. */
+  remote: string;
+  branch: string;
+  commits: readonly string[];
+  /** The registered project whose credential the read takes, never a person's. */
+  codebaseId: string;
+}
+
+/** Read `BranchPullRequests`. It never throws: what it could not do is the failure. */
+export type ReadBranchPullRequests = (query: BranchPullRequestQuery) => Promise<BranchPullRequests>;

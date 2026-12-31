@@ -1,4 +1,4 @@
-import webPush from 'web-push';
+import { generateVAPIDKeys, sendNotification, WebPushError } from 'web-push';
 import { chmodSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -31,7 +31,7 @@ export function loadVapidKeys(home: string = getArchonHome()): z.infer<typeof va
     if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) throw err;
   }
   const temporary = join(home, `.web-push-vapid-${randomUUID()}`);
-  writeFileSync(temporary, JSON.stringify(webPush.generateVAPIDKeys()), {
+  writeFileSync(temporary, JSON.stringify(generateVAPIDKeys()), {
     mode: 0o600,
     flag: 'wx',
   });
@@ -98,7 +98,7 @@ export class WebPushDestination implements PushDestination {
   constructor(
     /** The platforms that show attention inline, which the activation baseline reads. */
     readonly inlinePlatforms: ReadonlySet<string> = new Set(),
-    private readonly sender: typeof webPush.sendNotification = webPush.sendNotification
+    private readonly sender: typeof sendNotification = sendNotification
   ) {}
 
   publicKey(): string {
@@ -147,7 +147,7 @@ export class WebPushDestination implements PushDestination {
       );
       return 'delivered';
     } catch (error) {
-      const status = error instanceof webPush.WebPushError ? error.statusCode : undefined;
+      const status = error instanceof WebPushError ? error.statusCode : undefined;
       // Vendor errors contain subscription URLs, headers and bodies; retain only status.
       const err = new Error(
         status === undefined

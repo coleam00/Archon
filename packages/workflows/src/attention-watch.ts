@@ -9,6 +9,7 @@
  * The watch reads only.
  */
 import { splitAttentionRead } from './schemas/attention-degraded';
+import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
@@ -16,6 +17,7 @@ import {
   withAttentionClaims,
   isHeldByRun,
   listAttentionQueue,
+  stallsGiveWay,
   runProject,
   type AttentionQueueItem,
   type AttentionQueueSource,
@@ -43,6 +45,12 @@ import type {
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import { needsOwnProcess } from './run-attention-resolution';
 import { readRunItemId } from './item-of-run';
+import {
+  isElsewhereItem,
+  reconcileElsewhere,
+  withElsewhere,
+  type OwnerElsewhereObserver,
+} from './attention-watch-elsewhere';
 import { scopedRunOf, stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
@@ -62,6 +70,8 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus,
 } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
+import { ownerLostAnswer } from './stuck-run';
 import {
   executionClaim,
   WorkflowEventCursorError,
@@ -79,7 +89,7 @@ const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
- * Watches one execution claim until its owner is lost (`observedStatus`), the claim
+ * Watches one execution claim until its owner is lost (what its row said then), the claim
  * changes, or the run stops needing its own process (null), including when a sub-run is now
  * the one to name. A loss means every process that could continue the run is proven gone.
  * Rejects or resolves early when `signal` aborts.
@@ -88,13 +98,15 @@ export type RunOwnerLossWatch = (
   runId: string,
   signal: AbortSignal,
   claim: ReturnType<typeof executionClaim>
-) => Promise<{ observedStatus: WorkflowRunStatus } | null>;
+) => Promise<{ observedStatus: WorkflowRunStatus; stopRequested?: RunStopRequest } | null>;
 
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
   extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
   /** Without it the stream reports no `owner_lost` and closes no stall for one. */
   ownerLoss?: RunOwnerLossWatch;
+  /** Without it the stream carries no `owner_elsewhere` items. */
+  ownerElsewhere?: OwnerElsewhereObserver;
   doorbell?: WorkflowEventDoorbell;
 }
 
@@ -208,9 +220,11 @@ export async function watchAttentionQueue(
 
   /** The items this stream holds open, by ref. */
   const open = new Map<string, AttentionQueueItem>();
-  /** The open items `runId` holds: one for a pause, one per stalled stream. */
+  /** The open items the row of `runId` tells of: one for a pause, one per stalled stream. */
   const heldBy = (runId: string): RunAttentionQueueItem[] =>
-    [...open.values()].filter(isHeldByRun).filter(item => item.run.id === runId);
+    [...open.values()]
+      .filter(isHeldByRun)
+      .filter(item => item.run.id === runId && !isElsewhereItem(item));
   let follower: WorkflowEventFeedFollower | undefined;
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
@@ -288,7 +302,8 @@ export async function watchAttentionQueue(
             { err: error as Error, runId },
             'workflow.attention_watch_owner_watch_failed'
           );
-          await abortableDelay(pollIntervalMs, signal);
+          // It rejects only when aborted, which the next line reads.
+          await setTimeout(pollIntervalMs, undefined, { signal }).catch(() => undefined);
           if (signal.aborted) return;
         }
       }
@@ -303,8 +318,10 @@ export async function watchAttentionQueue(
         project,
         runId,
         ...runContext(run),
-        observedStatus: result.observedStatus,
+        ...result,
         item,
+        // The watch read the row again when it judged the owner, so its facts are the newer ones.
+        ...ownerLostAnswer(run, { ...result, status: result.observedStatus }),
       });
     })();
   };
@@ -325,7 +342,9 @@ export async function watchAttentionQueue(
   };
 
   // 1. Refill the open set on every connect, reporting rows we cannot read.
-  const { values, degraded } = splitAttentionRead(await listAttentionQueue(source));
+  const listed = await listAttentionQueue(source);
+  const read = await withElsewhere(source, host.ownerElsewhere, listed);
+  const { values, degraded } = splitAttentionRead(read);
   const snapshot = selectAttentionQueue(values, {
     scope,
     labels,
@@ -385,10 +404,8 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const items = await withAttentionClaims(
-      source,
-      await attentionQueueItemsForRun(source, run, cache, isOwnerLost)
-    );
+    const own = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
+    const items = await withAttentionClaims(source, stallsGiveWay(own, open.values()));
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
@@ -702,8 +719,8 @@ export async function watchAttentionQueue(
 
   /**
    * Whether the tail reaching the head reads what commits no event: first, then after the
-   * attention signal moved or while delivered runs are not yet read; on every tick for a store
-   * with no signal. The pending runs matter because a move can be consumed by a read that ran
+   * attention signal moved, while delivered runs are not yet read or when an owed sweep is due; on
+   * every tick for a store with no signal. The pending runs matter because a move can be consumed by a read that ran
    * before the event that caused it committed: that read cannot see the run, and the next page
    * delivers it with no move left. The flag clears before the read, so a move during it is kept
    * for the next.
@@ -751,6 +768,11 @@ export async function watchAttentionQueue(
               [...open.values()].flatMap(scopedRunOf),
               reconcileItemsWithoutRun
             );
+            await reconcileElsewhere(source, host.ownerElsewhere, open, inWatch, {
+              close: item => resolve(item, position(), null),
+              send: item => emitOpen(item, position(), false),
+              refresh: async runId => reconcile(runId, await projectRun(runId), position()),
+            });
             await refreshPriorities();
           }
           await closeLostRunItems();
@@ -773,16 +795,4 @@ export async function watchAttentionQueue(
     throw error;
   }
   return { close };
-}
-
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-  });
 }

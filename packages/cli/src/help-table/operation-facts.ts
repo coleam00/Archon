@@ -13,6 +13,7 @@ import {
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { z } from 'zod';
 import { formatSpecLine, type HelpOperation, type HelpSection } from '../help';
+import { callerRefusalRows } from './command-refusals';
 
 /** Why a permission that names other people does not stop the reader at a terminal. */
 const CLI_CALLER =
@@ -34,7 +35,10 @@ export function operationFacts({ name, mode }: HelpOperation): HelpSection[] {
       : []),
     {
       title: `Refusals${suffix} (refusal.code):`,
-      lines: operationRefusals(operation).map(({ code, meaning }) => formatSpecLine(code, meaning)),
+      lines: [
+        ...operationRefusals(operation).map(({ code, meaning }) => formatSpecLine(code, meaning)),
+        ...callerRefusalRows(operation.readOnly ? [] : ['dry_run']),
+      ],
     },
     {
       title: `Result${suffix} (--json prints it whole, beside ok: true):`,
@@ -45,7 +49,7 @@ export function operationFacts({ name, mode }: HelpOperation): HelpSection[] {
 
 /** The parts of a JSON Schema the outline reads; every other keyword only narrows a value. */
 interface JsonSchema {
-  type?: string;
+  type?: string | string[];
   const?: unknown;
   enum?: unknown[];
   anyOf?: JsonSchema[];
@@ -88,6 +92,8 @@ interface Field {
 function variantsOf(schema: JsonSchema): JsonSchema[] {
   const choice = schema.anyOf ?? schema.oneOf;
   if (choice !== undefined) return choice.flatMap(variantsOf);
+  // `type: ['string', 'null']` states the same choice as an `anyOf` of the two.
+  if (Array.isArray(schema.type)) return schema.type.map(type => ({ ...schema, type }));
   if (schema.allOf === undefined) return [schema];
   return schema.allOf
     .map(variantsOf)

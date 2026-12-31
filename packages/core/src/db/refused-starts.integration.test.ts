@@ -14,13 +14,15 @@ import { reportItemMetrics } from '@archon/workflows/item-metrics';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG } from '@archon/workflows/workflow-source';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import {
   OPERATOR_START_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
+  TIMER_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
-import * as codebaseDb from './codebases';
+import * as projectDb from './codebase-project-key';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { withdrawStart } from '../workflows/withdraw-start';
@@ -93,6 +95,7 @@ async function claimed(
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: actor as null,
+      ...(actor === null ? { firedSource: { file: '/build.json', fix: 'fix' } } : {}),
       ...receipt,
     },
     outcome: 'matched',
@@ -326,7 +329,7 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   expect(
     await store().completeStartBindingPreparation({ ...next, launch: launch() })
   ).toMatchObject({ status: 'admitted' });
-  expect(await readers()).toEqual({ state: 'moved_on', listed: 0, onItem: 0 });
+  expect(await readers()).toEqual({ state: 'replaced', listed: 0, onItem: 0 });
 });
 
 test('an item with an open part reads resting only when attention lists no stop for it', async () => {
@@ -693,7 +696,7 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
   expect(await status()).toBe('rejected');
 });
 
-test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
+test('a start a run caused is shown on that run, and a source rejection on no item only when it names its fault', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -706,30 +709,35 @@ test('a start a run caused is shown on that run, and a source rejection with no 
     error: 'launch_preparation_failed',
     refusal: 'launch_preparation_failed',
   });
-  const receiptId = crypto.randomUUID();
-  await store().acceptStartReceipt({
-    receipt: {
-      id: receiptId,
-      sourceInstanceId: 'labels',
-      deliveryId: null,
-      contentDigest: receiptId,
-      receivedAt: new Date().toISOString(),
-      occurredAt: null,
-      sourceActor: null,
-    },
-    outcome: 'unmatched',
-    bindings: [],
-    evaluatedBindings: [
-      {
-        bindingId: 'triage',
-        bindingRevision: null,
-        status: 'rejected',
-        reason: "Input 'issue': missing",
+  const reject = async (fault?: MappingFault) => {
+    const id = crypto.randomUUID();
+    await store().acceptStartReceipt({
+      receipt: {
+        id,
+        sourceInstanceId: 'labels',
+        deliveryId: null,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
       },
-    ],
-  });
-  // The run-caused one shows on its run's stop. The rejection names no item, and a later event
-  // of its binding is no answer to it, so it is not listed per binding: trigger list shows it.
+      outcome: 'unmatched',
+      bindings: [],
+      evaluatedBindings: [
+        {
+          bindingId: 'triage',
+          bindingRevision: null,
+          status: 'rejected',
+          reason: "Input 'issue': missing",
+          ...(fault === undefined ? {} : { fault }),
+        },
+      ],
+    });
+    return id;
+  };
+  const receiptId = await reject();
+  // The run-caused one shows on its run's stop. The rejection names no fault, as one an older
+  // binary stored or the engine made for a wake does: only trigger list shows it.
   expect(await refused()).toEqual([]);
   // The rejection still records why, for the read that will name it once it has an item.
   const stored = await getDatabase().query<{ refusal: string | null }>(
@@ -739,6 +747,14 @@ test('a start a run caused is shown on that run, and a source rejection with no 
   expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({
     reason: 'rejected_by_source',
     problem: "Input 'issue': missing",
+  });
+
+  const fault = { kind: 'input', input: 'issue', field: '/issue', problem: 'missing' } as const;
+  const named = await reject(fault);
+  const [listed] = await refused();
+  expect(listed).toMatchObject({
+    messages: { source: 'labels', count: 1 },
+    start: { receiptId: named, fault },
   });
 });
 
@@ -790,9 +806,10 @@ test('a source rejection that names its item is listed on it in its launch proje
   ]);
 });
 
-test('a start on no item is listed once per binding as its newest refusal, until a later start of the binding', async () => {
+test("a timer's start on no item is listed once per binding as its newest refusal, until a later start of the binding", async () => {
+  const TICK = { source: TIMER_SOURCE_ACTOR, id: 'build' };
   const refuse = async (receipt: { sourceInstanceId?: string; retries?: string } = {}) => {
-    const start = await claimed(intent(), null, receipt);
+    const start = await claimed(intent(), TICK, receipt);
     await store().failStartBindingPreparation({
       ...start,
       error: 'launch_preparation_failed',
@@ -802,7 +819,7 @@ test('a start on no item is listed once per binding as its newest refusal, until
     await Bun.sleep(5);
     return start;
   };
-  // A schedule refused on two ticks shows once, as the second, in its binding's project.
+  // A timer refused on two ticks shows once, as the second, in its binding's project.
   await refuse();
   const second = await refuse();
   const listed = await refused();
@@ -816,12 +833,13 @@ test('a start on no item is listed once per binding as its newest refusal, until
         itemKey: null,
         reason: 'item_missing',
         retryable: true,
+        timer: true,
       }),
     }),
   ]);
   expect(listed[0]).not.toHaveProperty('item');
   // A later start of the binding that is not refused clears it.
-  const third = await claimed(intent(), null, {});
+  const third = await claimed(intent(), TICK, {});
   await store().completeStartBindingPreparation({ ...third, launch: launch() });
   expect(await refused()).toEqual([]);
 
@@ -976,7 +994,7 @@ test('a refused start on an item is not withdrawn when its project cannot be loo
     refusal: 'no_default_provider',
   });
   const before = await store().getStartReceipt(receiptId);
-  const lookup = spyOn(codebaseDb, 'findCodebaseByDefaultCwd').mockRejectedValue(
+  const lookup = spyOn(projectDb, 'getProjectIdentity').mockRejectedValue(
     new Error('the database went away')
   );
   try {
@@ -988,7 +1006,7 @@ test('a refused start on an item is not withdrawn when its project cannot be loo
   expect(await store().getStartReceipt(receiptId)).toEqual(before);
 });
 
-test('one listing resolves a checkout once, however many starts in it are preparing or refused', async () => {
+test('one listing reads a project once, however many starts in it are preparing or refused', async () => {
   for (const itemKey of ['issue-1', 'issue-2']) await claimed(intent(), null, { itemKey });
   for (const itemKey of ['issue-3', 'issue-4'])
     await store().failStartBindingPreparation({
@@ -997,8 +1015,7 @@ test('one listing resolves a checkout once, however many starts in it are prepar
       refusal: 'file_setting_missing',
       fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' },
     });
-  // Every resolution of a checkout starts with this read.
-  const resolved = spyOn(codebaseDb, 'findCodebaseByDefaultCwd');
+  const resolved = spyOn(projectDb, 'getProjectIdentity');
   try {
     expect(await store().listPreparingStarts()).toHaveLength(2);
     expect(resolved).toHaveBeenCalledTimes(1);

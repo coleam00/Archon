@@ -66,6 +66,7 @@ this conversation, the other steps or Archon. For each prompt:
 - Say what done looks like, where the material is, and what is out of scope.
 - Ask for proof: the line, the command, the output. Tell it to drop what it cannot show.
 - Say when to stop and return a question instead of deciding.
+- When it picks from a list or a folder, have it return what it left out, and why.
 - Send its output where something reads it: a field, a file, a commit. Nobody reads its chat.
 - Do not write "try to". Put what must hold into code that can fail.
 
@@ -80,6 +81,8 @@ job?
    nothing.
 3. Do one real, small task with it, with the person's yes. Read every report it leaves, not only
    the end.
+4. Before you hand a pack over, set it up in an empty project with exactly the commands and the
+   settings block of its README, and run it there. Then say what you left out and did not try.
 
 Keep the first version small: few steps, short prompts, the gates that matter. Add a check when a
 run has shown that it is missing, and remove one that never finds anything. A workflow grows out of

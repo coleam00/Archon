@@ -14,6 +14,7 @@ const {
   createOperatorToken,
   listOperatorTokens,
   mintTurnCredential,
+  operatorTokenHash,
   operatorTokenName,
   revokeOperatorToken,
   revokeTurnCredential,
@@ -39,9 +40,9 @@ test('a token is stored only as its hash, names its operator, and names nobody o
   ]);
   expect(JSON.stringify(rows.rows)).not.toContain(token);
 
-  expect(await operatorTokenName(token)).toBe('factory-agent');
+  expect(await operatorTokenName(operatorTokenHash(token))).toBe('factory-agent');
   expect(await revokeOperatorToken(id)).toBe(true);
-  expect(await operatorTokenName(token)).toBeNull();
+  expect(await operatorTokenName(operatorTokenHash(token))).toBeNull();
   expect(await revokeOperatorToken(id)).toBe(false);
 });
 
@@ -52,7 +53,7 @@ test('a turn credential names its user until it is revoked or expires, and is ne
   expect(await turnCredentialActor(unidentified.token)).toEqual({ kind: 'unidentified' });
 
   expect(await listOperatorTokens()).toEqual([]);
-  expect(await operatorTokenName(member.token)).toBeNull();
+  expect(await operatorTokenName(operatorTokenHash(member.token))).toBeNull();
   expect(await revokeOperatorToken(member.id)).toBe(false);
 
   await revokeTurnCredential(member.id);

@@ -11,10 +11,7 @@ import {
   operatorAttentionQueue,
   type RegisteredProjectRef,
 } from '@archon/core/operations/attention-queue';
-import {
-  type ProjectTargetRefusal,
-  resolveTargetProject,
-} from '@archon/core/operations/run-target';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
 import {
   countAttentionQueue,
   countAttentionWaitStarts,
@@ -47,8 +44,15 @@ import {
   attentionStreamText,
   noticeText,
 } from './workflow-attention-text';
-import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
+import {
+  getLog,
+  inheritedWorkflowCodebase,
+  resolveRunIdArg,
+  RunIdRefusedError,
+} from './workflow-shared';
+import { CommandRefused, refused } from '../utils/print-refusal';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
+import { missingRunRefusal } from './run-target';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -96,17 +100,10 @@ export async function resolveAttentionRunId(
   return resolveRunIdArg(host, runId, undefined, 'pass-through', codebase?.id);
 }
 
-/** `--project` refused as the operations refuse it; `--json` prints the refusal and its code. */
-class AttentionProjectRefused extends Error {
-  constructor(readonly refusal: ProjectTargetRefusal) {
-    super(refusal.message);
-    this.name = 'AttentionProjectRefused';
-  }
-}
-
 async function requestedProject(host: CliReaders, spec: string): Promise<RegisteredProjectRef> {
   const resolved = await resolveTargetProject(host.records.codebases, spec);
-  if (!resolved.ok) throw new AttentionProjectRefused(resolved.refusal);
+  if (!resolved.ok)
+    throw refused('workflow attention', resolved.refusal, { beside: { action: 'attention' } });
   return resolved.project;
 }
 
@@ -418,9 +415,12 @@ async function attentionRunCommand(
   const resolvedId = await resolveAttentionRunId(host, runId, cwd);
   const item = await readAttentionQueueItem(source, resolvedId);
   if (item === undefined) {
-    if (json) await writeJsonLine({ ok: false, runId, action: 'attention', error: 'not_found' });
-    else console.log(`Workflow run not found: ${runId}`);
-    return 1;
+    const refusal = missingRunRefusal(runId, {});
+    throw refused('workflow attention', refusal, {
+      beside: { runId, action: 'attention' },
+      text: refusal.message,
+      to: 'stdout',
+    });
   }
   if (json) await writeJsonLine({ ok: true, action: 'attention', runId: resolvedId, item });
   else if (item === null) console.log(`Run ${resolvedId} needs no attention now.`);
@@ -582,14 +582,13 @@ async function attentionCommandFailure(
   error: unknown,
   runId: string | undefined,
   json: boolean | undefined
-): Promise<CommandExit<'workflow attention'>> {
-  if (error instanceof AttentionProjectRefused) {
-    const { refusal } = error;
-    if (json)
-      await writeJsonLine({ ok: false, action: 'attention', error: refusal.message, refusal });
-    else console.error(`Error: ${refusal.message}`);
-    return COMMAND_EXITS['workflow attention'].refused.code;
-  }
+): Promise<PlainExit> {
+  if (error instanceof CommandRefused) throw error;
+  if (error instanceof RunIdRefusedError)
+    throw refused('workflow attention', error.refusal, {
+      beside: { runId, action: 'attention' },
+      text: `Error: Failed to read the attention queue: ${error.message}`,
+    });
   const err = error as Error;
   getLog().error({ err, runId }, 'cli.workflow_attention_failed');
   if (!json) throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });

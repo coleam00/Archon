@@ -8,18 +8,23 @@
  * with an input, a layer or a rebinding the operator did not mean.
  */
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
-import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  resourceStartBindingIntentSchema,
+  type TriggerConfig,
+} from '@archon/workflows/schemas/resource-start';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
-import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
+import { fireConfig } from '@archon/core/workflows/fire-binding';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import type { RuleName } from '../triggers/registered-rule';
+import { pairsOf } from '../utils/command-flags';
 
-/** The flags a fire reads, as the command's option bag carries them. */
+/** The flags a fire reads, as the command's option bag carries them. Its paths are absolute. */
 export interface FireFlagOptions {
   /** The binding file a fire describes (`--binding`). */
   binding?: string;
@@ -41,19 +46,48 @@ export interface FireFlagOptions {
 }
 
 /** What a fire names: a binding file, or a registered rule still to be found. */
-export type FireTarget =
-  | { kind: 'file'; file: string }
+type FireTarget =
+  /** `asTimer`: the fire is spelled as an installed timer's job spells it (`timerProgramArguments`). */
+  | { kind: 'file'; file: string; asTimer: boolean }
   | { kind: 'rule'; name: RuleName; project: string | undefined };
+
+/** What a fire's flags say before anything is looked up or recorded. */
+interface FireRequest {
+  target: FireTarget;
+  /** The run config layer, for `fireStartOverrides`. */
+  layer: string | undefined;
+  eventInputs: Awaited<ReturnType<typeof readEventInputs>>;
+}
+
+/** @throws when the flags name nothing to fire, contradict each other or do not read. */
+export async function readFire(options: FireFlagOptions): Promise<FireRequest> {
+  const fired = fireTarget(options);
+  if (fired === undefined)
+    throw new Error(
+      'Usage: archon trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
+    );
+  if (options.deliveryId !== undefined && options.deliveryId.length === 0)
+    throw new Error('--delivery-id must not be empty.');
+  const eventInputs = await readEventInputs(options);
+  assertItemOptions(options);
+  return { ...fired, eventInputs };
+}
+
+/** The binding file at `path`, parsed as a fire accepts it. */
+export async function loadFireConfig(path: string): Promise<TriggerConfig> {
+  return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
+}
 
 /**
  * What a fire names, and the run config layer it gives, if any; undefined when it names nothing.
  *
  * `--config` used to be the name of `--binding`, and an installed timer's job still spells it
- * that way, so a fire that gives `--config` alone reads it as the binding and says so once on
- * stderr: breaking every timer on upgrade is not worth the tidy name. Beside `--binding` or
+ * that way, so a fire that gives `--config` alone reads it as the binding, as that timer's
+ * (`asTimer`), and says so once on stderr: a job that said more would make every installed timer
+ * need a reinstall. Beside `--binding` or
  * `--rule` it is the run config layer.
  */
-export function fireTarget(
+function fireTarget(
   options: FireFlagOptions
 ): { target: FireTarget; layer: string | undefined } | undefined {
   const { binding, rule, project, config } = options;
@@ -63,12 +97,13 @@ export function fireTarget(
   }
   if (project !== undefined)
     throw new Error('--project says where --rule is registered; a binding file names its own.');
-  if (binding !== undefined) return { target: { kind: 'file', file: binding }, layer: config };
+  if (binding !== undefined)
+    return { target: { kind: 'file', file: binding, asTimer: false }, layer: config };
   if (config === undefined) return undefined;
   process.stderr.write(
-    `Reading --config '${config}' as the binding file, as an installed timer writes it. Pass it as --binding; --config now names a run config layer.\n`
+    `Reading --config '${config}' as the binding file, as an installed timer's job names it: a start from a file with a schedule is recorded as its timer's. For a fire by hand, pass it as --binding.\n`
   );
-  return { target: { kind: 'file', file: config }, layer: undefined };
+  return { target: { kind: 'file', file: config, asTimer: true }, layer: undefined };
 }
 
 function ruleName(spec: string): RuleName {
@@ -99,49 +134,51 @@ export async function fireStartOverrides(
     options.model === undefined || options.model.length === 0
       ? undefined
       : parseRunModelAssignments(options.model);
-  const configPath = layer === undefined ? undefined : resolve(layer);
-  if (configPath !== undefined) await loadWorkflowRunConfigFile(configPath);
-  if (configPath === undefined && models === undefined) return undefined;
+  if (layer !== undefined) await loadWorkflowRunConfigFile(layer);
+  if (layer === undefined && models === undefined) return undefined;
   return {
-    ...(configPath === undefined ? {} : { config: { path: configPath } }),
+    ...(layer === undefined ? {} : { config: { path: layer } }),
     ...(models === undefined ? {} : { models }),
   };
 }
 
 /** `--item` names one item and `--no-item` refuses one; both together are refused. */
-export function assertItemOptions(options: FireFlagOptions): void {
+function assertItemOptions(options: FireFlagOptions): void {
   if (options.item === undefined) return;
   if (options.noItem) throw new Error('--item and --no-item are mutually exclusive.');
   assertItemKey(options.item);
 }
 
 /**
- * A fire's event inputs: the `--inputs` JSON file and each `--input name=value`, in the
- * grammar `workflow run --input` speaks, so their values are text. A name given by both is
+ * A fire's event inputs: the `--inputs` JSON file and each `--input name=value`, read
+ * as `workflow run --input` is, so their values are text. A name no workflow can declare is
+ * refused here as a start's is, whichever flag gives it. A name given by both is
  * refused rather than merged, as `workflow run` refuses one given by `--input` and
  * `--input-file`. Neither flag reads as undefined, not `{}`, so a fire without inputs
  * records the intent it always has and a redelivery of it still replays.
  *
- * @throws on an unreadable or invalid file, a malformed assignment, or a name given twice.
+ * @throws on an unreadable or invalid file, a malformed assignment or name, or a name given twice.
  */
-export async function readEventInputs(
+async function readEventInputs(
   options: Pick<FireFlagOptions, 'inputs' | 'input'>
 ): Promise<z.infer<typeof resourceStartBindingIntentSchema>['eventInputs']> {
   let fromFile: z.infer<typeof resourceStartBindingIntentSchema>['eventInputs'];
   if (options.inputs !== undefined) {
     try {
       fromFile = z
-        .record(z.string().min(1), jsonValueSchema)
+        .record(z.string(), jsonValueSchema)
         .parse(JSON.parse(await readFile(options.inputs, 'utf8')) as unknown);
     } catch (error) {
       throw new Error(
-        '--inputs must name a readable file containing a JSON object with non-empty input names.',
+        `--inputs must name a readable file containing a JSON object, not '${options.inputs}'.`,
         { cause: error }
       );
     }
+    assertInputNames(Object.keys(fromFile));
   }
   if (!options.input?.length) return fromFile;
-  const assigned = parseInputAssignments(options.input);
+  const assigned = pairsOf(operatorDeclarations.runStart.cli.input.inputs, options.input);
+  assertInputNames(Object.keys(assigned));
   for (const name of Object.keys(assigned))
     if (fromFile && Object.hasOwn(fromFile, name))
       throw new Error(`Input '${name}' is given by both --inputs and --input: supply it once.`);

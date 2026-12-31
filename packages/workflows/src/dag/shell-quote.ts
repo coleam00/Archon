@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { join as joinPath } from 'path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
+import { shellQuote } from '@archon/paths/shell-word';
 import { writeArtifactFileSync } from '../artifact-writes';
 import { getLog } from './log';
 import { NODE_OUTPUT_FILE_THRESHOLD } from './node-output';
-
-/**
- * Single-quote a string for safe inline shell use.
- * Replaces each ' with '\'' (end quote, literal single-quote, re-open quote).
- */
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 /**
  * Write `value` to `<dir>/<filename>`, creating `dir` as needed. Returns the full

@@ -33,7 +33,7 @@ const userCommands: CommandHelp[] = [
 
 const eventList = operationEntry(
   'eventList',
-  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its fire-only bindings with their command; and the watchers"
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its fire-only bindings with\ntheir command; and the watchers"
 );
 
 const eventCommands: CommandHelp[] = [
@@ -176,7 +176,8 @@ const triggerCommands: HelpEntry[] = [
       },
       {
         spec: '--delivery-id <key>',
-        description: 'Deduplicate this delivery within the configured source',
+        description:
+          'Deduplicate this delivery within the configured source: a repeat starts nothing, answers\nfor the first start, and fails when that was refused or its run failed or was cancelled',
       },
       { spec: '--inputs <file>', description: 'Read event input values from a JSON object' },
       {
@@ -210,7 +211,7 @@ const triggerCommands: HelpEntry[] = [
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
     description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
-    prints: `${ONE_DOCUMENT} { added: <path> }${ON_FAILURE}`,
+    prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },
   {
@@ -238,36 +239,9 @@ const triggerCommands: HelpEntry[] = [
       },
     ],
   },
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'inspect',
-    spec: 'trigger inspect <receipt-or-request-id> [--json]',
-    description: 'Show causal receipt, disposition, blockers, and recovery guidance',
-    prints: `${ONE_DOCUMENT} the receipt or the request with its run and what blocks it${ON_FAILURE}`,
-  },
   operationEntry(
-    'triggerRetry',
-    "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
-  ),
-  {
-    kind: 'command',
-    command: 'trigger',
-    subcommand: 'execute',
-    spec: 'trigger execute <request-id> --host <host-id>',
-    description: 'Explicitly claim and execute an admitted pending request',
-    prints: 'the output of the run, until it ends',
-    scopedFlags: [
-      { spec: '--host <host-id>', description: "The request's execution host (required)" },
-    ],
-  },
-  operationEntry(
-    'triggerWithdraw',
-    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item, which leaves attention'
-  ),
-  operationEntry(
-    'triggerRecoverPreparation',
-    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+    'triggerRetryHandOff',
+    "Finish a stopped run's hand-off once the trigger files it could not read when it completed read again"
   ),
   {
     kind: 'command',
@@ -290,6 +264,39 @@ const triggerCommands: HelpEntry[] = [
     description: 'Print the Archon user ID to use as a binding runAsUserId',
     prints: `${ONE_DOCUMENT} the user and the install's trigger host${ON_FAILURE}`,
   },
+];
+
+const startCommands: HelpEntry[] = [
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'inspect',
+    spec: 'start inspect <start-or-receipt-id> [--json]',
+    description:
+      'Show where a start stands, what it recorded, what blocks it and how to recover it',
+    prints: `${ONE_DOCUMENT} the start with its request and run, or the receipt with every start it made${ON_FAILURE}`,
+  },
+  operationEntry(
+    'startRetry',
+    'Start a refused start again once its cause is fixed, or every message a rule refused for one fault (--same-fault)'
+  ),
+  operationEntry(
+    'startWithdraw',
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention'
+  ),
+  {
+    kind: 'command',
+    command: 'start',
+    subcommand: 'execute',
+    spec: 'start execute <start-id> --host <host-id>',
+    description: 'Run an admitted start that no process runs',
+    prints: 'the output of the run, until it ends',
+    scopedFlags: [{ spec: '--host <host-id>', description: "The start's host (required)" }],
+  },
+  operationEntry(
+    'startRecoverPreparation',
+    'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+  ),
 ];
 
 export const operatorHelp: HelpGroup = {
@@ -322,8 +329,9 @@ export const operatorHelp: HelpGroup = {
       kind: 'command',
       command: 'project',
       subcommand: 'config',
-      spec: 'project config <id|name> [--json]',
-      description: "Show a project's merged config with secrets removed (env key names only)",
+      spec: 'project config <id|name|key> [--json]',
+      description:
+        "Show a project's merged config, by id, name or key, with secrets removed (env key names only)",
       prints: 'the config as YAML; with --json, the same as one JSON document',
     },
     operationEntry(
@@ -348,6 +356,7 @@ export const operatorHelp: HelpGroup = {
       'Start configured workflows and inspect durable resource admission',
       triggerCommands
     ),
+    groupEntry('start', 'Inspect, retry, withdraw or run one start by its id', startCommands),
     groupEntry(
       'event',
       'List and change the event sources and bindings that start work;\na running watcher takes a change on its next pass',
@@ -380,7 +389,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one)"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one), then each provider attempt holding\nconcurrency.providers capacity, with its id and owner"
     ),
     operationEntry(
       'capacitySet',
@@ -388,7 +397,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityRelease',
-      'Release a provider attempt that ai capacity lists, once you have verified its owner\nprocess is gone'
+      'Release a provider attempt that capacity list lists, once you have verified its owner\nprocess is gone'
     ),
     {
       kind: 'command',
@@ -436,7 +445,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--cwd <checkout>',
           description:
-            'The checkout the runs launch in and the pack is read from (default: the checkout of --repo you are in)',
+            'The checkout the runs launch in and the pack is read from (default: the checkout of --repo you are in).\nThe relative paths of the other flags are read from it, or from the current directory without it',
         },
         {
           spec: '--config <file>',
@@ -506,5 +515,5 @@ export const operatorHelp: HelpGroup = {
       ],
     },
   ],
-  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands],
+  scopedOnly: [...userCommands, ...eventCommands, ...triggerCommands, ...startCommands],
 };

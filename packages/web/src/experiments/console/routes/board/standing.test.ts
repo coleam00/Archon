@@ -52,12 +52,12 @@ test('an item with several listed failures names the one it stands at', () => {
       {
         kind: 'stopped',
         stoppedIn: { runId: 'r1', workflow: 'plan', outcome: null },
-        failed: { error: null },
+        failed: { error: null, resumeRefusal: null },
       },
       {
         kind: 'stopped',
         stoppedIn: { runId: 'r2', workflow: 'build', outcome: null },
-        failed: { error: null },
+        failed: { error: null, resumeRefusal: null },
       },
     ],
   } as unknown as ItemRead;
@@ -77,14 +77,17 @@ test('an item with a lost run and a lost preparation names the lost run it stand
       { id: 'r1', workflow: 'build', pack: null, outcome: null },
       { id: 'r2', workflow: 'plan', pack: null, outcome: null },
     ],
-    questions: [{ kind: 'preparation_lost' }, { kind: 'owner_lost', run: { id: 'r1' } }],
+    questions: [
+      { kind: 'preparation_lost' },
+      { kind: 'owner_lost', run: { id: 'r1' }, cause: 'its owner is gone' },
+    ],
   } as unknown as ItemRead;
   const reason = decisionReason(
     read,
     run => run.workflow,
     (_run, outcome) => outcome
   );
-  expect(reason).toBe('build lost the process running it');
+  expect(reason).toBe('build: its owner is gone');
 });
 
 test('an item a refused start stopped names that start, not a run that ended', () => {
@@ -144,10 +147,12 @@ test('a cancelled run says it was cancelled, not that it ended', () => {
 });
 
 test('an item whose run no host continues says what the server says about it', () => {
-  const detail = 'the worktree it runs in was removed. Abandon it, then start it again.';
-  expect(
-    reasonFor({ kind: 'unreadable', reason: 'continuation_given_up', detail, run: { id: 'r1' } })
-  ).toContain(detail);
+  const cause = 'the worktree it runs in was removed';
+  for (const reason of ['continuation_given_up', 'requirement_unmet'])
+    expect(reasonFor({ kind: 'unreadable', reason, cause, run: { id: 'r1' } })).toBe(
+      `build cannot continue: ${cause}`
+    );
+  expect(reasonFor({ kind: 'owner_lost', cause, run: { id: 'r1' } })).toBe(`build: ${cause}`);
 });
 
 test('a queued item reads as preparing only while nothing else of it waits to start', () => {

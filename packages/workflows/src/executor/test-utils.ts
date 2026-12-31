@@ -108,8 +108,11 @@ mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),
@@ -232,6 +235,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       getCodebase: mock(async () => null),
       getCodebaseEnvVars: mock(async () => ({})),
       updateWorkflowActivity: mock(async () => undefined),
+      recordOwnerSeen: mock(async () => undefined),
       completeWorkflowRun: mock(async () => ({ startReceipts: [] })),
       pauseWorkflowRunForWait: mock(async () => undefined),
       clearWorkflowWaitContext: mock(
@@ -395,7 +399,7 @@ export function captureAdoptedRunDir(): () => string {
       '/artifacts',
       'main',
       'docs'
-    ).prompt;
+    );
     return undefined;
   });
   return () => substituted;

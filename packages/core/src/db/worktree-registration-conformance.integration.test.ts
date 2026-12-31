@@ -1,12 +1,18 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { afterAll, expect, mock, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { toBranchName } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { commit } from '@archon/workflows/file-store';
-import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
+import {
+  sameWorktreeRegistration,
+  WORKTREE_REGISTRATION_ID,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation/types';
 import type { IIsolationStore } from '@archon/isolation';
 import { createFileWorkflowHost } from '../workflows/file-host';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
@@ -231,4 +237,139 @@ async function checkOperation(
   expect(persisted?.metadata).toEqual(
     accepts && operation === 'metadata' ? { ...current.metadata, adopted: true } : current.metadata
   );
+}
+
+// What both stores promise about an environment's life beyond the registration fences.
+for (const [label, store] of [
+  [pgUrl ? 'postgres' : 'sqlite', sql],
+  ['file', file],
+] as const) {
+  test(`${label}: creating an environment for the same work again moves it and keeps its first creator`, async () => {
+    const [firstUser, secondUser] = [randomUUID(), randomUUID()];
+    await db.query('INSERT INTO remote_agent_users (id) VALUES ($1), ($2)', [
+      firstUser,
+      secondUser,
+    ]);
+    const work = {
+      codebase_id: codebase,
+      workflow_type: 'issue' as const,
+      workflow_id: randomUUID(),
+    };
+    const first = await store.create({
+      ...work,
+      working_path: join(root, 'first'),
+      branch_name: toBranchName('first'),
+      created_by_user_id: firstUser,
+      metadata: { first: true },
+    });
+    await store.create({
+      ...work,
+      working_path: join(root, 'second'),
+      branch_name: toBranchName('second'),
+      created_by_user_id: secondUser,
+      metadata: { second: true },
+    });
+
+    expect(
+      await store.findActiveByWorkflow(work.codebase_id, work.workflow_type, work.workflow_id)
+    ).toMatchObject({
+      id: first.id,
+      provider: 'worktree',
+      working_path: join(root, 'second'),
+      branch_name: 'second',
+      created_by_user_id: firstUser,
+    });
+    expect((await store.getById(first.id))?.metadata).toEqual({
+      second: true,
+      [WORKTREE_REGISTRATION_ID]: expect.any(String),
+    });
+  });
+
+  test(`${label}: a status change reaches a container environment and refuses a worktree`, async () => {
+    const create = (provider?: 'container') =>
+      store.create({
+        codebase_id: codebase,
+        workflow_type: 'task',
+        workflow_id: randomUUID(),
+        provider,
+        working_path: root,
+        branch_name: toBranchName('status'),
+      });
+    const worktree = await create();
+    const container = await create('container');
+
+    await expect(store.updateStatus(worktree.id, 'destroyed')).rejects.toThrow();
+    await store.updateStatus(container.id, 'destroyed');
+
+    expect(await store.getById(worktree.id)).toMatchObject({
+      provider: 'worktree',
+      status: 'active',
+    });
+    expect(await store.getById(container.id)).toMatchObject({
+      provider: 'container',
+      status: 'destroyed',
+    });
+  });
+
+  test(`${label}: a destroyed environment is found by its path and by no active read`, async () => {
+    const project = randomUUID();
+    await db.query(
+      'INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)',
+      [project, `destroyed-${label}`, root]
+    );
+    const create = (name: string) =>
+      store.create({
+        codebase_id: project,
+        workflow_type: 'task',
+        workflow_id: name,
+        provider: 'container',
+        working_path: join(root, name),
+        branch_name: toBranchName(name),
+      });
+    const gone = await create('gone');
+    const kept = await create('kept');
+    const activeLists: (() => Promise<readonly IsolationEnvironmentRow[]>)[] = [
+      () => store.listByCodebase(project),
+      store.listActive,
+      // Only the database has these reads.
+      ...(store === sql
+        ? [
+            sql.listAllActiveWithCodebase,
+            () => sql.listByCodebaseWithAge(project),
+            sql.listActiveContainerEnvironments,
+          ]
+        : []),
+    ];
+    const expectActive = async (...expected: IsolationEnvironmentRow[]) => {
+      const ids = expected.map(env => env.id).sort();
+      for (const list of activeLists) {
+        const listed = (await list()).filter(env => env.codebase_id === project);
+        expect(listed.map(env => env.id).sort()).toEqual(ids);
+      }
+      expect(await store.countActiveByCodebase(project)).toBe(ids.length);
+    };
+
+    await expectActive(gone, kept);
+    expect((await store.findActiveByWorkflow(project, 'task', 'gone'))?.id).toBe(gone.id);
+    expect(await store.findActiveByWorkflow(project, 'issue', 'gone')).toBeNull();
+    expect((await store.findActiveByBranchName(project, 'gone'))?.id).toBe(gone.id);
+
+    await store.updateStatus(gone.id, 'destroyed');
+
+    await expectActive(kept);
+    expect(await store.findActiveByWorkflow(project, 'task', 'gone')).toBeNull();
+    expect(await store.findActiveByBranchName(project, 'gone')).toBeNull();
+    // PostgreSQL stores microseconds, so a cutoff of this very millisecond can precede the row.
+    const cutoff = new Date(Date.now() + 60_000);
+    expect(
+      await store.findLatestByCodebaseAndWorkingPath(project, join(root, 'gone'), cutoff)
+    ).toMatchObject({ id: gone.id, status: 'destroyed', branch_name: 'gone' });
+    expect(
+      await store.findLatestByCodebaseAndWorkingPath(project, join(root, 'unknown'), cutoff)
+    ).toBeNull();
+    expect(
+      await store.findLatestByCodebaseAndWorkingPath(codebase, join(root, 'gone'), cutoff)
+    ).toBeNull();
+    expect(await store.getById(randomUUID())).toBeNull();
+  });
 }

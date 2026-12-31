@@ -18,6 +18,7 @@ import {
   isChatReceipt,
   pluginReceiptSchema,
   type ProviderManifest,
+  type BinaryReceipt,
   type PluginReceipt,
 } from '@archon/plugin-manifest';
 import {
@@ -45,8 +46,7 @@ import { bunTarget } from '@archon/paths/release-asset';
 import type { PluginRef, ResolvedBinarySource } from '@archon/core/plugins/source';
 import { downloadVerifiedAsset, githubRelease } from '@archon/core/plugins/github-release';
 import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
-import { publishPlugin } from './publish-plugin';
-import { removeUnlocked } from './unlocked-file';
+import { changeInstalledFiles, mutationWorkPath } from './publish-plugin';
 import {
   assertCompatible,
   brokenReceiptNote,
@@ -238,23 +238,13 @@ async function inspectStagedBinary(
   return undefined;
 }
 
-/** Remove what a failed install staged without replacing the reason it failed. */
-async function removeStaged(paths: readonly string[]): Promise<void> {
-  for (const staged of paths) {
-    try {
-      await removeUnlocked(staged);
-    } catch (cleanup) {
-      console.warn(`Could not remove ${staged}: ${(cleanup as Error).message}`);
-    }
-  }
-}
-
+/** Call it under the plugin mutation lock, which owns the folder the files are staged in. */
 export async function installBinaryPlugin(
   ref: PluginRef,
   source: ResolvedBinarySource,
   receipts: PluginReceipt[],
   broken: readonly BrokenReceipt[],
-  previous: PluginReceipt | undefined,
+  previous: BinaryReceipt | undefined,
   env: PluginEnvironment,
   acquire: () => Promise<BinaryPluginArtifact[]>,
   expectedChatDescriptor?: ChatPluginDescriptor
@@ -282,54 +272,40 @@ export async function installBinaryPlugin(
   }
   const digests = artifacts.map(verifiedDigest);
 
-  const receiptFile = receiptPath(env.pluginsDir, ref.id);
-  const staged = files.map(file => ({
-    from: join(env.pluginsDir, stagingName(file)),
-    to: join(env.pluginsDir, file),
-  }));
+  const stage = (file: string): string => join(mutationWorkPath(env.pluginsDir), stagingName(file));
+  const staged = files.map(file => ({ from: stage(file), to: join(env.pluginsDir, file) }));
   const stagedBinary = staged[0].from;
-  const stagedReceipt = join(dirname(receiptFile), stagingName(RECEIPT_FILE));
-  await mkdir(dirname(receiptFile), { recursive: true });
-  try {
-    for (const [index, artifact] of artifacts.entries()) {
-      await writeFile(staged[index].from, artifact.bytes);
-    }
-    await chmod(stagedBinary, 0o755);
-    const descriptor = await inspectStagedBinary(
-      stagedBinary,
-      manifest,
-      receipts,
-      ref.id,
-      env.archonVersion
-    );
-    if (expectedChatDescriptor && !isDeepStrictEqual(descriptor, expectedChatDescriptor)) {
-      throw new Error(`Chat plugin ${ref.id}: initialized descriptor does not match image receipt`);
-    }
-    const receipt = pluginReceiptSchema.parse({
-      schemaVersion: 1,
-      id: ref.id,
-      manifest,
-      tag,
-      commit,
-      installedAt: new Date().toISOString(),
-      files: files.map((path, index) => ({ path, sha256: digests[index] })),
-      ...(descriptor ? { descriptor } : {}),
-    });
-    await writeFile(stagedReceipt, `${JSON.stringify(receipt, null, 2)}\n`);
-    await publishPlugin({
-      stagedReceipt,
-      receiptFile,
-      staged,
-      previousFiles:
-        previous && isBinaryReceipt(previous)
-          ? previous.files.map(file => join(env.pluginsDir, file.path))
-          : [],
-    });
-  } catch (error) {
-    // Cleanup runs only on failure: success renamed every staged file away.
-    await removeStaged([...staged.map(file => file.from), stagedReceipt]);
-    throw error;
+  for (const [index, artifact] of artifacts.entries()) {
+    await writeFile(staged[index].from, artifact.bytes);
   }
+  await chmod(stagedBinary, 0o755);
+  const descriptor = await inspectStagedBinary(
+    stagedBinary,
+    manifest,
+    receipts,
+    ref.id,
+    env.archonVersion
+  );
+  if (expectedChatDescriptor && !isDeepStrictEqual(descriptor, expectedChatDescriptor)) {
+    throw new Error(`Chat plugin ${ref.id}: initialized descriptor does not match image receipt`);
+  }
+  const receipt = pluginReceiptSchema.parse({
+    schemaVersion: 1,
+    id: ref.id,
+    manifest,
+    tag,
+    commit,
+    installedAt: new Date().toISOString(),
+    files: files.map((path, index) => ({ path, sha256: digests[index] })),
+    ...(descriptor ? { descriptor } : {}),
+  });
+  const stagedReceipt = { from: stage(RECEIPT_FILE), to: receiptPath(env.pluginsDir, ref.id) };
+  await writeFile(stagedReceipt.from, `${JSON.stringify(receipt, null, 2)}\n`);
+  await mkdir(dirname(stagedReceipt.to), { recursive: true });
+  await changeInstalledFiles(env.pluginsDir, {
+    leaving: (previous?.files ?? []).map(file => join(env.pluginsDir, file.path)),
+    staged: [...staged, stagedReceipt],
+  });
 
   const from = `github.com/${ref.owner}/${ref.repo} ${tag} (commit ${commit})`;
   console.log(

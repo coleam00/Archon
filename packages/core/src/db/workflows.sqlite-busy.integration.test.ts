@@ -75,8 +75,6 @@ describe('run-state writes — real SQLite under a held write lock', () => {
     const wait = {
       owner: 'node' as const,
       nodeId: 'await-checks',
-      sessionId: null,
-      sessionProvider: null,
       kind: 'event' as const,
       event: 'checks.complete',
       waitingSince: '2026-10-05T10:00:00.000Z',

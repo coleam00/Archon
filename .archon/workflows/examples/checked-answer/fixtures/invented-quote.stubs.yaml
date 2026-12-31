@@ -1,0 +1,8 @@
+# The quote is not in the text. `judge` has no stub, so the fixture fails if an agent is asked.
+answer: { quote: "The fee is 20 euros.", answer: "20 euros" }
+exec-code: true
+fixture:
+  authored: withheld
+  returns: { answer: "", proof: "" }
+  reached: [find, result]
+  inputs: { question: What is the fee?, text: "The fee is 10 euros." }

@@ -29,7 +29,9 @@ import {
   type ResolvedWorkflow,
 } from '../schemas';
 import type { DryRunResolution, DryRunTraceEntry } from './schemas';
+import type { DryRunStore } from './store';
 import { nodeTypeName } from '../node-type-name';
+import { maskFailureText } from '../failure-text';
 import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
@@ -38,6 +40,9 @@ import {
   type DryRunIterationStubs,
   type DryRunStubValue,
 } from './stubs';
+
+/** The simulated run's id: what its processes are told and its scratch store knows it by. */
+export const DRY_RUN_ID = 'dry-run';
 
 export interface DryRunContext
   extends Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'> {
@@ -100,6 +105,8 @@ export interface DryRunContext
   artifactsDir: string;
   stateDir: string;
   logDir: string;
+  /** What executed code reads and writes instead of the install's store, beside those directories. */
+  store: DryRunStore;
   execCode: boolean;
   defaultStubs: boolean;
   trace: DryRunTraceEntry[];
@@ -156,22 +163,7 @@ export async function loadDryRunCommand(
   command: string
 ): Promise<string> {
   await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const result = await loadCommandPrompt(
-    {
-      // Unreachable: `loadCommandPrompt` consults `loadConfig` only when its source roots
-      // carry no `load_default_commands`, and `ctx.sourceRoots` always does — the field is
-      // a required boolean on every roots value. Throwing rather than returning a stub
-      // config keeps a future signature change from silently resolving commands against a
-      // fabricated policy.
-      loadConfig: () => {
-        throw new Error('dry-run resolves commands from its source roots, never from config');
-      },
-    },
-    ctx.cwd,
-    command,
-    undefined,
-    ctx.sourceRoots
-  );
+  const result = await loadCommandPrompt(ctx.sourceRoots, command);
   if (!result.success) throw new Error(result.message);
   return resolveIncludeOutputAliases(node, result.content);
 }
@@ -195,12 +187,11 @@ export function resolveText(
   const docsDir = join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
   return substituteWorkflowVariables(
     text,
-    'dry-run',
+    DRY_RUN_ID,
     ctx.userMessage,
     ctx.artifactsDir,
     'dry-run-base',
     docsDir,
-    undefined,
     loopPrevOutput,
     {
       shellSafe: surface !== 'prompt',
@@ -215,7 +206,7 @@ export function resolveText(
         probe ? { artifactsDir: ctx.artifactsDir, requiredContext: probe.requiredContext } : {}
       ),
     }
-  ).prompt;
+  );
 }
 
 /**
@@ -230,7 +221,7 @@ export function bindingShellContext(
   outputs: Map<string, NodeOutput>
 ): ShellInputContext {
   return {
-    workflowRun: { id: 'dry-run', user_message: ctx.userMessage, metadata: {} },
+    workflowRun: { id: DRY_RUN_ID, user_message: ctx.userMessage, metadata: {} },
     artifactsDir: ctx.artifactsDir,
     stateDir: ctx.stateDir,
     baseBranch: 'dry-run-base',
@@ -291,7 +282,7 @@ export function recordSkipped(
     state: 'skipped',
     reason,
     cause,
-    ...(diagnostic !== undefined ? { diagnostic } : {}),
+    ...(diagnostic !== undefined ? { diagnostic: maskFailureText(diagnostic) } : {}),
     ...(iteration ? { iteration } : {}),
   });
 }
@@ -305,12 +296,14 @@ export function recordFailed(
   iteration?: number,
   kind?: 'operational'
 ): void {
-  outputs.set(node.id, { state: 'failed', output: '', error: reason });
+  // Masked before a later node can quote it, as a real run records it.
+  const error = maskFailureText(reason);
+  outputs.set(node.id, { state: 'failed', output: '', error });
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),
     state: 'failed',
-    reason,
+    reason: error,
     ...(kind !== undefined ? { kind } : {}),
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),
@@ -340,8 +333,28 @@ export function firstOperationalFailure(
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
 
+/** The path a real run records for a node: its enclosing loop groups, then its id. */
+export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
+  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].join('.');
+}
+
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
   return Object.hasOwn(ctx.stubs, node.id) || Object.hasOwn(ctx.iterationStubs, node.id);
+}
+
+/**
+ * The stub written for this node and iteration, neither checked nor counted as used. Only a
+ * caller with its own complete check reads it here; every other one goes through `stubFor`.
+ */
+export function authoredStub(
+  node: DagNode,
+  ctx: DryRunContext,
+  iteration = 1
+): DryRunStubValue | undefined {
+  if (!Object.hasOwn(ctx.iterationStubs, node.id))
+    return Object.hasOwn(ctx.stubs, node.id) ? ctx.stubs[node.id] : undefined;
+  const sequence = ctx.iterationStubs[node.id];
+  return sequence[Math.min(iteration - 1, sequence.length - 1)];
 }
 
 export function stubFor(
@@ -350,12 +363,7 @@ export function stubFor(
   iteration = 1
 ): DryRunStubValue | undefined {
   if (hasAuthoredStub(node, ctx)) {
-    const sequence = Object.hasOwn(ctx.iterationStubs, node.id)
-      ? ctx.iterationStubs[node.id]
-      : undefined;
-    const authored = sequence
-      ? sequence[Math.min(iteration - 1, sequence.length - 1)]
-      : ctx.stubs[node.id];
+    const authored = authoredStub(node, ctx, iteration);
     if (authored !== undefined) assertAuthoredStubSatisfiesSchema(node, authored);
     if (authored !== undefined) ctx.consumedStubs.add(node.id);
     return authored;

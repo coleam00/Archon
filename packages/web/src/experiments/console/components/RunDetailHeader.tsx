@@ -14,14 +14,7 @@ import {
   type Run,
   type StuckRun,
 } from '../primitives/run';
-import {
-  shortRunId,
-  formatElapsed,
-  elapsedSince,
-  formatCost,
-  formatDateTime,
-  ensureUtc,
-} from '../lib/format';
+import { shortRunId, formatElapsed, elapsedSince, formatDateTime, ensureUtc } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { useNow } from '../lib/use-now';
 import {
@@ -32,6 +25,7 @@ import {
   runTone,
   statusTextClass,
 } from '../lib/run-status';
+import { ReportedCost } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { StartWaitNote } from './StartWaitNote';
 
@@ -122,14 +116,10 @@ export function RunDetailHeader({
 
       {/* Timing, cost and IDE */}
       <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-        {typeof run.costUsd === 'number' ? (
-          <span
-            className="font-mono text-console-12 tabular-nums text-text-secondary"
-            title="Reported agent cost; may be partial"
-          >
-            {`Reported cost ${formatCost(run.costUsd)} (may be partial)`}
-          </span>
-        ) : null}
+        <ReportedCost
+          cost={run.cost}
+          className="font-mono text-console-12 tabular-nums text-text-secondary"
+        />
         <span className="font-mono text-console-12 tabular-nums text-text-tertiary">
           {runElapsedLabel(run, elapsed)}
         </span>

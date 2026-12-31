@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import * as skill from '../skills';
 import { errorDetail } from './http';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
+import { runChanged } from './changes';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
 import { restartName, restartReplacing } from './open-restart';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
@@ -81,7 +80,7 @@ export interface RunActions {
   error: string | null;
   /**
    * What the server said a cancel, pause, resume or abandon did. A cancelled run stops at its
-   * executor's next check. A pause only takes effect once the running nodes finish, and a resumed
+   * executor's next check. A pause only takes effect once what is running finishes, and a resumed
    * run that fails again the same way leaves the page unchanged, so the click needs its own
    * acknowledgement. A cancel or an abandon also says what it left behind; an abandon that left
    * nothing says nothing, since the operator has just confirmed it.
@@ -124,7 +123,7 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
       return {
         notice: (await skill.pauseRun(runId)).alreadyRequested
           ? 'A pause was already requested.'
-          : 'Pause requested; the run pauses when its running nodes finish.',
+          : 'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.',
       };
     case 'resume':
       await refuseBesideRestart(runId);
@@ -207,9 +206,7 @@ export function useRunActions(run: ActionRun): RunActions {
       setBusy(null);
     }
     // After a refusal too: it can mean that what the page shows of the run is out of date.
-    invalidate('runs');
-    invalidate(K.railAttention);
-    invalidate(K.run(run.id));
+    runChanged(run.id);
   };
 
   return { busy, ...result, cancelOffersAbandon, call };

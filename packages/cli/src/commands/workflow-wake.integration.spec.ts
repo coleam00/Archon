@@ -18,6 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -29,6 +30,7 @@ import {
   withCheckoutRemoval,
 } from '@archon/core/db/isolation-environments';
 import { getDatabase } from '@archon/core/db/connection';
+import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
@@ -42,6 +44,7 @@ import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
+import { continueResumedRun } from './workflow-control';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
@@ -88,7 +91,8 @@ function row(f: Fixture): RunRow {
 /** Run one command in this process with a fresh CLI host, capturing its `--json` documents. */
 async function command(
   f: Fixture,
-  run: (host: Parameters<Parameters<typeof captureWorkflowCommand>[1]>[0]) => Promise<number>
+  run: (host: Parameters<Parameters<typeof captureWorkflowCommand>[1]>[0]) => Promise<number>,
+  env: NodeJS.ProcessEnv = {}
 ): Promise<{ exitCode: number; docs: Record<string, unknown>[]; stderr: string }> {
   let exitCode = -1;
   const docs: Record<string, unknown>[] = [];
@@ -104,15 +108,20 @@ async function command(
         stdout.mockRestore();
       }
     },
-    HOST_ENV
+    { ...HOST_ENV, ...env }
   );
   expect(captured.status, captured.stderr).toBe(0);
   return { exitCode, docs, stderr: captured.stderr };
 }
 
-async function wake(f: Fixture): Promise<{ exitCode: number; doc: Record<string, unknown> }> {
-  const { exitCode, docs, stderr } = await command(f, host =>
-    workflowContinuationCommand(host, [], { json: true })
+async function wake(
+  f: Fixture,
+  env: NodeJS.ProcessEnv = {}
+): Promise<{ exitCode: number; doc: Record<string, unknown> }> {
+  const { exitCode, docs, stderr } = await command(
+    f,
+    host => workflowContinuationCommand(host, [], { json: true }),
+    env
   );
   expect(docs, stderr).toHaveLength(1);
   return { exitCode, doc: docs[0] ?? {} };
@@ -131,8 +140,11 @@ function makeDue(f: Fixture): void {
   setMetadata(f, '$.wait.resumeAt', new Date(Date.now() - 1000).toISOString());
 }
 
-/** `first` is the body of the paused first node; `second` an optional node between it and finish. */
-async function seed(first: string, second = ''): Promise<Fixture> {
+/**
+ * `first` is the body of the paused first node; `second` an optional node between it and finish;
+ * `head` optional workflow-level lines.
+ */
+async function seed(first: string, second = '', head = ''): Promise<Fixture> {
   // Canonical, so the CLI's project lookup from the project directory finds the codebase.
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-cold-wake-')));
   roots.push(root);
@@ -145,7 +157,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
   const workflowPath = join(project, '.archon/workflows/cold.yaml');
   writeFileSync(
     workflowPath,
-    `name: cold\ndescription: cold continuation\nprovider: claude\ninputs:\n  proof:\n    required: true\nnodes:\n  - id: first\n${first}\n${second}  - id: finish\n    depends_on: [${second ? 'second' : 'first'}]\n    bash: echo "frozen-$INPUTS_PROOF-$WAKE_CONFIG_PROOF" >> marker\n`
+    `name: cold\ndescription: cold continuation\nprovider: claude\n${head}inputs:\n  proof:\n    required: true\nnodes:\n  - id: first\n${first}\n${second}  - id: finish\n    depends_on: [${second ? 'second' : 'first'}]\n    bash: echo "frozen-$INPUTS_PROOF-$WAKE_CONFIG_PROOF" >> marker\n`
   );
   const fixture = { root, project, home };
   await command(fixture, async () => {
@@ -197,6 +209,7 @@ function metadata(f: Fixture): {
   wait: { resumeAt: string; pauseId: string; signaledAt?: string; payload?: unknown };
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
+  continuation_refused?: { message: string };
   workflow_source: { root: string };
   stop_reason?: { reason: string };
 } {
@@ -261,6 +274,53 @@ function events(f: Fixture, type: string): number {
         .get(type)?.count ?? 0
     );
   });
+}
+
+/** Start `workflow wake --watch` on the fixture: its process, its stderr and its next pass report. */
+function startWatch(f: Fixture) {
+  const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
+    cwd: f.root,
+    env: {
+      ...process.env,
+      ...HOST_ENV,
+      ARCHON_HOME: f.home,
+      DATABASE_URL: '',
+      ARCHON_TELEMETRY_DISABLED: '1',
+      LOG_LEVEL: 'silent',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  children.add(child);
+  const stderr = new Response(child.stderr).text();
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const readPass = async (): Promise<{ accepted: number }> => {
+    while (!pending.includes('\n')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
+      pending += decoder.decode(chunk.value, { stream: true });
+    }
+    const end = pending.indexOf('\n');
+    const line = pending.slice(0, end);
+    pending = pending.slice(end + 1);
+    const parsed: Record<string, unknown> = JSON.parse(line);
+    // The watch writes other reports beside its passes (retention, engine unknown,
+    // observe); only a pass report carries a numeric `accepted`.
+    const { accepted } = parsed;
+    return typeof accepted === 'number' ? { accepted } : readPass();
+  };
+  return { child, stderr, readPass };
+}
+
+/** End the watch as an operator does; only POSIX can prove the handler exits cleanly. */
+async function stopWatch({ child }: ReturnType<typeof startWatch>): Promise<void> {
+  child.kill('SIGTERM');
+  const exitCode = await child.exited;
+  // Windows has no catchable SIGTERM: Bun terminates the child outright (143).
+  if (process.platform !== 'win32') expect(exitCode).toBe(0);
+  children.delete(child);
 }
 
 describe('cold CLI continuation host', () => {
@@ -557,39 +617,8 @@ describe('cold CLI continuation host', () => {
     // only after that report. Admitting it therefore needs a later pass after the idle
     // sleep, and the SIGTERM afterwards lands while the watch idles again.
     const f = await seed('    wait:\n      duration_ms: 3600000');
-    const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
-      cwd: f.root,
-      env: {
-        ...process.env,
-        ...HOST_ENV,
-        ARCHON_HOME: f.home,
-        DATABASE_URL: '',
-        ARCHON_TELEMETRY_DISABLED: '1',
-        LOG_LEVEL: 'silent',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    children.add(child);
-    const stderr = new Response(child.stderr).text();
-    const reader = child.stdout.getReader();
-    const decoder = new TextDecoder();
-    let pending = '';
-    const readPass = async (): Promise<{ accepted: number }> => {
-      while (!pending.includes('\n')) {
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error('Watcher stdout ended before the next wake report');
-        pending += decoder.decode(chunk.value, { stream: true });
-      }
-      const end = pending.indexOf('\n');
-      const line = pending.slice(0, end);
-      pending = pending.slice(end + 1);
-      const parsed: Record<string, unknown> = JSON.parse(line);
-      // The watch writes other reports beside its passes (retention, engine unknown,
-      // observe); only a pass report carries a numeric `accepted`.
-      const { accepted } = parsed;
-      return typeof accepted === 'number' ? { accepted } : readPass();
-    };
+    const watch = startWatch(f);
+    const { readPass, stderr } = watch;
     expect(await readPass()).toMatchObject({ accepted: 0 });
     makeDue(f);
     // Observe the report before SIGTERM, which terminates outright on Windows.
@@ -597,13 +626,154 @@ describe('cold CLI continuation host', () => {
     while (pass.accepted === 0) pass = await readPass();
     expect(pass.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
-    child.kill('SIGTERM');
-    const exitCode = await child.exited;
-    // Windows has no catchable SIGTERM: Bun terminates the child outright (143), so only
-    // POSIX can prove the handler drains and exits cleanly.
-    if (process.platform !== 'win32') expect(exitCode).toBe(0);
-    children.delete(child);
+    await stopWatch(watch);
     expect(await stderr).not.toContain('fatal');
     expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
   }, 30_000);
+
+  test('watch expires a question nobody answered, once, and the run takes the expired route', async () => {
+    const f = await seed(
+      '    wait:\n      attention: Ship it?\n      form: approval\n      deadline_ms: 3000',
+      `  - id: second\n    depends_on: [first]\n    when: "$first.output.decision == 'expired'"\n    bash: echo reminded >> reminded\n`
+    );
+    const watch = startWatch(f);
+    let accepted = 0;
+    while (accepted === 0) accepted = (await watch.readPass()).accepted;
+    // A later pass finds nothing left to expire.
+    expect((await watch.readPass()).accepted).toBe(0);
+    await stopWatch(watch);
+    expect(row(f).status).toBe('completed');
+    expect(readFileSync(join(f.project, 'reminded'), 'utf8')).toBe('reminded\n');
+    const answers = readArchonDb(f.home, db =>
+      db
+        .query<{ data: string }, []>(
+          "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'wait_answered'"
+        )
+        .all()
+    );
+    expect(answers.map(({ data }) => JSON.parse(data) as unknown)).toEqual([
+      { via: 'engine', occurrence: expect.any(String), answer: { decision: 'expired', text: '' } },
+    ]);
+    expect(events(f, 'wait_expired')).toBe(1);
+  }, 60_000);
+});
+
+/** An install where users connect their own GitHub account. */
+const perUserEnv = {
+  GITHUB_APP_ID: '1',
+  GITHUB_APP_PRIVATE_KEY: generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  }).privateKey,
+};
+
+describe('a run whose workflow requires a GitHub connection', () => {
+  /** A due run of `cold-operator` (A). */
+  async function dueRun(): Promise<Fixture> {
+    const f = await seed('    wait:\n      duration_ms: 1000', '', 'requires: [github]\n');
+    makeDue(f);
+    return f;
+  }
+  const connect = (f: Fixture, name: string): Promise<void> =>
+    inStore(f, async () => {
+      const user = await findOrCreateUserByPlatformIdentity('cli', name);
+      const githubUserId = name === 'cold-operator' ? 1 : 2;
+      await saveUserGithubToken({
+        userId: user.id,
+        githubUserId,
+        githubLogin: name,
+        accessToken: 'gho_test',
+      });
+    });
+  /** Continue the run as `by`: its refusal, or undefined when it went on. */
+  async function continueBy(f: Fixture, by: string): Promise<string | undefined> {
+    if (by === 'wake') {
+      pastRetry(f);
+      const [outcome] = (await wake(f, perUserEnv)).doc.outcomes as {
+        kind: string;
+        message?: string;
+      }[];
+      return outcome?.kind === 'requirement_unmet' ? outcome.message : undefined;
+    }
+    let refusal: string | undefined;
+    await command(
+      f,
+      async host => {
+        await continueResumedRun(host, row(f).id).catch((error: Error) => {
+          refusal = error.message;
+        });
+        return 0;
+      },
+      { ...perUserEnv, ARCHON_USER_ID: by }
+    );
+    return refusal;
+  }
+
+  test.each(['wake', 'cold-operator', 'other-operator'])(
+    "continued by %s, it goes on by its own user's connection alone",
+    async by => {
+      const f = await dueRun();
+      await connect(f, 'other-operator');
+      const refusal = await continueBy(f, by);
+      expect(refusal).toContain(`the user it runs as ('${String(row(f).user_id)}')`);
+      expect(row(f).status).toBe('paused');
+      expect(events(f, 'workflow_unpaused')).toBe(0);
+
+      await connect(f, 'cold-operator');
+      expect(await continueBy(f, by)).toBeUndefined();
+      expect(row(f).status).toBe('completed');
+      expect(metadata(f).continuation_refused).toBeUndefined();
+    },
+    30_000
+  );
+
+  test("an unconnected resumer continues a connected user's run", async () => {
+    const f = await dueRun();
+    await connect(f, 'cold-operator');
+    expect(await continueBy(f, 'other-operator')).toBeUndefined();
+    expect(row(f).status).toBe('completed');
+  }, 30_000);
+
+  test('a refused pass is listed once in attention, with the reason the command prints', async () => {
+    const f = await dueRun();
+    const reason = await continueBy(f, 'wake');
+    expect(metadata(f).continuation_refused).toMatchObject({ message: reason });
+    const env = { ...process.env, ...HOST_ENV, ...perUserEnv, ARCHON_HOME: f.home };
+    const listed = await captureCli(['workflow', 'attention', '--all', '--json'], env);
+    const { items } = JSON.parse(listed.stdout) as { items: { run?: { id: string } }[] };
+    expect(items.filter(item => item.run?.id === row(f).id)).toMatchObject([
+      { kind: 'unreadable', reason: 'requirement_unmet', detail: reason },
+    ]);
+
+    // Real processes: the refusal comes back from the detached owner over its receipt.
+    const resume = async (...flags: string[]) => {
+      const child = Bun.spawn(
+        [process.execPath, cli, 'workflow', 'resume', '--run', row(f).id, ...flags],
+        {
+          cwd: f.project,
+          env: { ...env, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { stdout, stderr, code };
+    };
+    const [text, json] = [await resume(), await resume('--json')];
+    // 2 is `runResume`'s exit for a refusal, as for the missing source above.
+    expect([text.code, json.code]).toEqual([2, 2]);
+    expect(text.stderr).toContain(String(reason));
+    expect(text.stderr).toContain('archon auth github');
+    expect(text.stdout + text.stderr).not.toMatch(/not confirmed|\.log|\n\s+at /);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'requirement_unmet', final: false, message: reason },
+    });
+    expect(row(f).status).toBe('paused');
+  }, 60_000);
 });

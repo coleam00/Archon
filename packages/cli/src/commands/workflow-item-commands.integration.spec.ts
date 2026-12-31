@@ -37,6 +37,7 @@ import {
   captureWorkflowCommand,
   captureWorkflowCommandOutput,
 } from '../test-support/command';
+import { answered } from '../test-support/answered';
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunChange, recordRunMerge } from './forge-merge-record';
@@ -190,7 +191,7 @@ function linkItems(link: { item: string; kind: string; to: string }): Promise<Co
 
 /**
  * `workflow run --workflow <workflow> --project <the project> --no-worktree --no-follow
- * <flags>`, then its admitted start run here as its `trigger execute` owner would, to exit 0.
+ * <flags>`, then its admitted start run here as its `start execute` owner would, to exit 0.
  */
 async function start(workflow: string, ...flags: string[]): Promise<void> {
   const env = { ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome };
@@ -280,19 +281,19 @@ test.serial(
 
     // A key nothing named is refused; an item named with no run yet reads as one.
     const unknown = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-9', json: true })
+      answered(workflowRunsCommand(host, projectRoot, { item: 'item-9', json: true }))
     );
-    expect(unknown.exitCode).toBe(1);
+    expect(unknown.exitCode).toBe(2);
     expect(JSON.parse(unknown.stdout)).toEqual({
       ok: false,
-      error: 'not_found',
       item: 'item-9',
       refused: [],
+      refusal: { code: 'unknown_item', message: `No item 'item-9' in project ${PROJECT}.` },
     });
     const textUnknown = await invoke(host =>
       workflowRunsCommand(host, projectRoot, { item: 'item-9' })
     );
-    expect(textUnknown.exitCode).toBe(1);
+    expect(textUnknown.exitCode).toBe(2);
 
     // An accepted start writes its item, so the item reads while a hold keeps its first start.
     const hold = (name: 'holdSet' | 'holdWithdraw') =>
@@ -310,7 +311,8 @@ test.serial(
       workflowRunsCommand(host, projectRoot, { item: 'item-8' })
     );
     expect(heldText.exitCode).toBe(0);
-    expect(heldText.stdout).toContain(receiptId);
+    const [held] = (await readItemJson('item-8')).held as { startId: string }[];
+    expect(heldText.stdout).toContain(`start ${held?.startId ?? ''}`);
     succeeded(await hold('holdWithdraw'));
 
     // Refused in preparation, it stops the item and is its question.
@@ -373,11 +375,11 @@ test.serial(
       });
     });
     const refusedJson = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true })
+      answered(workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true }))
     );
-    expect(refusedJson.exitCode).toBe(1);
+    expect(refusedJson.exitCode).toBe(2);
     expect(JSON.parse(refusedJson.stdout)).toMatchObject({
-      error: 'not_found',
+      refusal: { code: 'unknown_item' },
       refused: [
         { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
       ],
@@ -745,9 +747,13 @@ test.serial(
     expect(await stoppedRefs()).toContain(`stopped:${stopped}`);
     const endedBy = { source: RUN_ENDED_SOURCE_ACTOR, id: stopped };
 
-    // The same key launched from a checkout outside the item's project is another item.
+    // The same key launched from another project's checkout is another item.
     const elsewhere = join(root, 'elsewhere');
     mkdirSync(elsewhere, { recursive: true });
+    const other = await captureWorkflowCommand(archonHome, async host => {
+      await registerLocalProject(host.records.codebases, { path: elsewhere, folder: true });
+    });
+    expect(other.status, other.stderr).toBe(0);
     await unpreparedStart('item-next', { cwd: elsewhere, workflowName: 'build' }, endedBy);
     expect(await stoppedRefs()).toContain(`stopped:${stopped}`);
 
@@ -900,10 +906,14 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
     'do not accept an empty outcome',
   ]);
   const noItem = await invoke(host =>
-    workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
+    answered(workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true }))
   );
-  expect(noItem.exitCode).toBe(1);
-  expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
+  expect(noItem.exitCode).toBe(2);
+  expect(JSON.parse(noItem.stdout)).toMatchObject({
+    ok: false,
+    run: bare.id,
+    refusal: { code: 'no_item' },
+  });
 });
 
 test.serial('workflow items pages the items it reads, each with its merge', async () => {

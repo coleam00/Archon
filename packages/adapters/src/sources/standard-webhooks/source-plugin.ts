@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { jsonValueSchema, type JsonValue } from '@archon/workflows/output-ref';
 import {
   resourceStartBindingIntentSchema,
   type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
 import { eventDerivedIntentMask } from '@archon/workflows/schemas/event-derived-intent';
@@ -135,79 +136,79 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
   const sourceBindings = checked.flatMap(({ result }) =>
     'binding' in result ? [result.binding] : []
   );
+  /** A verified message mapped by the bindings as they are now: on arrival, or kept since. */
+  const map = async (request: WebhookSourceRequest): Promise<SourceReceiptAcceptance> => {
+    const receipt: SourceReceiptInput = {
+      id: randomUUID(),
+      sourceInstanceId,
+      deliveryId: request.headers['webhook-id'],
+      contentDigest: createHash('sha256').update(request.body).digest('hex'),
+      receivedAt: request.receivedAt,
+      occurredAt: null,
+      sourceActor: null,
+    };
+    let payload: JsonValue;
+    try {
+      payload = jsonValueSchema.parse(JSON.parse(request.body));
+    } catch {
+      return { receipt, outcome: 'malformed', reason: 'invalid_json', bindings: [] };
+    }
+    const bindings: ResourceStartBindingIntent[] = [];
+    const evaluatedBindings: NonNullable<SourceReceiptAcceptance['evaluatedBindings']> = [];
+    for (const { inputMapping, ...binding } of sourceBindings) {
+      const bindingRevision = createHash('sha256')
+        .update(JSON.stringify({ ...binding, inputMapping }))
+        .digest('hex');
+      // The binding as configured, no event input: a rejection keeps it to name and place it.
+      const template = resourceStartBindingIntentSchema.parse({ ...binding, bindingRevision });
+      const mapped = new Map<string, JsonValue>();
+      let missing: { input: string; pointer: string } | undefined;
+      for (const [input, pointer] of Object.entries(inputMapping)) {
+        const value = resolveJsonPointer(payload, pointer);
+        if (value === undefined) {
+          missing = { input, pointer };
+          break;
+        }
+        mapped.set(input, value);
+      }
+      if (missing) {
+        evaluatedBindings.push({
+          bindingId: binding.bindingId,
+          bindingRevision,
+          status: 'rejected',
+          reason: `Input '${missing.input}': pointer ${missing.pointer} did not resolve`,
+          fault: {
+            kind: 'input',
+            input: missing.input,
+            field: missing.pointer,
+            problem: 'missing',
+          },
+          intent: template,
+        });
+        continue;
+      }
+      bindings.push({ ...template, eventInputs: Object.fromEntries(mapped) });
+    }
+    const [first, ...rest] = bindings;
+    return {
+      receipt,
+      evaluatedBindings,
+      // The sender resends the message under its id, which maps it again.
+      route: { kind: 'resend', messageId: request.headers['webhook-id'] },
+      ...(first
+        ? { outcome: 'matched', bindings: [first, ...rest] }
+        : { outcome: 'unmatched', bindings: [] }),
+    };
+  };
   return {
     bindings: checked.map(({ bindingId, result }) =>
       'binding' in result ? describe(result.binding) : { bindingId, refused: result.refused }
     ),
+    kept: { headers: ['webhook-id'], map },
     async receive(request): Promise<WebhookSourceResult> {
       if (secret === undefined || !verifySignature(request, secret))
         return { status: 'rejected', reason: 'unauthenticated' };
-      const receipt: SourceReceiptInput = {
-        id: randomUUID(),
-        sourceInstanceId,
-        deliveryId: request.headers['webhook-id'],
-        contentDigest: createHash('sha256').update(request.body).digest('hex'),
-        receivedAt: request.receivedAt,
-        occurredAt: null,
-        sourceActor: null,
-      };
-      let payload: JsonValue;
-      try {
-        payload = jsonValueSchema.parse(JSON.parse(request.body));
-      } catch {
-        return {
-          status: 'received',
-          acceptance: { receipt, outcome: 'malformed', reason: 'invalid_json', bindings: [] },
-        };
-      }
-      const bindings: ResourceStartBindingIntent[] = [];
-      const evaluatedBindings: NonNullable<
-        Extract<WebhookSourceResult, { status: 'received' }>['acceptance']['evaluatedBindings']
-      > = [];
-      for (const { inputMapping, ...binding } of sourceBindings) {
-        const bindingRevision = createHash('sha256')
-          .update(JSON.stringify({ ...binding, inputMapping }))
-          .digest('hex');
-        const mapped = new Map<string, JsonValue>();
-        let missing: { input: string; pointer: string } | undefined;
-        for (const [input, pointer] of Object.entries(inputMapping)) {
-          const value = resolveJsonPointer(payload, pointer);
-          if (value === undefined) {
-            missing = { input, pointer };
-            break;
-          }
-          mapped.set(input, value);
-        }
-        if (missing) {
-          evaluatedBindings.push({
-            bindingId: binding.bindingId,
-            bindingRevision,
-            status: 'rejected',
-            reason: `Input '${missing.input}': pointer ${missing.pointer} did not resolve`,
-          });
-          continue;
-        }
-        bindings.push(
-          resourceStartBindingIntentSchema.parse({
-            ...binding,
-            bindingRevision,
-            eventInputs: Object.fromEntries(mapped),
-          })
-        );
-      }
-      const [first, ...rest] = bindings;
-      return {
-        status: 'received',
-        acceptance: {
-          receipt,
-          evaluatedBindings,
-          // The sender resends the message under its id, which maps it again.
-          route: { kind: 'resend', messageId: request.headers['webhook-id'] },
-          ...(first
-            ? { outcome: 'matched', bindings: [first, ...rest] }
-            : { outcome: 'unmatched', bindings: [] }),
-        },
-      };
+      return { status: 'received', acceptance: await map(request) };
     },
   };
 };

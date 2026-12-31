@@ -20,31 +20,18 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *   - `provider-capabilities.md` is generated from the providers' `capabilities.ts`
  *     (`check:capability-matrix`), and lives under the docs site without being prose.
  *   - The docs manifest is copied by the Docker dependency layer.
- *   - `home.md` and the permission list in `security.md` are generated
- *     (`check:docs-tables`).
+ *   - `home.md`, the permission list in `security.md` and the workflow in each example guide are
+ *     generated (`check:docs-tables`).
  *   - The brand guide holds the console token table that `check-console-tokens.ts` (`lint`)
  *     compares against the theme in `packages/web/src/index.css`.
- *   - The chat commands reference's command cells are checked against the chat command tables
- *     by `commands-reference.docs.test.ts` in `@archon/core`.
- *   - Pages that tests read are checked against this gate by `markdownTestInputs` in
- *     `should-run-test-suite.test.ts`, whose comment lists the path spellings it detects.
+ * A Markdown page a test file names needs no entry: `markdownNamedByTests` finds it.
  */
 const BUILD_INPUTS = [
   '.claude/skills/',
-  '.archon/architecture.md',
-  '.archon/workflow-language-constitution.md',
-  '.claude/commands/execute.md',
-  'packages/providers/src/codex/protocol/README.md',
   'packages/docs-web/src/content/docs/reference/home.md',
   'packages/docs-web/src/content/docs/reference/security.md',
-  'packages/docs-web/src/content/docs/reference/workflow-language.md',
-  'packages/docs-web/src/content/docs/reference/commands.md',
-  'packages/docs-web/src/content/docs/deployment/docker.md',
-  'packages/docs-web/src/content/docs/getting-started/operate.md',
-  'packages/docs-web/src/content/docs/guides/triggers.md',
-  'packages/docs-web/src/content/docs/guides/event-sources.md',
-  'packages/docs-web/src/content/docs/guides/items-and-stages.md',
-  'packages/docs-web/src/content/docs/guides/metrics.md',
+  'packages/docs-web/src/content/docs/guides/agree-or-ask.md',
+  'packages/docs-web/src/content/docs/guides/checked-answer.md',
   'packages/docs-web/src/content/docs/reference/provider-capabilities.md',
   'packages/docs-web/src/content/docs/brand/index.md',
   'packages/docs-web/package.json',
@@ -80,9 +67,13 @@ const isPackMarkdown = (file: string): boolean =>
 
 const isBuildInput = (file: string): boolean => isPackMarkdown(file) || matches(BUILD_INPUTS, file);
 
-export function shouldRunTestSuite(files: Iterable<string>): boolean {
+/** `testPages` is what `markdownNamedByTests` found among `files`. */
+export function shouldRunTestSuite(
+  files: Iterable<string>,
+  testPages: ReadonlySet<string>
+): boolean {
   for (const file of files) {
-    if (isBuildInput(file)) return true;
+    if (isBuildInput(file) || testPages.has(file)) return true;
     if (isInert(file) || file.endsWith('.md') || file.startsWith(DOCS_DIRECTORY)) continue;
     return true;
   }
@@ -134,6 +125,37 @@ export function namedFiles(source: string, file: string, wanted: ReadonlySet<str
     if (wanted.has(target)) found.push(target);
   }
   return found;
+}
+
+/**
+ * The end of `path` left after the longest root a test may hold in a constant: the docs content
+ * folder, the page's package, or `packages/`. Every longer spelling contains it. The lookahead
+ * keeps a folder in it, because a bare filename is a fixture name.
+ */
+function shortestNamedPath(path: string): string {
+  return path.replace(/^packages\/(?:docs-web\/src\/content\/docs\/|[^/]+\/)?(?=.*\/)/, '');
+}
+
+/**
+ * The changed Markdown pages a tracked test file names, even in a comment: by the path from the
+ * repository root, from `packages/`, from the page's package or the docs content folder, or
+ * relative to the test file. A test may read such a page, so changing it runs the suite. Bare
+ * filenames refer to fixtures, and a path split at any other folder is not seen. `changed` holds
+ * deleted pages too, so deleting one a test still names runs that test.
+ */
+export function markdownNamedByTests(repo: string, changed: Iterable<string>): Set<string> {
+  const pages = [...changed].filter(file => file.includes('/') && /\.mdx?$/.test(file));
+  const named = new Set<string>();
+  if (pages.length === 0) return named;
+  const wanted = new Set(pages);
+  const shortest = pages.map(page => [page, shortestNamedPath(page)] as const);
+  for (const test of trackedFiles(repo)) {
+    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(test)) continue;
+    const source = readFileSync(join(repo, test), 'utf8');
+    for (const page of namedFiles(source, test, wanted)) named.add(page);
+    for (const [page, path] of shortest) if (source.includes(path)) named.add(page);
+  }
+  return named;
 }
 
 /**
@@ -223,10 +245,11 @@ function namedWorkspaceInputs(
  */
 export function shouldRunWorkspaceTests(
   files: Iterable<string>,
-  inputs: ReadonlySet<string>
+  inputs: ReadonlySet<string>,
+  testPages: ReadonlySet<string>
 ): boolean {
   for (const file of files) {
-    if (!shouldRunTestSuite([file])) continue;
+    if (!shouldRunTestSuite([file], testPages)) continue;
     if (file.startsWith(ROOT_SCRIPTS) && !inputs.has(file)) continue;
     return true;
   }
@@ -285,10 +308,11 @@ export function rootScriptImports(
  */
 export function shouldRunPackTests(
   files: Iterable<string>,
-  runnerInputs: ReadonlySet<string>
+  runnerInputs: ReadonlySet<string>,
+  testPages: ReadonlySet<string>
 ): boolean {
   for (const file of files) {
-    if (!shouldRunTestSuite([file])) continue;
+    if (!shouldRunTestSuite([file], testPages)) continue;
     if (runnerInputs.has(file) || matches(PACK_INPUTS, file)) return true;
   }
   return false;
@@ -305,8 +329,7 @@ export function shouldRunPackTests(
  *   - The scripts that make the decision and judge the result.
  * The scripts that run the checks (`packRunnerInputs`) count too; the caller passes them.
  *
- * To run every job on any other branch, dispatch the workflow on it. A dispatch always runs the
- * full matrix.
+ * To run every job on any other branch, dispatch the workflow on it.
  */
 const EVERY_JOB_INPUTS = [
   '.github/workflows/',
@@ -323,10 +346,11 @@ const EVERY_JOB_INPUTS = [
  */
 export function shouldRunEveryJob(
   files: Iterable<string>,
-  runnerInputs: ReadonlySet<string>
+  runnerInputs: ReadonlySet<string>,
+  testPages: ReadonlySet<string>
 ): boolean {
   for (const file of files) {
-    if (!shouldRunTestSuite([file])) continue;
+    if (!shouldRunTestSuite([file], testPages)) continue;
     if (runnerInputs.has(file) || matches(EVERY_JOB_INPUTS, file)) return true;
   }
   return false;
@@ -335,16 +359,16 @@ export function shouldRunEveryJob(
 /**
  * The jobs a pull request leaves to the push, each with the paths that bring it back onto the
  * pull request because the job exists to check them. Only paths a short list can name are here.
- *   - `full-matrix`: the Windows set (`windows-tests`) and the macOS job. Platform-dependent code
- *     is spread across the packages, so no list names it and only `shouldRunEveryJob` selects
- *     these.
+ *   - `windows-set` (`windows-tests`) and `macos`: platform-dependent code is spread across the
+ *     packages, so no list names it and only `shouldRunEveryJob` selects these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     tests run. The image also copies every package, which is why the push builds it.
  *   - `serve-binary`: the scripts that build and compile the release binaries, the docs they embed, and the release smoke entry
  *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
-  'full-matrix': [],
+  'windows-set': [],
+  macos: [],
   'docker-build': [
     'Dockerfile',
     '.dockerignore',
@@ -436,7 +460,6 @@ function decideFromDiff(
 export interface EventPayload {
   ref?: unknown;
   pull_request?: { base?: { sha?: unknown }; head?: { sha?: unknown } } | null;
-  inputs?: Record<string, unknown> | null;
 }
 
 function requireSha(value: unknown, field: string): string {
@@ -505,7 +528,8 @@ function githubApi(env: NodeJS.ProcessEnv = process.env): GitHubGet {
 
 const MODES = {
   '--workspace-tests': 'workspace',
-  '--full-matrix': 'full-matrix',
+  '--windows-set': 'windows-set',
+  '--macos': 'macos',
   '--docker-build': 'docker-build',
   '--serve-binary': 'serve-binary',
   '--windows-full-suite': 'windows-full-suite',
@@ -513,34 +537,36 @@ const MODES = {
 } as const;
 export type Mode = 'suite' | (typeof MODES)[keyof typeof MODES];
 
-/** The modes a dispatch runs only on request, each named after the `test.yml` input that asks. */
-const OPT_IN_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
-
 /**
  * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only checks
  * (the `// @archon-test-scheduled` files on Linux and the Windows schedule tick). A push to `dev` runs the Windows set
- * (`full-matrix`) instead of the first, because on a slow runner the whole suite failed mostly on
+ * (`windows-set`) instead of the first, because on a slow runner the whole suite failed mostly on
  * timing, not on Windows behaviour (#5926), and skips the second, which is too slow for every
  * merge. `main` keeps both because a release has no scheduled run of its own. `dev` gets both
  * once a day from the schedule (`scheduleDecision`). A pull request runs them when its change
- * runs every job, because such a change can break them; a dispatch runs each when its input of
- * the same name asks.
+ * runs every job, because such a change can break them; a dispatch always runs them.
  */
 const MAIN_PUSH_ONLY_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
 const MAIN_REF = 'refs/heads/main';
 
+/** The input of a call to `test.yml` that leaves out what a pull request's own run covers. */
+export const ONLY_SKIPPED_INPUT = 'only-what-pull-requests-skip';
+
+/** How the deciding step passes `ONLY_SKIPPED_INPUT`: empty when `test.yml` was not called. */
+export const ONLY_SKIPPED_ENV = 'ONLY_WHAT_PULL_REQUESTS_SKIP';
+
 /**
- * A manual dispatch runs every job on every platform, and the opt-in checks only when their
- * input asks. The event file carries a boolean input as `true` or the string `"true"`; any
- * other value but `false`, `"false"` or an absent input is a wiring bug, so it throws rather
- * than publish a guess.
+ * The modes `ONLY_SKIPPED_INPUT` leaves out: the Linux tests, which the pull request runs, and the
+ * Windows set, whose files and checks the whole suite on Windows runs too. (`static` has no mode;
+ * its `if` reads the input.)
  */
-export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
-  if (!OPT_IN_MODES.has(mode)) return true;
-  const value = event.inputs?.[mode];
-  if (value === true || value === 'true') return true;
-  if (value === undefined || value === false || value === 'false') return false;
-  throw new Error(`The dispatch input ${mode} is ${JSON.stringify(value)}, not a boolean`);
+const LEFT_OUT_MODES: ReadonlySet<Mode> = new Set(['suite', 'workspace', 'windows-set']);
+
+/** A value that is not a boolean is a wiring bug, so it throws rather than publish a guess. */
+function onlySkippedAsked(value: string | undefined): boolean {
+  if (value === undefined || value === '' || value === 'false') return false;
+  if (value === 'true') return true;
+  throw new Error(`${ONLY_SKIPPED_ENV} is ${JSON.stringify(value)}, not a boolean`);
 }
 
 export type ScheduleCoverage = { covered: boolean; why: string };
@@ -599,13 +625,15 @@ function readMode(args: readonly string[]): Mode {
   return mode;
 }
 
-const PREDICATES: Record<Mode, (files: Iterable<string>) => boolean> = {
+const PREDICATES: Record<
+  Mode,
+  (files: readonly string[], testPages: ReadonlySet<string>) => boolean
+> = {
   suite: shouldRunTestSuite,
-  workspace: files => {
-    const changed = [...files];
-    return shouldRunWorkspaceTests(changed, workspaceTestInputs(process.cwd(), changed));
-  },
-  'full-matrix': files => shouldRunPushOnlyJob('full-matrix', files),
+  workspace: (files, testPages) =>
+    shouldRunWorkspaceTests(files, workspaceTestInputs(process.cwd(), files), testPages),
+  'windows-set': files => shouldRunPushOnlyJob('windows-set', files),
+  macos: files => shouldRunPushOnlyJob('macos', files),
   'docker-build': files => shouldRunPushOnlyJob('docker-build', files),
   'serve-binary': files => shouldRunPushOnlyJob('serve-binary', files),
   'windows-full-suite': () => false,
@@ -616,9 +644,10 @@ const PREDICATES: Record<Mode, (files: Iterable<string>) => boolean> = {
 function pullRequestPredicate(mode: Mode): (files: Iterable<string>) => boolean {
   return files => {
     const changed = [...files];
+    const testPages = markdownNamedByTests(process.cwd(), changed);
     return (
-      shouldRunEveryJob(changed, packRunnerInputs(process.cwd(), changed)) ||
-      PREDICATES[mode](changed)
+      shouldRunEveryJob(changed, packRunnerInputs(process.cwd(), changed), testPages) ||
+      PREDICATES[mode](changed, testPages)
     );
   };
 }
@@ -632,8 +661,13 @@ async function main(): Promise<void> {
     throw new Error('GITHUB_EVENT_NAME and GITHUB_EVENT_PATH must both be set');
   }
   const event: EventPayload = JSON.parse(readFileSync(eventPath, 'utf8'));
+  if (onlySkippedAsked(process.env[ONLY_SKIPPED_ENV])) {
+    console.log(!LEFT_OUT_MODES.has(mode));
+    return;
+  }
+  // A manual dispatch runs every job on every platform, as a push to `main` does.
   if (eventName === 'workflow_dispatch') {
-    console.log(dispatchDecision(mode, event));
+    console.log(true);
     return;
   }
   if (eventName === 'schedule') {

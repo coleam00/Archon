@@ -2,6 +2,7 @@
  * What `workflow wake` observes, and what `trigger check` says of the wake watcher that would.
  * Kept apart from the route so the route stays a thin mapping onto commands.
  */
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { EventWatcherKind } from '@archon/core/workflows/event-watchers';
 import {
@@ -121,7 +122,7 @@ export async function wakeWatcherReport(schedules: NativeScheduleOptions) {
 
 /**
  * What `workflow wake` observes: every owned source that declares `observe`, as the files
- * stand at each pass, and the pull requests held items wait for. `sources` is a `--sources`
+ * stand at each pass, the pull requests held items wait for, and the clock times to start. `sources` is a `--sources`
  * argument, which names the old file and reads nothing.
  */
 export async function wakeObservation(
@@ -138,6 +139,7 @@ export async function wakeObservation(
     { hostSourceForgeReader },
     { hostPullRequestReads },
     { readAwaitedPullRequests },
+    { clockPass },
   ] = await Promise.all([
     import('@archon/core/workflows/source-plugins'),
     import('@archon/core/workflows/event-set'),
@@ -147,6 +149,7 @@ export async function wakeObservation(
     import('@archon/adapters/forge/source-forge-reader'),
     import('@archon/adapters/pull-request-reader'),
     import('@archon/core/workflows/awaited-pull-requests'),
+    import('@archon/core/workflows/clock-pass'),
   ]);
   const { store } = host.deps;
   const sources = createWebhookSourceHost(
@@ -155,7 +158,7 @@ export async function wakeObservation(
     createEventSet({ host: 'wake', bundled: bundledSourcePlugins }),
     {
       acceptReceipt: input => store.acceptStartReceipt(input),
-      isKnownUser: async id => (await host.records.users.getUserById(id)) !== null,
+      isKnownUser: knownUserIn(host.records.users),
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
       getReceipt: id => store.getStartReceipt(id),
@@ -182,6 +185,8 @@ export async function wakeObservation(
     notices,
     stop: () => record.stop(),
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+    // A wake drains every host the trigger files name.
+    startClockTimes: clockPass(host, () => true),
     readPullRequests: () => readAwaitedPullRequests({ store, openReads }),
   };
 }

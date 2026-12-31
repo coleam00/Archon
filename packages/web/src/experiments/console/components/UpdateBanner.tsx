@@ -1,26 +1,10 @@
 import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 
 const dismissalKey = (version: string): string => `console:updateDismissed:${version}`;
-
-function dismissUpdate(version: string): void {
-  try {
-    localStorage.setItem(dismissalKey(version), 'true');
-  } catch (error) {
-    // Storage may be disabled; the component still dismisses for this session.
-    console.debug('Update dismissal could not be saved', error);
-  }
-}
-
-function isDismissed(version: string): boolean {
-  try {
-    return localStorage.getItem(dismissalKey(version)) === 'true';
-  } catch {
-    return false;
-  }
-}
 
 export function UpdateBanner(): ReactElement | null {
   const { data: update } = useEntity(K.updateCheck, skill.getUpdateCheck);
@@ -28,7 +12,7 @@ export function UpdateBanner(): ReactElement | null {
   if (
     !update?.updateAvailable ||
     dismissedVersion === update.latestVersion ||
-    isDismissed(update.latestVersion)
+    readPreference(dismissalKey(update.latestVersion)) === 'true'
   )
     return null;
 
@@ -61,7 +45,7 @@ export function UpdateBanner(): ReactElement | null {
         aria-label="Dismiss update notice"
         className="ml-auto rounded border border-border px-2 py-1"
         onClick={() => {
-          dismissUpdate(update.latestVersion);
+          writePreference(dismissalKey(update.latestVersion), 'true');
           setDismissedVersion(update.latestVersion);
         }}
       >

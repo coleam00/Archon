@@ -149,9 +149,13 @@ export function wakeReceipt(
   };
 }
 
+/** The project a start's folder is in, as the receipt writes read it. */
+const projectAt = (key: string | null) =>
+  key === null ? null : { id: CONFORMANCE_CODEBASE_ID, key };
+
 async function acceptStartReceiptFor(receipt: SourceReceiptAcceptance, project: string | null) {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return acceptStartReceipt(receipt, async () => project);
+  return acceptStartReceipt(receipt, async () => projectAt(project));
 }
 
 export async function accept(
@@ -159,7 +163,7 @@ export async function accept(
   project: string | null
 ): Promise<string> {
   const { acceptStartReceipt } = await import('./start-receipt-writes');
-  return (await acceptStartReceipt(receipt, async () => project, wakes)).receiptId;
+  return (await acceptStartReceipt(receipt, async () => projectAt(project), wakes)).receiptId;
 }
 
 /**
@@ -363,7 +367,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(
         await acceptStartReceipt(
           { ...delivery, receipt: { ...delivery.receipt, id: randomUUID() } },
-          async () => project
+          async () => projectAt(project)
         )
       ).toEqual({ receiptId: id, replay: true });
       // Another delivery for the same wait finds the set met and starts nothing.
@@ -632,12 +636,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const receipt = await harness.store.getStartReceipt(id);
       expect(receipt?.outcome).toBe('unmatched');
       expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
+      expect(receipt?.bindings[0]?.startId).toBeString();
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
       expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
       const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
       expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
-        { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
+        {
+          reason: 'checkout_refused',
+          route: { kind: 'wake' },
+          retryable: false,
+          receiptId: id,
+          startId: receipt?.bindings[0]?.startId,
+        },
       ]);
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);

@@ -393,3 +393,37 @@ test("an owner gone wakes a blocked feed on the observer's pass, with no write",
   expect(recorded).not.toBe(before);
   expect(recorded).toBe(await observeHostAttention(store));
 });
+
+test('a sub-run on another host changes what the observer sees once, when it goes quiet', async () => {
+  const store = createWorkflowStore();
+  const parent = await seedRun(store, 'issue-6');
+  const child = await store.createWorkflowRun({
+    workflow_name: 'item',
+    user_message: '',
+    parent_run_id: parent.id,
+  });
+  await store.claimPendingWorkflowRun(child.id);
+  await store.updateWorkflowRun(child.id, {
+    metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+  });
+  await store.pauseWorkflowRunForWait(
+    parent.id,
+    {
+      owner: 'node',
+      nodeId: 'each',
+      kind: 'children',
+      pauseId: 'each-children',
+      waitingSince: new Date().toISOString(),
+      childRunIds: [child.id],
+    },
+    { kind: 'started', stepName: 'each' }
+  );
+  await store.recordOwnerSeen(child.id);
+  const seen = (minutes: number) =>
+    observeHostAttention(store, new Date(Date.now() + minutes * 60_000));
+  const healthy = await seen(0);
+  expect(await seen(4)).toBe(healthy);
+  const quiet = await seen(6);
+  expect(quiet).not.toBe(healthy);
+  expect(await seen(60)).toBe(quiet);
+});

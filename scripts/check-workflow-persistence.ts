@@ -1,66 +1,79 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
+import { sourceFiles } from './source-files';
 import { checkedFiles, repositoryPath, resolvedModule } from './ts-programs';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 
+/** Which modules are held to the persistence boundary, by where they are. */
+export interface PersistenceConsumers {
+  /** Path prefixes whose non-test modules are held to the boundary; a full path names one file. */
+  consumers: readonly string[];
+  /** Modules under `consumers` that are not held to it, each with why. */
+  exceptions: readonly { file: string; reason: string }[];
+}
+
 /**
- * Workflow-facing code that reaches persistence only through the workflow host contract.
- * This is the only list of these files. Each listed file must exist: a renamed consumer
- * fails the check instead of silently dropping out of it.
+ * Workflow-facing code that reaches persistence only through the workflow host contract. A file
+ * is checked because of where it is: a new one under a prefix needs no edit here. A prefix or
+ * path that matches no file fails the check, so a rename cannot silently empty it, and so does
+ * an exception that no longer names a file under a prefix.
  */
-export const WORKFLOW_PERSISTENCE_CONSUMERS = [
-  'packages/core/src/operations/workflow-operations.ts',
-  'packages/core/src/operations/workflow/abandon.ts',
-  'packages/core/src/operations/workflow/answer.ts',
-  'packages/core/src/operations/workflow/answer-admission.ts',
-  'packages/core/src/operations/workflow/cancel.ts',
-  'packages/core/src/operations/workflow/context.ts',
-  'packages/core/src/operations/workflow/run-actions.ts',
-  'packages/core/src/operations/workflow/teardown.ts',
-  'packages/core/src/operations/workflow-adoption.ts',
-  'packages/core/src/operations/trigger-operations.ts',
-  'packages/core/src/operations/trigger-retry.ts',
-  'packages/core/src/services/run-attention-watch.ts',
-  'packages/core/src/services/item-attention-watch.ts',
-  'packages/core/src/services/codebase-checkout-resolver.ts',
-  'packages/core/src/workflows/continuation-host.ts',
-  'packages/core/src/workflows/continuation-resume.ts',
-  'packages/core/src/workflows/resource-start-host.ts',
-  'packages/core/src/workflows/retry-start.ts',
-  'packages/core/src/workflows/child-isolation-resolver.ts',
-  'packages/core/src/workflows/headless-platform.ts',
-  'packages/core/src/handlers/clone.ts',
-  'packages/cli/src/commands/workflow.ts',
-  'packages/cli/src/commands/workflow-shared.ts',
-  'packages/cli/src/commands/workflow-list.ts',
-  'packages/cli/src/commands/workflow-node-summaries.ts',
-  'packages/cli/src/commands/workflow-continuations.ts',
-  'packages/cli/src/commands/workflow-run-output.ts',
-  'packages/cli/src/commands/workflow-transcript.ts',
-  'packages/cli/src/commands/workflow-inspect.ts',
-  'packages/cli/src/commands/workflow-attention.ts',
-  'packages/cli/src/commands/workflow-detach.ts',
-  'packages/cli/src/commands/workflow-isolation.ts',
-  'packages/cli/src/commands/workflow-run-preflight.ts',
-  'packages/cli/src/commands/workflow-dry-run.ts',
-  'packages/cli/src/commands/workflow-wait-continuation.ts',
-  'packages/cli/src/commands/workflow-run-owned.ts',
-  'packages/cli/src/commands/workflow-run-admission.ts',
-  'packages/cli/src/commands/workflow-run-launch.ts',
-  'packages/cli/src/commands/workflow-run-execution.ts',
-  'packages/cli/src/commands/workflow-query.ts',
-  'packages/cli/src/commands/workflow-control.ts',
-  'packages/cli/src/commands/workflow-item-runs.ts',
-  'packages/cli/src/commands/trigger.ts',
-  'packages/cli/src/commands/trigger-receipt.ts',
-  'packages/cli/src/commands/trigger-operation-text.ts',
-  'packages/cli/src/adapters/cli-adapter.ts',
-  'packages/cli/src/utils/owned-run-termination.ts',
-  'packages/cli/src/utils/cli-user.ts',
-  'packages/server/src/services/resource-start-hosting.ts',
-  'packages/core/src/workflows/source-plugins.ts',
-];
+export const WORKFLOW_PERSISTENCE_CONSUMERS: PersistenceConsumers = {
+  consumers: [
+    'packages/cli/src/adapters/',
+    'packages/cli/src/commands/start',
+    'packages/cli/src/commands/trigger',
+    'packages/cli/src/commands/workflow',
+    'packages/cli/src/utils/cli-user.ts',
+    'packages/cli/src/utils/owned-run-termination.ts',
+    'packages/core/src/handlers/clone.ts',
+    'packages/core/src/operations/hand-off-retry.ts',
+    'packages/core/src/operations/start-',
+    'packages/core/src/operations/trigger-',
+    // The `workflow/` folder and the `workflow-*.ts` files beside it.
+    'packages/core/src/operations/workflow',
+    'packages/core/src/services/codebase-checkout-resolver.ts',
+    'packages/core/src/services/item-attention-watch.ts',
+    'packages/core/src/services/run-attention-watch.ts',
+    'packages/core/src/workflows/child-isolation-resolver.ts',
+    'packages/core/src/workflows/continuation-',
+    'packages/core/src/workflows/headless-platform.ts',
+    'packages/core/src/workflows/resource-start-host.ts',
+    'packages/core/src/workflows/retry-start.ts',
+    'packages/core/src/workflows/source-plugins.ts',
+    'packages/server/src/services/resource-start-hosting.ts',
+  ],
+  exceptions: [],
+};
+
+/** The package directories that hold `consumers`, such as `packages/cli`. */
+function packageDirectories(consumers: readonly string[]): string[] {
+  return [...new Set(consumers.map(prefix => prefix.split('/').slice(0, 2).join('/')))];
+}
+
+/** The files `table` holds to the boundary. Throws on an entry that selects or excepts nothing. */
+export function persistenceConsumerFiles(root: string, table: PersistenceConsumers): string[] {
+  const sources = packageDirectories(table.consumers).flatMap(directory =>
+    sourceFiles(root, `${directory}/src/`)
+  );
+  const selected = new Set<string>();
+  for (const prefix of table.consumers) {
+    const matches = sources.filter(file => file.startsWith(prefix));
+    if (matches.length === 0) {
+      throw new Error(`WORKFLOW_PERSISTENCE_CONSUMERS: no file matches consumer ${prefix}`);
+    }
+    for (const file of matches) selected.add(file);
+  }
+  for (const { file } of table.exceptions) {
+    if (!selected.delete(file)) {
+      throw new Error(
+        `WORKFLOW_PERSISTENCE_CONSUMERS: exception ${file} is gone, listed twice or under no consumer prefix`
+      );
+    }
+  }
+  return [...selected];
+}
 
 /** The modules that compose the SQL-backed store and host; the operator surface check reads it too. */
 export const SQL_COMPOSITION: ReadonlySet<string> = new Set([
@@ -84,10 +97,7 @@ const CORE_BARRELS = new Set([
  * when none of them is in its scope.
  */
 export const PERSISTENCE_PACKAGE_DIRECTORIES: readonly string[] = [
-  ...new Set([
-    'packages/core',
-    ...WORKFLOW_PERSISTENCE_CONSUMERS.map(file => file.split('/').slice(0, 2).join('/')),
-  ]),
+  ...new Set(['packages/core', ...packageDirectories(WORKFLOW_PERSISTENCE_CONSUMERS.consumers)]),
 ];
 
 function isPersistence(path: string): boolean {
@@ -189,7 +199,10 @@ export function findPersistenceImports(root: string, consumers: readonly string[
 }
 
 if (import.meta.main) {
-  const violations = findPersistenceImports(REPO_ROOT, WORKFLOW_PERSISTENCE_CONSUMERS);
+  const violations = findPersistenceImports(
+    REPO_ROOT,
+    persistenceConsumerFiles(REPO_ROOT, WORKFLOW_PERSISTENCE_CONSUMERS)
+  );
   if (violations.length > 0) {
     console.error(
       ['Workflow persistence boundary violated:', ...violations.map(item => `  ${item}`)].join('\n')

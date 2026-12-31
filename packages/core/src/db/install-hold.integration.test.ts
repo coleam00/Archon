@@ -363,7 +363,7 @@ describe('install hold', () => {
     expect(refused).not.toBeInstanceOf(StartHeldError);
   });
 
-  test('a hand start waits at its claim for the withdrawal, or is refused under --no-wait', async () => {
+  test('a hand start waits at its claim for the withdrawal', async () => {
     registerBuiltinProviders();
     const store = createWorkflowStore();
     const messages: string[] = [];
@@ -387,31 +387,28 @@ describe('install hold', () => {
         defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
       }),
     };
-    const start = (noWait: boolean) =>
-      executeWorkflow(
-        deps,
-        platform,
-        'conversation',
-        root,
-        makeTestResolvedWorkflow({
-          name: 'hand',
-          mutates_checkout: false,
-          nodes: [{ id: 'work', bash: 'true' }],
-        }),
-        '',
-        undefined,
-        { codebaseId: CODEBASE_ID, noWait }
-      );
     await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
 
-    const refused = await start(true);
-    if (refused.success) throw new Error('the start was not refused');
-    expect(refused.error).toContain('held by the hold on the install (set by operator');
-    expect((await store.getWorkflowRun(String(refused.workflowRunId)))?.status).toBe('cancelled');
-
-    const waited = start(false);
+    const waited = executeWorkflow(
+      deps,
+      platform,
+      'conversation',
+      root,
+      makeTestResolvedWorkflow({
+        name: 'hand',
+        mutates_checkout: false,
+        nodes: [{ id: 'work', bash: 'true' }],
+      }),
+      '',
+      undefined,
+      { codebaseId: CODEBASE_ID }
+    );
     try {
-      for (let tries = 0; !messages.some(m => m.includes('the hold on the install')); tries++) {
+      for (
+        let tries = 0;
+        !messages.some(m => m.includes('the hold on the install (set by operator'));
+        tries++
+      ) {
         if (tries > 100) throw new Error('the start did not wait for the hold');
         await Bun.sleep(50);
       }

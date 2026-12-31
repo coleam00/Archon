@@ -6,7 +6,7 @@ area: workflows
 audience: [user, operator]
 status: current
 sidebar:
-  order: 22
+  order: 23
 ---
 
 An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can receive webhooks, or poll GitHub, which needs no public address.
@@ -184,12 +184,73 @@ A sender that follows Standard Webhooks signs each message with a shared secret.
 
 Add both with `event source add` and `event add`, restart the server, and send to `https://<your-host>/webhooks/sources/orders`. `inputMapping` holds JSON Pointers into the body. Every valid message starts every binding of the source, so have the sender send only the events you want.
 
-**A message that lacks a mapped field starts nothing, and the sender still gets 200.** Only `archon trigger list` shows it.
+**A message that lacks a mapped field starts nothing, and the sender still gets 200.** Attention lists it: see [messages that do not fit](#when-a-message-does-not-fit-its-binding).
 
 - The three headers `webhook-id`, `webhook-timestamp` and `webhook-signature` are required, with a `v1` signature.
 - The timestamp must be within 300 seconds of now.
 - A repeat with the same `webhook-id` and the same bytes starts nothing new. The same id with other bytes gets 409.
 - A body may be 32 MiB at most.
+
+## When a message does not fit its binding
+
+A message can lack a field that a binding maps. Nothing starts, and the sender does not know. `archon workflow attention` shows a `refused_start` in the project of the binding's `launch.cwd`. A GitHub event that a binding matches but cannot map shows the same way; if its item was mapped, it shows on that item instead.
+
+Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the input and the field, how many messages there are, and when the first and the last came. A message that lacks two fields names the first. No text from a message is shown.
+
+To start the messages:
+
+1. Fix the binding. The running watcher uses it on its next pass, and the command below uses it at once. If it says `overlap: skip`, change that to `queue` first. With `skip`, only a message that finds a free slot starts, and the others are gone for good.
+2. Run the command the entry prints:
+
+```bash
+archon start retry --start <start-id> --same-fault
+```
+
+It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, and works however long ago the messages came. Without `--same-fault`, it starts only the message it names.
+
+It prints how many started, how many did not, and why, and exits with 1 when any did not. What to do depends on the reason:
+
+- **The message still does not fit.** It stays in attention with its current reason, under a new start id, so take the next command from attention.
+- **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows each refused start by itself. What to do depends on where the cause is:
+  - **Outside the rule**: fix it, for example by adding the workflow under that name or restoring the remote. Then run the command that the output names for each start: `archon start retry --start <its-new-start>`.
+  - **In the rule**: that command does not help, because it [repeats the start as it was recorded](/guides/starts/#retry-a-refused-start), without your later edits to the rule. Start the right workflow by hand with the inputs that `archon start inspect <its-new-start>` shows, or have the sender send it as a new message with a new `webhook-id`.
+
+  If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
+- **The start did not begin**, because a fault stopped its preparation. Do not start it again. Run the `archon trigger drain` command that the output names.
+- **The start was skipped**, because the binding says `overlap: skip` and its resource was full. Neither attention nor the same message sent again brings it back. Start the workflow by hand with the inputs that `archon start inspect <its-new-start>` shows, or have the sender send it as a new message with a new `webhook-id`.
+
+A message that its sender sends again after the fix, with the same `webhook-id` and body, starts too. The command and a resend together start a message once.
+
+### What Archon keeps of a refused message
+
+Archon keeps the body and the headers that its source needs to map it again. For a Standard Webhooks source, that is `webhook-id`. It keeps a message only after its signature was verified, and never keeps the signature.
+
+- The content stays in Archon's database until, for every binding that refused the message, the message fits and Archon has recorded its start, or you have withdrawn it. Then it is deleted, also when that start is then refused or skipped: the start keeps the inputs that the binding mapped. There is no time limit, and a body can be 32 MiB.
+- A database backup made in the meantime contains it.
+- Attention, logs and `archon start inspect` do not show it. As with any start, an input that a binding maps is recorded with the start.
+- The record of the delivery stays, so the same message is still recognised when it is sent again.
+
+Archon keeps nothing of these, and their entry says so:
+
+- A message refused before you updated to a version that keeps them. Have the sender send it again. If it is refused again, it is kept from then on.
+- A GitHub delivery. Redeliver it from the webhook's recent deliveries.
+- A message to a [source plugin](/contributing/writing-a-source-plugin/) that cannot map it again.
+
+For the ids to send again, run `archon trigger list --limit 1000` and read `refusal.route`. It prints the latest receipts of all sources, 50 without `--limit` and 1000 at most, so an older message can be missing. A refused label add does not come back: remove the label, add it again, and then close the entry.
+
+### Close the entry without starting anything
+
+If nobody wants the messages, close the entry with the command it prints:
+
+```bash
+archon start withdraw --start <start-id> --same-fault
+```
+
+This withdraws every message in the entry up to the one it names. They start nothing, also when they are sent again, and what was kept of them is deleted. A later message with the same fault opens the entry again.
+
+- A later message that fits starts its own run. It does not clear the entry.
+- Removing the binding does not clear the entry either.
+- Messages refused before Archon recorded the fault are only in `archon trigger list`, which needs `--limit` to go back further than 50 receipts. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
 
 ## Poll a system that cannot send webhooks
 
@@ -238,15 +299,41 @@ poll_dir=$(mktemp -d)
 trap 'rm -rf "$poll_dir"' EXIT HUP INT TERM
 curl --fail --silent --show-error "$ORDERS_URL" > "$poll_dir/response.json"
 jq -c '.[]' "$poll_dir/response.json" > "$poll_dir/items.jsonl"
+failed=0
 while IFS= read -r item; do
   delivery_id=$(printf '%s' "$item" | jq -er '[.id, .version] | @base64')
   printf '%s' "$item" | jq -cS '{order_id: .id}' > "$poll_dir/inputs.json"
   /opt/archon/bin/archon trigger fire --binding /srv/archon/polled-orders.json \
-    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json"
+    --delivery-id "$delivery_id" --inputs "$poll_dir/inputs.json" || failed=1
 done < "$poll_dir/items.jsonl"
+exit "$failed"
 ```
 
+One order that fails does not stop the orders after it; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
+
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
+
+## Take in files that someone uploads
+
+A file can be there before it is complete. Two checks belong together:
+
+1. **Is the upload over?** Best, the sender writes under another name and renames the file at the end, or adds an empty `<name>.done`. If you cannot ask for that, take only files that nothing has changed for a while, as below.
+2. **Is everything in it?** An upload that broke off also stands still. Check what must be there, such as a last line, a row count or every day of the week, and refuse the file when it is not.
+
+```yaml
+name: take-uploads
+description: List the uploaded files that nothing has changed for ten minutes
+returns: files
+nodes:
+  - id: files
+    bash: |
+      set -euo pipefail   # a missing folder must fail, not list another one
+      cd /srv/uploads
+      echo "still arriving: $(find . -name '*.csv' -mmin -11 | wc -l)" >&2
+      find . -name '*.csv' -mmin +10 | jq -R -s -c 'split("\n") | map(select(length > 0))'
+```
+
+Run it from a [timer](/guides/triggers/#write-a-rule), so that a file that comes late is found by the next run. Move each file away when it is done, or remember it in a [state document](/reference/state/).
 
 ## Change what is registered
 

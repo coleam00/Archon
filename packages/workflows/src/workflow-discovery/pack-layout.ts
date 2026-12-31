@@ -5,13 +5,15 @@
  * (`groups:` in `.pack/pack.yaml`) that hold workflow folders one level down, so it can
  * keep `flows/<workflow>/` apart from `steps/<workflow>/`. A pack declares them because its
  * root also holds whatever else its repository carries (tests, docs), which a project's
- * dedicated workflows folder does not; only declared folders are read deeper. Discovery,
+ * dedicated workflows folder does not; only declared folders are read deeper. A YAML file
+ * directly in a declared pack's folder is no workflow of the pack (`loosePackFiles`). Discovery,
  * script discovery, the pack lookup, capture and the bundle inventory read the tree
  * through this module so they cannot disagree about it.
  * Nothing here parses a workflow: each reader reads and parses the located file on its own
  * terms.
  */
-import { dirname, join } from 'path';
+import { dirname, join, parse } from 'path';
+import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowLoadError } from '../schemas';
 import {
   isValidWorkflowFolder,
@@ -133,6 +135,61 @@ export async function readScopePacks(
  */
 export function isReservedScopeDirName(name: string): boolean {
   return name === 'defaults' || name === FIXTURES_DIR;
+}
+
+/**
+ * Whether a directory holds a pack manifest. Such a pack is read only by the pack loader, so
+ * a copied pack loads the same tree the same way as when it was installed.
+ */
+export async function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
+  try {
+    await files.access(join(dirPath, PLUGIN_MANIFEST_FILE));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** A YAML file directly in a pack's folder, and where it belongs. */
+export interface LoosePackFile {
+  readonly message: string;
+  readonly hint: string;
+}
+
+/**
+ * The YAML files lying directly in the folder of the pack `name`, which discovery loads as
+ * workflows of no pack. Only a folder with a `.pack/pack.yaml`, valid or not, is asked: one
+ * without it may just group workflows. None in a folder with a manifest either: it may be a
+ * whole repository, and discovery loads no YAML at its root. `name` may be what an operator
+ * typed, so one that cannot be a pack's is never read as a path.
+ */
+export async function loosePackFiles(
+  files: WorkflowFiles,
+  packPath: string,
+  name: string
+): Promise<LoosePackFile[]> {
+  if (isReservedScopeDirName(name) || !isValidWorkflowFolderSegment(name)) return [];
+  let entries: string[];
+  try {
+    await files.access(join(packPath, PACK_DECLARATION_PATH));
+    if (await isPackDirectory(files, packPath)) return [];
+    entries = await files.readdir(packPath);
+  } catch {
+    // No declaration, or a folder discovery cannot read either and reports as a load error.
+    return [];
+  }
+  const loose: LoosePackFile[] = [];
+  for (const entry of entries.filter(isYamlFile)) {
+    const path = join(packPath, entry);
+    // An entry that cannot be read, such as a broken link, is no workflow folder: a file.
+    if (await files.isDirectory(path).catch(() => false)) continue;
+    loose.push({
+      message: `${path} lies directly in the folder of pack '${name}', so it is not a workflow of the pack and ${PACK_DECLARATION_PATH} does not apply to it.`,
+      hint: `It belongs in a folder of its own: ${join(packPath, parse(entry).name, entry)}`,
+    });
+  }
+  return loose;
 }
 
 async function readScopePack(

@@ -1,9 +1,11 @@
+// @archon-test-postgres
 /**
  * OAuth grants end to end on PostgreSQL, the one store that holds them: a hosted client signs a
  * person in through a real Better Auth on a scratch database, an admin lists and revokes the
  * grant through the operator table on `/mcp`, and the client revokes its own refresh token at
- * the RFC 7009 endpoint. Core and Better Auth share the scratch database, as on an install.
- * Skipped without `ARCHON_TEST_PG_URL`; CI's postgres-parity job runs it.
+ * the RFC 7009 endpoint, which also ends its webhook subscription. Core and Better Auth share
+ * the scratch database, as on an install. Skipped without `ARCHON_TEST_PG_URL`; CI's
+ * postgres-parity job runs it.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
@@ -12,6 +14,8 @@ import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { Pool } from 'pg';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { attentionInstall, openAsk } from '../test-support/attention-install';
+import { newWebhookSecret, signedWith, webhookReceiver } from '../test-support/webhook-receiver';
 
 const postgresUrl = process.env.ARCHON_TEST_PG_URL;
 const ENV_KEYS = [
@@ -20,6 +24,7 @@ const ENV_KEYS = [
   'BETTER_AUTH_SECRET',
   'ARCHON_PUBLIC_URL',
   'ARCHON_AUTH_OPEN_SIGNUP',
+  'ARCHON_MCP_WEBHOOKS',
 ] as const;
 const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
 
@@ -28,6 +33,9 @@ let admin: Pool | undefined;
 let scratch: string | undefined;
 let flow: ReturnType<typeof import('../test-support/mcp-oauth-flow').mcpOAuthFlow>;
 let clientId = '';
+let endpoint: OpenAPIHono;
+const install = attentionInstall();
+const receiver = webhookReceiver();
 /** An operator token: the admin who lists and revokes grants, and proof operator tokens stay. */
 let operator = '';
 
@@ -55,6 +63,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     process.env.BETTER_AUTH_SECRET = 'a-secure-better-auth-secret-with-32-characters';
     process.env.ARCHON_PUBLIC_URL = 'https://archon.example.com';
     process.env.ARCHON_AUTH_OPEN_SIGNUP = 'true';
+    process.env.ARCHON_MCP_WEBHOOKS = 'true';
 
     // Core opens the scratch database first and creates the schema, Better Auth's tables too.
     const { getDatabase } = await import('@archon/core/db/connection');
@@ -75,6 +84,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     if (!auth) throw new Error('auth was not built');
 
     const deps = operatorDepsWith({
+      queue: install.queue,
       userOf: users.getUserById,
       operatorTokens,
       oauthGrants,
@@ -83,7 +93,8 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     mountWebAuth(app);
     registerApiGate(app);
     registerOperationRoutes(app, operatorOperations, deps);
-    registerMcpRoute(app, deps);
+    registerMcpRoute(app, deps, receiver.sender);
+    endpoint = app;
     flow = oauth.mcpOAuthFlow(app);
     clientId = oauth.CLIENT_ID;
     await flow.registerClient(auth, 'Hosted Client');
@@ -194,5 +205,31 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     expect((await flow.callTool(first.access, 'whoami')).status).toBe(401);
     expect((await flow.callTool(second.access, 'whoami')).status).toBe(401);
     expect(await grantOf('self-revoked@example.test')).toBeUndefined();
+  });
+
+  test('a webhook subscription is stored, refreshed under a new secret, and ends with its grant', async () => {
+    const { getDatabase } = await import('@archon/core/db/connection');
+    const { subscribe } = await import('../test-support/webhook-receiver');
+    const rows = async () =>
+      (await getDatabase().query('SELECT * FROM remote_agent_mcp_event_subscriptions')).rows;
+    const { access, refresh } = await flow.tokensFor('webhook@example.test');
+    const [secret, next] = [newWebhookSecret(), newWebhookSecret()];
+    const { id } = await subscribe(endpoint, access, { secret });
+    expect((await subscribe(endpoint, access, { secret: next })).id).toBe(id);
+    install.items = [openAsk('a')];
+    install.move();
+    const [event] = await receiver.received(1);
+    if (event === undefined) throw new Error('no event');
+    expect([signedWith(event, next), signedWith(event, secret)]).toEqual([true, true]);
+    const stored = JSON.stringify(await rows());
+    expect(stored).toContain(id);
+    for (const hidden of [secret, next, access]) expect(stored).not.toContain(hidden);
+
+    expect(await flow.revoke(refresh)).toBe(200);
+    install.items = [];
+    install.move();
+    for (let tries = 0; (await rows()).length > 0 && tries < 200; tries += 1) await Bun.sleep(20);
+    expect(await rows()).toEqual([]);
+    expect(receiver.events).toHaveLength(1);
   });
 });

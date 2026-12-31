@@ -408,6 +408,7 @@ async function commandLine(
     const code = await updateFromCommandLine(
       values,
       tempDir(),
+      '/projects/site',
       {
         env: {},
         execPath: '/nowhere/archon',
@@ -866,21 +867,6 @@ describe('archon update on a source install', () => {
       output: expect.stringContaining('archon trigger drain --host factory'),
     });
     expect(report.message).toContain('is withdrawn');
-    expect(report.message).not.toContain('still set');
-  });
-
-  it('reports a withdrawal as withdrawn when starting what it kept throws', async () => {
-    const { deps } = fakeInstall();
-    const open = deps.openForWrites;
-    deps.openForWrites = async () => ({
-      ...(await open()),
-      startHeld: async () => {
-        throw new Error('trigger file unreadable');
-      },
-    });
-    const report = await update(deps);
-    expect(report.hold.withdrawnByThisUpdate).toBe(true);
-    expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
     expect(report.message).not.toContain('still set');
   });
 
@@ -2583,6 +2569,7 @@ describe('live runs', () => {
   };
   const queued: HeldStart = {
     kind: 'queued',
+    startId: 'queued-run',
     requestId: 'queued-run',
     hostId: 'host',
     resource: 'pool',
@@ -2651,8 +2638,10 @@ describe('the processes the update names', () => {
 describe('the update flags', () => {
   it('put the backup beside the home by default, so deleting the home keeps it', () => {
     const home = join(tmpdir(), 'install', '.archon');
-    expect(parseUpdateFlags({}, home).backupDir).toBe(join(tmpdir(), 'install', '.archon-backups'));
-    expect(parseUpdateFlags({}, `${home}/`).backupDir).toBe(
+    expect(parseUpdateFlags({}, home, tmpdir()).backupDir).toBe(
+      join(tmpdir(), 'install', '.archon-backups')
+    );
+    expect(parseUpdateFlags({}, `${home}/`, tmpdir()).backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
     );
   });
@@ -2680,7 +2669,7 @@ describe('the update backup', () => {
       GITHUB_APP_PRIVATE_KEY_PATH: '',
     });
     try {
-      const dir = parseUpdateFlags({}, home).backupDir;
+      const dir = parseUpdateFlags({}, home, tmpdir()).backupDir;
       const outcome = await backupHome(dir);
       if (!outcome.ok) throw new Error(outcome.refusal.message);
       expect(dirname(outcome.result.path)).toBe(dir);

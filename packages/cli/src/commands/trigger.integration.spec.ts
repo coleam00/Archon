@@ -2,7 +2,7 @@
 /**
  * Which item and run a trigger start lands on, its refusals, inputs, de-duplication and
  * landing branch, against a real SQLite store. Every command runs in this process, and an
- * admitted start runs here as its `trigger execute` owner would; what needs a real process
+ * admitted start runs here as its `start execute` owner would; what needs a real process
  * is proved in trigger-process.integration.spec.ts.
  */
 import { describe, expect, test } from 'bun:test';
@@ -558,14 +558,20 @@ describe('trigger durable execution', () => {
         await run(requestId);
       const recorded = receipts();
 
-      // Refused before anything is recorded: a name given by both flags, and an assignment
-      // without '='.
+      // Refused before anything is recorded: a name given by both flags, an assignment
+      // without '=', and a name no workflow can declare, from either flag.
       await expect(
         fire(host, { config: mappedConfig, inputs, input: ['key=issue-947'] })
       ).rejects.toThrow("Input 'key' is given by both --inputs and --input");
       const malformed = fire(host, { config: mappedConfig, input: ['hunter2'] });
-      await expect(malformed).rejects.toThrow('Invalid input assignment');
+      await expect(malformed).rejects.toThrow("number 1 has no '='");
       await expect(malformed).rejects.not.toThrow('hunter2');
+      const misnamed = join(root, 'misnamed.json');
+      writeFileSync(misnamed, JSON.stringify({ '1x': 'v' }));
+      for (const given of [{ input: ['1x=v'] }, { inputs: misnamed }])
+        await expect(fire(host, { config: mappedConfig, ...given })).rejects.toThrow(
+          "Invalid input name '1x'"
+        );
       expect(receipts()).toBe(recorded);
 
       // An --input value is an event input, not a launch literal: a workflow that declares no
@@ -607,7 +613,9 @@ describe('trigger durable execution', () => {
       // The run fires into the other project with no item while that project is unregistered
       // and again once it is registered, and in between with an item named. Each refusal is
       // before a receipt.
-      await expect(fire(host, { config: otherConfig }, node)).rejects.toThrow();
+      await expect(fire(host, { config: otherConfig }, node)).rejects.toMatchObject({
+        refusal: { code: 'fire_refused' },
+      });
       const [other] = await fire(
         host,
         { config: otherConfig, deliveryId: 'delivery-1', item: 'item-1' },
@@ -615,7 +623,9 @@ describe('trigger durable execution', () => {
       );
       // A redelivery of the accepted start replays, though it names no item.
       expect(await fire(host, { config: otherConfig, deliveryId: 'delivery-1' }, node)).toEqual([]);
-      await expect(fire(host, { config: otherConfig }, node)).rejects.toThrow();
+      await expect(fire(host, { config: otherConfig }, node)).rejects.toMatchObject({
+        refusal: { code: 'fire_refused' },
+      });
       for (const requestId of [first, other])
         expect((await execute(host, fixture.hostId, String(requestId))).success).toBe(true);
     });
@@ -635,7 +645,10 @@ describe('trigger durable execution', () => {
     const fixture = await heldTriggerRun('priority');
     fixture.writeWorkflow('echo done');
     await inProcess(fixture.archonHome, async host => {
-      await expect(fixture.fire(host, { noItem: true, priority: true })).rejects.toThrow();
+      // A flag that asks for the impossible is a wrong use, not a refusal.
+      await expect(fixture.fire(host, { noItem: true, priority: true })).rejects.toMatchObject({
+        code: 'priority_without_item',
+      });
       expect(fixture.requests()).toEqual([]);
       const [requestId] = await fixture.fire(host, { item: 'urgent', priority: true });
       expect((await execute(host, fixture.hostId, String(requestId))).success).toBe(true);

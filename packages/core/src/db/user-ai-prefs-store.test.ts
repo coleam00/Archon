@@ -1,29 +1,11 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-
-const mockQuery = createMockQuery();
-const mockLogError = mock(() => {});
-
-mock.module('./connection', () => ({
-  pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
-}));
-
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => ({
-    info: mock(() => {}),
-    warn: mock(() => {}),
-    error: mockLogError,
-    debug: mock(() => {}),
-    trace: mock(() => {}),
-    fatal: mock(() => {}),
-  })),
-}));
-
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { ALIAS_NAME_RULE } from '@archon/workflows/model-validation';
+import { useScratchHomeDatabase } from '../test/scratch-home-database';
+import { getDatabase } from './connection';
 import {
   getUserAiPrefs,
   getUserAiPrefsWithProblems,
@@ -31,77 +13,111 @@ import {
   setUserTiers,
   setUserAliases,
   setUserDefault,
-  clearUserAiPrefs,
 } from './user-ai-prefs-store';
 
-const USER = 'user-1';
+// The real logger, serialized as it would be written, whatever LOG_LEVEL the run inherited.
+const logLines: string[] = [];
+const inheritedLogLevel = getLogLevel();
+setLogLevel('info');
+setLogSink(line => logLines.push(line));
+afterAll(() => {
+  setLogSink(undefined);
+  setLogLevel(inheritedLogLevel);
+});
 
-function prefsRow(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
-  return {
-    id: 'row-1',
-    user_id: USER,
-    tiers: null,
-    aliases: null,
-    default_provider: null,
-    default_model: null,
-    created_at: '2026-06-11T00:00:00Z',
-    updated_at: '2026-06-11T00:00:00Z',
-    ...overrides,
-  };
+interface LogEntry {
+  msg: string;
+  column?: string;
+  err?: { message: string };
+}
+
+function logged(event: string): LogEntry[] {
+  return logLines.map(line => JSON.parse(line) as LogEntry).filter(entry => entry.msg === event);
 }
 
 registerBuiltinProviders();
+useScratchHomeDatabase();
+
+const haiku = { provider: 'claude', model: 'haiku' };
+const opus = { provider: 'claude', model: 'opus' };
+const codexFast = { provider: 'codex', model: 'gpt-5.6-sol' };
+
+let user = '';
+
+async function insertUser(): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    "INSERT INTO remote_agent_users (display_name) VALUES ('test') RETURNING id"
+  );
+  return rows[0].id;
+}
+
+interface RawPrefs {
+  tiers?: string;
+  aliases?: string;
+  default_provider?: string;
+  default_model?: string;
+}
+
+/** Replace the user's row with raw column values, so a test can store what the store refuses to. */
+async function storePrefs(raw: RawPrefs): Promise<void> {
+  await getDatabase().query('DELETE FROM remote_agent_user_ai_prefs WHERE user_id = $1', [user]);
+  await getDatabase().query(
+    `INSERT INTO remote_agent_user_ai_prefs (user_id, tiers, aliases, default_provider, default_model)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
+      user,
+      raw.tiers ?? null,
+      raw.aliases ?? null,
+      raw.default_provider ?? null,
+      raw.default_model ?? null,
+    ]
+  );
+  logLines.length = 0;
+}
+
+async function storedColumn(column: 'tiers' | 'aliases'): Promise<string | null> {
+  const { rows } = await getDatabase().query<{ tiers: string | null; aliases: string | null }>(
+    'SELECT tiers, aliases FROM remote_agent_user_ai_prefs WHERE user_id = $1',
+    [user]
+  );
+  return rows[0][column];
+}
 
 describe('user-ai-prefs-store', () => {
-  beforeEach(() => {
-    mockQuery.mockClear();
-    mockLogError.mockClear();
+  beforeEach(async () => {
+    user = await insertUser();
+    logLines.length = 0;
   });
 
   describe('getUserAiPrefs', () => {
-    test('returns {} when no row exists', async () => {
-      const result = await getUserAiPrefs(USER);
-      expect(result).toEqual({});
-      expect(mockQuery.mock.calls[0][1]).toEqual([USER]);
+    test('returns {} when the user has no row, whatever another user stored', async () => {
+      await setUserDefault(await insertUser(), 'claude', 'opus');
+      expect(await getUserAiPrefs(user)).toEqual({});
     });
 
     test('parses JSON columns, default_provider, and default_model', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          prefsRow({
-            tiers: JSON.stringify({ large: { provider: 'claude', model: 'opus' } }),
-            aliases: JSON.stringify({ '@fast': { provider: 'codex', model: 'gpt-5.6-sol' } }),
-            default_provider: 'codex',
-            default_model: 'gpt-5.5',
-          }),
-        ])
-      );
-      const result = await getUserAiPrefs(USER);
-      expect(result).toEqual({
-        tiers: { large: { provider: 'claude', model: 'opus' } },
-        aliases: { '@fast': { provider: 'codex', model: 'gpt-5.6-sol' } },
+      await storePrefs({
+        tiers: JSON.stringify({ large: opus }),
+        aliases: JSON.stringify({ '@fast': codexFast }),
+        default_provider: 'codex',
+        default_model: 'gpt-5.5',
+      });
+      expect(await getUserAiPrefs(user)).toEqual({
+        tiers: { large: opus },
+        aliases: { '@fast': codexFast },
         defaultProvider: 'codex',
         defaultModel: 'gpt-5.5',
       });
     });
 
     test('omits fields that are NULL', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          prefsRow({ tiers: JSON.stringify({ small: { provider: 'claude', model: 'haiku' } }) }),
-        ])
-      );
-      const result = await getUserAiPrefs(USER);
-      expect(result.tiers).toEqual({ small: { provider: 'claude', model: 'haiku' } });
-      expect(result.aliases).toBeUndefined();
-      expect(result.defaultProvider).toBeUndefined();
-      expect(result.defaultModel).toBeUndefined();
+      await storePrefs({ tiers: JSON.stringify({ small: haiku }) });
+      expect(await getUserAiPrefs(user)).toStrictEqual({ tiers: { small: haiku } });
     });
 
     test('treats a corrupt JSON column as unset', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ tiers: '{not json' })]));
-      const result = await getUserAiPrefs(USER);
-      expect(result.tiers).toBeUndefined();
+      await storePrefs({ tiers: '{not json' });
+      expect((await getUserAiPrefs(user)).tiers).toBeUndefined();
     });
 
     test.each(['tiers', 'aliases'] as const)(
@@ -112,35 +128,32 @@ describe('user-ai-prefs-store', () => {
           column === 'tiers'
             ? { medium: { provider: 'claude', model: 'sonnet', thinking: 'adaptive' } }
             : { '@deep': { provider: 'claude', model: 'opus', thinking: 'adaptive' } };
-        const valid =
-          otherColumn === 'tiers'
-            ? { small: { provider: 'claude', model: 'haiku' } }
-            : { '@fast': { provider: 'codex', model: 'gpt-5.6-sol' } };
-        mockQuery.mockResolvedValueOnce(
-          createQueryResult([
-            prefsRow({
-              [column]: JSON.stringify(invalid),
-              [otherColumn]: JSON.stringify(valid),
-              default_provider: 'codex',
-              default_model: 'gpt-5.5',
-            }),
-          ])
-        );
+        const valid = otherColumn === 'tiers' ? { small: haiku } : { '@fast': codexFast };
+        await storePrefs({
+          [column]: JSON.stringify(invalid),
+          [otherColumn]: JSON.stringify(valid),
+          default_provider: 'codex',
+          default_model: 'gpt-5.5',
+        });
 
-        const result = await getUserAiPrefs(USER);
+        const result = await getUserAiPrefs(user);
 
         expect(result[column]).toBeUndefined();
         expect(result[otherColumn]).toEqual(valid);
         expect(result.defaultProvider).toBe('codex');
         expect(result.defaultModel).toBe('gpt-5.5');
-        const [{ err, column: loggedColumn }, event] = mockLogError.mock.calls.at(
-          -1
-        ) as unknown as [{ err: Error; column: string }, string];
-        expect(event).toBe('db.user_ai_prefs_validation_failed');
-        expect(loggedColumn).toBe(column);
-        expect(err.message).toMatch(/thinking.*effort:/);
+        const [refusal, ...others] = logged('db.user_ai_prefs_validation_failed');
+        expect(others).toEqual([]);
+        expect(refusal?.column).toBe(column);
+        expect(refusal?.err?.message).toMatch(/thinking.*effort:/);
       }
     );
+
+    test('a failed read is reported', async () => {
+      await getDatabase().query('DROP TABLE remote_agent_user_ai_prefs');
+      await expect(getUserAiPrefs(user)).rejects.toThrow();
+      expect(logged('db.user_ai_prefs_read_failed')).toHaveLength(1);
+    });
   });
 
   describe('requireUserAiPrefs', () => {
@@ -157,25 +170,21 @@ describe('user-ai-prefs-store', () => {
     ])(
       'refuses %s; settings still open, and no stored value is shown or logged',
       async (_case, column, raw) => {
-        mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ [column]: raw })]));
-        const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+        await storePrefs({ [column]: raw });
+        const error = await requireUserAiPrefs(user).catch((e: unknown) => e);
         if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
         expect(error.problem).toContain(column);
 
-        mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ [column]: raw })]));
-        expect(await getUserAiPrefs(USER)).toEqual({});
-        expect(mockLogError).toHaveBeenCalled();
-        const shown = Bun.inspect([error, mockLogError.mock.calls], { depth: 10 });
-        expect(shown).not.toContain('secret-model');
+        expect(await getUserAiPrefs(user)).toEqual({});
+        expect(logged('db.user_ai_prefs_validation_failed')).toHaveLength(1);
+        expect(Bun.inspect(error, { depth: 10 })).not.toContain('secret-model');
+        expect(logLines.join('\n')).not.toContain('secret-model');
       }
     );
 
     test('an alias name that breaks the rule is refused with the rule, not the name', async () => {
-      const row = prefsRow({
-        aliases: JSON.stringify({ '@': { provider: 'claude', model: 'opus' } }),
-      });
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      await storePrefs({ aliases: JSON.stringify({ '@': opus }) });
+      const error = await requireUserAiPrefs(user).catch((e: unknown) => e);
       if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
       expect(error.problem).toContain(ALIAS_NAME_RULE);
     });
@@ -188,45 +197,41 @@ describe('user-ai-prefs-store', () => {
     ['a model without a provider', { default_model: 'secret-model' }],
   ])(
     'a stored default with %s is unusable without naming it; settings still open',
-    async (_case, row) => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
-      const { defaultProvider, unusableDefault } = await requireUserAiPrefs(USER);
+    async (_case, raw) => {
+      await storePrefs(raw);
+      const { defaultProvider, unusableDefault } = await requireUserAiPrefs(user);
       expect(defaultProvider).toBeUndefined();
       expect(unusableDefault?.fix).toContain('archon ai default');
       expect(Bun.inspect(unusableDefault)).not.toContain('secret');
-      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
-      await expect(getUserAiPrefs(USER)).resolves.toBeDefined();
+      await expect(getUserAiPrefs(user)).resolves.toBeDefined();
     }
   );
 
   test('an entry whose provider is not installed is unusable by name, and other writes keep it', async () => {
-    const opus = { provider: 'claude', model: 'opus' };
     const retired = { provider: 'secret-provider', model: 'secret-model' };
-    const row = prefsRow({
+    await storePrefs({
       tiers: JSON.stringify({ large: retired }),
       aliases: JSON.stringify({ '@fine': opus, '@retired': retired }),
     });
-    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-    const { unusable } = await requireUserAiPrefs(USER);
+    const { unusable } = await requireUserAiPrefs(user);
     expect(Object.keys(unusable ?? {}).sort()).toEqual(['@retired', 'large']);
     expect(unusable?.['@retired']?.fix).toContain('archon ai alias set @retired');
     expect(unusable?.large?.fix).toContain('archon ai tier set large');
     expect(Bun.inspect(unusable, { depth: 10 })).not.toContain('secret');
 
-    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-    expect(await setUserAliases(USER, { '@new': opus })).toBeUndefined();
-    const [, params] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
-    expect(JSON.parse(params[2] as string)).toEqual({
-      '@fine': opus,
-      '@retired': retired,
-      '@new': opus,
+    expect(await setUserAliases(user, { '@new': opus })).toBeUndefined();
+    expect(await getUserAiPrefs(user)).toEqual({
+      tiers: { large: retired },
+      aliases: { '@fine': opus, '@retired': retired, '@new': opus },
     });
 
     // The fix the refusal names: set the entry again by name.
-    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-    await setUserAliases(USER, { '@retired': opus });
-    const [, repaired] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
-    expect(JSON.parse(repaired[2] as string)).toEqual({ '@fine': opus, '@retired': opus });
+    await setUserAliases(user, { '@retired': opus });
+    expect((await getUserAiPrefs(user)).aliases).toEqual({
+      '@fine': opus,
+      '@retired': opus,
+      '@new': opus,
+    });
   });
 
   test('settings list every problem at once, in the words a run is refused with', async () => {
@@ -236,14 +241,12 @@ describe('user-ai-prefs-store', () => {
       aliases: JSON.stringify({ '@retired': retired }),
       default_provider: 'secret-provider',
     };
-    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(broken)]));
-    const { problems } = await getUserAiPrefsWithProblems(USER);
-    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(broken)]));
-    const refusal = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+    await storePrefs(broken);
+    const { problems } = await getUserAiPrefsWithProblems(user);
+    const refusal = await requireUserAiPrefs(user).catch((e: unknown) => e);
     // Without the invalid tier the rest is refused one lookup at a time.
-    const row = prefsRow({ ...broken, tiers: JSON.stringify({ large: retired }) });
-    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-    const { unusable, unusableDefault } = await requireUserAiPrefs(USER);
+    await storePrefs({ ...broken, tiers: JSON.stringify({ large: retired }) });
+    const { unusable, unusableDefault } = await requireUserAiPrefs(user);
 
     if (!(refusal instanceof UserAiPrefsError)) throw new Error('expected a refusal');
     if (!unusableDefault || !unusable?.large || !unusable['@retired'])
@@ -258,132 +261,136 @@ describe('user-ai-prefs-store', () => {
   });
 
   test('settings have no problems key when everything stored can be used', async () => {
-    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ default_provider: 'claude' })]));
-    expect(await getUserAiPrefsWithProblems(USER)).toStrictEqual({ defaultProvider: 'claude' });
+    await setUserDefault(user, 'claude', null);
+    expect(await getUserAiPrefsWithProblems(user)).toStrictEqual({ defaultProvider: 'claude' });
   });
 
   // The refusal names these writes as the fix, so each must leave a column that reads back.
   test('a write to a column removes its invalid entries and keeps the valid ones', async () => {
-    const opus = { provider: 'claude', model: 'opus' };
-    mockQuery.mockResolvedValueOnce(
-      createQueryResult([
-        prefsRow({
-          aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@': opus, '@broken': {} }),
-        }),
-      ])
-    );
-    const dropped = await setUserAliases(USER, { '@broken': null });
+    await storePrefs({
+      aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@': opus, '@broken': {} }),
+    });
+    const dropped = await setUserAliases(user, { '@broken': null });
     expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed', '@'] });
-    const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
-    expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
+    expect(await requireUserAiPrefs(user)).toEqual({ aliases: { '@keep': opus } });
   });
 
   test('a tier write keeps the valid stored tiers and removes the invalid ones', async () => {
-    const haiku = { provider: 'claude', model: 'haiku' };
-    const opus = { provider: 'claude', model: 'opus' };
-    mockQuery.mockResolvedValueOnce(
-      createQueryResult([prefsRow({ tiers: JSON.stringify({ small: haiku, medium: {} }) })])
-    );
-    expect(await setUserTiers(USER, { large: opus })).toEqual({
+    await storePrefs({ tiers: JSON.stringify({ small: haiku, medium: {} }) });
+    expect(await setUserTiers(user, { large: opus })).toEqual({
       kind: 'entries',
       names: ['medium'],
     });
-    const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
-    expect(JSON.parse(params[2] as string)).toEqual({ small: haiku, large: opus });
+    expect(await requireUserAiPrefs(user)).toEqual({ tiers: { small: haiku, large: opus } });
   });
 
   test('a write over a column that is not JSON reports that all of it was removed', async () => {
-    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ tiers: '{not json' })]));
-    expect(await setUserTiers(USER, { small: null })).toEqual({ kind: 'all' });
+    await storePrefs({ tiers: '{not json' });
+    expect(await setUserTiers(user, { small: null })).toEqual({ kind: 'all' });
+    expect(await requireUserAiPrefs(user)).toEqual({});
+  });
+
+  test('a write to one preference keeps the others', async () => {
+    await setUserTiers(user, { small: haiku });
+    await setUserAliases(user, { '@fast': codexFast });
+    await setUserDefault(user, 'codex', 'gpt-5.5');
+    const stored = {
+      tiers: { small: haiku },
+      aliases: { '@fast': codexFast },
+      defaultProvider: 'codex',
+      defaultModel: 'gpt-5.5',
+    };
+    expect(await getUserAiPrefs(user)).toEqual(stored);
+
+    await setUserTiers(user, { small: opus });
+    const newTiers = { ...stored, tiers: { small: opus } };
+    expect(await getUserAiPrefs(user)).toEqual(newTiers);
+
+    await setUserAliases(user, { '@fast': haiku });
+    const newAliases = { ...newTiers, aliases: { '@fast': haiku } };
+    expect(await getUserAiPrefs(user)).toEqual(newAliases);
+
+    await setUserDefault(user, 'claude', 'opus');
+    expect(await getUserAiPrefs(user)).toEqual({
+      ...newAliases,
+      defaultProvider: 'claude',
+      defaultModel: 'opus',
+    });
+  });
+
+  test.each([
+    ['tiers', () => setUserTiers('no-such-user', { small: haiku })],
+    ['default', () => setUserDefault('no-such-user', 'claude', null)],
+  ])('a failed write of %s is reported', async (column, write) => {
+    await expect(write()).rejects.toThrow();
+    expect(logged('db.user_ai_prefs_write_failed')).toEqual([expect.objectContaining({ column })]);
   });
 
   describe('setUserTiers', () => {
-    test('merges patch into existing tiers and upserts', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          prefsRow({ tiers: JSON.stringify({ small: { provider: 'claude', model: 'haiku' } }) }),
-        ])
-      );
-      await setUserTiers(USER, { large: { provider: 'claude', model: 'opus' } });
-      const [sql, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
-      expect(sql).toContain('ON CONFLICT (user_id) DO UPDATE SET tiers');
-      expect(params[1]).toBe(USER);
-      expect(JSON.parse(params[2] as string)).toEqual({
-        small: { provider: 'claude', model: 'haiku' },
-        large: { provider: 'claude', model: 'opus' },
-      });
+    test('merges patch into existing tiers', async () => {
+      await setUserTiers(user, { small: haiku });
+      await setUserTiers(user, { large: opus });
+      expect(await getUserAiPrefs(user)).toEqual({ tiers: { small: haiku, large: opus } });
     });
 
     test('null unsets a tier; empty result persists NULL not {}', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          prefsRow({ tiers: JSON.stringify({ large: { provider: 'claude', model: 'opus' } }) }),
-        ])
-      );
-      await setUserTiers(USER, { large: null });
-      const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
-      expect(params[2]).toBeNull();
+      await setUserTiers(user, { large: opus });
+      await setUserTiers(user, { large: null });
+      expect(await getUserAiPrefs(user)).toStrictEqual({});
+      expect(await storedColumn('tiers')).toBeNull();
     });
   });
 
   describe('setUserAliases', () => {
     test('per-key merge with null-unset', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          prefsRow({
-            aliases: JSON.stringify({
-              '@fast': { provider: 'codex', model: 'gpt-5.6-sol' },
-              '@deep': { provider: 'claude', model: 'opus' },
-            }),
-          }),
-        ])
-      );
-      await setUserAliases(USER, {
-        '@fast': null,
-        '@new': { provider: 'pi', model: 'anthropic/claude-haiku-4-5' },
-      });
-      const [sql, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
-      expect(sql).toContain('ON CONFLICT (user_id) DO UPDATE SET aliases');
-      expect(JSON.parse(params[2] as string)).toEqual({
-        '@deep': { provider: 'claude', model: 'opus' },
-        '@new': { provider: 'pi', model: 'anthropic/claude-haiku-4-5' },
-      });
+      const piHaiku = { provider: 'pi', model: 'anthropic/claude-haiku-4-5' };
+      await setUserAliases(user, { '@fast': codexFast, '@deep': opus });
+      await setUserAliases(user, { '@fast': null, '@new': piHaiku });
+      expect(await getUserAiPrefs(user)).toEqual({ aliases: { '@deep': opus, '@new': piHaiku } });
+    });
+
+    test('null unsets an alias; empty result persists NULL not {}', async () => {
+      await setUserAliases(user, { '@fast': codexFast });
+      await setUserAliases(user, { '@fast': null });
+      expect(await getUserAiPrefs(user)).toStrictEqual({});
+      expect(await storedColumn('aliases')).toBeNull();
     });
   });
 
+  // Each starts from a stored pair, so the write updates the row instead of inserting it.
   describe('setUserDefault', () => {
-    test('upserts default_provider and default_model atomically', async () => {
-      await setUserDefault(USER, 'codex', 'gpt-5.5');
-      const [sql, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
-      expect(sql).toContain(
-        'ON CONFLICT (user_id) DO UPDATE SET default_provider = $3, default_model = $4'
+    beforeEach(() => setUserDefault(user, 'claude', 'opus'));
+
+    test('sets provider and model together', async () => {
+      await setUserDefault(user, 'codex', 'gpt-5.5');
+      expect(await getUserAiPrefs(user)).toStrictEqual({
+        defaultProvider: 'codex',
+        defaultModel: 'gpt-5.5',
+      });
+    });
+
+    test('a rejected model change leaves the original pair', async () => {
+      const original = { defaultProvider: 'claude', defaultModel: 'opus' };
+      expect(await getUserAiPrefs(user)).toStrictEqual(original);
+      await getDatabase().query(
+        `CREATE TRIGGER reject_model BEFORE UPDATE OF default_model ON remote_agent_user_ai_prefs
+         WHEN NEW.default_model = 'gpt-5.5'
+         BEGIN SELECT RAISE(ABORT, 'rejected model'); END`
       );
-      expect(params[1]).toBe(USER);
-      expect(params[2]).toBe('codex');
-      expect(params[3]).toBe('gpt-5.5');
+
+      await expect(setUserDefault(user, 'codex', 'gpt-5.5')).rejects.toThrow('rejected model');
+
+      expect(await getUserAiPrefs(user)).toStrictEqual(original);
     });
 
     test('provider without model clears any previous model pin', async () => {
-      await setUserDefault(USER, 'codex', null);
-      const [, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
-      expect(params[2]).toBe('codex');
-      expect(params[3]).toBeNull();
+      await setUserDefault(user, 'codex', null);
+      expect(await getUserAiPrefs(user)).toStrictEqual({ defaultProvider: 'codex' });
     });
 
     test('null clears both columns', async () => {
-      await setUserDefault(USER, null, null);
-      const [, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
-      expect(params[2]).toBeNull();
-      expect(params[3]).toBeNull();
-    });
-  });
-
-  describe('clearUserAiPrefs', () => {
-    test('deletes the row', async () => {
-      await clearUserAiPrefs(USER);
-      const [sql, params] = mockQuery.mock.calls[0] as unknown as [string, unknown[]];
-      expect(sql).toContain('DELETE FROM remote_agent_user_ai_prefs');
-      expect(params).toEqual([USER]);
+      await setUserDefault(user, null, null);
+      expect(await getUserAiPrefs(user)).toStrictEqual({});
     });
   });
 });

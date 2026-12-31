@@ -50,24 +50,26 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `ask` | A question from a run | Answer it |
+| `ask` | A question from a run | Answer it. If it shows a [deadline](/guides/waits/#when-nobody-answers-in-time), the run goes on without an answer then |
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
-| `run_failed` | A failed run that no `stopped` entry covers. For a run on no item, the entry can close [before anyone reads it](#find-what-failed) | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
+| `run_failed` | A failed run that no `stopped` entry covers, such as [one on no item](#when-a-failure-on-no-item-closes). The failures of one timer or clock rule are one entry | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
-| `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
+| `owner_lost` | The process of a run is gone | Check that it is, then make one of the moves the entry lists (in JSON, `moves`; `cause` says why it is stuck) |
+| `owner_elsewhere` | A paused run waits for a child whose process ran on [another machine](/guides/stop-and-resume/#the-child-ran-on-another-machine) and was not seen for a while | Resume the child on the machine that the entry names |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
 | `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
-| `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon |
+| `unreadable` | A paused run that Archon cannot continue | Read why, then make one of the moves the entry lists (in JSON, `cause` and `moves`). If its user has no GitHub connection, that user connects; a waker or a resume then continues the run. A run that was waiting on its child runs needs the resume |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |
-| `no_waker` | Paused runs are due, starts wait, or event rules exist, and nothing runs that would handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
+| `no_waker` | Paused runs are due, starts wait, or event or clock rules exist, and nothing runs that would handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
 | `undrained_start` | A start waits on a host this install does not serve | If another machine serves that host, leave it. Draining it here runs the work on this machine; withdrawing drops it |
 | `drain_failed` | A host could not start its waiting work | Fix the cause it names, then drain again. Do not start the work a second time |
 | `unreadable_start` | A damaged start blocks the ones behind it | Withdraw it, then drain the host |
 | `preparation_lost` | The process that prepared a start is gone | Put the start back, then drain |
 | `unread_trigger_files` | A trigger file does not read | Fix or remove the file |
+| `overdue_clock` | A [time of day](/guides/triggers/#at-a-time-of-day) passed more than five minutes ago and its work has not started | Start a waker: the last time of each rule then starts, late. If one runs, `archon trigger check` says what is wrong |
 | `event_sources` | An event source or binding does not load | Fix or remove the file |
 | `container_leaked` | A container was left behind | Remove it with the command shown |
 
@@ -82,6 +84,15 @@ A failed run on an item is listed as `stopped`, or as `run_failed` when it only 
 - The item merges, or you end it with `archon item end`. The failure stays closed when work starts on the item again. A run that failed at launch usually stays listed.
 
 A question or a wait on the item does not hide the failure. While a restart or resume of the run waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw the restart, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
+
+### When a failure on no item closes
+
+A failed run on no item stays listed until the same work completes later, or you abandon it. What the same work is depends on what started the run:
+
+- **A [timer](/guides/triggers/#what-a-timer-needs), or a rule with a [`clock`](/guides/triggers/#at-a-time-of-day):** every run of that timer or rule. Its failures are one entry, which says how often it failed and since when, and shows the newest failure. The timer's next run that completes closes it. A run that only started closes nothing. Abandoning the run that the entry names closes every failure in it, and the next one that fails opens a new entry.
+- **Anything else,** such as a message, a command or another run: only that run. Each failure is an entry of its own, and no other run of the workflow closes it. Its resume, its restart or a run that `--supersedes` it does, once that completes. A run that `--adopt`s it does not.
+
+While a restart or resume waits or runs, the failure it repairs is not listed. If you cancel or withdraw the restart, it is listed again. Deleting old runs brings no closed failure back.
 
 ## Answer a question
 
@@ -132,11 +143,11 @@ Judge the result yourself before you merge, publish or report it. Read the outco
 
 Files of ended runs are removed after 14 days: artifacts, transcripts and the copy of the workflow. Copy what you want to keep, or change [`retention.days`](/reference/configuration/).
 
-These four commands accept the short id that `workflow runs` prints, when you are in the run's project. Commands that change a run need the full id.
+These four commands accept the short id that `workflow runs` prints, when you are in the run's project. Commands that change a run need the full id, which `workflow runs --json` prints. An agent without a shell gets the same list from the operation `runList`.
 
 ## Find what failed
 
-A failed run on no item leaves attention when the same workflow starts again. For work that nobody watches, run the first command every day, with `--since 1d`:
+Attention lists the failures that are still open. These commands also list the ones that a later run or a person has closed:
 
 ```bash
 archon workflow runs --all --since 7d --failed            # what failed in that time, and why

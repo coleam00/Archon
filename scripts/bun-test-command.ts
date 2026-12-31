@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
+import { TEST_RESULTS_ENV, type TestResults } from './test-results';
 
 /** One transpiler cache for every test process, whatever home a test gives its child. */
 export const TEST_TRANSPILER_CACHE = join(
@@ -64,8 +65,15 @@ export const NO_AUTO_MAINTENANCE = "'maintenance.auto=false'";
  * it resets every credential helper and names the run's git-credential-archon, so a test's
  * git child would ignore the test's own helpers and reach the run's real GitHub credential
  * (#7631). A test that needs entries of its own sets them itself.
+ *
+ * The run's results directory is blanked: a test may start a runner itself, and that runner's
+ * deliberate failures must not land in the real run's list. `results` is only for a child that
+ * is itself a runner of this run, never for a `bun test` process.
  */
-export function bunTestEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function bunTestEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  results?: TestResults
+): NodeJS.ProcessEnv {
   return {
     ...env,
     GIT_CONFIG_GLOBAL: privateGitConfig(),
@@ -73,5 +81,7 @@ export function bunTestEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Process
     ARCHON_TELEMETRY_DISABLED: env.ARCHON_TELEMETRY_DISABLED ?? '1',
     BUN_RUNTIME_TRANSPILER_CACHE_PATH:
       env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ?? TEST_TRANSPILER_CACHE,
+    [TEST_RESULTS_ENV]: '',
+    ...results?.env,
   };
 }

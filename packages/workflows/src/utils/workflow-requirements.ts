@@ -1,21 +1,23 @@
 /**
- * Workflow capability requirements gate.
+ * What a workflow needs before it may run: its capability requirements and its declared inputs.
  *
- * A workflow may declare `requires: [github]` in its YAML. When it does, the
- * run must be hard-blocked at invocation — before any worktree, clone, or AI
- * cost — if the originating user hasn't connected the required capability.
- *
- * This module is pure: callers resolve the runtime connection status (a DB
- * check) and pass it in. The orchestrator/CLI/web entrypoints own the I/O; this
- * just encodes the policy so all three behave identically.
+ * A workflow may declare `requires: [github]`. A start and a resume are both refused, before
+ * any worktree, claim or AI cost, when the user the run runs as has not connected that
+ * capability. `unmetRequirement` is the one rule; it also owns how the connection is read, so
+ * no caller can judge another user than the one whose account the run spends.
  */
 import type { WorkflowRequirement, WorkflowInputSpec } from '../schemas/workflow';
+import type { WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowDeps } from '../deps';
 import type { WorkflowPack } from '../schemas/pack-settings';
 import type { JsonValue } from '../output-ref';
 import { packSettingValue } from '../pack-settings';
 import {
   includeOnlyRefusal,
+  missingInputsText,
   resolveDeclaredInputs,
+  suppliedWithMessage,
+  type StartMessage,
   WorkflowInputContractError,
 } from '../workflow-inputs';
 
@@ -24,15 +26,10 @@ export interface RequirementBearingWorkflow {
   requires?: readonly WorkflowRequirement[];
 }
 
-/** Resolved connection status for the originating user. */
-export interface RequirementContext {
-  /** True when the originating user has a usable GitHub connection. */
-  githubConnected: boolean;
-}
+const connectGithub = (cli: string): string => `connect GitHub (${cli}the Web UI Settings page)`;
 
 /** The step that connects a user's GitHub identity, as a clause every message can embed. */
-export const CONNECT_GITHUB_STEP =
-  'connect GitHub (CLI: `archon auth github`, or the Web UI Settings page)';
+export const CONNECT_GITHUB_STEP = connectGithub('CLI: `archon auth github`, or ');
 
 /**
  * Thrown when a declared requirement is unmet. `message` is user-facing and
@@ -49,18 +46,78 @@ export class WorkflowRequirementError extends Error {
   }
 }
 
+/** What the requirement check reads of a host. */
+type RequirementDeps = Pick<WorkflowDeps, 'isPerUserGitHubEnabled' | 'getUserGithubToken'>;
+
 /**
- * Throw WorkflowRequirementError if any declared requirement is unmet. A
- * workflow with no `requires` (or an empty array) always passes.
+ * The requirement of `workflow` that `userId`, the user its run runs as, does not meet; undefined
+ * when all are met. Checked only where users connect their own account. `getUserGithubToken`
+ * answers undefined for a connection it cannot read, which therefore counts as missing.
+ *
+ * A run with no user meets every requirement: it uses the server's credentials
+ * (`resolveGithubTokenOverrides`), and there is nobody whose connecting could clear a refusal.
  */
-export function assertWorkflowRequirementsMet(
+export async function unmetRequirement(
+  deps: RequirementDeps,
   workflow: RequirementBearingWorkflow,
-  ctx: RequirementContext
-): void {
-  const requires = workflow.requires ?? [];
-  if (requires.includes('github') && !ctx.githubConnected) {
-    throw new WorkflowRequirementError('github');
+  userId: string | null
+): Promise<WorkflowRequirement | undefined> {
+  if (!workflow.requires?.includes('github') || !deps.isPerUserGitHubEnabled?.()) return undefined;
+  if (userId === null) return undefined;
+  return (await deps.getUserGithubToken?.(userId)) ? undefined : 'github';
+}
+
+/** Refuse to start `workflow` for `userId`, the user the run would run as, when an `unmetRequirement` stands. */
+export async function assertStartRequirements(
+  deps: RequirementDeps,
+  workflow: RequirementBearingWorkflow,
+  userId: string
+): Promise<void> {
+  const unmet = await unmetRequirement(deps, workflow, userId);
+  if (unmet !== undefined) throw new WorkflowRequirementError(unmet);
+}
+
+/**
+ * Why a run cannot continue for `userId`, the user it runs as (null when its row names none), and
+ * the `step` that lets it. `stays` is a sentence to say between the two.
+ */
+const unmetForResumeText = (userId: string | null, step: string, stays = ''): string =>
+  `its workflow requires a GitHub connection, and the user it runs as${userId === null ? '' : ` ('${userId}')`} has no usable one. ` +
+  `${stays}That user must ${step}; then the run can be resumed`;
+
+/** What `ResumeRequirementUnmetError` says, without a command: attention shows it as the cause. */
+export const connectForResumeText = (userId: string | null): string =>
+  unmetForResumeText(userId, connectGithub(''));
+
+/**
+ * A resume was refused because the user the run runs as does not meet a requirement of its
+ * workflow. Nothing changed the run, so it can be resumed once that user connects.
+ */
+export class ResumeRequirementUnmetError extends Error {
+  constructor(
+    run: Pick<WorkflowRun, 'id' | 'status'>,
+    readonly requirement: WorkflowRequirement,
+    readonly userId: string
+  ) {
+    super(
+      `Run ${run.id} cannot continue: ${unmetForResumeText(userId, CONNECT_GITHUB_STEP, `It stays ${run.status}. `)}.`
+    );
+    this.name = 'ResumeRequirementUnmetError';
   }
+}
+
+/**
+ * Refuse to continue `run` when the user its row records, whom it runs as whoever continues it,
+ * does not meet a requirement of `workflow`. Call it before anything claims the run.
+ */
+export async function assertResumeRequirements(
+  deps: RequirementDeps,
+  workflow: RequirementBearingWorkflow,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'user_id'>
+): Promise<void> {
+  const unmet = await unmetRequirement(deps, workflow, run.user_id);
+  if (unmet !== undefined && run.user_id !== null)
+    throw new ResumeRequirementUnmetError(run, unmet, run.user_id);
 }
 
 // ---------------------------------------------------------------------------
@@ -81,23 +138,30 @@ export interface InputBearingWorkflow {
  * unchanged (#2554).
  */
 export class WorkflowMissingInputsError extends Error {
+  readonly workflowName: string | undefined;
+
   constructor(
-    public readonly workflowName: string | undefined,
+    workflow: InputBearingWorkflow,
     public readonly missing: readonly string[]
   ) {
-    const names = missing.map(n => `'${n}'`).join(', ');
-    const plural = missing.length === 1 ? '' : 's';
-    super(
-      `This workflow requires input${plural} ${names}, and none was supplied. Supply ` +
-        `${missing.length === 1 ? 'it' : 'them'} with \`--input ${missing[0]}=<value>\` on the ` +
-        'CLI (repeat the flag per input), or fill the run form in the web console. When ' +
-        'composing this workflow from another, pass the same values via `with:` on the ' +
-        '`include:`/`workflow:` node. In chat, an assistant with the `invoke_workflow` tool ' +
-        'supplies them when it starts the workflow. ' +
-        'No worktree was created and no AI cost was incurred.'
-    );
+    super(missingInputsText(workflow, missing, topLevelInputsText));
     this.name = 'WorkflowMissingInputsError';
+    this.workflowName = workflow.name;
   }
+}
+
+function topLevelInputsText(missing: readonly string[]): string {
+  const names = missing.map(n => `'${n}'`).join(', ');
+  const plural = missing.length === 1 ? '' : 's';
+  return (
+    `This workflow requires input${plural} ${names}, and none was supplied. Supply ` +
+    `${missing.length === 1 ? 'it' : 'them'} with \`--input ${missing[0]}=<value>\` on the ` +
+    'CLI (repeat the flag per input), or fill the run form in the web console. When ' +
+    'composing this workflow from another, pass the same values via `with:` on the ' +
+    '`include:`/`workflow:` node. In chat, the assistant supplies them when it starts the ' +
+    'workflow. ' +
+    'No worktree was created and no AI cost was incurred.'
+  );
 }
 
 /**
@@ -113,54 +177,62 @@ export class WorkflowMissingInputsError extends Error {
  * BEFORE any worktree, clone, run row, or AI call, matching where the `workflow:` child
  * path resolves its own `with:` map.
  *
- * Returns ONLY the caller-supplied entries. The run itself layers them over its pack's
+ * Returns ONLY the caller-supplied entries, with `message` in the input that takes it. The
+ * run itself layers them over its pack's
  * settings and the declared defaults when it starts, and fixes the result on its row; a
  * `required` pack setting is checked there too, because the project's settings file may
  * supply it.
  *
+ * @param message - the message given for this start, blank when there is none.
  * @returns the supplied map, or undefined when nothing was supplied.
  * @throws WorkflowMissingInputsError when a `required` input has no supplied value.
- * @throws WorkflowInputContractError when a supplied key is not declared, or a pack
- *   setting's value does not fit its type.
+ * @throws WorkflowInputContractError when a supplied key is not declared, a pack
+ *   setting's value does not fit its type, or both the message and its input are given.
  */
-export function resolveTopLevelInputs<V extends JsonValue>(
+export function resolveTopLevelInputs(
   workflow: InputBearingWorkflow,
-  supplied: Readonly<Record<string, V>> | undefined
-): Record<string, V> | undefined {
-  const suppliedMap = { ...supplied };
+  supplied: Readonly<Record<string, JsonValue>> | undefined,
+  message: string
+): Record<string, JsonValue> | undefined {
   try {
-    resolveInvocationInputs(workflow, suppliedMap);
+    const resolved = resolveInvocationInputs(workflow, supplied ?? {}, {
+      text: message,
+      implied: false,
+    });
+    return Object.keys(resolved).length > 0 ? resolved : undefined;
   } catch (err) {
     // Re-shape only the missing-required case: its shared message ends in "Pass them
     // through 'with:'", which is the wrong remediation for a direct run.
     if (err instanceof WorkflowInputContractError && err.missingRequired.length > 0) {
-      throw new WorkflowMissingInputsError(workflow.name, err.missingRequired);
+      throw new WorkflowMissingInputsError(workflow, err.missingRequired);
     }
     throw err;
   }
-  return Object.keys(suppliedMap).length > 0 ? suppliedMap : undefined;
 }
 
 /**
  * The invocation contract every run-starting channel shares (`--input`, `runStart`,
  * the console, a trigger binding): a supplied name is the workflow's own input, checked by
  * {@link resolveDeclaredInputs}, or one of its pack's settings, checked against the
- * setting's type. A name that is both is the workflow's input.
+ * setting's type. A name that is both is the workflow's input. The start's `message`,
+ * undefined for a start that has none, fills the input that takes it.
  *
- * @returns the supplied map, a pack setting's value as its checked text.
+ * @returns the supplied map with the message in it, a pack setting's value as its checked text.
  * @throws WorkflowInputContractError on an undeclared name (listing the pack settings
- *   too), a mistyped pack setting, or a missing required input.
+ *   too), a mistyped pack setting, a missing required input, or both the message and its input.
  */
 export function resolveInvocationInputs(
   workflow: InputBearingWorkflow,
-  supplied: Readonly<Record<string, JsonValue>>
+  supplied: Readonly<Record<string, JsonValue>>,
+  message: StartMessage | undefined
 ): Record<string, JsonValue> {
   const context = `Cannot run workflow '${workflow.name ?? 'unknown'}'`;
   includeOnlyRefusal(workflow.inputs, context);
   const settings = workflow.pack?.settings ?? {};
   const resolved: Record<string, JsonValue> = {};
   const forWorkflow: Record<string, JsonValue> = {};
-  for (const [name, value] of Object.entries(supplied)) {
+  const filled = suppliedWithMessage(supplied, workflow.inputs, message, context);
+  for (const [name, value] of Object.entries(filled)) {
     const spec =
       Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name)
         ? settings[name]

@@ -1,4 +1,5 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
+import { instantSchema } from '@archon/workflows/schemas/instant';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import {
   runStopRequestSchema,
@@ -28,6 +29,7 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
+import { packGraphNodeSchema } from '@archon/workflows/pack-graph-nodes';
 import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
@@ -148,7 +150,7 @@ const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
   description:
-    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
+    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again; an input declared `from: message` holds the run's message, so send that input or the message, not both. Empty for a run started before runs recorded it.",
 });
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
@@ -158,7 +160,7 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
 const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
@@ -169,6 +171,11 @@ const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
 const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi({
   description:
     "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
+});
+
+const displayedOutcomeFieldSchema = z.string().nullable().openapi({
+  description:
+    'The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row.',
 });
 
 /** A workflow run record (wire shape with ISO string dates). */
@@ -182,6 +189,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
+    displayed_outcome: displayedOutcomeFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -371,6 +379,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     stop_request: stopRequestFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     resume_refusal: resumeRefusalFieldSchema,
+    displayed_outcome: displayedOutcomeFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
@@ -464,6 +473,11 @@ export const itemReadQuerySchema = z.object({
 /** GET /api/packs/{pack}/graph response: the pack's stages and run-ended arrows. */
 export const packGraphResponseSchema = packGraphSchema.meta({ id: 'PackGraph' });
 
+/** GET /api/workflows/runs/{runId}/graph response: the nodes of the workflow the run ran. */
+export const workflowRunGraphResponseSchema = z
+  .object({ nodes: z.array(packGraphNodeSchema) })
+  .openapi('WorkflowRunGraph');
+
 /** GET /api/items response: the item, its runs, open questions and answers. */
 export const itemReadResponseSchema = itemReadSchema.meta({ id: 'ItemRead' });
 
@@ -510,16 +524,33 @@ export const artifactFileSchema = z
 export const listArtifactsResponseSchema = z
   .object({
     files: z.array(artifactFileSchema),
+    unreadable: z.array(z.string()).openapi({
+      description:
+        'Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself.',
+    }),
   })
   .openapi('ListArtifactsResponse');
 
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
-  status: workflowRunStatusSchema.optional(),
+  status: z
+    .string()
+    .transform(text => text.split(','))
+    .pipe(z.tuple([workflowRunStatusSchema], workflowRunStatusSchema))
+    .optional()
+    .openapi({
+      description: `Keep only the runs in one of these statuses, comma-separated (${workflowRunStatusSchema.options.join(', ')}). The counts per status ignore it.`,
+    }),
   codebaseId: z.string().optional(),
-  search: z.string().optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
+  search: z.string().optional().openapi({
+    description:
+      'Keep only the runs whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored.',
+  }),
+  after: instantSchema.optional(),
+  before: instantSchema.optional(),
+  endedAfter: instantSchema.optional().openapi({
+    description: 'Keep only the runs that ended at or after this time, an ISO date.',
+  }),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
 });

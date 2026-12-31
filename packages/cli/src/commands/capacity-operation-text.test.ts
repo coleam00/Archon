@@ -21,6 +21,7 @@ test('a list names the paused runs waiting for a resource in the order they go, 
         { ...slot, resource: 'idle' },
         { ...slot, resource: 'plan', waiters, queued },
       ],
+      attempts: [],
     },
     store
   );
@@ -29,6 +30,28 @@ test('a list names the paused runs waiting for a resource in the order they go, 
     'plan: 0 of 1 held (install config), 2 paused waiting to continue, 1 queued',
     `  run b (plan) waits to continue, first refused ${since}`,
     `  run a (plan) waits to continue, first refused ${since}`,
+  ]);
+});
+
+test('a list names each provider attempt with its id and owner, also when no resource has a slot', async () => {
+  const attempt = { provider: 'pi', acquiredAt: '2026-12-28T21:39:22.000Z' };
+  const text = await CAPACITY_OPERATION_TEXT.capacityList.text(
+    {
+      resources: [],
+      attempts: [
+        { ...attempt, attemptId: 'a', owner: { host: 'here', pid: 1 }, ownerOnThisHost: true },
+        { ...attempt, attemptId: 'b', owner: { host: 'there', pid: 2 }, ownerOnThisHost: false },
+        { ...attempt, attemptId: 'c', owner: null, invalidOwner: 'bad owner' },
+      ],
+    },
+    store
+  );
+  expect(text.split('\n')).toEqual([
+    'No resource has a slot or a number in the install config yet.',
+    'Provider attempts holding capacity:',
+    '  pi         a  here pid 1 (this host) since 2026-12-28T21:39:22.000Z',
+    '  pi         b  there pid 2 (another host) since 2026-12-28T21:39:22.000Z',
+    '  pi         c  bad owner since 2026-12-28T21:39:22.000Z',
   ]);
 });
 
@@ -41,6 +64,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
       drainedHosts: [],
       refusedStarts: [
         {
+          startId: 'start-1',
           receiptId: 'r-1',
           bindingId: 'timer',
           hostId: 'host-a',
@@ -78,4 +102,26 @@ test('a set whose host drain failed names the retry, and only its undrained host
     'gpu is set to 2, but the start of hello was refused: gone.\n  start it again: retry r-1'
   );
   expect(text).not.toContain('..');
+});
+
+test('a set whose failures name no host tells a drain that could not run from an unread trigger file', async () => {
+  const text = await CAPACITY_OPERATION_TEXT.capacitySet.text(
+    {
+      resource: 'gpu',
+      limit: 2,
+      previous: 1,
+      drainedHosts: [],
+      refusedStarts: [],
+      failures: [{ notRun: true, error: 'the settings conflict.' }, { error: 'bad.json: no.' }],
+      slot: null,
+      undrainedHosts: [],
+    },
+    store
+  );
+  expect(text.split('\n').slice(1)).toEqual([
+    'gpu is set to 2, but the drain after it could not run, so no waiting start was drained. Once its cause is fixed, run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.',
+    '  The cause: the settings conflict.',
+    'gpu is set to 2, but a trigger file did not read. Fix it, then run archon trigger drain --host <host> for the host it names.',
+    '  The cause: bad.json: no.',
+  ]);
 });

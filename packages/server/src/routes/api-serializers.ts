@@ -11,6 +11,7 @@ import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
+  displayedRunOutcome,
   readSuppliedRunInputs,
   recordedResumeRefusal,
   runAttention,
@@ -110,7 +111,7 @@ function toApiRunMetadataSummary(
   return projected;
 }
 
-function toApiRunFields<T extends WorkflowRun>(row: T) {
+function toApiRunFields<T extends WorkflowRun>({ owner_seen_at: _ownerSeenAt, ...row }: T) {
   return {
     ...row,
     attention: toApiRunAttention(row),
@@ -118,6 +119,7 @@ function toApiRunFields<T extends WorkflowRun>(row: T) {
     stop_request: runStopRequest(row) ?? null,
     event_wait_ref: eventWaitRef(row) ?? null,
     resume_refusal: recordedResumeRefusal(row) ?? null,
+    displayed_outcome: displayedRunOutcome(row),
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),
     completed_at: toISOString(row.completed_at),

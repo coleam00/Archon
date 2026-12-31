@@ -144,8 +144,9 @@ function forgeWorld(
       const answer = (
         response: object,
         remedy?: string
-      ): Pick<ForgeDispatchResult, 'response' | 'remedy'> => ({
+      ): Pick<ForgeDispatchResult, 'response' | 'plugin' | 'remedy'> => ({
         response: { operationId: request.operationId, ...response } as ForgeResponse,
+        plugin: null,
         remedy,
       });
       if (request.op === 'resolve') {
@@ -542,6 +543,7 @@ const readWith = (
       const plugin = discovery.byHost.get(host)?.metadata;
       if (plugin === undefined) throw new Error(`no test plugin claims ${host}`);
       return Promise.resolve({
+        plugin,
         response: {
           operationId: request.operationId,
           ok: true,

@@ -1,5 +1,7 @@
 import {
   answeredPauseContinuation,
+  continuablePause,
+  overduePause,
   isAttentionQueueRow,
   continuableSourceRelease,
   isResumableRunStatus,
@@ -11,6 +13,7 @@ import {
   workflowWaitDue,
   type WorkflowRun,
 } from '../schemas/workflow-run';
+import { isTerminalRunStatus } from '../schemas/run-status';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import type { DashboardWorkflowRun, ListedWorkflowRun } from '../schemas/workflow-run-listing';
@@ -43,7 +46,6 @@ type TransactionReads = Pick<
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
   | 'listUnfinishedRuns'
-  | 'findOpenWorkRuns'
   | 'listStoppedItemRuns'
   | 'listWorkflowRuns'
   | 'listEndedRuns'
@@ -51,6 +53,10 @@ type TransactionReads = Pick<
   | 'getCodebaseEnvVars'
   | 'listProviderEvents'
 >;
+
+/** Not `toLowerCase()`: it folds letters SQLite's `lower()` leaves, and the stores would differ. */
+const foldAsciiCase = (text: string): string =>
+  text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
 
 /** A run's events, only `types` when given; filtered before the clone, so an unread row costs no copy. */
 export const listRunEvents = (
@@ -89,18 +95,22 @@ export const isConversationResetTarget = (run: WorkflowRun, conversationId: stri
   isResumableRunStatus(run.status);
 
 // An answered attention wait has no time of its own; it sorts after every timed continuation.
+// An unanswered one is timed by its deadline.
 function continuationTime(run: WorkflowRun): number {
   const retry = readContinuationRetryAt(run.metadata);
   const wait = pendingWorkflowWaitDeadline(run);
+  const pause = continuablePause(run);
   const schedule = run.metadata.scheduled_resume;
   const at =
     retry !== undefined
       ? retry
       : wait
         ? wait.resumeAt
-        : run.status === 'failed' && isScheduledWorkflowResume(schedule)
-          ? schedule.resumeAt
-          : undefined;
+        : pause?.answered === false
+          ? pause.deadlineAt
+          : run.status === 'failed' && isScheduledWorkflowResume(schedule)
+            ? schedule.resumeAt
+            : undefined;
   return at === undefined ? Number.POSITIVE_INFINITY : Date.parse(at);
 }
 
@@ -119,6 +129,26 @@ function readMetricDimensions(event: WorkflowEventRow): Pick<MetricRecordRow, 'm
     : { metricDimensions: structuredClone(structured.metric_dimensions) };
 }
 
+/** A run as the joined reads list it, with what this store does not hold as null. */
+export async function joinedRun(
+  run: WorkflowRun,
+  getCodebase: IWorkflowStore['getCodebase']
+): Promise<DashboardWorkflowRun> {
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  return {
+    ...structuredClone(run),
+    codebase_name: codebase?.name ?? null,
+    // This store holds no items, so no run in it is on one.
+    item_key: null,
+    item_title: null,
+    platform_type: null,
+    worker_platform_id: null,
+    parent_platform_id: null,
+    active_nodes: [],
+    queued_nodes: [],
+  };
+}
+
 /** The read side of a transaction view: queries over the transaction's runs and events. */
 export function createTransactionReads(
   runs: Map<string, WorkflowRun>,
@@ -127,22 +157,8 @@ export function createTransactionReads(
 ): TransactionReads {
   const listEvents = (id: string, types?: readonly string[]): WorkflowEventRow[] =>
     listRunEvents(events, id, types);
-  /** A run as the joined reads list it, with what this store does not hold as null. */
-  const dashboardRun = async (run: WorkflowRun): Promise<DashboardWorkflowRun> => {
-    const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
-    return {
-      ...structuredClone(run),
-      codebase_name: codebase?.name ?? null,
-      // This store holds no items, so no run in it is on one.
-      item_key: null,
-      item_title: null,
-      platform_type: null,
-      worker_platform_id: null,
-      parent_platform_id: null,
-      active_nodes: [],
-      queued_nodes: [],
-    };
-  };
+  const dashboardRun = (run: WorkflowRun): Promise<DashboardWorkflowRun> =>
+    joinedRun(run, getCodebase);
   return {
     // Every one: the store leaves out those kept from their slot before it takes a page.
     listDueWorkflowContinuations: async now =>
@@ -154,7 +170,12 @@ export function createTransactionReads(
             if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
-            if (answeredPauseContinuation(run) || continuableSourceRelease(run)) return true;
+            if (
+              answeredPauseContinuation(run) ||
+              overduePause(run, now) ||
+              continuableSourceRelease(run)
+            )
+              return true;
             const scheduled = pendingScheduledResume(run);
             return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })
@@ -293,19 +314,6 @@ export function createTransactionReads(
             (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
           )
       ),
-    findOpenWorkRuns: async options => {
-      const candidates = newestFirst(
-        [...runs.values()].filter(
-          run =>
-            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-            run.status === 'failed' &&
-            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
-        )
-      );
-      return structuredClone(
-        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
-      );
-    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);
@@ -313,17 +321,27 @@ export function createTransactionReads(
       const nonLeaves = new Set(
         excludedLeafStatuses.size > 0 ? [...runs.values()].map(run => run.parent_run_id) : []
       );
+      const search = foldAsciiCase(options?.search ?? '');
+      const projectNames = new Map<string, string>();
+      if (search !== '')
+        for (const id of new Set([...runs.values()].flatMap(run => run.codebase_id ?? [])))
+          projectNames.set(id, foldAsciiCase((await getCodebase(id))?.name ?? ''));
       const scoped = [...runs.values()].filter(
         run =>
           (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
           (parents === undefined ||
             (run.parent_run_id !== null && parents.has(run.parent_run_id))) &&
           (!excludedLeafStatuses.has(run.status) || nonLeaves.has(run.id)) &&
-          (!options?.search ||
-            run.workflow_name.includes(options.search) ||
-            run.user_message.includes(options.search)) &&
-          (!options?.after || run.started_at >= new Date(options.after)) &&
-          (!options?.before || run.started_at < new Date(options.before))
+          // This store holds no items, so there is no item key or title to search.
+          (search === '' ||
+            foldAsciiCase(run.workflow_name).includes(search) ||
+            foldAsciiCase(run.user_message).includes(search) ||
+            foldAsciiCase(run.id).startsWith(search) ||
+            projectNames.get(run.codebase_id ?? '')?.includes(search)) &&
+          (!options?.after || run.started_at >= options.after) &&
+          (!options?.before || run.started_at < options.before) &&
+          (!options?.endedAfter ||
+            (isTerminalRunStatus(run.status) && endedAt(run) >= options.endedAfter.getTime()))
       );
       const counts = {
         all: scoped.length,

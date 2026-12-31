@@ -4,10 +4,10 @@
  * and its resume among them, goes through the operator table.
  *
  * This module is the one owner of that set. `scripts/check-operator-surface.ts` reads it: an
- * orchestrator module that reaches a function wrapped here other than through `chatWriters`
- * fails `bun run lint`, and each key needs its entry, with its reason, on
+ * orchestrator module or chat command that reaches a function wrapped here other than through
+ * `chatWriters` fails `bun run lint`, and each key needs its entry, with its reason, on
  * `scripts/operator-surface-paths.ts`. So keep this module to the writes alone: every value it
- * imports becomes one an orchestrator module may not reach directly.
+ * imports becomes one those modules may not reach directly.
  */
 import * as conversationDb from '../db/conversations';
 import * as messageDb from '../db/messages';

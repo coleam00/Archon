@@ -2,6 +2,7 @@ import type { RunEnding } from './run-ending';
 import type { createProviderLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
+import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import type { InteractionAdmission } from '../interaction-admission';
 import { newNodeInvocation, nodeCredentialOf, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
@@ -137,8 +138,6 @@ export interface RunInputs {
   logDir: string;
   baseBranch: string;
   docsDir: string;
-  configuredCommandFolder?: string;
-  issueContext?: string;
 }
 
 /** Run-level values derived exactly once at the DAG boundary, never supplied by callers. */
@@ -233,6 +232,12 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /** Each workflow path dispatches once per segment; prior events are the fixed accounting baseline. */
   reportedChildUsage?: DagResumeSnapshot['reportedChildUsage'];
   unattributedChildUsagePaths?: DagResumeSnapshot['unattributedChildUsagePaths'];
+  /**
+   * Where the run stops for an operator's pause request; set for the top-level walk only. A
+   * loop_group body and a composed fan-out instance leave it unset, so a round or an item
+   * that has started is never cut: neither can resume in its middle.
+   */
+  operatorPause?: OperatorPauseBoundary;
   /** The run budget's live ledger; set only when the workflow declares `budget:`. */
   runBudget?: RunBudgetLedger;
   // --- per-subgraph mutable state (varies between top-level DAG and loop_group body) ---

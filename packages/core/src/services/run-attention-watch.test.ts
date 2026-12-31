@@ -1,9 +1,9 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
+import { describe, test, expect, mock, afterEach, beforeEach, jest } from 'bun:test';
 import { hostname } from 'node:os';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchEvent, RunLiveOwnerWatchResult } from './run-live-owner';
-import type { AttentionSignal } from '@archon/workflows/store';
+import { executionClaim, type AttentionSignal } from '@archon/workflows/store';
 import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 
 /**
@@ -131,6 +131,8 @@ const children = (nodeId: string, ...childRunIds: string[]) => ({
   },
 });
 
+const stopRequest = { at: '2026-12-01T10:00:00.000Z', by: 'ana' };
+
 const stalledCall = {
   streamId: 'stream',
   nodeId: 'implement',
@@ -179,6 +181,11 @@ beforeEach(() => {
   ownerEvents.clear();
   ownerUnsubscribes.length = 0;
   mockWatchRunLiveOwner.mockClear();
+});
+
+// Not in a test's own `finally`: a test that times out never reaches it.
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 // ---------------------------------------------------------------------------
@@ -245,9 +252,40 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
     expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(rows.get('r1')).toEqual(before);
+  });
+
+  test('owner_lost carries the stop request of the watched run', async () => {
+    putRun('r1', { metadata: { ...localOwner, stop_requested: stopRequest } });
+    reachableOwners = new Set();
+
+    expect(await wait('r1')).toMatchObject({
+      kind: 'owner_lost',
+      lost: { id: 'r1', status: 'running', stopRequested: stopRequest },
+    });
+  });
+
+  test.each([
+    ['never began', { status: 'pending' }, {}],
+    [
+      'was asked to stop',
+      { status: 'running', metadata: { ...localOwner, stop_requested: stopRequest } },
+      { stopRequested: stopRequest },
+    ],
+  ] as const)('owner_lost of a paused parent names its sub-run that %s', async (_, sub, stop) => {
+    putRun('P', { status: 'paused', metadata: { ...localOwner, ...children('work', 'C') } });
+    putRun('C', { ...sub, parent_run_id: 'P' });
+    reachableOwners = new Set();
+
+    expect(await wait('P')).toEqual({
+      kind: 'owner_lost',
+      runId: 'P',
+      observedStatus: 'paused',
+      lost: { id: 'C', status: sub.status, ...stop },
+    });
   });
 
   test('an owner on another host is unknown, not lost, and the wait keeps watching', async () => {
@@ -376,6 +414,7 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
   });
 
@@ -395,6 +434,7 @@ describe('waitForRunAttention', () => {
       kind: 'owner_lost',
       runId: 'r1',
       observedStatus: 'running',
+      lost: { id: 'r1', status: 'running' },
     });
     expect(ownerUnsubscribes[0]).toHaveBeenCalledTimes(1);
   });
@@ -470,6 +510,7 @@ describe('waitForRunAttention', () => {
         kind: 'owner_lost',
         runId: 'r1',
         observedStatus: 'running',
+        lost: { id: 'r1', status: 'running' },
       });
     } finally {
       Date.now = realNow;
@@ -691,6 +732,7 @@ describe('waitForRunAttention', () => {
         kind: 'owner_lost',
         runId: 'parent',
         observedStatus: 'paused',
+        lost: { id: 'child', status: 'running' },
       });
     });
 
@@ -722,7 +764,12 @@ describe('waitForRunAttention', () => {
           status: 'paused',
           metadata: { ...blockedOn('child'), ...parentOwner },
         });
-        putRun('child', { status: 'running', parent_run_id: 'parent', metadata: {} });
+        putRun('child', {
+          status: 'running',
+          parent_run_id: 'parent',
+          metadata: {},
+          last_activity_at: new Date(),
+        });
         reachableOwners = new Set();
 
         expect(await wait('child', { deadlineMs: 50 })).toMatchObject({ kind: expected });
@@ -967,15 +1014,17 @@ describe('waitForRunAttention', () => {
       reachableOwners = new Set();
       await Bun.sleep(20);
       jest.useFakeTimers();
-      try {
-        ownerEvents.get('r1')?.('disconnected');
-        // The disconnect's re-read arms the grace timer, on the fake clock.
-        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-        jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
-      } finally {
-        jest.useRealTimers();
-      }
-      expect(await pending).toEqual({ kind: 'owner_lost', runId: 'r1', observedStatus: 'running' });
+      ownerEvents.get('r1')?.('disconnected');
+      // The disconnect's re-read arms the grace timer, on the fake clock.
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
+      // The woken wait reads the clock again, so it has to end before the real one is back.
+      expect(await pending).toEqual({
+        kind: 'owner_lost',
+        runId: 'r1',
+        observedStatus: 'running',
+        lost: { id: 'r1', status: 'running' },
+      });
     });
 
     test('unsubscribes on abort', async () => {
@@ -1036,6 +1085,18 @@ describe('runOwnerLossWatch', () => {
     expect(await watchOwner('orphan', signal, null)).toEqual({ observedStatus: 'running' });
     expect(await watchOwner('asking', signal, null)).toBeNull();
     expect(rows.get('orphan')?.status).toBe('running');
+  });
+
+  test('a loss carries a stop that was requested after the watch began', async () => {
+    putRun('r1', { metadata: localOwner });
+    reachableOwners = new Set(['r1']);
+    const loss = runOwnerLossWatch(store)('r1', new AbortController().signal, null);
+    await waitForOwner('r1');
+    putRun('r1', { metadata: { ...localOwner, stop_requested: stopRequest } });
+    reachableOwners = new Set();
+    ownerEvents.get('r1')?.('disconnected');
+
+    expect(await loss).toEqual({ observedStatus: 'running', stopRequested: stopRequest });
   });
 
   test('keeps watching a running run through its tool-call attention, and reports its lost owner', async () => {
@@ -1169,6 +1230,63 @@ describe('a paused parent whose sub-runs finished', () => {
 
     expect(await wait('P', { deadlineMs: 50 })).toMatchObject({ kind: 'owner_lost' });
     expect(await lossWatch('P').result).toBeNull();
+  });
+});
+
+describe('a sub-run whose process on another host went quiet', () => {
+  const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000);
+  const quietChild = (over: Partial<WorkflowRun> = {}): void => {
+    putRun('parent', { status: 'paused', metadata: children('each', 'healthy', 'far') });
+    putRun('healthy', { parent_run_id: 'parent' });
+    putRun('far', {
+      parent_run_id: 'parent',
+      metadata: foreignOwner,
+      owner_seen_at: minutesAgo(6),
+      ...over,
+    });
+    reachableOwners = new Set(['healthy']);
+  };
+  const answer = (runId: string, observedStatus: string) => ({
+    kind: 'owner_elsewhere',
+    runId,
+    observedStatus,
+    elsewhere: {
+      run: { id: 'far', parentRunId: 'parent' },
+      owner: foreignOwner.execution_owner,
+      lastSeenAt: expect.any(String),
+      lastActivityAt: null,
+    },
+  });
+
+  test('ends a wait on the parent, also behind a healthy sibling, and one on itself', async () => {
+    quietChild();
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+    expect<unknown>(await wait('far')).toEqual(answer('far', 'running'));
+  });
+
+  test('ends it in place of the stall its process left', async () => {
+    quietChild({
+      metadata: { ...foreignOwner, tool_call_attention: [stalledCall] },
+    });
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+  });
+
+  test('keeps waiting while the process is seen, and ends once only time has passed', async () => {
+    quietChild({ owner_seen_at: minutesAgo(1) });
+    expect(await wait('parent', { deadlineMs: 40 })).toMatchObject({ kind: 'deadline' });
+    // Quiet a moment from now, with no write to say so.
+    quietChild({ owner_seen_at: new Date(Date.now() - 5 * 60_000 + 60) });
+    expect<unknown>(await wait('parent')).toEqual(answer('parent', 'paused'));
+  });
+
+  test('is no lost owner to the stream', async () => {
+    quietChild();
+    const stop = new AbortController();
+    const claim = executionClaim(rows.get('far')?.metadata ?? {});
+    const watching = runOwnerLossWatch(store)('far', stop.signal, claim);
+    expect(await Promise.race([watching, Bun.sleep(40).then(() => 'watching')])).toBe('watching');
+    stop.abort();
+    expect(await watching).toBeNull();
   });
 });
 

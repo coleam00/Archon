@@ -57,13 +57,25 @@ export function returnStart(host: WorkflowHost, binding: Record<string, unknown>
     status: 'withdrawn',
     launch: { ...launch, run: { ...launch.run, metadata } },
   });
+  const findStart = mock(async () => ({ receiptId, bindingId }));
   const getStartReceipt = mock(async () => ({
     id: receiptId,
     reason: null,
     damagedBindings: [],
-    bindings: [{ bindingId, status: 'pending', requestId: null, ...binding }],
+    bindings: [
+      {
+        startId: launch.run.id,
+        receiptId,
+        bindingId,
+        status: 'pending',
+        intent: { launch: { workflowName: launch.run.workflow_name } },
+        error: null,
+        requestId: null,
+        ...binding,
+      },
+    ],
   }));
-  Object.assign(host.deps.store, { getStartReceipt });
+  Object.assign(host.deps.store, { findStart, getStartReceipt });
   return { ...queued, getStartReceipt };
 }
 
@@ -74,6 +86,7 @@ export function queueStart(host: WorkflowHost, request: Partial<QueuedStart['req
   const getResourceStartRequest = mock(async () => ({ ...QUEUED_START.request, ...request }));
   const listResourceSlots = mock(async () => [QUEUED_START.slot]);
   Object.assign(store, { getWorkflowRun, getResourceStartRequest, listResourceSlots });
+  store.findStart = async () => null;
   store.listHeldStarts = async () => [];
   store.listHolds = async () => ({ holds: [], allows: [] });
   return { host, getWorkflowRun, getResourceStartRequest, listResourceSlots };

@@ -4,11 +4,12 @@
  * again under its lock; these reads only save a pass work it would throw away. A pass also
  * removes each condition it finds met, before it starts anything.
  */
-import { createLogger } from '@archon/paths';
+import { createLogger, storageKeyToRecord } from '@archon/paths';
 import { INSTALL_HOLD_ID, isMetCondition, type Holds } from '@archon/workflows/schemas/hold';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import type { ResourceStartHost } from './resource-start-host';
+import { startProject } from './start-project';
 import { type BindingIdentity, recordUnclaimed } from './unprepared-start';
 
 const log = createLogger('resource-start-host');
@@ -50,7 +51,7 @@ async function withoutMetHolds(host: ResourceStartHost, read: Holds): Promise<Ho
 
 /**
  * Whether a hold keeps the binding's start, read before it is claimed so a held start is not
- * prepared and thrown away on every pass. Its project is its checkout's and its item its key's
+ * prepared and thrown away on every pass. Its project is `startProject`'s and its item its key's
  * there. The read is advisory: admission decides again under its lock once the start is
  * prepared (`completeStartBindingPreparation`), so a checkout whose project does not resolve
  * here is prepared, and refused or held there.
@@ -59,13 +60,19 @@ async function skipHeldBinding(
   host: ResourceStartHost,
   holds: Holds,
   projectKeyOf: (cwd: string) => Promise<string | null>,
-  receiptId: string,
-  intent: ResourceStartBindingIntent
+  { receiptId, codebaseId, intent }: PendingStart
 ): Promise<boolean> {
   if (holds.holds.length === 0) return false;
   let projectKey: string | null;
   try {
-    projectKey = await projectKeyOf(intent.launch.cwd);
+    const registered = async (id: string): Promise<string | null> => {
+      const project = await host.deps.store.getProjectIdentity(id);
+      return project && storageKeyToRecord(project);
+    };
+    projectKey = await startProject(
+      registered,
+      projectKeyOf
+    )({ codebaseId, cwd: intent.launch.cwd });
   } catch (error) {
     log.debug({ err: error as Error, receiptId }, 'resource_start.held_project_unresolved');
     return false;
@@ -95,8 +102,7 @@ export async function claimUnheld(
   const { store } = host.deps;
   try {
     if ('fault' in holds) throw holds.fault;
-    if (await skipHeldBinding(host, holds, projectKeyOf, start.receiptId, start.intent))
-      return false;
+    if (await skipHeldBinding(host, holds, projectKeyOf, start)) return false;
     return await store.claimStartBindingPreparation(identity);
   } catch (error) {
     await recordUnclaimed(store, start, identity, error);

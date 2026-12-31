@@ -129,7 +129,7 @@ async function commitEmptyCheckout(cwd: string): Promise<void> {
 }
 
 function isolatedSourceRoots(cwd: string): LiveWorkflowSourceRoots {
-  const roots = liveSourceRoots(cwd);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   return {
     ...roots,
     globalWorkflows: join(cwd, '.empty', 'global-workflows'),
@@ -250,6 +250,21 @@ describe('parseFixtureFile', () => {
           : ['fixture:', `  expect: ${outcome}`].join('\n');
       expect(parseFixtureFile(body, 'x').declaration.expect).toBe(outcome);
     }
+  });
+
+  it('takes starting state only as documents a put accepts, and only for executed code', () => {
+    const parse = (state: string, execCode = true) =>
+      parseFixtureFile(`fixture: { state: ${state} }\nexec-code: ${String(execCode)}`, 'x');
+    expect(parse('{ review/ledger: { seen: [1] } }').declaration.state).toEqual({
+      'review/ledger': { seen: [1] },
+    });
+    expect(() => parse('{ ledger: 1 }', false)).toThrow("'state' needs 'exec-code: true'");
+    for (const refused of [
+      '{ ledger: null }',
+      '{ Not a name: 1 }',
+      `{ ledger: ${'x'.repeat(65536)} }`,
+    ])
+      expect(() => parse(refused)).toThrow("'fixture' block");
   });
 });
 
@@ -1379,6 +1394,52 @@ describe('runFixtures', () => {
     expect(report.results[0].failureReason).toContain('expect');
   });
 
+  it.each([
+    ['a duration', { duration_ms: 86_400_000 }, { status: 'satisfied', waited_ms: 86_400_000 }],
+    ['a timestamp', { until: '2026-08-25T22:00:00Z' }, { status: 'satisfied', waited_ms: 0 }],
+    [
+      'a time without seconds',
+      { until: '2026-08-25T22:00Z' },
+      { status: 'satisfied', waited_ms: 0 },
+    ],
+    [
+      'an event that arrives',
+      { event: 'checks.done', deadline_ms: 60_000 },
+      { status: 'satisfied', waited_ms: 5, event: 'checks.done', payload: { green: true } },
+    ],
+    [
+      'an event that expires',
+      { event: 'checks.done', deadline_ms: 60_000 },
+      { status: 'expired', waited_ms: 60_000, event: 'checks.done' },
+    ],
+  ])('walks past a wait on %s to the node its status routes to', async (_kind, wait, stub) => {
+    const route = (id: string, status: string) => ({
+      id,
+      prompt: 'read $hold.output',
+      depends_on: ['hold'],
+      when: `$hold.output.status == '${status}'`,
+    });
+    const { cwd } = writeTempProject({
+      workflowYaml: Bun.YAML.stringify({
+        name: 'test-wf',
+        description: 'Wait, then route',
+        nodes: [{ id: 'hold', wait }, route('met', 'satisfied'), route('late', 'expired')],
+      }),
+      body: Bun.YAML.stringify({
+        fixture: {
+          reached: [stub.status === 'expired' ? 'late' : 'met'],
+          'resolved-text-contains': {
+            [stub.status === 'expired' ? 'late' : 'met']: JSON.stringify(stub),
+          },
+        },
+        hold: stub,
+        [stub.status === 'expired' ? 'late' : 'met']: 'done',
+      }),
+    });
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results).toMatchObject([{ pass: true, outcome: 'completed', unusedStubs: [] }]);
+  });
+
   it('returns zero results and no failure when nothing is declared', async () => {
     const cwd = makeTempProject();
     const report = await runFixtures({ workflows: [], cwd });
@@ -1600,6 +1661,37 @@ Ignored, because a fixture's name ends in .stubs.yaml:
     }
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'finds the fixtures of a pack linked into the home, however the target names it',
+    async () => {
+      const cwd = makeTempProject();
+      const elsewhere = makeTempProject();
+      writeWorkflowDirs(elsewhere, ['kit/plan']);
+      const kit = join(elsewhere, '.archon', 'workflows', 'kit');
+      // Links discovery must survive: one to nothing, one back to the folder it is in.
+      symlinkSync(join(kit, 'missing'), join(kit, 'plan', 'dangling'));
+      symlinkSync(kit, join(kit, 'plan', 'up'), 'dir');
+      const globalWorkflows = join(cwd, 'home', 'workflows');
+      mkdirSync(globalWorkflows, { recursive: true });
+      const link = join(globalWorkflows, 'linked');
+      symlinkSync(kit, link, 'dir');
+
+      const workflows = workflowsOnDisk(elsewhere, ['plan-wf'], 'kit/plan');
+      const sourceRoots = { ...isolatedSourceRoots(cwd), globalWorkflows };
+      for (const target of [undefined, 'plan-wf', 'linked', link, kit, globalWorkflows]) {
+        const report = await runFixtures({
+          workflows,
+          cwd,
+          sourceRoots,
+          ...(target !== undefined ? { target } : {}),
+        });
+        expect(report.results, target).toMatchObject([
+          { fixture: 'linked/plan/fixtures/plan.stubs.yaml', pass: true },
+        ]);
+      }
+    }
+  );
+
   it('selects by the union of workflow name and folder: a target that is both picks both', async () => {
     const cwd = makeTempProject();
     // Workflow `ship` inside folder `plan`: its fixture matches by name only.
@@ -1706,7 +1798,7 @@ Ignored, because a fixture's name ends in .stubs.yaml:
       workflows: workflowsOnDisk(cwd, ['ship-wf'], listedPack),
       cwd,
       sourceRoots: {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, '.empty', 'global-workflows'),
         bundledWorkflows: bundled,
       },
@@ -2245,6 +2337,37 @@ describe('runFixtures exec-code isolation (#2851)', () => {
       }
     }
   );
+
+  it('shows no secret when a failure reason quotes an upstream output', async () => {
+    const secret = 'synthetic-quoted-fixture-4353';
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: a script named by an output',
+        'nodes:',
+        '  - id: choose',
+        '    bash: printf "%s" "$PROJECT_VALUE"',
+        '  - id: run',
+        '    depends_on: [choose]',
+        '    runtime: bun',
+        '    script: $choose.output',
+      ].join('\n'),
+      body: 'fixture:\n  expect: failed\n  fail-node: run\nexec-code: true',
+    });
+    callerFrom(trackedOnlyRepo, cwd);
+    const report = await runFixtures({
+      workflows: workflowsOnDisk(cwd, ['test-wf']),
+      cwd,
+      resolveExecConfig: async () =>
+        applyRunEnvironment(
+          { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+          { PROJECT_VALUE: secret }
+        ),
+    });
+    expect(report.results[0].pass).toBe(true);
+    expect(report.results[0].nodeFailures?.[0].reason).toContain('[REDACTED]');
+    expect(JSON.stringify(report)).not.toContain(secret);
+  });
 
   it('keeps executed writes out of the caller checkout (#2851)', async () => {
     const { cwd } = writeTempProject({

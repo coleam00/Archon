@@ -57,7 +57,9 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
     const accept = async (runId: string) => {
       const input = restartOf(runId);
       const accepted = await store.acceptStartReceipt(input);
-      return { ...accepted, sent: input.receipt.id };
+      const receipt = await store.getStartReceipt(accepted.receiptId);
+      const startId = receipt?.bindings[0]?.startId ?? null;
+      return { ...accepted, startId, sent: input.receipt.id };
     };
     /** The next restart of `runId` writes nothing and is answered with `receiptId`. */
     const expectReplay = async (runId: string, receiptId: string) => {
@@ -78,7 +80,9 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
     /** Prepare the restart `receiptId` and admit or queue it; the id its run has or will have. */
     const prepare = async (receiptId: string) => {
       expect(await store.claimStartBindingPreparation(owned(receiptId))).toBe(true);
+      const recorded = (await store.getStartReceipt(receiptId))?.bindings[0]?.startId;
       const prepared = launch();
+      if (recorded) prepared.run.id = recorded;
       const result = await store.completeStartBindingPreparation({
         ...owned(receiptId),
         launch: prepared,
@@ -88,9 +92,9 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
 
     test('while one waits or its run is live, another is a replay of it', async () => {
       const runId = crypto.randomUUID();
-      const { receiptId, replay } = await accept(runId);
+      const { startId, receiptId, replay } = await accept(runId);
       expect(replay).toBe(false);
-      expect(await openOf(runId)).toEqual({ receiptId, status: 'pending', runId: null });
+      expect(await openOf(runId)).toEqual({ startId, receiptId, status: 'pending', runId: null });
       await expectReplay(runId, receiptId);
       expect(await store.claimStartBindingPreparation(owned(receiptId))).toBe(true);
       await expectReplay(runId, receiptId);
@@ -101,6 +105,7 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
       const queued = await prepare(receiptId);
       expect(queued.status).toBe('queued');
       expect(await openOf(runId)).toEqual({
+        startId,
         receiptId,
         status: 'queued',
         runId: queued.requestId,
@@ -110,7 +115,7 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
       // Sent back to preparation, its old request is withdrawn and the start is still owed.
       const { bindingId } = owned(receiptId);
       await store.returnQueuedStartToPreparation({ ...queued, receiptId, bindingId });
-      expect(await openOf(runId)).toEqual({ receiptId, status: 'pending', runId: null });
+      expect(await openOf(runId)).toEqual({ startId, receiptId, status: 'pending', runId: null });
       await expectReplay(runId, receiptId);
 
       await store.cancelWorkflowRun(holder.launch.run.id);
@@ -122,6 +127,7 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
       ]) {
         await move();
         expect(await openOf(runId)).toEqual({
+          startId,
           receiptId,
           status: 'admitted',
           runId: admitted.requestId,
@@ -138,15 +144,25 @@ export function describeOpenRestartConformance(getHarness: () => WorkflowStoreHa
       await store.failWorkflowRun(runId, 'boom');
       const holder = start();
       await store.admitResourceStart(holder);
-      const { receiptId } = await accept(runId);
+      const { startId, receiptId } = await accept(runId);
       const { requestId, status } = await prepare(receiptId);
       expect(status).toBe('queued');
 
       await store.cancelWorkflowRun(runId);
-      expect(await openOf(runId)).toEqual({ receiptId, status: 'queued', runId: requestId });
+      expect(await openOf(runId)).toEqual({
+        startId,
+        receiptId,
+        status: 'queued',
+        runId: requestId,
+      });
       await store.cancelWorkflowRun(holder.launch.run.id);
       await store.drainResourceStarts({ resource: 'resource', hostId: 'host' });
-      expect(await openOf(runId)).toEqual({ receiptId, status: 'admitted', runId: requestId });
+      expect(await openOf(runId)).toEqual({
+        startId,
+        receiptId,
+        status: 'admitted',
+        runId: requestId,
+      });
     });
 
     test('a restart whose binding does not read is still open', async () => {

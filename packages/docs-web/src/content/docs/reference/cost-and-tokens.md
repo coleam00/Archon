@@ -36,7 +36,7 @@ This is the total, with the runs that `workflow:` nodes started. Cost and tokens
 
 ### While the run is going
 
-A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded, and a plain `loop:` records its rounds when it ends. A run cancelled while no process executes it can report less than it showed before.
+A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded, and a plain `loop:` records its rounds when it ends. A run that is cancelled, abandoned or stopped by a signal keeps what it had recorded, child runs included. When that could not be read, its number is `unknown`.
 
 So a node can report the cost of its own run. Put it after the last agent:
 
@@ -60,9 +60,9 @@ It prints `null` when no cost is known. A dry run cannot test this node, because
 - **By workflow:** no command adds it up. Do it yourself from the newest runs, without the child runs, which their parents already include:
 
 ```bash
-archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parent_run_id == null)]
-  | group_by(.workflow_name)[]
-  | {workflow: .[0].workflow_name, runs: length, usd: (map(.metadata.total_cost_usd // 0) | add)}'
+archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parentRunId == null)]
+  | group_by(.workflow)[]
+  | {workflow: .[0].workflow, runs: length, usd: (map(.spend.usd // 0) | add)}'
 ```
 
 A run without a cost counts as 0 here, so read the result as a floor. [`archon metrics`](/guides/metrics/) does not answer this: it covers only runs whose nodes return metric records.

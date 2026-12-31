@@ -1,0 +1,12 @@
+# Both object and the operator drops the text.
+editor: { text: It costs 5 euros., objections: [The date is missing.] }
+checker: { objections: [No price is known.] }
+decide: { decision: drop, text: "" }
+exec-code: true
+fixture:
+  authored: dropped
+  returns: { text: "" }
+  reached: [decide, result]
+  inputs: { request: Name the price., text: A bike shed opens in May., facts: "Opens in May. No price is known." }
+  resolved-text-contains:
+    decide: "The editor objects:\n- The date is missing.\n\nThe checker objects:\n- No price is known."

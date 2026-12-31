@@ -18,6 +18,7 @@ import { isPathInside } from '@archon/paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
+/** The flags of the `pack` commands. Every path is absolute. */
 export interface PackBindingsOptions {
   /**
    * `--cwd`: the checkout the bindings launch in, and where the pack is discovered from.
@@ -146,15 +147,13 @@ export async function targetFrom(
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
   if (options.out !== undefined) {
     const triggersDir = getTriggersPath();
-    if (await sameDirectory(resolve(options.out), triggersDir)) {
+    if (await sameDirectory(options.out, triggersDir)) {
       throw new Error(
         `--out cannot be the triggers directory (${triggersDir}): files written there are active at once. Pass another --out (or omit it for the default under ${getHomeBindingsPath()}) and register trigger files with --apply or \`archon trigger add\`.`
       );
     }
   }
   const defaulted: Defaulted = {};
-  const absolute = (path: string | undefined): string | undefined =>
-    path === undefined ? undefined : resolve(path);
   const choose = (flag: keyof Defaulted, value: string, from: string): string => {
     defaulted[flag] = { value, from };
     return value;
@@ -169,16 +168,15 @@ export async function targetFrom(
   }
   if (
     options.out !== undefined &&
-    isPathInside(getEventsPath(), resolve(options.out), { includeRoot: true })
+    isPathInside(getEventsPath(), options.out, { includeRoot: true })
   )
     throw new Error(
       `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere: --apply registers them.`
     );
   const cwd =
-    absolute(options.cwd) ??
-    choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
+    options.cwd ?? choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
   const outDir =
-    absolute(options.out) ??
+    options.out ??
     choose('out', join(getHomeBindingsPath(), ...repo.path.split('/')), 'under the Archon home');
   // Choosing your user can create it, and a dry run writes nothing.
   if (options.runAs === undefined && options.dryRun)
@@ -200,8 +198,8 @@ export async function targetFrom(
       runAsUserId,
       cwd,
       outDir,
-      configSource: absolute(options.config),
-      discoveryCwd: absolute(options.workflowSource),
+      configSource: options.config,
+      discoveryCwd: options.workflowSource,
       ...(labellers === undefined ? {} : { labellers }),
     },
     defaulted,

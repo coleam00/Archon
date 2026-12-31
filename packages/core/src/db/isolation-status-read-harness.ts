@@ -280,7 +280,7 @@ export function isolationStatusReadTests(
       blocker: { reason: 'pending_handoff', waitingFor: 'capacity', requestId },
     });
     expect(queued.kind === 'locked' && queued.blocker.display).toContain(
-      `archon trigger withdraw --request ${requestId}`
+      `archon start withdraw --start ${requestId}`
     );
     expect(await cleanupLock(other)).toEqual({ kind: 'free', release: { kind: 'settled' } });
     const setRequest = (status: string) =>

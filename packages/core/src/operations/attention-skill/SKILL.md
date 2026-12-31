@@ -33,6 +33,11 @@ build one yourself.
    `cursor_invalid` was given one this install did not hand out: call `attention_list` again
    for the current items and a new cursor.
 
+If your client is subscribed to this server's `attention.changed` event, the event wakes you and
+you need not call `attention_wait`. Subscribe first, then call `attention_list` once, so nothing
+falls between the two. An event names an item and carries none of its text: for `opened` or
+`changed`, `attention_get` its `ref` and work it as in step 2; `closed` needs nothing from you.
+
 ## Who you are
 
 Every call acts as whoever your token names: the operator an operator token names, or, when
@@ -64,12 +69,24 @@ kind nothing stops another agent or a person acting on the same item while you d
 already ended, nothing left to withdraw) as someone else having acted, not as an error to work
 around.
 
+## Finding items and runs
+
+Three reads answer different questions, the first two through `operate_read`:
+
+- `itemList`: the work in flight on items. A run on no item is not in it.
+- `runList`: the runs, whatever their state and on an item or not, newest first, each with its
+  full id. It answers "what is running?": pass as `status` those its reference names for a run
+  that has not ended. An operation on a run, such as `runCancel`, takes the `id` it gives. When `next` is not null,
+  pass it as `after` for the following page.
+- `attentionFeed`, which `attention_list` runs: what needs someone.
+
 ## Naming a project
 
-An operation that names a project takes its id or name, and the hold, attention and state
-operations also take its project key. `projectList` (through `operate_read`) lists every
-registered project with all three. When a project you were given is not found, list the
-projects; never widen what you act on because a name did not match.
+An operation that names a project takes its id, its name or its project key. `projectList`
+(through `operate_read`) lists every registered project with all three. A text that matches
+several projects is refused with `project_ambiguous` and the `candidates`: name the one you
+mean by its id. When a project you were given is not found, list the projects; never widen
+what you act on because a name did not match.
 
 ## Holds
 

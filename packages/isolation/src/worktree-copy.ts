@@ -6,7 +6,7 @@
  */
 
 import { copyFile, cp, stat, mkdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { join, dirname, isAbsolute } from 'path';
 import { createLogger, isPathInside } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -48,7 +48,8 @@ export async function copyWorktreeFile(
 
   // Security: each path must lie strictly inside its root. The root itself is
   // refused too: it would copy the whole repository, `.env` included.
-  if (!isPathInside(sourceRoot, sourcePath)) {
+  // `join` puts an absolute entry below the root, which is not the path it names.
+  if (isAbsolute(entry.source) || !isPathInside(sourceRoot, sourcePath)) {
     getLog().error(
       { source: entry.source, sourceRoot, reason: 'Source path is not inside the repository root' },
       'path_traversal_blocked'
@@ -56,7 +57,7 @@ export async function copyWorktreeFile(
     return { kind: 'outside_root' };
   }
 
-  if (!isPathInside(destRoot, destPath)) {
+  if (isAbsolute(entry.destination) || !isPathInside(destRoot, destPath)) {
     getLog().error(
       {
         destination: entry.destination,

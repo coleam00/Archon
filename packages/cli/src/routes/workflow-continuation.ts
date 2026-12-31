@@ -38,7 +38,7 @@ export async function runWorkflowContinuation({
 async function watchExitRecord() {
   const [{ followedWakeJob, recordFatalWakeExit }, { engineFingerprint }] = await Promise.all([
     import('../commands/wake-job'),
-    import('../utils/engine-fingerprint'),
+    import('@archon/paths/engine-fingerprint'),
   ]);
   return recordFatalWakeExit(
     await followedWakeJob(true, engineFingerprint()),

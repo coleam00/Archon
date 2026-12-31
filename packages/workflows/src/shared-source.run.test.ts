@@ -12,7 +12,7 @@ import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { executeWorkflow } from './executor';
-import { finalizeWorkflowSource, prepareWorkflowSource } from './run-source';
+import { disposeWorkflowSource, finalizeWorkflowSource, prepareWorkflowSource } from './run-source';
 import { readWorkflowSourceState } from './schemas';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
 
@@ -68,6 +68,24 @@ it('two runs of unchanged source record their own paths to one stored entry', as
   const entry = await realpath(first.root);
   expect(await realpath(second.root)).toBe(entry);
   expect(basename(entry)).toBe(first.key ?? '');
+});
+
+// Two hosts can prepare one start: the first loses its claim after it published, and cleans up
+// what it captured while the second's request already waits in the queue.
+it('two captures under one run id have paths of their own, so removing one leaves the other', async () => {
+  const deps = makeDeps(new InMemoryStore());
+  const runId = crypto.randomUUID();
+  const publish = async () =>
+    finalizeWorkflowSource(deps, await prepareWorkflowSource(deps, { sourceRoot: cwd, runId }), {
+      cwd,
+    });
+  const [lost, kept] = [await publish(), await publish()];
+  expect([lost.runId, kept.runId]).toEqual([runId, runId]);
+  await disposeWorkflowSource({ captureRoot: lost.anchor.root });
+
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, kept.roots);
+  expect(workflows.map(({ workflow }) => workflow.name)).toContain('echo');
+  expect(basename(await realpath(kept.anchor.root))).toBe(kept.anchor.key ?? '');
 });
 
 it("finalizing a container run's source returns its run link and the recorded key", async () => {

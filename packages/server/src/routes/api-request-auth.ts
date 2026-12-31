@@ -2,7 +2,12 @@ import type { Context } from 'hono';
 import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { OPERATOR_TOKEN_PREFIX, operatorTokenName } from '@archon/core/db/operator-tokens';
+import type { BearerToken } from '@archon/core/db/mcp-event-subscriptions';
+import {
+  OPERATOR_TOKEN_PREFIX,
+  operatorTokenHash,
+  operatorTokenName,
+} from '@archon/core/db/operator-tokens';
 import {
   isConversationVisible,
   type ConversationVisibility,
@@ -21,7 +26,12 @@ import {
   verifyMcpAccessToken,
   webPersonOf,
 } from '../auth';
-import { MCP_OAUTH_TOKEN_PREFIX, mcpScopeFor, mcpScopesCover } from '../auth/mcp-oauth';
+import {
+  MCP_OAUTH_TOKEN_PREFIX,
+  mcpScopeFor,
+  mcpScopesCover,
+  mcpTokenHash,
+} from '../auth/mcp-oauth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
@@ -35,9 +45,7 @@ interface WebUserContext {
 
 /** `failed`: the request may name a user, and the lookup that would say could not finish. */
 type WebUserLookup =
-  | { kind: 'user'; user: WebUserContext }
-  | { kind: 'absent' }
-  | { kind: 'failed'; error: Error };
+  { kind: 'user'; user: WebUserContext } | { kind: 'absent' } | { kind: 'failed'; error: Error };
 
 /**
  * The user a reverse proxy names on this request, when the operator configured its header
@@ -103,8 +111,8 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
  * not fit `/mcp`, or a lookup that could not finish. `refused` and `failed` name which kind of
  * token it was, so the answer can say how to get a working one.
  */
-type BearerKind = 'operator' | 'oauth';
-type BearerLookup =
+type BearerKind = BearerToken['kind'];
+export type BearerLookup =
   | { kind: 'none' }
   | { kind: 'operator'; declared: string }
   | {
@@ -114,6 +122,8 @@ type BearerLookup =
       scopes: readonly string[];
       /** The resource the token is for: `/mcp`'s. */
       resource: string;
+      /** When the token ends, in epoch milliseconds. */
+      expiresAt: number;
     }
   | { kind: 'refused'; token: BearerKind }
   | { kind: 'failed'; token: BearerKind; error: Error };
@@ -132,42 +142,60 @@ const bearerLookups = new WeakMap<Request, Promise<BearerLookup>>();
  * is `Bearer archon_at_…`, honoured only on `/mcp` while the install offers OAuth sign-in.
  * Anywhere else it reads as none, as does any `Authorization` value that is not ours, so the
  * request falls to its session or header and a proxy's own credential passes by.
- * Neither the header nor the token is ever logged.
+ * Neither the header, the token nor its hash is ever logged.
  */
 export function bearerOf(c: Context): Promise<BearerLookup> {
   const request = c.req.raw;
   let lookup = bearerLookups.get(request);
   if (lookup === undefined) {
-    lookup = lookUpBearer(c);
+    const token = bearerTokenOf(c);
+    lookup = token === undefined ? Promise.resolve({ kind: 'none' }) : lookUpBearer(token);
     bearerLookups.set(request, lookup);
   }
   return lookup;
 }
 
-async function lookUpBearer(c: Context): Promise<BearerLookup> {
+/** The bearer token a request carries, by kind and hash; undefined for a value that is not ours. */
+export function bearerTokenOf(c: Context): BearerToken | undefined {
   const [scheme, token] = c.req.header('authorization')?.trim().split(/\s+/) ?? [];
-  if (scheme?.toLowerCase() !== 'bearer' || token === undefined) return { kind: 'none' };
+  if (scheme?.toLowerCase() !== 'bearer' || token === undefined) return undefined;
   // The prefix says which store holds the token, so an operator token never reaches the OAuth
   // store and its path is the one it always was.
-  const kind: BearerKind | undefined = token.startsWith(MCP_OAUTH_TOKEN_PREFIX.opaqueAccessToken)
-    ? 'oauth'
-    : token.startsWith(OPERATOR_TOKEN_PREFIX)
-      ? 'operator'
+  const accessPrefix = MCP_OAUTH_TOKEN_PREFIX.opaqueAccessToken;
+  if (token.startsWith(accessPrefix))
+    return isMcpPath(c.req.path)
+      ? { kind: 'oauth', hash: mcpTokenHash(token.slice(accessPrefix.length)) }
       : undefined;
-  if (kind === undefined || (kind === 'oauth' && !isMcpPath(c.req.path))) return { kind: 'none' };
+  return token.startsWith(OPERATOR_TOKEN_PREFIX)
+    ? { kind: 'operator', hash: operatorTokenHash(token) }
+    : undefined;
+}
+
+/**
+ * What a token says at this moment, looked up again on every call: for whatever goes on
+ * delivering after `bearerOf` let the request in, an open event stream or a webhook subscription.
+ */
+export async function lookUpBearer({ kind, hash }: BearerToken): Promise<BearerLookup> {
   try {
-    return kind === 'oauth' ? await lookUpOAuthToken(token) : await lookUpOperatorToken(token);
+    return kind === 'oauth' ? await lookUpOAuthToken(hash) : await lookUpOperatorToken(hash);
   } catch (err) {
-    getLog().warn(
-      { err: err as Error, path: c.req.path, bearerKind: kind },
-      'web.bearer_lookup_failed'
-    );
+    getLog().warn({ err: err as Error, bearerKind: kind }, 'web.bearer_lookup_failed');
     return { kind: 'failed', token: kind, error: err as Error };
   }
 }
 
-async function lookUpOperatorToken(token: string): Promise<BearerLookup> {
-  const declared = await operatorTokenName(token);
+/** Whether a token still acts, at this moment. Throws when the lookup could not finish. */
+export async function bearerIsLive(token: BearerToken): Promise<boolean> {
+  const bearer = await lookUpBearer(token);
+  if (bearer.kind === 'failed')
+    throw new Error('Could not verify the token of this subscription; trying again.', {
+      cause: bearer.error,
+    });
+  return bearer.kind === 'operator' || bearer.kind === 'oauth';
+}
+
+async function lookUpOperatorToken(hash: string): Promise<BearerLookup> {
+  const declared = await operatorTokenName(hash);
   return declared === null
     ? { kind: 'refused', token: 'operator' }
     : { kind: 'operator', declared };
@@ -179,13 +207,18 @@ async function lookUpOperatorToken(token: string): Promise<BearerLookup> {
  * its resource, and an operator scope, so it covers at least the reads. Which tools it may call
  * beyond that is each tool's own check (`mcp/mcp-route.ts`).
  */
-async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
+async function lookUpOAuthToken(hash: string): Promise<BearerLookup> {
   const oauth = getMcpOAuth();
   // Without OAuth the token is nobody's credential, as before OAuth existed.
   if (oauth.kind === 'off') return { kind: 'none' };
-  const claims = await verifyMcpAccessToken(token);
+  const claims = await verifyMcpAccessToken(hash);
   const refused = { kind: 'refused', token: 'oauth' } as const;
-  if (claims === null || typeof claims.sub !== 'string' || typeof claims.client_id !== 'string')
+  if (
+    claims === null ||
+    typeof claims.sub !== 'string' ||
+    typeof claims.client_id !== 'string' ||
+    claims.exp === undefined
+  )
     return refused;
   const audience = typeof claims.aud === 'string' ? [claims.aud] : (claims.aud ?? []);
   if (!audience.includes(oauth.resource)) return refused;
@@ -200,6 +233,7 @@ async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
     clientId: claims.client_id,
     scopes,
     resource: oauth.resource,
+    expiresAt: claims.exp * 1000,
   };
 }
 

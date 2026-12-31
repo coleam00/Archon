@@ -17,6 +17,7 @@ import {
   type NodeInvocation,
 } from './schemas/node-execution';
 import type { RunCredentialSource } from './run-preflight';
+import { maskFailureText } from './failure-text';
 
 export function describeExecutionNode(node: DagNode): NodeDescriptor {
   const meta = readComposedMeta(node);
@@ -176,7 +177,25 @@ export interface ExecutionObservations {
   resolvedModel?: string;
 }
 
-/** Close or suspend a captured start; omitted observations never become zero. */
+function maskedFailure(
+  failed: Extract<NodeExecutionRecord['lifecycle'], { status: 'failed' }>
+): typeof failed {
+  const { providerFailure } = failed;
+  const masked = { ...failed, error: maskFailureText(failed.error) };
+  if (providerFailure === undefined) return masked;
+  const evidence = maskFailureText(providerFailure.evidence);
+  // A group forwards the failure of one of its nodes as the same object, and its sampled
+  // resume deadline is found by that object, so only a changed text makes a new one.
+  return evidence === providerFailure.evidence
+    ? masked
+    : { ...masked, providerFailure: { ...providerFailure, evidence } };
+}
+
+/**
+ * Close or suspend a captured start; omitted observations never become zero. Every failed
+ * record is made here, so its error is masked here: the event, the transcript, the live
+ * event and the run's own error are all written from the record.
+ */
 export function finishNodeExecution(
   start: NodeExecutionRecord,
   lifecycle: Exclude<NodeExecutionRecord['lifecycle'], { status: 'started' }>,
@@ -186,6 +205,7 @@ export function finishNodeExecution(
     sessionId?: string;
     sessionRecord?: NodeExecutionRecord['sessionRecord'];
     sessionExports?: NodeExecutionRecord['sessionExports'];
+    loopCheckpoint?: NodeExecutionRecord['loopCheckpoint'];
     resumed?: boolean;
     durationMs?: number;
     /** The attempt ended before any provider call, so it has no spend to measure. */
@@ -212,7 +232,7 @@ export function finishNodeExecution(
   return {
     ...start,
     binding,
-    lifecycle,
+    lifecycle: lifecycle.status === 'failed' ? maskedFailure(lifecycle) : lifecycle,
     timing: {
       startedAt: start.timing.startedAt,
       durationMs: result.durationMs ?? Math.max(0, Date.now() - Date.parse(start.timing.startedAt)),
@@ -223,6 +243,7 @@ export function finishNodeExecution(
     ...(result.sessionId ? { sessionId: result.sessionId } : {}),
     ...(result.sessionRecord !== undefined ? { sessionRecord: result.sessionRecord } : {}),
     ...(result.sessionExports !== undefined ? { sessionExports: result.sessionExports } : {}),
+    ...(result.loopCheckpoint !== undefined ? { loopCheckpoint: result.loopCheckpoint } : {}),
   };
 }
 

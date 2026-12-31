@@ -1,6 +1,6 @@
 /**
- * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
+ * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a sub-run on
+ * another machine, a stopped item, a failed run, a refused or lost start, an overdue wait, an unreadable queued start, work that
  * waits for a waker while none passes. A stall's card shows its open calls and the run page's
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
@@ -19,6 +19,7 @@ import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
 import { displayItemKey } from '../lib/item-key';
 import {
+  ELSEWHERE_LABEL,
   runDetailPath,
   type AttentionEntry,
   type RefusedStartEntry,
@@ -27,12 +28,13 @@ import {
   type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
-import { StoppedRunActions, StuckRunActions } from './StuckRunActions';
+import { RunButtons, StoppedRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   stalled: STALLED_LABEL,
+  owner_elsewhere: ELSEWHERE_LABEL,
   stopped: 'Stopped',
   run_failed: 'Run failed',
   refused_start: 'Refused start',
@@ -45,6 +47,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  overdue_clock: 'Clock time not started',
   event_sources: 'Event sources',
   container_leaked: 'Container left behind',
 };
@@ -78,7 +81,7 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
 }
 
 /** The server's own text for an entry, its commands selectable to copy. */
-function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
+export function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   return (
     <div className="mt-3 flex flex-col gap-1 select-text">
       {lines.map((line, index) => (
@@ -94,20 +97,20 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
-/**
- * A failed run's text, then the resume, restart and abandon it allows. While a restart of it
- * is open its text names that one, and only abandon is offered.
- */
+/** A failed run's text, then the resume, restart and abandon it allows. */
 function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   const { runId, workflow } = entry.failedIn;
-  const restarting = entry.openRestart !== undefined;
   return (
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
-        <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable && !restarting }}
-          restartable={entry.restart === 'record' && !restarting}
+        <RunButtons
+          run={{ runId, workflow }}
+          actions={[
+            ...(entry.resumable ? (['resume'] as const) : []),
+            ...(entry.restart === 'record' ? (['restart'] as const) : []),
+            'abandon',
+          ]}
         />
       </div>
     </>
@@ -119,9 +122,13 @@ function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
   return (
     <>
       <TextLines lines={entry.lines} />
-      {entry.restartable ? (
+      {entry.restartable || entry.resumable ? (
         <div className="mt-2">
-          <StoppedRunActions run={entry.stoppedIn} resumeAfterFix={entry.resumeAfterFix} />
+          <StoppedRunActions
+            run={entry.stoppedIn}
+            resumable={entry.resumable}
+            restartable={entry.restartable}
+          />
         </div>
       ) : null}
     </>
@@ -158,11 +165,19 @@ function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
   }
 }
 
+/** What a card calls its entry, with how often a timer that failed more than once did. */
+function kindLabel(entry: AttentionEntry): string {
+  const label = KIND_LABELS[entry.kind];
+  const count = entry.kind === 'run_failed' ? (entry.timer?.count ?? 1) : 1;
+  return count === 1 ? label : `${label} ${String(count)} times`;
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
   if (entry.kind === 'run_failed')
     return { id: entry.failedIn.runId, workflow: entry.failedIn.workflow };
+  if (entry.kind === 'owner_elsewhere') return entry.run;
   if (entry.kind !== 'stopped') return undefined;
   return { id: entry.stoppedIn.runId, workflow: entry.stoppedIn.workflow };
 }
@@ -184,7 +199,7 @@ function EntryCard({
       <div className="py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {KIND_LABELS[entry.kind]}
+            {kindLabel(entry)}
           </span>
           {run === undefined ? null : (
             <>

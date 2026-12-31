@@ -22,12 +22,14 @@ import {
 } from '@archon/workflows/schemas/item-end';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { getDatabase, pool } from './connection';
 import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { endFailuresOnEndedItem } from './item-failures';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
+import { takeItemTurn } from './take-turn';
 import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
@@ -159,7 +161,7 @@ export async function recordCompletedRunEnd(
     {
       itemId,
       reason: end.reason,
-      via: 'engine',
+      via: ENGINE_RECORD_SURFACE,
       by: null,
       byProof: null,
       fromRun: { runId, nodePath: end.node },
@@ -183,6 +185,7 @@ export async function recordItemEnd(
 ): Promise<ItemEnd> {
   if (input.reason.trim() === '') throw new Error('An end needs a reason.');
   return getDatabase().withTransaction(async query => {
+    await takeItemTurn(query, input.itemId);
     const row = await insertItemEnd(query, input);
     const blocker = await blockerOf(query, input.itemId);
     if (blocker !== null) throw new ItemEndRefusedError(input.key, blocker);

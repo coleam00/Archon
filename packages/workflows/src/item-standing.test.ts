@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import type { AttentionQueueItem } from './attention-queue';
 import type { ItemDependency } from './item-depends-on';
-import { itemInWork, itemStanding } from './item-standing';
+import { itemInWork, itemStanding, type ItemStanding } from './item-standing';
 import type { QueuedItemRole } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -58,7 +59,7 @@ function standing(
         ? [
             {
               kind: 'stopped' as const,
-              failed: { error: null },
+              failed: { error: null, resumeRefusal: null },
               // The stop names the newest failed run, as the stop rule lists it.
               stoppedIn: {
                 runId: runs.filter(entry => entry.status === 'failed').at(-1)?.id ?? 'none',
@@ -137,7 +138,7 @@ describe('where an item stands', () => {
       questions: [
         {
           kind: 'stopped',
-          failed: { error: null },
+          failed: { error: null, resumeRefusal: null },
           stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
         },
       ],
@@ -201,6 +202,21 @@ describe('where an item stands', () => {
       dependsOn: [],
     });
     expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
+  test('a sub-run whose process is on another host asks nothing of the item', () => {
+    const read = itemStanding({
+      runs: [run('r1', 'completed')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'owner_elsewhere' }],
+      merged: true,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read.state).toBe('done');
   });
 
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
@@ -378,6 +394,69 @@ test('a stalled run that only observes a resting item does not make the item wai
       dependsOn: [],
     }).state
   ).toBe('resting');
+});
+
+/** Where each kind of attention entry alone puts an item: beside a completed run, then a running one. */
+const STANDS_BY_KIND = {
+  owner_lost: ['stopped', 'stopped'],
+  preparation_lost: ['stopped', 'stopped'],
+  stopped: ['stopped', 'running'],
+  refused_start: ['stopped', 'running'],
+  undrained_start: ['stopped', 'running'],
+  unmet_hold: ['stopped', 'running'],
+  ask: ['waiting', 'running'],
+  usage_limit: ['waiting', 'running'],
+  unreadable: ['waiting', 'running'],
+  overdue_wait: ['waiting', 'running'],
+  unreadable_start: ['waiting', 'running'],
+  drain_failed: ['waiting', 'running'],
+  usage_limited_start: ['waiting', 'running'],
+  no_waker: ['waiting', 'running'],
+  unread_trigger_files: ['waiting', 'running'],
+  overdue_clock: ['waiting', 'running'],
+  event_sources: ['waiting', 'running'],
+  container_leaked: ['waiting', 'running'],
+  stalled: ['resting', 'running'],
+  stopping: ['resting', 'running'],
+  owner_elsewhere: ['resting', 'running'],
+  run_failed: ['resting', 'running'],
+} satisfies Record<AttentionQueueItem['kind'], [ItemStanding['state'], ItemStanding['state']]>;
+
+describe('what one attention entry says about its item', () => {
+  const stands = (
+    question: Parameters<typeof itemStanding>[0]['questions'][number],
+    status: 'completed' | 'running'
+  ): ItemStanding['state'] =>
+    itemStanding({
+      runs: [run('r1', status)],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [question],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    }).state;
+
+  test.each(
+    Object.entries(STANDS_BY_KIND) as [
+      AttentionQueueItem['kind'],
+      [ItemStanding['state'], ItemStanding['state']],
+    ][]
+  )('%s', (kind, [completed, running]) => {
+    expect(stands({ kind }, 'completed')).toBe(completed);
+    expect(stands({ kind }, 'running')).toBe(running);
+  });
+
+  test('an unreadable run the continuation host gave up on or was refused stops the item, a running run beside it or not', () => {
+    for (const reason of ['continuation_given_up', 'requirement_unmet'] as const) {
+      expect(stands({ kind: 'unreadable', reason }, 'completed')).toBe('stopped');
+      expect(stands({ kind: 'unreadable', reason }, 'running')).toBe('stopped');
+    }
+    const broken = { kind: 'unreadable', reason: 'paused_without_wait' } as const;
+    expect(stands(broken, 'completed')).toBe('waiting');
+  });
 });
 
 describe('whether an item is in work', () => {

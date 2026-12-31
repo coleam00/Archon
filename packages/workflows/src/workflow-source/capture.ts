@@ -4,7 +4,11 @@ import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { resolveBundledScope, writeBundledScope } from './bundled-scope';
-import { listInstalledPacks, type InstalledPluginRecord } from './installed-packs';
+import {
+  listInstalledPacks,
+  type InstalledFolderPackRecord,
+  type InstalledPluginRecord,
+} from './installed-packs';
 import { isSystemError, WorkflowSourceUnavailableError } from './integrity';
 import {
   digestEntries,
@@ -61,6 +65,7 @@ interface CaptureJob {
 interface InstalledCapture {
   jobs: CaptureJob[];
   records: InstalledPluginRecord[];
+  folderRecords: InstalledFolderPackRecord[];
   unavailableWorkflows: string[];
   /** Pack files a parent capture already left out of the packs a child copies from it. */
   unavailablePackFiles: UnavailablePackFile[];
@@ -82,7 +87,6 @@ type UnavailablePackFile = NonNullable<WorkflowSourceManifest['unavailable_pack_
 export async function captureWorkflowSource(opts: {
   sourceRoot: string;
   captureRoot: string;
-  commandFolder?: string;
   sourceConfig?: WorkflowSourceConfig;
   /**
    * Where installed packs are copied from. Omitted, the live installs. A `workflow:`
@@ -104,20 +108,19 @@ export async function captureWorkflowSource(opts: {
    */
   packSettingsRoot?: string;
 }): Promise<WorkflowSourceCapture> {
-  const {
-    sourceRoot,
-    captureRoot,
-    commandFolder,
-    sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG,
-  } = opts;
+  const { sourceRoot, captureRoot, sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG } = opts;
   const origin = opts.origin ?? sourceRoot;
 
   // The bundled scope is not among the jobs: it is this build's own, read once into a
   // {@link BundledScope} and written from there.
-  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot).installed;
+  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot, sourceConfig).installed;
   // Decided before any job lists a file, so no walk reads what the pack lookup refuses.
   const gaps = await packGaps(sourceRoot, installedFrom);
-  const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
+  const jobs = await mutableScopeJobs(
+    sourceRoot,
+    sourceConfig.command_folder,
+    new Set(gaps.keys())
+  );
   const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
   if (opts.packSettingsRoot !== undefined) {
@@ -205,7 +208,8 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
   if (installedFrom.kind === 'receipts') {
     return {
       jobs,
-      records: packs.flatMap(pack => (pack.record ? [pack.record] : [])),
+      records: packs.flatMap(({ record }) => (record && 'commit' in record ? [record] : [])),
+      folderRecords: packs.flatMap(({ record }) => (record && 'digest' in record ? [record] : [])),
       unavailableWorkflows: errors.flatMap(error =>
         error.workflowName ? [error.workflowName] : []
       ),
@@ -218,7 +222,8 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
   const parent = await readManifest(installedFrom.captureRoot);
   const keys = new Set(packs.map(pack => pack.key));
   const records = parent.version === 2 ? parent.installed_plugins : [];
-  for (const record of records) {
+  const folderRecords = parent.installed_folder_packs ?? [];
+  for (const record of [...records, ...folderRecords]) {
     if (!keys.has(record.key)) {
       throw new WorkflowSourceUnavailableError(
         join(installedFrom.captureRoot, INSTALLED_SCOPE_DIR, record.key),
@@ -229,6 +234,7 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
   return {
     jobs,
     records,
+    folderRecords,
     unavailableWorkflows: parent.unavailable_installed_workflows ?? [],
     unavailablePackFiles: (parent.unavailable_pack_files ?? []).filter(file =>
       file.path.startsWith(`${INSTALLED_SCOPE_DIR}/`)
@@ -344,6 +350,9 @@ async function stageCapture(
             a.path < b.path ? -1 : a.path > b.path ? 1 : 0
           ),
         }
+      : {}),
+    ...(installed.folderRecords.length > 0
+      ? { installed_folder_packs: installed.folderRecords }
       : {}),
   };
   const manifest: WorkflowSourceManifest =

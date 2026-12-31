@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeHost } from './plugin-config';
 
 const nonEmpty = z.string().trim().min(1);
 
@@ -39,6 +40,20 @@ export const repoRefSchema = z
     'A host claim marker requires a bare host with an explicit :443 port'
   );
 export type RepoRef = z.infer<typeof repoRefSchema>;
+
+/**
+ * Repository identity, compared the way a forge registers it.
+ *
+ * Host and owner/name are case-insensitive but case-preserving: a forge echoes
+ * back the case it has registered, whatever case the request carried. An exact
+ * comparison would read a write that landed exactly as asked as one that did not.
+ */
+export function sameRepo(left: RepoRef, right: RepoRef): boolean {
+  return (
+    normalizeHost(left.host) === normalizeHost(right.host) &&
+    left.path.toLowerCase() === right.path.toLowerCase()
+  );
+}
 
 /**
  * The claim a reference carries: `claimHost`, or the bare host an old marker-only reference

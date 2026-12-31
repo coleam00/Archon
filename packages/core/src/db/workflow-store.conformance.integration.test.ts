@@ -25,6 +25,7 @@ import { describeSqlItemAskStartConformance } from './item-ask-starts.conformanc
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
 import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
+import { describeSqlClockRuleConformance } from './clock-rules.conformance';
 import {
   describeSqlAttentionSequenceConformance,
   describeSqliteAttentionReadTablesConformance,
@@ -36,16 +37,30 @@ import { describeSqlItemStopPreservationConformance } from './item-stop-preserva
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
+import { describeSqlStartProjectConformance } from './start-project.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
+import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
+import { describeSqlRunWriteFailureConformance } from './run-write-failures.conformance';
+import {
+  describeSqlRunReadConformance,
+  describeSqlRunReadFailureConformance,
+} from './workflow-run-reads.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
+import { describeReplacedStartConformance } from './replaced-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import {
+  describeSqlEventSignalCandidateConformance,
+  waitingForEvent,
+} from './event-signal-candidates.conformance';
+import { listWorkflowEventSignalCandidates } from './workflow-run-waits';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
@@ -53,7 +68,7 @@ import { describeEngineResumeCheckoutConformance } from '../workflows/engine-res
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { rootLogger, setLogSink } from '@archon/paths';
-import { readOpenWorkRuns } from '../operations/open-work';
+import { readOpenRuns } from '../operations/open-work';
 
 const trackTempRoot = trackTempRoots();
 
@@ -104,6 +119,7 @@ describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
 describeSqlAttentionClaimConformance(makeHarness);
 describeSqlAttentionObserverConformance(makeHarness);
+describeSqlClockRuleConformance(makeHarness);
 describeSqlAttentionSequenceConformance(makeHarness);
 describeSqliteAttentionReadTablesConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
@@ -112,11 +128,16 @@ describeSqlItemStopPreservationConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);
 describeSqlRefusedRestartStopConformance(makeHarness);
 describeSqlFoldedRefusedStartConformance(makeHarness);
+describeSqlStartProjectConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
 describeSqlItemFailureConformance(makeHarness);
 describeSqlRunFailureConformance(makeHarness);
+describeSqlRunWriteFailureConformance(makeHarness);
+describeSqlRunReadConformance(makeHarness);
+describeSqlRunReadFailureConformance(makeHarness);
+describeSqlNoItemFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
@@ -124,7 +145,10 @@ describeSqlUsageHistoryConformance(makeHarness);
 describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);
+describeReplacedStartConformance(makeHarness);
+describeKeptMessageConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
+describeSqlEventSignalCandidateConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 describeSqlAdmissionOrderConformance(makeHarness);
 describeSqlAdmissionReportConformance(makeHarness);
@@ -151,12 +175,17 @@ test('open work skips a newer invalid start time before the eligible limit', asy
       malformed.id,
     ]);
     setLogSink(line => logs.push(line));
-    const runs = await readOpenWorkRuns(harness.store, { limit: 1 });
+    const runs = await readOpenRuns(harness.store, { limit: 1 });
     expect(runs.map(run => run.id)).toEqual([healthy.id]);
     expect(runs[0]?.started_at.toISOString()).toBe(healthy.started_at.toISOString());
+    // The run list reports it instead, in the place its stored text gives it.
+    const listed = await harness.store.listRuns({ limit: 10 });
+    expect(listed.map(({ position }) => position.id)).toEqual([malformed.id, healthy.id]);
+    expect(listed[0]?.run).toMatchObject({ reason: 'run_unreadable', runId: malformed.id });
+    expect(await harness.store.listRuns({ after: listed[0]?.position, limit: 10 })).toHaveLength(1);
     expect(logs.map(line => JSON.parse(line))).toContainEqual(
       expect.objectContaining({
-        msg: 'open_work_run_normalization_failed',
+        msg: 'attention_run_normalization_failed',
         workflowRunId: malformed.id,
       })
     );
@@ -164,6 +193,33 @@ test('open work skips a newer invalid start time before the eligible limit', asy
   } finally {
     setLogSink(undefined);
     rootLogger.level = previousRootLevel;
+    await harness.close();
+  }
+});
+
+// SQLite only: JSONB holds no malformed text.
+test('malformed run metadata or event data is skipped by the event signal scan, beside a healthy candidate', async () => {
+  const harness = await makeHarness();
+  try {
+    const { store, db } = harness;
+    const now = new Date();
+    const badMetadata = await waitingForEvent(store, now);
+    const badEvent = await waitingForEvent(store, now);
+    const healthy = await waitingForEvent(store, now);
+    await db.query("UPDATE remote_agent_workflow_runs SET metadata = '{' WHERE id = $1", [
+      badMetadata.id,
+    ]);
+    // This index reads every completed node's data as JSON, so today it refuses the malformed
+    // row that a database written before the index can hold.
+    await db.query('DROP INDEX idx_workflow_events_metrics');
+    await db.query(
+      `UPDATE remote_agent_workflow_events SET data = '{'
+       WHERE workflow_run_id = $1 AND event_type = 'node_completed'`,
+      [badEvent.id]
+    );
+    const candidates = await listWorkflowEventSignalCandidates('checks.complete', now);
+    expect(candidates.map(({ runId }) => runId)).toEqual([healthy.id]);
+  } finally {
     await harness.close();
   }
 });
@@ -259,6 +315,7 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
   );
   for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
   // SQLite, unlike PostgreSQL, refuses to drop a column an index reads.
+  await db.query('DROP INDEX idx_workflow_runs_ended');
   await db.query('DROP INDEX idx_workflow_runs_ended_failed');
   await db.query('DROP INDEX idx_workflow_runs_ended_named');
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');

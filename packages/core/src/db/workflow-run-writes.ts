@@ -21,6 +21,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   DISPOSABLE_PROVIDER_EVENT_TYPES,
+  WorkflowRunStateError,
   type DeletedWorkflowRun,
   type RunEventRetention,
   type RunEventRetentionBatch,
@@ -30,10 +31,10 @@ import {
 import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
-import { closeRunFailuresBefore, gavePlace } from './item-failures';
+import { gavePlace } from './item-failures';
 import { stepRun } from './item-step';
 import { getWorkflowRun } from './workflow-run-reads';
-import { getLog, lockedRunRow, runEndedAt } from './workflow-run-shared';
+import { getLog, lockedRunRow, runEndedAt, storeFailure } from './workflow-run-shared';
 import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
@@ -55,7 +56,7 @@ export async function recordWorkflowRunCheckoutBaseline(
     [JSON.stringify(baseline), id]
   );
   const run = await getWorkflowRun(id);
-  if (!run) throw new Error(`Workflow run not found (id: ${id})`);
+  if (!run) throw new WorkflowRunStateError(id, `Workflow run not found (id: ${id})`);
   if (run.checkout_baseline === null) {
     throw new Error(`Workflow run ${id} has no readable checkout baseline after recording one`);
   }
@@ -170,13 +171,10 @@ export async function updateWorkflowRun(
         : await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, sql, values);
     if (result.rowCount === 0) {
       getLog().warn({ workflowRunId: id }, 'db.workflow_run_update_no_match');
-      throw new Error(`Workflow run not found (id: ${id})`);
+      throw new WorkflowRunStateError(id, `Workflow run not found (id: ${id})`);
     }
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Workflow run not found')) throw error;
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_update_failed');
-    throw new Error(`Failed to update workflow run: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_run_update_failed', 'Failed to update workflow run');
   }
 }
 
@@ -271,9 +269,12 @@ export async function claimWriteback(id: string): Promise<{ claimed: boolean }> 
     );
     return { claimed: (result.rowCount ?? 0) > 0 };
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_claim_writeback_failed');
-    throw new Error(`Failed to claim write-back apply: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_claim_writeback_failed',
+      'Failed to claim write-back apply',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -306,6 +307,14 @@ export async function updateWorkflowActivity(id: string): Promise<void> {
   const dialect = getDialect();
   await pool.query(
     `UPDATE remote_agent_workflow_runs SET last_activity_at = ${dialect.now()} WHERE id = $1`,
+    [id]
+  );
+}
+
+/** Record that the process executing the run is there now (`IWorkflowStore.recordOwnerSeen`). */
+export async function recordOwnerSeen(id: string): Promise<void> {
+  await pool.query(
+    `UPDATE remote_agent_workflow_runs SET owner_seen_at = ${getDialect().now()} WHERE id = $1`,
     [id]
   );
 }
@@ -466,7 +475,6 @@ export async function deleteOldWorkflowRuns(
         const params: unknown[] = [];
         const list = sqlInList(params, ids);
         await recordItemsMovedOn(query, ids);
-        await closeRunFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
@@ -477,9 +485,12 @@ export async function deleteOldWorkflowRuns(
       return { runs };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');
-    throw new Error(`Failed to clean up old workflow runs: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_runs_cleanup_failed',
+      'Failed to clean up old workflow runs',
+      { olderThanDays }
+    );
   }
 }
 
@@ -516,9 +527,12 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
     }
     return retention;
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, olderThanDays }, 'db.run_files_retention_list_failed');
-    throw new Error(`Failed to list runs for run-file retention: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.run_files_retention_list_failed',
+      'Failed to list runs for run-file retention',
+      { olderThanDays }
+    );
   }
 }
 
@@ -561,9 +575,9 @@ export async function retireRunFiles(
       return { runIds: claimed };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, olderThanDays }, 'db.run_files_retire_failed');
-    throw new Error(`Failed to retire run files: ${err.message}`);
+    throw storeFailure(error, 'db.run_files_retire_failed', 'Failed to retire run files', {
+      olderThanDays,
+    });
   }
 }
 
@@ -606,9 +620,12 @@ export async function countRunEventsPastRetention(
     const row = result.rows[0];
     return { kind: 'events', events: Number(row?.live ?? 0) + Number(row?.archived ?? 0) };
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, olderThanDays }, 'db.run_events_retention_count_failed');
-    throw new Error(`Failed to count retained run events: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.run_events_retention_count_failed',
+      'Failed to count retained run events',
+      { olderThanDays }
+    );
   }
 }
 
@@ -706,8 +723,11 @@ export async function deleteRunEventsPastRetention(
       return { kind: 'events', events: deleted, next: `${position[1]}:${String(last)}` };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, olderThanDays }, 'db.run_events_retention_failed');
-    throw new Error(`Failed to remove retained run events: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.run_events_retention_failed',
+      'Failed to remove retained run events',
+      { olderThanDays }
+    );
   }
 }
