@@ -13408,6 +13408,8 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+      /** @enum {string} */
+      restart?: 'record' | 'binding';
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
