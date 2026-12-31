@@ -981,6 +981,204 @@ describe('a rule on each event of a workflow with two outcomes', () => {
   });
 });
 
+/** The whole report on valid and invalid rules of each kind, and on rules that collide. */
+test('reports every kind of `on` rule, alone and beside the others, entry by entry', async () => {
+  const { root, archonHome, user, check } = await fixture();
+  const project = join(root, 'project');
+  const gone = join(root, 'gone');
+  const pathOf = (id: string): string => join(archonHome, 'triggers', `${id}.json`);
+  const workflow = (name: string, extra = '') =>
+    writeFile(
+      join(project, '.archon', 'workflows', `${name}.yaml`),
+      `name: ${name}\ndescription: A stage\n${extra}nodes:\n  - id: one\n    bash: echo one\n`
+    );
+  await writeFile(join(project, '.archon', 'workflows', 'plan.yaml'), PLAN);
+  for (const stage of ['one', 'two', 'three', 'four']) await workflow(stage);
+  await workflow('fixed', 'worktree: { enabled: false }\n');
+
+  const plan = { workflowName: 'plan' };
+  const planned = { ...plan, outcome: 'planned' };
+  const answered = { ...plan, settled: 'answered' };
+  const withdrawn = { ...plan, settled: 'withdrawn' };
+  const inputs = { b: { input: 'i' } };
+  const shared = (event: string, id: string) =>
+    `binds the same ${event} to the same stage as ${pathOf(id)}: the stage starts once per file on the item`;
+  const chosen = (id: string) =>
+    `starts when option 'go' is chosen, as ${pathOf(id)} also does: both start on that answer`;
+  const inPlace = (checkout: string, run: string) => [
+    `workflow 'fixed' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: ${checkout}`,
+    `workflow 'fixed' runs in place (worktree.enabled: false), so it cannot take the ${run} run's checkout`,
+    "Workflow 'fixed' declares no inputs; a trigger cannot pass event-mapped input 'b'. Declare them under 'inputs:' in the workflow.",
+  ];
+  const noCheckout = `binding.launch.cwd '${gone}' does not exist, so this binding never starts; fix the path or remove the file`;
+  const unknownUser =
+    "the binding names unknown run-as user 'nobody', so this install refuses every new start of it";
+
+  /** What each file starts, on what, and the problems reported for it, by kind in file order. */
+  type Rule = {
+    starts: string;
+    on: Record<string, unknown>;
+    problems?: string[];
+    runAsUserId?: string;
+    cwd?: string;
+  };
+  const rules: Record<'runEnded' | 'runFailed' | 'asksSettled', Record<string, Rule>> = {
+    runEnded: {
+      'ended-1': { starts: 'one', on: planned, problems: [shared('outcome', 'ended-2')] },
+      'ended-2': { starts: 'one', on: planned, problems: [shared('outcome', 'ended-1')] },
+      'ended-3-linked': {
+        starts: 'one',
+        on: { ...planned, linked: { kind: 'part_of', holder: 'from' } },
+      },
+      'ended-4-self': {
+        starts: 'plan',
+        on: planned,
+        problems: [
+          "binding starts 'plan', the workflow whose end fires it: each run that completes with 'planned' starts another on the same item",
+        ],
+      },
+      'ended-5-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', outcome: 'x', inputs, checkout: 'ended-run' },
+        problems: [
+          "workflow 'fixed' declares no returns.outcome",
+          ...inPlace('ended-run', 'ended'),
+          "binding starts 'fixed', the workflow whose end fires it: each run that completes with 'x' starts another on the same item",
+        ],
+      },
+      'ended-6-outcome': {
+        starts: 'two',
+        on: { ...plan, outcome: 'plannned' },
+        problems: ["outcome 'plannned' is not one 'plan' completes with ('planned')"],
+      },
+      'ended-7-gone': { starts: 'one', on: planned, cwd: gone, problems: [noCheckout] },
+    },
+    runFailed: {
+      'failed-1': { starts: 'one', on: plan, problems: [shared('failure', 'failed-2')] },
+      'failed-2': { starts: 'one', on: plan, problems: [shared('failure', 'failed-1')] },
+      'failed-3-valid': { starts: 'two', on: plan },
+      'failed-4-self': {
+        starts: 'plan',
+        on: plan,
+        problems: [
+          "binding starts 'plan', the workflow whose failure fires it: each run that fails starts another on the same item",
+        ],
+      },
+      // Its definitions are not read, so only the user is reported.
+      'failed-5-unread': {
+        starts: 'two',
+        on: { workflowName: 'two' },
+        runAsUserId: 'nobody',
+        problems: [unknownUser],
+      },
+      'failed-6-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', inputs, checkout: 'ended-run' },
+        problems: [
+          "input 'b' reads 'i', which 'fixed' does not declare",
+          ...inPlace('ended-run', 'failed'),
+          "binding starts 'fixed', the workflow whose failure fires it: each run that fails starts another on the same item",
+        ],
+      },
+      'failed-7-missing': {
+        starts: 'three',
+        on: { workflowName: 'missing' },
+        problems: ["workflow 'missing' is not in this project"],
+      },
+    },
+    asksSettled: {
+      'settled-1': {
+        starts: 'one',
+        on: answered,
+        problems: [
+          shared('settlement', 'settled-2-any'),
+          chosen('settled-5-option'),
+          chosen('settled-6-option'),
+        ],
+      },
+      'settled-2-any': {
+        starts: 'one',
+        on: { ...plan, settled: 'any' },
+        problems: [
+          shared('settlement', 'settled-1'),
+          chosen('settled-5-option'),
+          chosen('settled-6-option'),
+        ],
+      },
+      'settled-3-valid': { starts: 'two', on: withdrawn },
+      // Starting the asking workflow again is the intended use.
+      'settled-4-self': { starts: 'plan', on: withdrawn },
+      'settled-5-option': {
+        starts: 'three',
+        on: { ...answered, option: 'go' },
+        problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-6-option')],
+      },
+      'settled-6-option': {
+        starts: 'four',
+        on: { ...answered, option: 'go' },
+        problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-5-option')],
+      },
+      'settled-7-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', settled: 'withdrawn', inputs, checkout: 'asking-run' },
+        problems: ["workflow 'fixed' declares no returns.asks", ...inPlace('asking-run', 'asking')],
+      },
+      'settled-8-gone': {
+        starts: 'one',
+        on: { ...answered, option: 'go' },
+        cwd: gone,
+        problems: [noCheckout],
+      },
+    },
+  };
+  const expected: Record<string, unknown[]> = {};
+  for (const [kind, files] of Object.entries(rules)) {
+    expected[kind] = [];
+    for (const [id, rule] of Object.entries(files)) {
+      const { starts, on, problems = [], runAsUserId = user.id, cwd = project } = rule;
+      const binding = {
+        bindingId: id,
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId,
+        resource: 'stage',
+        overlap: 'queue',
+        launch: { cwd, workflowName: starts, inputs: {}, isolation: { kind: 'default' } },
+      };
+      await writeFile(
+        pathOf(id),
+        JSON.stringify({ version: 1, sourceInstanceId: id, binding, on: { [kind]: on } })
+      );
+      const fix =
+        runAsUserId === user.id
+          ? `archon trigger remove ${id}`
+          : `set runAsUserId to a user this install knows (on the CLI: \`archon trigger whoami\` prints yours) in a copy of ${pathOf(id)} that keeps its name, then archon trigger add <copy>`;
+      expected[kind].push({
+        file: pathOf(id),
+        sourceInstanceId: id,
+        bindingId: id,
+        hostId: 'host',
+        [kind]: on,
+        workflowName: starts,
+        cwd,
+        problems,
+        ...(problems.length > 0 ? { fix } : {}),
+      });
+    }
+  }
+
+  const checked = (await check()) as unknown as Record<string, unknown>;
+
+  expect(checked.exitCode).toBe(1);
+  expect(checked.unread).toEqual([]);
+  expect(checked.counts).toEqual({ runEnded: 7, runFailed: 7, asksSettled: 8 });
+  // As text, so the order of the kinds and of the keys of an entry counts too.
+  const text = (value: unknown): string => JSON.stringify(value, null, 2);
+  const kinds = Object.keys(checked).filter(key => key in expected);
+  expect(text(Object.fromEntries(kinds.map(kind => [kind, checked[kind]])))).toBe(text(expected));
+  expect(Object.keys(checked.counts as object)).toEqual(Object.keys(rules));
+});
+
 /** A source plugin that observes, and describes each of its bindings. */
 const OBSERVER = `export default ({ bindings }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),

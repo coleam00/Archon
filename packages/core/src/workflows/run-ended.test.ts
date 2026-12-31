@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
+import { triggerConfigSchema, type EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
   SourceReceiptInput,
@@ -20,6 +20,8 @@ import {
   readStartFiles,
   readTriggerFileHosts,
   rebuiltStart,
+  startRevision,
+  triggerRevision,
   type OnBinding,
 } from './run-ended';
 import { itemAnswers, type ItemAnswers } from './item-answers';
@@ -1009,6 +1011,52 @@ describe('the triggers directory, each file read on its own', () => {
       ['c', 'factory-host'],
       ['d', 'factory-host'],
     ]);
+  });
+});
+
+/**
+ * A waiting start whose recorded revision differs from its file's is taken for an edited one,
+ * so these hashes hold across releases. A change here rebuilds every start that waits.
+ */
+test('the revision of a file of each kind is the one earlier releases recorded', async () => {
+  const directory = track(await mkdtemp(join(tmpdir(), 'archon-revisions-')));
+  const kinds = {
+    runEnded: {
+      workflowName: 'plan',
+      outcome: 'planned',
+      inputs: { plan: { result: '/plan' }, issue: { input: 'issue' } },
+      checkout: 'ended-run',
+    },
+    runFailed: {
+      workflowName: 'plan',
+      inputs: { issue: { input: 'issue' } },
+      checkout: 'ended-run',
+    },
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'answered',
+      option: 'go',
+      inputs: { answers: { answers: true } },
+      checkout: 'asking-run',
+    },
+  };
+  const revisions: Record<string, string> = {};
+  for (const [kind, form] of Object.entries(kinds)) {
+    const file = trigger({ cwd: '/project', sourceInstanceId: kind, on: { [kind]: form } });
+    await writeFile(join(directory, `${kind}.json`), JSON.stringify(file));
+    revisions[kind] = triggerRevision(triggerConfigSchema.parse(file));
+  }
+
+  const read = await readOnBindings(directory);
+
+  expect(read.unread).toEqual([]);
+  expect(
+    Object.fromEntries(read.bindings.map(file => [file.sourceInstanceId, startRevision(file)]))
+  ).toEqual(revisions);
+  expect(revisions).toEqual({
+    runEnded: '6141091f89fdaf2fcfc1572c816ab9d884171e8095a84088a23640b3879563e5',
+    runFailed: '23caf50cf5a3977eff555b50fd80b97d0d689c21d18bab2ac376a6dccb7756ae',
+    asksSettled: 'b26798c7850431d641805a1f5e58953b5407477d46a48008518490e0c58eb411',
   });
 });
 
