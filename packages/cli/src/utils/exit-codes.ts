@@ -54,8 +54,8 @@ export const OPERATION_EXITS = {
     failed: {
       code: 1,
       means:
-        'The run failed, was cancelled or lost its process, or the command failed or was\n' +
-        'used wrongly',
+        'The run failed, was cancelled or lost its process, or its start was refused while it\n' +
+        'was followed, or the command failed or was used wrongly',
     },
     interrupted: { code: 130, means: 'Ctrl-C stopped following; the start or its run goes on' },
   },
@@ -151,8 +151,7 @@ type CodesOf<E> = E extends Exits ? E[keyof E]['code'] : never;
 
 /** What command `P` ends with: 0, 1, or a code it declares. */
 export type CommandExit<P extends keyof typeof COMMAND_EXITS> =
-  | PlainExit
-  | CodesOf<(typeof COMMAND_EXITS)[P]>;
+  PlainExit | CodesOf<(typeof COMMAND_EXITS)[P]>;
 
 /** What the result of operation `N` gives: 0, 1, or a code it declares. */
 export type OperationExit<N> = N extends keyof typeof OPERATION_EXITS

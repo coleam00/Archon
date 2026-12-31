@@ -131,7 +131,8 @@ async function queuedBehindARun() {
           runId: first,
           start: { receiptId, outcome: 'matched', bindings: [] },
         },
-        project
+        project,
+        undefined
       ),
     get: (id: string) => json(() => workflowGetCommand(host, id, true)),
     wait: (id: string) => json(() => workflowWaitCommand(host, id, true, project, 0.01)),

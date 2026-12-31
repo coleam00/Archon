@@ -75,9 +75,7 @@ export interface RunLiveOwnerWatch {
 }
 
 export type RunLiveOwnerWatchResult =
-  | { kind: 'attached'; handle: RunLiveOwnerWatch }
-  | { kind: 'unreachable' }
-  | { kind: 'unproven' };
+  { kind: 'attached'; handle: RunLiveOwnerWatch } | { kind: 'unreachable' } | { kind: 'unproven' };
 
 export interface RunLiveOwnerStopLease {
   readonly pid: number;
@@ -90,8 +88,7 @@ export interface RunLiveOwnerStopLease {
 }
 
 type StopResponse =
-  | { kind: 'unsupported' }
-  | { kind: 'detached'; pid: number; windowsJob?: string };
+  { kind: 'unsupported' } | { kind: 'detached'; pid: number; windowsJob?: string };
 
 /**
  * Why a stop request got no termination lease.

@@ -5,7 +5,7 @@ import { useProxyHeader } from '../test-support/proxy-identity';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import webPush from 'web-push';
+import { sendNotification, WebPushError } from 'web-push';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowRun } from '@archon/core/db/workflows';
@@ -161,7 +161,7 @@ const payloads = (sender: { mock: { calls: unknown[][] } }): unknown[] =>
   sender.mock.calls.map(call => JSON.parse(String(call[1])));
 
 test('activation is quiet; new occurrences and terminal follow-ups survive repeated scans and restart', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const stale = await pause();
   await subscribeWebPush(destination, userId, subscription('one'));
@@ -223,10 +223,10 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
 
 test('empty activation survives restart and failure retries all browsers without a premature ledger row', async () => {
   let fail = true;
-  const sender = mock<typeof webPush.sendNotification>(async sub => {
+  const sender = mock<typeof sendNotification>(async sub => {
     expect(await listAttentionNotices([runId])).toEqual([]);
     if (fail && sub.endpoint.endsWith('/two'))
-      throw new webPush.WebPushError(
+      throw new WebPushError(
         'private endpoint in vendor message',
         503,
         {},
@@ -263,9 +263,9 @@ test('empty activation survives restart and failure retries all browsers without
 test.each([404, 410])(
   '%i removes only the expired browser and still sends to every other subscriber',
   async status => {
-    const sender = mock<typeof webPush.sendNotification>(async sub => {
+    const sender = mock<typeof sendNotification>(async sub => {
       if (sub.endpoint.endsWith('/expired'))
-        throw new webPush.WebPushError('gone', status, {}, '', sub.endpoint);
+        throw new WebPushError('gone', status, {}, '', sub.endpoint);
       return sent;
     });
     const destination = new WebPushDestination(new Set(), sender);
@@ -297,7 +297,7 @@ test.each([404, 410])(
 );
 
 test('a failed ledger write retries after sending, and no subscribers write no rows', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const router = new AttentionRouter([destination], new Set());
   await subscribeWebPush(destination, userId, subscription('one'));
@@ -328,7 +328,7 @@ test('a failed ledger write retries after sending, and no subscribers write no r
 });
 
 test('inline plugin conversations and their originless children are excluded; web conversations are selected', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
   await subscribeWebPush(destination, userId, subscription('one'));
@@ -364,7 +364,7 @@ test('inline plugin conversations and their originless children are excluded; we
 });
 
 test('an inline conversation is pushed once when its pause notice was not delivered', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
   await subscribeWebPush(destination, userId, subscription('one'));
@@ -461,8 +461,8 @@ test('VAPID keys are stable and owner-only', () => {
 });
 
 test('if every subscription expired, no delivery is recorded', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async sub => {
-    throw new webPush.WebPushError('gone', 410, {}, '', sub.endpoint);
+  const sender = mock<typeof sendNotification>(async sub => {
+    throw new WebPushError('gone', 410, {}, '', sub.endpoint);
   });
   const destination = new WebPushDestination(new Set(), sender);
   await subscribeWebPush(destination, userId, subscription('expired'));
@@ -515,7 +515,7 @@ test('unreadable origins remain diagnostics during activation and valid notice d
     ).rows;
   const before = await stored();
   const valid = await pause('baseline');
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   await subscribeWebPush(destination, userId, subscription('mixed'));
   expect(await listAttentionNotices([bad])).toEqual([]);
@@ -529,7 +529,7 @@ test('unreadable origins remain diagnostics during activation and valid notice d
 });
 
 test('one stall is pushed once across scans, a restart and overlapping calls; a later stall is a new push', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const open = await stall();
   await subscribeWebPush(destination, userId, subscription('one'));
@@ -574,7 +574,7 @@ test('one stall is pushed once across scans, a restart and overlapping calls; a 
 });
 
 test('a run pushed for a pause and a stall still gets its finish notice', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   await subscribeWebPush(destination, userId, subscription('one'));
   const router = new AttentionRouter([destination], new Set());
@@ -595,7 +595,7 @@ test('a run pushed for a pause and a stall still gets its finish notice', async 
 
 test('a stall whose process is gone, or that cleared before its turn to be sent, is not pushed', async () => {
   const runs: string[] = [];
-  const sender = mock<typeof webPush.sendNotification>(async (_subscription, payload) => {
+  const sender = mock<typeof sendNotification>(async (_subscription, payload) => {
     const { runId } = webPushPayloadSchema.parse(JSON.parse(String(payload)));
     for (const other of runs.filter(id => id !== runId)) await setCalls(other, []);
     return sent;
@@ -616,7 +616,7 @@ test('a stall whose process is gone, or that cleared before its turn to be sent,
 });
 
 test('a stall stays one when the first of its overdue calls finishes between two scans', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await stall([openCall(), laterCall]);
@@ -632,7 +632,7 @@ test('a stall stays one when the first of its overdue calls finishes between two
 
 test('a stall whose first call finished before its turn to be sent is sent with what is still open', async () => {
   const runs: string[] = [];
-  const sender = mock<typeof webPush.sendNotification>(async (_subscription, payload) => {
+  const sender = mock<typeof sendNotification>(async (_subscription, payload) => {
     const { runId } = webPushPayloadSchema.parse(JSON.parse(String(payload)));
     for (const other of runs.filter(id => id !== runId)) await setCalls(other, [laterCall]);
     return sent;
@@ -648,7 +648,7 @@ test('a stall whose first call finished before its turn to be sent is sent with 
 });
 
 test('a stall is sent once when nobody can tell whether its owner is gone', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await pause();
@@ -661,7 +661,7 @@ test('a stall is sent once when nobody can tell whether its owner is gone', asyn
 });
 
 test('a run from a chat thread is not pushed for its pause, which the thread shows, but is for its stall', async () => {
-  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const sender = mock<typeof sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
   await subscribeWebPush(destination, userId, subscription('one'));

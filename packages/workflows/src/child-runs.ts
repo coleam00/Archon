@@ -88,8 +88,7 @@ function childBaseBranch(
 
 /** A phase of a child launch either hands its value on or ends the launch with an outcome. */
 type ChildPhase<T> =
-  | { stopped: false; value: T }
-  | { stopped: true; outcome: ChildWorkflowOutcome };
+  { stopped: false; value: T } | { stopped: true; outcome: ChildWorkflowOutcome };
 
 const proceed = <T>(value: T): ChildPhase<T> => ({ stopped: false, value });
 

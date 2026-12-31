@@ -43,9 +43,7 @@ export interface UsageLimit {
  * that no longer exists, or credentials are stored and none is chosen.
  */
 export type CredentialChoice =
-  | { kind: 'named'; name: string }
-  | { kind: 'native' }
-  | { kind: 'refused' };
+  { kind: 'named'; name: string } | { kind: 'native' } | { kind: 'refused' };
 export type CredentialChoiceReader = (
   codebaseId: string | null,
   vendor: string

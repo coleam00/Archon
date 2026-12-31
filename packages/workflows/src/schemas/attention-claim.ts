@@ -78,9 +78,7 @@ export type AttentionClaimWrite =
 
 /** What a release did: nobody held the item, someone else does, or the holder let it go. */
 export type AttentionClaimRelease =
-  | { kind: 'released' }
-  | { kind: 'not_held' }
-  | { kind: 'held'; claim: AttentionClaim };
+  { kind: 'released' } | { kind: 'not_held' } | { kind: 'held'; claim: AttentionClaim };
 
 /**
  * The claims on attention items, keyed by the item's ref. The answer writes read the claim

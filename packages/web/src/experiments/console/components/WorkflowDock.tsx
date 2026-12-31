@@ -4,18 +4,11 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { runDetailPath, type Run } from '../primitives/run';
-import type { RunCounts } from '../skills/runs';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { nodeLabel } from '../lib/run-view';
-
-interface FeedData {
-  runs: Run[];
-  counts: RunCounts;
-  total: number;
-}
 
 interface WorkflowDockProps {
   projectId: string;
@@ -32,19 +25,15 @@ interface WorkflowDockProps {
  *   2+        → collapsed "Active workflows (N) ▸"; the chevron expands. "Active", as
  *               in the runs feed, because the tray also holds runs paused at a wait.
  *
- * Live via the dashboard SSE (which invalidates the shared runs cache).
+ * Live via the dashboard SSE (which invalidates every run list).
  */
 export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | null {
   const [expanded, setExpanded] = useState(false);
 
-  const { data } = useEntity<FeedData>(K.runs(projectId), () =>
-    skill.listRuns({ codebaseId: projectId })
-  );
+  const { data } = useEntity(K.activeRuns(projectId), () => skill.listActiveRuns(projectId));
 
   const withQuiet = useWithQuietElsewhere();
-  const active = (data?.runs ?? [])
-    .filter(r => r.status === 'running' || r.status === 'paused')
-    .map(withQuiet);
+  const active = (data?.runs ?? []).map(withQuiet);
   if (active.length === 0) return null;
 
   const single = active.length === 1;

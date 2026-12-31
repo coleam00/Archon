@@ -312,8 +312,7 @@ export type RunHistory = {
 };
 
 export type ItemInputRead =
-  | ({ kind: 'result' } & LatestResult)
-  | ({ kind: 'history' } & RunHistory);
+  ({ kind: 'result' } & LatestResult) | ({ kind: 'history' } & RunHistory);
 
 type ItemInputStore = Pick<IWorkflowStore, 'getItemRuns' | 'listEventsForRuns' | 'listItemAsks'>;
 

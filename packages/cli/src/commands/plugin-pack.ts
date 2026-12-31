@@ -25,6 +25,7 @@ import {
 } from '@archon/core/plugins/pack-source';
 import type { PluginRef, resolveSource } from '@archon/core/plugins/source';
 import { assertCompatible, stagingName, type PluginEnvironment } from '@archon/core/plugins/common';
+import { mutationWorkPath } from './publish-plugin';
 
 /** Where an installed pack came from, as its receipt records it. */
 type PackOrigin = { commit: string; tag?: string } | { folder: PackFolder };
@@ -47,18 +48,17 @@ interface StagedPack {
   origin: PackOrigin;
 }
 
-/** `install` with a staging folder in the plugins directory, so its tree can be renamed into place. */
+/**
+ * `install` with a staging folder on the plugins directory's filesystem, so its tree can be renamed
+ * into place. The plugin mutation lock removes it.
+ */
 export async function withPackStaging(
   env: PluginEnvironment,
   install: (staging: string) => Promise<void>
 ): Promise<void> {
-  const staging = join(env.pluginsDir, stagingName('pack'));
-  await mkdir(staging, { recursive: true });
-  try {
-    await install(staging);
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  const staging = join(mutationWorkPath(env.pluginsDir), stagingName('pack'));
+  await mkdir(staging);
+  await install(staging);
 }
 
 /**

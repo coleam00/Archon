@@ -266,8 +266,7 @@ function limiter(most: number): <T>(work: () => Promise<T>) => Promise<T> {
 
 /** A change to ask about: a URL with its run's audit rows, or the pull request on a run's item's branches. */
 type Change =
-  | { kind: 'url'; url: string; audits: readonly unknown[] }
-  | { kind: 'branch'; run: string };
+  { kind: 'url'; url: string; audits: readonly unknown[] } | { kind: 'branch'; run: string };
 type ChangeAnswer = z.infer<typeof forgeSubjectsResponseSchema>['changes'][number];
 type ShownAnswer = Omit<ChangeAnswer, 'run'>;
 

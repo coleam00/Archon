@@ -14,9 +14,7 @@ import { runSubprocessUntilRunStops } from './run-control';
 
 /** What one `until_bash` check decided. A cancelled run stops the loop through its caller. */
 export type UntilBashOutcome =
-  | { kind: 'completed' }
-  | { kind: 'not_completed' }
-  | { kind: 'cancelled'; message: string };
+  { kind: 'completed' } | { kind: 'not_completed' } | { kind: 'cancelled'; message: string };
 
 /**
  * Run a `loop` or `loop_group` node's `until_bash` for one iteration: exit 0 completes it,

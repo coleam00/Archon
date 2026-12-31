@@ -349,7 +349,7 @@ describe('bash node parsing', () => {
   });
 
   it('reports an ignored AI field to the author, not only to the log (#3324)', () => {
-    // The defect this closes: the drop was announced by a pino line alone, which
+    // The defect this closes: the drop was announced by a log line alone, which
     // neither `archon validate workflows` nor `archon workflow list` renders — both
     // read parseWarnings. A field the engine drops has to appear in that list.
     mockLogger.debug.mockClear();

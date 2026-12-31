@@ -89,8 +89,7 @@ type NoRunArtifactFile =
   | { kind: 'unreadable'; error: Error };
 
 export type ResolvedRunArtifact =
-  | { kind: 'file'; realPath: string; size: number; modifiedAt: Date }
-  | NoRunArtifactFile;
+  { kind: 'file'; realPath: string; size: number; modifiedAt: Date } | NoRunArtifactFile;
 
 export type RunArtifactContent = { kind: 'file'; bytes: Buffer } | NoRunArtifactFile;
 

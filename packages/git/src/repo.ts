@@ -134,9 +134,7 @@ export async function listChildRepos(rootPath: string): Promise<string[]> {
  * Git errors (not a repo, permission denied) propagate.
  */
 export type RemoteChoice =
-  | { kind: 'remote'; name: string }
-  | { kind: 'none' }
-  | { kind: 'ambiguous'; remotes: string[] };
+  { kind: 'remote'; name: string } | { kind: 'none' } | { kind: 'ambiguous'; remotes: string[] };
 
 export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });

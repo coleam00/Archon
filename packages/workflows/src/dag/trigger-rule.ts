@@ -6,8 +6,7 @@ import { evaluateCondition } from '../condition-evaluator';
 import { formatIncludeBoundaryId } from '../skip-cause';
 
 export type TriggerRuleDecision =
-  | { decision: 'run' }
-  | { decision: 'skip'; cause: SkipCause; error?: unknown };
+  { decision: 'run' } | { decision: 'skip'; cause: SkipCause; error?: unknown };
 
 export interface TriggerRuleUpstream {
   id: string;

@@ -31,19 +31,10 @@ const parallelRun: Run = {
 
 describe('WorkflowDock', () => {
   test('renders every active node for a parallel run', () => {
-    const cacheKey = K.runs('project-parallel');
+    const cacheKey = K.activeRuns('project-parallel');
     set(cacheKey, {
+      askedAt: 0,
       runs: [parallelRun],
-      counts: {
-        all: 1,
-        running: 1,
-        paused: 0,
-        failed: 0,
-        completed: 0,
-        cancelled: 0,
-        pending: 0,
-      },
-      total: 1,
     });
 
     try {

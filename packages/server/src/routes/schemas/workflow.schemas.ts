@@ -526,11 +526,24 @@ export const listArtifactsResponseSchema = z
 
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
-  status: workflowRunStatusSchema.optional(),
+  status: z
+    .string()
+    .transform(text => text.split(','))
+    .pipe(z.tuple([workflowRunStatusSchema], workflowRunStatusSchema))
+    .optional()
+    .openapi({
+      description: `Keep only the runs in one of these statuses, comma-separated (${workflowRunStatusSchema.options.join(', ')}). The counts per status ignore it.`,
+    }),
   codebaseId: z.string().optional(),
-  search: z.string().optional(),
+  search: z.string().optional().openapi({
+    description:
+      'Keep only the runs whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored.',
+  }),
   after: instantSchema.optional(),
   before: instantSchema.optional(),
+  endedAfter: instantSchema.optional().openapi({
+    description: 'Keep only the runs that ended at or after this time, an ISO date.',
+  }),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
 });

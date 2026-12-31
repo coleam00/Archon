@@ -1,5 +1,4 @@
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
 import {
@@ -262,7 +261,6 @@ function commonRunOptions(
       request.host.deps
     ),
     onExecutionClaimed,
-    ...foregroundCaller(request.detachedProcessOwner),
   };
 }
 

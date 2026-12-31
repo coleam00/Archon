@@ -215,7 +215,7 @@ Each test should capture the full command output for the final report. If a test
 
 **Common failures:**
 
-- Exit code non-zero → pino-pretty crash (#960) or similar startup failure
+- Exit code non-zero → startup failure
 - Wrong version reported → binary is stale or the build script failed to update `bundled-build.ts`
 - `Build: source (bun)` → `BUNDLED_IS_BINARY` was not set to `true` during the build (regression of #979)
 - No `Git commit:` line → build script did not capture the commit
@@ -283,7 +283,6 @@ cd "$TESTREPO"
 - `Claude Code not found` → no binary at any of the three places above. Install Claude Code or set `CLAUDE_BIN_PATH`.
 - `Module not found "/Users/runner/..."` → regression of #1210: the resolver was bypassed and the SDK's `import.meta.url` fallback leaked a build-host path. Investigate `packages/providers/src/claude/provider.ts` and the resolver.
 - `Credential preflight failed` / `Credit balance is too low` → the login, not the binary: check `archon doctor`
-- `unable to determine transport target for "pino-pretty"` → #960 regression, binary crashes on TTY
 - `package.json not found (bad installation?)` → #961 regression, `isBinaryBuild` detection broken
 
 ### Test 3b — The resolver says where it found Claude

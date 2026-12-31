@@ -1,5 +1,6 @@
 /** GitHub work items: reads, listing, creation, labels, body edits and closing. */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   contentDigest,
@@ -612,7 +613,7 @@ export async function handleGithubWorkItemList(
     fetchImpl,
     token,
     `${root}/repos/${path}/issues?state=open&labels=${encodeURIComponent(request.label)}`,
-    raw => z.array(issueSchema.extend({ updated_at: z.iso.datetime({ offset: true }) })).parse(raw)
+    raw => z.array(issueSchema.extend({ updated_at: isoTime({ offset: true }) })).parse(raw)
   );
   return {
     operationId: request.operationId,
@@ -634,7 +635,7 @@ export async function handleGithubWorkItemList(
 const issueEventSchema = z.object({
   id: z.number().int(),
   event: z.string(),
-  created_at: z.iso.datetime({ offset: true }),
+  created_at: isoTime({ offset: true }),
   actor: userSchema.optional(),
   label: z.object({ name: z.string().min(1) }).optional(),
 });
@@ -686,7 +687,7 @@ export async function handleGithubWorkItemLabelAdded(
   };
 }
 
-const openedIssueSchema = issueSchema.extend({ created_at: z.iso.datetime({ offset: true }) });
+const openedIssueSchema = issueSchema.extend({ created_at: isoTime({ offset: true }) });
 
 /**
  * The open issues created at or after `since`, newest first; the read stops at the first one

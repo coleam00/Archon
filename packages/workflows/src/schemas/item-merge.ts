@@ -16,11 +16,6 @@ export const itemMergeChangeSchema = z
 export const itemMergeCommitSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u, { error: 'must be a full lowercase commit hash' });
-/** The merge time a caller reports: ISO, with an offset so it names one instant. */
-export const itemMergeAtSchema = z.iso.datetime({
-  offset: true,
-  error: 'must be an ISO time with an offset, such as 2026-11-02T10:00:00Z',
-});
 
 export const itemMergeSchema = z.object({
   change: itemMergeChangeSchema,

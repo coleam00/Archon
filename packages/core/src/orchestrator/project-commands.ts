@@ -1,7 +1,7 @@
 /**
- * Chat project commands: /remove-project, /setproject and /detach-project. A project is
- * registered, moved and removed through the `projectAdd`, `projectMove` and `projectRemove`
- * operations.
+ * Chat project commands: /setproject and /detach-project, which choose a conversation's project.
+ * A project is registered, moved and removed through the `projectAdd`, `projectMove` and
+ * `projectRemove` operations.
  */
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase } from '../schemas/codebase';
@@ -9,9 +9,6 @@ import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import { invokeOperation } from '../operations/operation';
-import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
-import { UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import { getLog } from './agent-log';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import { parseSlashCommand } from '../utils/command-args';
@@ -33,44 +30,6 @@ function ambiguousProjectReply(
 ): string {
   const lines = candidates.map(c => `  - ${c.id}: ${c.name} (${c.default_cwd})`).join('\n');
   return `"${spec}" matches more than one project:\n${lines}\n${remedy}`;
-}
-
-/**
- * Handle /remove-project command: runs the `projectRemove` operation, which owns who may remove
- * a project, which one the words name and every refusal. The words are the project's id,
- * name or key, quoted or not.
- */
-export async function handleRemoveProject(
-  message: string,
-  conversation: Pick<Conversation, 'id' | 'platform_type'>,
-  actor: RunActor,
-  operatorDeps: OperatorDeps
-): Promise<string> {
-  const project = parseSlashCommand(message).args.join(' ');
-  if (!project) return 'Usage: /remove-project <id|name|key>';
-  try {
-    const outcome = await invokeOperation(
-      operatorOperations.projectRemove,
-      operatorDeps,
-      { project },
-      actor,
-      conversation.platform_type
-    );
-    if (!outcome.ok) {
-      getLog().warn(
-        { conversationId: conversation.id, refusal: outcome.refusal.code },
-        'project.remove_refused'
-      );
-      return outcome.refusal.message;
-    }
-    const { removed } = outcome.result;
-    getLog().info({ name: removed.name, id: removed.id }, 'project.remove_completed');
-    return `Project "${removed.name}" removed.`;
-  } catch (error) {
-    if (!(error instanceof UserLookupFailedError)) throw error;
-    getLog().error({ err: error.cause }, 'project.remove_caller_lookup_failed');
-    return error.message;
-  }
 }
 
 /**

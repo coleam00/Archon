@@ -38,8 +38,7 @@ export type WorktreeSetupDeps = Parameters<typeof resolveWorkflowGithubEnvironme
 };
 
 type SetupRetention =
-  | { standalone: true }
-  | { logDir: string; workflowRunId: string; label: string };
+  { standalone: true } | { logDir: string; workflowRunId: string; label: string };
 type SetupAttribution = { parentNodeId: string; childIndex: number };
 type SetupFailureKind = WorktreePostCreateError['failureKind'];
 

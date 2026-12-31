@@ -1281,7 +1281,9 @@ describe('project storage collisions', () => {
       repository_url: 'https://github.com/acme/fork.git',
       default_cwd: join(root, 'removed-worktree'),
     });
-    await expect(registerRepository(repo)).rejects.toThrow('/remove-project "acme/fork"');
+    await expect(registerRepository(repo)).rejects.toThrow(
+      '\n  archon project remove --project acme/fork\n'
+    );
 
     await deleteProject(gone);
     const registered = await registerRepository(repo);

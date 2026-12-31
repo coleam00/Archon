@@ -151,18 +151,10 @@ export function registerDashboardRunsRoute(
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
-        c,
-        dashboardRunsQuerySchema
-      );
+      const { search, ...filters } = getValidatedQuery(c, dashboardRunsQuerySchema);
       const result = await workflowDb.listDashboardRuns({
-        status,
-        codebaseId,
+        ...filters,
         search: search?.trim() || undefined,
-        after,
-        before,
-        limit,
-        offset,
       });
       const progress = await readDashboardRunProgress(result.runs);
       return c.json({

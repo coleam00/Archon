@@ -21,8 +21,7 @@ export interface SourceAdmissionStore extends DeliveryChecks {
 }
 
 export type SourceAdmission =
-  | { outcome: 'conflict' }
-  | { outcome: 'accepted'; receiptId: string; replay: boolean };
+  { outcome: 'conflict' } | { outcome: 'accepted'; receiptId: string; replay: boolean };
 
 /** A check of the acceptance itself failed, so nothing was recorded. */
 export class SourceAcceptanceRefusedError extends Error {}

@@ -196,7 +196,7 @@ describe('rerunning the wizard over a saved file', () => {
   });
 
   it('cancelling the replace question changes nothing', async () => {
-    fixture.keepSaved = fixture.cancelled;
+    fixture.keepSaved = prompts.CANCEL_SYMBOL;
     fixture.allowedUsers = 'bob';
     const original = 'GITHUB_ALLOWED_USERS=alice\n';
     writeFileSync(fixture.target, original);

@@ -9,11 +9,7 @@ import type { RunActor } from '../operations/run-authorization';
 import type { OperatorDeps } from '../operations/operator-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
-import {
-  handleDetachProject,
-  handleRemoveProject,
-  handleSetProject,
-} from '../orchestrator/project-commands';
+import { handleDetachProject, handleSetProject } from '../orchestrator/project-commands';
 import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
@@ -84,15 +80,6 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     phase: 'conversation',
     handler: ({ conversation, args, surface }) =>
       handleWorkflowCommand(conversation, args, surface),
-  },
-  {
-    name: 'remove-project',
-    args: '<id|name|key>',
-    summary: 'Remove a registered project, by id, name or key',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message, conversation, actor, operatorDeps }) =>
-      projectReply(handleRemoveProject(message, conversation, actor, operatorDeps)),
   },
   {
     name: 'setproject',

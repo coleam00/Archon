@@ -131,8 +131,7 @@ export type CheckoutRemovalLease = { force: true } | { force?: false; release?: 
 
 /** A removal claim's outcome: refused because the checkout is held, or `remove`'s result. */
 export type CheckoutRemoval<T> =
-  | { kind: 'held'; holder: CheckoutHolder }
-  | { kind: 'claimed'; result: T };
+  { kind: 'held'; holder: CheckoutHolder } | { kind: 'claimed'; result: T };
 
 /** How a removal that found the checkout held names what kept it. */
 export type HeldCheckoutReason = `${string}; checkout kept`;

@@ -15,8 +15,7 @@ import { declaredInputNames } from './workflow-inputs';
 
 /** The two forms an outcome property may take: a boolean, or a string with an `enum`. */
 export type OutcomeForm =
-  | { readonly kind: 'boolean' }
-  | { readonly kind: 'enum'; readonly values: readonly string[] };
+  { readonly kind: 'boolean' } | { readonly kind: 'enum'; readonly values: readonly string[] };
 
 function plainObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

@@ -13,11 +13,11 @@ import { recordForgeMerge } from '@archon/workflows/item-merge-record';
 import { itemChangeSchema } from '@archon/workflows/schemas/item-change';
 import {
   forgeMergeRecordSchema,
-  itemMergeAtSchema,
   itemMergeChangeSchema,
   itemMergeCommitSchema,
   itemMergeRecordedSchema,
 } from '@archon/workflows/schemas/item-merge';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { itemAct } from './item-act';
@@ -112,7 +112,10 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
 const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
   input: itemTargetSchema.extend({
     change: itemMergeChangeSchema,
-    at: itemMergeAtSchema,
+    at: isoTime({
+      offset: true,
+      error: 'must be an ISO time with an offset, such as 2026-11-02T10:00:00Z',
+    }),
     commit: itemMergeCommitSchema.optional(),
     branch: z
       .string()

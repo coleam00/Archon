@@ -325,7 +325,7 @@ export async function createFileWorkflowStore(
             workingPath: path,
           });
           if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
-            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
           checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);

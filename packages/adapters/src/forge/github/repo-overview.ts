@@ -3,6 +3,7 @@
  * call, or two for a token with no user account.
  */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   REPO_OVERVIEW_DEFAULT_LIMIT,
@@ -83,7 +84,7 @@ const itemSchema = z.object({
   number: z.number().int().positive(),
   title: z.string(),
   url: z.url(),
-  updatedAt: z.iso.datetime({ offset: true }),
+  updatedAt: isoTime({ offset: true }),
   author: graphqlActorSchema,
   labels: z.object({ nodes: z.array(z.object({ name: z.string().min(1) })) }).nullable(),
 });

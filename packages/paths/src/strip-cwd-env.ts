@@ -209,7 +209,7 @@ function readCwdEnvFiles(cwd: string): CwdEnvFile[] {
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
     const filepath = resolve(cwd, filename);
     // dotenv.config with processEnv:{} parses without writing to process.env.
-    // quiet:true suppresses dotenv's `[dotenv@...] injecting env …` tip line —
+    // quiet:true suppresses dotenv's own `injected env` line —
     // which always reports (0) here because processEnv:{} is a throwaway object
     // and would mislead operators into thinking the file was empty (see #1302).
     const result = config({ path: filepath, processEnv: {}, quiet: true });

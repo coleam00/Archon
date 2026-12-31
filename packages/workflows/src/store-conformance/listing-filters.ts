@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
 import type { ListDashboardRunsOptions } from '../schemas/workflow-run-listing';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { create } from './fixtures';
+import { CONFORMANCE_CODEBASE_ID, create } from './fixtures';
 
 export function describeListingFilterConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('run list time and search filters', () => {
@@ -15,7 +15,7 @@ export function describeListingFilterConformance(getHarness: () => WorkflowStore
 
     /** The ids a filter lists, after checking that the total and the counts describe the same set. */
     const listedIds = async (
-      filter: Pick<ListDashboardRunsOptions, 'search' | 'after' | 'before'>
+      filter: Pick<ListDashboardRunsOptions, 'search' | 'after' | 'before' | 'endedAfter'>
     ): Promise<string[]> => {
       const { runs, total, counts } = await store.listWorkflowRuns(filter);
       expect({ total, all: counts.all }).toEqual({ total: runs.length, all: runs.length });
@@ -51,6 +51,50 @@ export function describeListingFilterConformance(getHarness: () => WorkflowStore
         ['ünder', []],
       ] as const)
         expect(await listedIds({ search }), search).toEqual([...ids]);
+    });
+    test('search finds a run by its project name and by the start of its id', async () => {
+      const inProject = await create(store, {
+        workflow_name: 'build',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+      });
+      const elsewhere = await create(store, { workflow_name: 'build' });
+      const project = (await store.getCodebase(CONFORMANCE_CODEBASE_ID))?.name ?? '';
+      expect(project).not.toBe('');
+      expect(await listedIds({ search: project.slice(1).toUpperCase() })).toEqual([inProject.id]);
+      expect(await listedIds({ search: elsewhere.id.slice(0, 13).toUpperCase() })).toEqual([
+        elsewhere.id,
+      ]);
+      // An id matches from its start only.
+      expect(await listedIds({ search: elsewhere.id.slice(1) })).toEqual([]);
+    });
+    test('endedAfter keeps the runs that ended at or after a time, and no live run', async () => {
+      const at = new Date('2026-01-01T12:00:00Z');
+      const ended: string[] = [];
+      for (const end of ['complete', 'fail', 'cancel'] as const) {
+        const run = await create(store);
+        await store.claimPendingWorkflowRun(run.id);
+        if (end === 'complete') await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+        else if (end === 'fail') await store.failWorkflowRun(run.id, 'boom');
+        else await store.cancelWorkflowRun(run.id);
+        await harness.backdate(run.id, { completed_at: at });
+        ended.push(run.id);
+      }
+      // Started later than the time, and still live.
+      await create(store);
+      expect(await listedIds({ endedAfter: at })).toEqual(ended.sort());
+      expect(await listedIds({ endedAfter: new Date('2026-01-01T12:00:01Z') })).toEqual([]);
+    });
+    test('pages over runs that started together list each once', async () => {
+      const ids: string[] = [];
+      for (let n = 0; n < 5; n++) {
+        const { id } = await create(store);
+        await harness.backdate(id, { started_at: new Date('2026-01-01T12:00:00Z') });
+        ids.push(id);
+      }
+      const paged: string[] = [];
+      for (let offset = 0; offset < ids.length; offset += 2)
+        paged.push(...(await store.listWorkflowRuns({ limit: 2, offset })).runs.map(run => run.id));
+      expect(paged.sort()).toEqual(ids.sort());
     });
   });
 }

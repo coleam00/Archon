@@ -11,6 +11,7 @@ import {
 import { ProjectRegistrationError } from '@archon/core/services/registration-remote';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
+import { callingRunId } from '../utils/calling-node';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 import { followStartedRun } from './workflow-run-follow';
 
@@ -54,6 +55,8 @@ export async function chatCommand(
   cwd: string,
   project?: string
 ): Promise<CommandExit<'chat'>> {
+  // Read before anything starts, so a malformed identity is refused with nothing to undo.
+  const caller = callingRunId();
   let codebaseId: string | undefined;
   if (project === undefined) {
     codebaseId = await projectOfFolder(host, cwd);
@@ -79,7 +82,7 @@ export async function chatCommand(
   for (const start of started) {
     const announce = (runId: string): Promise<void> =>
       adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));
-    const ended = await followStartedRun(host, start, cwd, announce);
+    const ended = await followStartedRun(host, start, cwd, caller, announce);
     if (ended > code) code = ended;
   }
   return code;

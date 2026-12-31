@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Env, Hono, Schema } from 'hono';
-import { serveStatic } from 'hono/bun';
+import { serveStatic } from '@hono/bun';
 import { renderIndexHtml } from './base-path';
 
 /**

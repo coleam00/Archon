@@ -184,8 +184,8 @@ export async function checkoutRefusal(
  * accept it, and a NULL `active_phase_started_at` falls to `started_at`. The file store's
  * `endedAt` states the same rule in TypeScript; the store conformance case 'cleanup ages %s runs
  * by when they ended, and older writers by their latest start' holds the two together on SQLite,
- * PostgreSQL and the file store. `idx_workflow_runs_ended_failed` and `_ended_named` index this
- * expression, so it cannot change without them (sqlite-migrations.test.ts).
+ * PostgreSQL and the file store. `idx_workflow_runs_ended`, `_ended_failed` and `_ended_named` index
+ * this expression, so it cannot change without them (sqlite-migrations.test.ts).
  */
 export function runEndedAt(alias?: string): string {
   const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);

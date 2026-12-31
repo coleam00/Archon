@@ -1,3 +1,4 @@
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   forgeSubjectRefSchema,
@@ -180,8 +181,8 @@ export const forgeEventEnvelopeSchema = z.object({
   sourceInstanceId: z.string().min(1),
   deliveryId: z.string().min(1).nullable(),
   contentDigest: z.string().min(1),
-  receivedAt: z.iso.datetime({ offset: true }),
-  occurredAt: z.iso.datetime({ offset: true }).nullable(),
+  receivedAt: isoTime({ offset: true }),
+  occurredAt: isoTime({ offset: true }).nullable(),
   sourceActor: sourceActorSchema.nullable().optional(),
   event: forgeEventSchema,
 });

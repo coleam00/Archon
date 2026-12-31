@@ -30,7 +30,6 @@ describe('CommandHandler', () => {
       'detach-project',
       'help',
       'init',
-      'remove-project',
       'reset',
       'setproject',
       'status',
@@ -94,6 +93,12 @@ describe('CommandHandler', () => {
           command: '/workflow reset-sessions deploy',
           // The reply names the conversation it was typed in, so the command runs as shown.
           cli: 'archon workflow reset-sessions --workflow <name> --scope conv-123',
+          webUi: false,
+          assistant: 'Ask the assistant',
+        },
+        {
+          command: '/remove-project my-app',
+          cli: 'archon project remove --project <id|name|key>',
           webUi: false,
           assistant: 'Ask the assistant',
         },

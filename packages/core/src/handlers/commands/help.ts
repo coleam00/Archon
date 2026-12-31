@@ -71,8 +71,8 @@ export function formatSpellings(spellings: readonly string[]): string {
 
 /**
  * `/help`. The command lists render from `helpEntries`, so help names every
- * command that works on `surface` and every `/workflow` subcommand. The run-control
- * list renders from the removed-command tables, so it names each CLI command a
+ * command that works on `surface` and every `/workflow` subcommand. The operator
+ * command list renders from the removed-command tables, so it names each CLI command a
  * removed chat command points to, with this conversation's id where one takes it.
  */
 export function helpCommand(
@@ -87,7 +87,7 @@ export function helpCommand(
       .map(e => `- ${formatSpellings(e.spellings)} — ${e.summary}`);
   const projectLines = groupLines('projects');
   if (surface.projectChoice !== undefined) projectLines.unshift(`- ${surface.projectChoice}`);
-  const runControlLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
+  const operatorLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
     .flatMap(removed => insteadIn(removed, conversationId))
     .map(command => `- \`${command}\``);
   return {
@@ -112,9 +112,9 @@ ${projectLines.join('\n')}
 **Session**
 ${groupLines('session').join('\n')}
 
-**Run control**
-Chat commands do not operate runs, worktrees or saved sessions. Use the CLI, or the run's controls in the Web UI:
-${runControlLines.join('\n')}
+**Operator commands**
+Chat commands perform no operator operation. Ask the assistant, or use the CLI; a run's controls are also in the Web UI:
+${operatorLines.join('\n')}
 - \`archon workflow logs <run-id>\` and the rest of \`archon --help\`
 
 ### Tips
