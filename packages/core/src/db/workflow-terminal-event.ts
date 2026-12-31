@@ -30,15 +30,16 @@ export async function observeRunTerminalArtifacts(id: string): Promise<TerminalA
 }
 
 /**
- * Store what a run cancelled in this transaction has spent (`runEndUsageWrite`), before its
- * terminal event. `run` is its row as locked before the cancel, so this takes no further lock.
+ * Store what a run ended in this transaction has spent (`runEndUsageWrite`), before its
+ * terminal event. `run` is its row as locked before that end, so this takes no further lock.
  */
 export async function writeEndUsage(
   query: IDatabase['query'],
   run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'> | undefined,
-  usage: RunEndUsage | undefined
+  usage: RunEndUsage | undefined,
+  end?: 'cancelled' | 'failed'
 ): Promise<void> {
-  const write = run && runEndUsageWrite(run, usage);
+  const write = run && runEndUsageWrite(run, usage, end);
   if (!run || !write) return;
   await mergeMetadata(
     { table: 'remote_agent_workflow_runs', id: run.id },

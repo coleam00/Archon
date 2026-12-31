@@ -267,6 +267,6 @@ async function executeProbe(
         kind: 'incomplete',
         check: { exitCode: failure.code, diagnostic: userMessage },
       };
-    throw new Error(failure.signal ? `${userMessage} [signal ${failure.signal}]` : userMessage);
+    throw new Error(userMessage);
   }
 }

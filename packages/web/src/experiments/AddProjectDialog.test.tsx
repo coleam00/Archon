@@ -45,6 +45,7 @@ mock.module('./console/skills', () => ({
   getMetrics: mock(),
   getMetricViews: mock(),
   getProjectForge: mock(),
+  getRunGraph: mock(),
   listPlugins: mock(),
   listMarketplace: mock(),
   answerAttentionItem: mock(),

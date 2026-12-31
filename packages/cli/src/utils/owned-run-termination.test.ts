@@ -47,6 +47,9 @@ function runStore(run: WorkflowRun | null) {
     getWorkflowRun: async () => run,
     listHolds: async () => ({ holds: [], allows: [] }),
     getRunAncestry: async () => [],
+    getWorkflowRunsByIds: async () => (run ? [run] : []),
+    listUsageHistories: async () => new Map(),
+    findChildRuns: async () => [],
     setRunHold: async (): Promise<never> => {
       throw new Error('Unexpected run hold');
     },
@@ -169,6 +172,7 @@ posixOnly(
       exitReason: 'process_terminated',
       signal: 'SIGTERM',
       expectedExecutionClaim: null,
+      usage: { rows: [] },
     });
     expect(result.descendantAliveAtFail).toBe(false);
     expect(result.settledAtFail).toBe(false);
@@ -260,6 +264,7 @@ posixOnly('a genuine interrupt also ends detached command groups', async () => {
     exitReason: 'process_terminated',
     signal: 'SIGTERM',
     expectedExecutionClaim: null,
+    usage: { rows: [] },
   });
   expect(result.descendantAliveAtFail).toBe(false);
   expect(result.settledAtFail).toBe(false);

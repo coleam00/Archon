@@ -484,7 +484,7 @@ nodes:${node}
     };
     expect(parseItemAsks([ask])).toEqual({ asks: [ask] });
     expect(parseItemAsks([{ ...ask, recommendation: { option: 'keep', why: 'x' } }])).toEqual({
-      problem: "[0].recommendation.option names 'keep', which is not one of the ask's options",
+      problems: ["[0].recommendation.option names 'keep', which is not one of the ask's options"],
     });
     expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema())).toEqual([]);
   });
@@ -731,7 +731,7 @@ nodes:
     );
     const unnamed = { ...ask, options, other: false as const };
     expect(opened).toEqual({ asks: [{ ...unnamed, name: 'route' }, unnamed, unnamed] });
-    if ('problem' in opened) throw new Error(opened.problem);
+    if ('problems' in opened) throw new Error(opened.problems.join('; '));
     expect(storedItemAskSchema.parse(opened.asks[0])).toEqual(opened.asks[0]);
   });
 
@@ -767,7 +767,9 @@ nodes:
       expect([name, 'asks' in parseItemAsks([asked(name)], { names: true })]).toEqual([name, ok]);
     }
     expect(parseItemAsks([asked('@scope/pkg'), asked('@scope/pkg')], { names: true })).toEqual({
-      problem: "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+      problems: [
+        "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+      ],
     });
   });
 
@@ -778,7 +780,7 @@ nodes:
       { id: 'take-as-is', does: 'd', cost: 'c' },
     ];
     expect(parseItemAsks([named, named], { names: ['route'], options })).toEqual({
-      problem: "[1].name 'route' is already the name of another ask; each name is used once",
+      problems: ["[1].name 'route' is already the name of another ask; each name is used once"],
     });
   });
 

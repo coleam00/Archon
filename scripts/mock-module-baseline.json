@@ -1371,7 +1371,6 @@
       "getRun",
       "getUpdateCheck",
       "getUserAiPrefs",
-      "getWorkflowGraph",
       "interpretPollStatus",
       "listConversations",
       "listEnvVarKeys",
