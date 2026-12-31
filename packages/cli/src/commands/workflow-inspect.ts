@@ -47,8 +47,11 @@ import type {
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
-import type { ElsewhereFacts, UnfinishedSubRun } from '@archon/workflows/owner-observation';
-import { inspectAttentionLines, type RunInspectContext } from './workflow-inspect-attention';
+import {
+  inspectAttentionLines,
+  statusAttentionLines,
+  type RunInspectContext,
+} from './workflow-inspect-attention';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
@@ -90,9 +93,9 @@ export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
-  notice?: RecordedWorkflowNotice,
-  owner?: RunOwnerObservation | null,
-  inspect?: Partial<RunInspectContext>
+  notice: RecordedWorkflowNotice | undefined,
+  owner: RunOwnerObservation | null | undefined,
+  inspect: RunInspectContext | null
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
@@ -106,9 +109,9 @@ export async function printStatusRun(
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   const limit = await readRunLimit(host.deps.store, run);
-  for (const line of inspectAttentionLines(run, limit, inspect)) console.log(`  ${line}`);
+  for (const line of statusAttentionLines(run, limit, inspect)) console.log(`  ${line}`);
   printEventWaitLine(run);
-  if (!inspect?.elsewhere) await printStallMessages(host, run);
+  if (inspect?.elsewhere === null) await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printDefinitions(run);
@@ -586,13 +589,7 @@ export function printRunDetail(
     limit?: LimitFailure;
     /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
     capacityWait?: CapacityWait;
-    /** The unfinished sub-runs of a run paused on them; none for any other run. */
-    subRuns: readonly UnfinishedSubRun[];
-    /** Facts for a running sub-run whose process went quiet on another host (`waitedOnElsewhere`). */
-    elsewhere?: ElsewhereFacts | null;
-    /** True when a paused parent's sub-runs have all ended and its own owner is unreachable. */
-    blockedParentOwnerLost?: boolean;
-  }
+  } & RunInspectContext
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
   console.log(`  ID:     ${run.id}`);
@@ -660,21 +657,12 @@ function printFailedNodeError(terminalRecord: TerminalRecord, runError = ''): vo
  * resume. A run ready to continue while other runs keep it out of its resource is past its wait,
  * so the resource is all it waits for.
  */
-function printRunPauseLines(
-  run: WorkflowRun,
-  {
-    limit,
-    capacityWait,
-    subRuns,
-    elsewhere,
-    blockedParentOwnerLost,
-  }: Parameters<typeof printRunDetail>[1]
-): void {
-  if (capacityWait) {
-    for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
+function printRunPauseLines(run: WorkflowRun, detail: Parameters<typeof printRunDetail>[1]): void {
+  if (detail.capacityWait) {
+    for (const line of capacityWaitLines(detail.capacityWait)) console.log(`  ${line}`);
     return;
   }
-  const lines = inspectAttentionLines(run, limit, { subRuns, elsewhere, blockedParentOwnerLost });
+  const lines = inspectAttentionLines(run, detail.limit, detail, 'detail');
   for (const line of lines) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;

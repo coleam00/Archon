@@ -24,9 +24,21 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
   const printed = (): string =>
     consoleSpy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
 
-  async function seedParentAndRemoteSubRun(opts: {
-    seenMinutesAgo: number | null;
-    stalled: boolean;
+  const localOwner = (pid: number) => {
+    const uid = process.getuid?.();
+    return { host: hostname(), pid, ...(uid === undefined ? {} : { uid }) };
+  };
+
+  async function seedParentAndChildren(opts: {
+    parentOwner: Record<string, unknown>;
+    children: ReadonlyArray<{
+      owner: Record<string, unknown>;
+      seenMinutesAgo?: number | null;
+      stalled?: boolean;
+      stallMessage?: string;
+      endAs?: 'cancelled' | 'completed';
+    }>;
+    waitChildIndexes?: readonly number[];
   }) {
     const host = await createScratchWorkflowHost(trackStoreRoot);
     const store = host.deps.store;
@@ -38,47 +50,63 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
       workflow_name: 'parent-wf',
       user_message: '',
       working_path: '/tmp/wt',
-      metadata: {
-        [EXECUTION_OWNER_METADATA_KEY]: { host: hostname(), pid: 424242, uid: process.getuid?.() },
-      },
+      metadata: { [EXECUTION_OWNER_METADATA_KEY]: opts.parentOwner },
     });
     await store.claimPendingWorkflowRun(parent.id, '/tmp/wt');
 
-    const child = await store.createWorkflowRun({
-      workflow_name: 'child-wf',
-      user_message: '',
-      working_path: '/tmp/wt',
-      parent_run_id: parent.id,
-    });
-    await store.claimPendingWorkflowRun(child.id, '/tmp/wt');
-    await store.updateWorkflowRun(child.id, {
-      metadata: {
-        [EXECUTION_OWNER_METADATA_KEY]: { host: 'other-host', pid: 7 },
-        ...(opts.stalled
-          ? {
-              [TOOL_CALL_ATTENTION_METADATA_KEY]: [
-                {
-                  streamId: 'stream-1',
-                  nodeId: 'work',
-                  provider: 'claude',
-                  toolCallId: 'call-1',
-                  name: 'bash',
-                  startedAt: new Date(now - 45 * 60_000).toISOString(),
-                  lastProgressAt: new Date(now - 45 * 60_000).toISOString(),
-                  raisedAt: new Date(now - 40 * 60_000).toISOString(),
-                  thresholdMs: 30 * 60_000,
-                },
-              ],
-            }
-          : {}),
-      },
-    });
-    if (opts.seenMinutesAgo !== null) {
-      setSystemTime(new Date(now - opts.seenMinutesAgo * 60_000));
-      await store.recordOwnerSeen(child.id);
+    const childIds: string[] = [];
+    for (let index = 0; index < opts.children.length; index++) {
+      const spec = opts.children[index];
+      const childPath = `/tmp/wt-child-${String(index)}`;
+      setSystemTime(oldStart);
+      const child = await store.createWorkflowRun({
+        workflow_name: 'child-wf',
+        user_message: '',
+        working_path: childPath,
+        parent_run_id: parent.id,
+      });
+      await store.claimPendingWorkflowRun(child.id, childPath);
+      await store.updateWorkflowRun(child.id, {
+        metadata: {
+          [EXECUTION_OWNER_METADATA_KEY]: spec.owner,
+          ...(spec.stalled
+            ? {
+                [TOOL_CALL_ATTENTION_METADATA_KEY]: [
+                  {
+                    streamId: 'stream-1',
+                    nodeId: 'work',
+                    provider: 'claude',
+                    toolCallId: 'call-1',
+                    name: 'bash',
+                    startedAt: new Date(now - 45 * 60_000).toISOString(),
+                    lastProgressAt: new Date(now - 45 * 60_000).toISOString(),
+                    raisedAt: new Date(now - 40 * 60_000).toISOString(),
+                    thresholdMs: 30 * 60_000,
+                  },
+                ],
+              }
+            : {}),
+        },
+      });
+      if (spec.stallMessage !== undefined) {
+        await store.createWorkflowEvent({
+          workflow_run_id: child.id,
+          event_type: 'stall_message',
+          step_name: 'work',
+          data: { message: spec.stallMessage },
+        });
+      }
+      if (spec.seenMinutesAgo !== undefined && spec.seenMinutesAgo !== null) {
+        setSystemTime(new Date(now - spec.seenMinutesAgo * 60_000));
+        await store.recordOwnerSeen(child.id);
+      }
+      childIds.push(child.id);
     }
-    setSystemTime(new Date(now));
 
+    setSystemTime(new Date(now));
+    const waitedIds = (opts.waitChildIndexes ?? opts.children.map((_, index) => index)).map(
+      index => childIds[index]
+    );
     await store.updateWorkflowRun(parent.id, {
       status: 'paused',
       metadata: {
@@ -89,22 +117,37 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
           kind: 'children',
           pauseId: 'pause-1',
           waitingSince: oldStart.toISOString(),
-          childRunIds: [child.id],
+          childRunIds: waitedIds,
         },
       },
     });
 
-    return { host, parentId: parent.id, childId: child.id };
+    for (let i = 0; i < opts.children.length; i++) {
+      const endAs = opts.children[i]?.endAs;
+      if (endAs === 'cancelled') await store.cancelWorkflowRun(childIds[i]);
+      else if (endAs === 'completed')
+        await store.completeWorkflowRun(childIds[i], { duration_ms: 100 });
+    }
+
+    return { host, parentId: parent.id, childIds };
   }
 
   for (const stalled of [false, true]) {
     const label = stalled ? 'with an open tool call' : 'without an open tool call';
 
     it(`workflow get and status give owner_elsewhere text for a quiet remote sub-run ${label}`, async () => {
-      const { host, parentId, childId } = await seedParentAndRemoteSubRun({
-        seenMinutesAgo: 60,
-        stalled,
+      const { host, parentId, childIds } = await seedParentAndChildren({
+        parentOwner: localOwner(424242),
+        children: [
+          {
+            owner: { host: 'other-host', pid: 7 },
+            seenMinutesAgo: 60,
+            stalled,
+            stallMessage: stalled ? 'nudged stalled session' : undefined,
+          },
+        ],
       });
+      const childId = childIds[0];
 
       // workflow get <sub-run>
       consoleSpy.mockClear();
@@ -128,15 +171,17 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
       expect(statusOut).not.toContain('end-turn');
       expect(statusOut).not.toContain('keep waiting');
       expect(statusOut).not.toContain('Tool calls need attention');
+      expect(statusOut).not.toContain('nudged stalled session');
       expect(statusOut).not.toContain('continues by itself');
     });
   }
 
-  it('keeps present stall text and parent promise when the remote sub-run was seen just now', async () => {
-    const { host, childId } = await seedParentAndRemoteSubRun({
-      seenMinutesAgo: 1,
-      stalled: true,
+  it('keeps present stall text and compact parent entry when the remote sub-run was seen just now', async () => {
+    const { host, childIds } = await seedParentAndChildren({
+      parentOwner: localOwner(424242),
+      children: [{ owner: { host: 'other-host', pid: 7 }, seenMinutesAgo: 1, stalled: true }],
     });
+    const childId = childIds[0];
 
     consoleSpy.mockClear();
     expect(await workflowGetCommand(host, childId)).toBe(0);
@@ -152,13 +197,42 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     expect(statusOut).toContain('end-turn');
     expect(statusOut).toContain('keep waiting');
     expect(statusOut).toContain('continues by itself');
+    expect(statusOut).not.toContain(`  ${childId}  child-wf`);
+  });
+
+  it('keeps healthy local fan-out parents compact in workflow status without listing sub-runs', async () => {
+    const { host, parentId, childIds } = await seedParentAndChildren({
+      parentOwner: localOwner(424242),
+      children: [
+        { owner: localOwner(process.pid) },
+        { owner: localOwner(process.pid) },
+        { owner: localOwner(process.pid) },
+      ],
+    });
+
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    const getOut = printed();
+    expect(getOut).toContain('continues by itself');
+    expect(getOut).not.toContain('owner is gone');
+    expect(getOut).not.toContain(`archon workflow resume --run ${parentId}`);
+
+    consoleSpy.mockClear();
+    await workflowStatusCommand(host, '/tmp/wt', { all: true });
+    const statusOut = printed();
+    expect(statusOut).toContain('continues by itself');
+    expect(statusOut).not.toContain('owner is gone');
+    for (const childId of childIds) {
+      expect(statusOut).not.toContain(`  ${childId}  child-wf`);
+    }
   });
 
   it('keeps present stall text when a remote sub-run never recorded owner_seen_at', async () => {
-    const { host, childId } = await seedParentAndRemoteSubRun({
-      seenMinutesAgo: null,
-      stalled: true,
+    const { host, childIds } = await seedParentAndChildren({
+      parentOwner: localOwner(424242),
+      children: [{ owner: { host: 'other-host', pid: 7 }, seenMinutesAgo: null, stalled: true }],
     });
+    const childId = childIds[0];
 
     consoleSpy.mockClear();
     expect(await workflowGetCommand(host, childId)).toBe(0);
@@ -174,109 +248,115 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
   });
 
   it('workflow get and status agree with attention when a paused parent sub-run was abandoned and parent owner is gone', async () => {
-    const host = await createScratchWorkflowHost(trackStoreRoot);
-    const store = host.deps.store;
-    const uid = process.getuid?.();
-    const deadOwner = { host: hostname(), pid: 424242, ...(uid === undefined ? {} : { uid }) };
-
-    const parent = await store.createWorkflowRun({
-      workflow_name: 'parent-wf',
-      user_message: '',
-      working_path: '/tmp/wt',
-      metadata: { [EXECUTION_OWNER_METADATA_KEY]: deadOwner },
+    const deadOwner = localOwner(424242);
+    const { host, parentId, childIds } = await seedParentAndChildren({
+      parentOwner: deadOwner,
+      children: [{ owner: deadOwner, endAs: 'cancelled' }],
     });
-    await store.claimPendingWorkflowRun(parent.id, '/tmp/wt');
 
-    const child = await store.createWorkflowRun({
-      workflow_name: 'child-wf',
-      user_message: '',
-      working_path: '/tmp/wt',
-      parent_run_id: parent.id,
-      metadata: { [EXECUTION_OWNER_METADATA_KEY]: deadOwner },
-    });
-    await store.claimPendingWorkflowRun(child.id, '/tmp/wt');
-    await store.updateWorkflowRun(parent.id, {
-      status: 'paused',
-      metadata: {
-        ...parent.metadata,
-        wait: {
-          owner: 'node',
-          nodeId: 'next',
-          kind: 'children',
-          pauseId: 'pause-1',
-          waitingSince: new Date().toISOString(),
-          childRunIds: [child.id],
-        },
-      },
-    });
-    await store.cancelWorkflowRun(child.id);
-
-    // workflow get <parent>
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parent.id)).toBe(0);
+    expect(await workflowGetCommand(host, parentId)).toBe(0);
     const getOut = printed();
+    expect(getOut).toContain("Paused at 'next', but its owner is gone.");
     expect(getOut).not.toContain('continues by itself');
-    expect(getOut).not.toContain(`attention ${child.id}`);
-    expect(getOut).toContain(`archon workflow resume --run ${parent.id}`);
-    expect(getOut).toContain(`archon workflow abandon --run ${parent.id}`);
+    expect(getOut).not.toContain(`attention ${childIds[0]}`);
+    expect(getOut).toContain(`archon workflow resume --run ${parentId}`);
+    expect(getOut).toContain(`archon workflow abandon --run ${parentId}`);
 
-    // workflow status --all
     consoleSpy.mockClear();
     await workflowStatusCommand(host, '/tmp/wt', { all: true });
     const statusOut = printed();
+    expect(statusOut).toContain("Paused at 'next', but its owner is gone.");
     expect(statusOut).not.toContain('continues by itself');
-    expect(statusOut).toContain(`archon workflow resume --run ${parent.id}`);
-    expect(statusOut).toContain(`archon workflow abandon --run ${parent.id}`);
+    expect(statusOut).toContain(`archon workflow resume --run ${parentId}`);
+    expect(statusOut).toContain(`archon workflow abandon --run ${parentId}`);
+  });
+
+  it('reports owner lost when waited sub-run ended even if another child of the parent is still running', async () => {
+    const deadOwner = localOwner(424242);
+    const { host, parentId } = await seedParentAndChildren({
+      parentOwner: deadOwner,
+      children: [{ owner: deadOwner, endAs: 'cancelled' }, { owner: deadOwner }],
+      waitChildIndexes: [0],
+    });
+
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    const getOut = printed();
+    expect(getOut).toContain("Paused at 'next', but its owner is gone.");
+    expect(getOut).not.toContain('continues by itself');
+    expect(getOut).toContain(`archon workflow resume --run ${parentId}`);
+
+    consoleSpy.mockClear();
+    await workflowStatusCommand(host, '/tmp/wt', { all: true });
+    const statusOut = printed();
+    expect(statusOut).toContain("Paused at 'next', but its owner is gone.");
+    expect(statusOut).not.toContain('continues by itself');
+    expect(statusOut).toContain(`archon workflow resume --run ${parentId}`);
+  });
+
+  it('does not report owner lost when the parent owner is unknown (remote host)', async () => {
+    const { host, parentId } = await seedParentAndChildren({
+      parentOwner: { host: 'other-host', pid: 99 },
+      children: [{ owner: { host: 'other-host', pid: 7 }, endAs: 'completed' }],
+    });
+
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    const getOut = printed();
+    expect(getOut).not.toContain('owner is gone');
+    expect(getOut).not.toContain(`archon workflow resume --run ${parentId}`);
+
+    consoleSpy.mockClear();
+    await workflowStatusCommand(host, '/tmp/wt', { all: true });
+    const statusOut = printed();
+    expect(statusOut).not.toContain('owner is gone');
+    expect(statusOut).not.toContain(`archon workflow resume --run ${parentId}`);
   });
 
   it('does not report a parent as stuck when its sub-run just ended while a live process is about to continue it', async () => {
-    const host = await createScratchWorkflowHost(trackStoreRoot);
-    const store = host.deps.store;
-    const uid = process.getuid?.();
-    const liveOwner = { host: hostname(), pid: process.pid, ...(uid === undefined ? {} : { uid }) };
-
-    const parent = await store.createWorkflowRun({
-      workflow_name: 'parent-wf',
-      user_message: '',
-      working_path: '/tmp/wt',
-      metadata: { [EXECUTION_OWNER_METADATA_KEY]: liveOwner },
+    const liveOwner = localOwner(process.pid);
+    const { host, parentId } = await seedParentAndChildren({
+      parentOwner: liveOwner,
+      children: [{ owner: liveOwner, endAs: 'completed' }],
     });
-    await store.claimPendingWorkflowRun(parent.id, '/tmp/wt');
 
-    const child = await store.createWorkflowRun({
-      workflow_name: 'child-wf',
-      user_message: '',
-      working_path: '/tmp/wt',
-      parent_run_id: parent.id,
-      metadata: { [EXECUTION_OWNER_METADATA_KEY]: liveOwner },
-    });
-    await store.claimPendingWorkflowRun(child.id, '/tmp/wt');
-    await store.updateWorkflowRun(parent.id, {
-      status: 'paused',
-      metadata: {
-        ...parent.metadata,
-        wait: {
-          owner: 'node',
-          nodeId: 'next',
-          kind: 'children',
-          pauseId: 'pause-1',
-          waitingSince: new Date().toISOString(),
-          childRunIds: [child.id],
-        },
-      },
-    });
-    await store.completeWorkflowRun(child.id, { duration_ms: 100 });
-
-    await withRunLiveOwner(parent.id, {}, async () => {
+    await withRunLiveOwner(parentId, {}, async () => {
       consoleSpy.mockClear();
-      expect(await workflowGetCommand(host, parent.id)).toBe(0);
+      expect(await workflowGetCommand(host, parentId)).toBe(0);
       const getOut = printed();
       expect(getOut).not.toContain('owner is gone');
+      expect(getOut).not.toContain(`archon workflow resume --run ${parentId}`);
 
       consoleSpy.mockClear();
       await workflowStatusCommand(host, '/tmp/wt', { all: true });
       const statusOut = printed();
       expect(statusOut).not.toContain('owner is gone');
+      expect(statusOut).not.toContain(`archon workflow resume --run ${parentId}`);
     });
+  });
+
+  it('fails visibly in workflow get and reports unavailable sub-run facts in workflow status when findChildRuns throws', async () => {
+    const deadOwner = localOwner(424242);
+    const { host, parentId } = await seedParentAndChildren({
+      parentOwner: deadOwner,
+      children: [{ owner: deadOwner, endAs: 'cancelled' }],
+    });
+
+    const spy = spyOn(host.deps.store, 'findChildRuns').mockRejectedValue(
+      new Error('store unreadable')
+    );
+    try {
+      await expect(workflowGetCommand(host, parentId)).rejects.toThrow('store unreadable');
+
+      consoleSpy.mockClear();
+      await workflowStatusCommand(host, '/tmp/wt', { all: true });
+      const statusOut = printed();
+      expect(statusOut).toContain(`ID:     ${parentId}`);
+      expect(statusOut).toContain('Sub-run facts unavailable — see logs');
+      expect(statusOut).not.toContain('continues by itself');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
