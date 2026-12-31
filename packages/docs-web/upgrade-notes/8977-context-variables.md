@@ -13,7 +13,10 @@
 Runs that have already started can still be resumed. But such a run fails when it
 reaches a child workflow it has not started yet and that child names one of the
 three. Correct the child's file in the run's own worktree, or in the project folder
-when the run has no worktree, and resume the run.
+when the run has no worktree, and resume the run. For this correction, take the name
+out of the child's prompt, or give the new input a default, such as
+`issue: { default: "" }` or the issue text. A required input fails again: the run
+keeps the parent definition it started with, which cannot pass a new input.
 
 **What to do.** Run `archon validate workflows`. In each workflow it names, declare
 an input and use that. It does not check `bash:` or `until_bash:`, so search
