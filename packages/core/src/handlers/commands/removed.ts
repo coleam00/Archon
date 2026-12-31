@@ -1,11 +1,11 @@
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { operatorDeclarations } from '../../operations/operator-declarations';
 import type { CommandReply } from '../../types';
 
 /**
- * A chat command that once performed an operator operation: operated runs or worktrees, or
- * reset sessions. Chat has no command that performs one: a removed name answers as an
- * unknown command and names the CLI command that replaces it. It is data, not a handler, so
- * it cannot run anything.
+ * A chat command that once performed an operator operation. Chat has no command that
+ * performs one: a removed name answers as an unknown command and names the CLI command that
+ * replaces it. It is data, not a handler, so it cannot run anything.
  */
 export interface RemovedCommand {
   /** The name as typed: after `/` for a top-level command, after `/workflow` for a verb. */
@@ -62,6 +62,14 @@ export const REMOVED_CHAT_COMMANDS: readonly RemovedCommand[] = [
       'archon isolation complete --branch <branch>',
     ],
     webUi: false,
+  },
+  {
+    name: 'remove-project',
+    instead: [
+      `archon ${operatorDeclarations.projectRemove.cli.command.join(' ')} --project <id|name|key>`,
+    ],
+    webUi: false,
+    assistant: 'Ask the assistant to remove the project.',
   },
 ];
 

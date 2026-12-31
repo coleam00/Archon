@@ -80,7 +80,6 @@ describe('CommandHandler', () => {
           '`/workflow list` or `/workflow ls`',
           '`/workflow reload`',
           '`/workflow run <name> [message]`',
-          '`/remove-project <id|name|key>`',
           '`/init`',
           '`/commands`',
         ]) {

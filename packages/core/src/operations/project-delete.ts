@@ -1,6 +1,6 @@
 /**
  * Deleting a project: what the `projectRemove` operation runs, through its deps, for every
- * surface (the HTTP API, `archon project remove`, the chat tool and `/remove-project`).
+ * surface (the HTTP API, `archon project remove`, MCP and the chat tool).
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
@@ -42,8 +42,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 /**
  * How a refusal tells the operator to remove the project anyway: the `projectRemove` operation
- * with its input key, and the CLI spelling, which works where the surface refused takes no force
- * (`/remove-project`).
+ * with its input key, and the CLI spelling, which works whatever surface was refused.
  */
 function forceRemedy(projectId: string): string {
   const { name, cli } = operatorDeclarations.projectRemove;

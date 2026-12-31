@@ -17,7 +17,6 @@ On Slack and GitHub, put the command after the mention, in the thread it is for:
 |---|---|
 | `/setproject <id\|name\|key>` | Makes this conversation work on a registered project, with a fresh agent session |
 | `/detach-project <id\|name\|key>` | Undoes that, for the project the conversation is on. The project stays registered. Refused while a run or worktree of the conversation is left |
-| `/remove-project <id\|name\|key>` | **Removes the project from Archon for everyone**, with its worktrees, and the whole clone if Archon made it. For the operator and admins. Refused while work uses it |
 | `/commands` | Lists the project's command files and your shared ones |
 | `/init` | Creates an `.archon` folder in the project |
 | `/workflow <subcommand>` | One of the next three |
@@ -31,5 +30,7 @@ On Slack and GitHub, put the command after the mention, in the thread it is for:
 **`/reset` ends work.** The paused and failed runs of the conversation cannot be resumed after it, and their worktrees go, with uncommitted files. Branches with commits stay. It changes nothing and says why when a process may still be working on one of those runs.
 
 No command cancels, resumes or answers a run. Ask the assistant to do it, use the run's buttons in the console or Slack, or use the [CLI](/getting-started/operate/).
+
+No command removes a project. Ask the assistant to do it, or run `archon project remove`.
 
 In `archon chat` each call is a new conversation. Choose the project with `--project`, not `/setproject`.

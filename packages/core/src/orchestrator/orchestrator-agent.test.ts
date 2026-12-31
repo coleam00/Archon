@@ -1001,6 +1001,7 @@ describe('removed chat commands', () => {
   test.each([
     ['/worktree list', 'archon isolation list'],
     ['/workflow cancel abc', 'archon workflow cancel --run <run-id>'],
+    ['/remove-project my-app', 'archon project remove --project <id|name|key>'],
   ])('%s is answered with the CLI command, without an AI turn', async (command, cli) => {
     mockSendQuery.mockClear();
     const platform = makePlatform();
