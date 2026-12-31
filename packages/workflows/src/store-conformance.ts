@@ -34,6 +34,7 @@ import { describeSourceReleaseConformance } from './store-conformance/source-rel
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
 import { describeEventSignalConformance } from './store-conformance/event-signals';
 import { describeStartReceiptConformance } from './store-conformance/start-receipts';
+import { describeEvaluatedBindingConformance } from './store-conformance/evaluated-bindings';
 import { describeUnknownOutcomeConformance } from './store-conformance/unknown-outcome';
 
 export interface WorkflowStoreHarness {
@@ -85,6 +86,7 @@ export function describeWorkflowStoreConformance(
     describeRunHoldConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
+    describeEvaluatedBindingConformance(() => harness.store);
     describeOpenRestartConformance(current);
     describeStartWithdrawalConformance(current);
     describeStartNotPreparedConformance(current);

@@ -1,8 +1,7 @@
 import { statSync } from 'node:fs';
-import { BUNDLED_IS_BINARY } from '@archon/paths';
-import { archonCliInvocation } from '@archon/paths/cli-command';
-import { readSourceCommit } from '@archon/paths/source-commit';
-import { stableExecutable } from './cli-program-arguments';
+import { BUNDLED_IS_BINARY } from './bundled-build';
+import { archonCliInvocation, stableExecutable } from './cli-command';
+import { readSourceCommit } from './source-commit';
 
 /**
  * Names the revision of the Archon engine installed right now; `installationOf` names which
@@ -42,17 +41,23 @@ export interface LoadedEngine {
 /**
  * Name the engine at `execPath` as this process loads it. A binary's argv is resolved now, not
  * when it is needed: a Homebrew upgrade deletes the versioned file this process runs, after
- * which its realpath fails and `stableExecutable` can only return the deleted path. A source
- * install's argv names the checkout's `cli.ts`, which an update changes in place.
+ * which its realpath fails and `stableExecutable` can only return the deleted path. The
+ * fingerprint is read through that same path, so an upgrade that keeps the old versioned file
+ * counts too. A source install's argv names the checkout's `cli.ts`, which an update changes in
+ * place.
  */
 export function loadEngine(
   execPath: string = process.execPath,
   binary: boolean = BUNDLED_IS_BINARY
 ): LoadedEngine {
-  const fingerprint = engineFingerprint(execPath, binary);
+  const programArguments: LoadedEngine['programArguments'] = binary
+    ? [stableExecutable(execPath)]
+    : archonCliInvocation();
+  const current = (): string | undefined => engineFingerprint(programArguments[0], binary);
+  const fingerprint = current();
   return {
-    programArguments: binary ? [stableExecutable(execPath)] : archonCliInvocation(),
-    changed: () => fingerprint !== undefined && engineFingerprint(execPath, binary) !== fingerprint,
+    programArguments,
+    changed: () => fingerprint !== undefined && current() !== fingerprint,
   };
 }
 
@@ -60,11 +65,13 @@ export function loadEngine(
 let loaded: LoadedEngine | null = null;
 
 /**
- * Record the engine this process loaded. Called when a CLI workflow host is built, before
- * any run executes, so a run that ends after an update compares against the code it runs.
+ * Record the engine this process loaded, before it prepares a start or executes a run, so both
+ * compare against the code it runs. A CLI process calls it when it builds its workflow host, the
+ * server when it starts. `execPath` is the binary an update replaces, the running one by default;
+ * a release server names the CLI that launched it.
  */
-export function recordLoadedEngine(): void {
-  loaded ??= loadEngine();
+export function recordLoadedEngine(execPath?: string): void {
+  loaded ??= loadEngine(execPath);
 }
 
 /** The engine this process recorded loading; null before `recordLoadedEngine`. */

@@ -11,12 +11,7 @@ import {
   type BodySessionCursorAncestry,
   type SessionCursor,
 } from '../../../schemas';
-import {
-  definedOutputPaths,
-  isWorkflowWaitContext,
-  isLoopGroupNode,
-  isNodeContextSame,
-} from '../../../schemas';
+import { isWorkflowWaitContext, isLoopGroupNode, isNodeContextSame } from '../../../schemas';
 import { isAttentionExpiry } from '../../../schemas/run-wait';
 import { safeSendMessage } from '../../../platform-messages';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
@@ -26,6 +21,7 @@ import {
   ownsBodySessionCursor,
   sourcesResumedWithin,
 } from '../../resume-lineage';
+import { restoredNodeOutput } from '../../resume-state';
 import {
   findLoopGroupTerminalSuspendNode,
   ownsTerminalWait,
@@ -394,20 +390,11 @@ export function restoreLoopPrevOutputs(run: LoopGroupRun): Map<string, NodeOutpu
   for (const id of run.directBodyIds) {
     const prior = ctx.nodeOutputs.get(bodyStepNamePrefix + id);
     if (!prior) continue;
-    // Same rule as restoreRunState's resume pre-population: the body node's OWN current
-    // definition owns its contract — the source a live iteration uses — so a resumed
-    // $LOOP_PREV.<id>.output.<path> ref keeps the same strictness, and a row an older
-    // binary wrote (top-level fields only) cannot narrow it. The persisted row supplies
-    // only a contract the definition cannot state: a body `workflow:` node's
-    // child-owned projection (#2453).
-    const bodyNodeDef = bodyNodesById.get(id);
-    const declaredOutputPaths =
-      (bodyNodeDef !== undefined ? definedOutputPaths(bodyNodeDef) : undefined) ??
-      ('declaredOutputPaths' in prior ? prior.declaredOutputPaths : undefined);
-    restoredLoopPrevOutputs.set(id, {
-      ...prior,
-      ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
-    });
+    // The terminal wait's own output can still be `running`; it must not become completed.
+    restoredLoopPrevOutputs.set(
+      id,
+      prior.state === 'completed' ? restoredNodeOutput(bodyNodesById.get(id), prior) : prior
+    );
   }
   // Kept as an empty-map guard for clarity only — loopPrevRefToken reads via
   // `loopPrevOutputs?.get(id)`, so an empty Map and undefined are indistinguishable

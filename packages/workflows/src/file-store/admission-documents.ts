@@ -83,7 +83,10 @@ export const requestEnvelopeSchema = requestSchema.pick({ resource: true, status
 export const bindingSchema = startBindingInspectionSchema.extend({
   requestIds: z.array(z.string()),
   startOverrides: startOverridesSchema.nullable().default(null),
-  /** Why a rejected preparation refused it (`rejectedPreparationRefusal`); an older binary drops it. */
+  /**
+   * Why it was refused, in preparation (`rejectedPreparationRefusal`) or before a start was
+   * recorded (`evaluatedBindingRefusal`); an older binary drops it.
+   */
   refusal: storedBindingRefusalSchema.optional(),
   /** When an operator withdrew it, unprepared or refused; an older binary drops it and reads `complete`. */
   withdrawnAt: z.string().optional(),

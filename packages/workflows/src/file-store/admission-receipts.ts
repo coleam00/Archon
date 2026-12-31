@@ -44,7 +44,7 @@ import {
   type OpenRestart,
   type StartStanding,
 } from '../schemas/start-acceptance';
-import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
+import { evaluatedBindingRefusal, rejectedPreparationRefusal } from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
@@ -316,6 +316,7 @@ export function createReceiptOperations(
               status: item.status,
               ownerId: null,
               error: item.reason,
+              refusal: evaluatedBindingRefusal(item, input.route),
               forgeRefusal: null,
               intent: null,
               startOverrides: null,

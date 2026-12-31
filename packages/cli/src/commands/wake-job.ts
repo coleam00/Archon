@@ -31,7 +31,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { installationOf } from '../utils/cli-program-arguments';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { installedPluginsIdentity, loadedPluginsIdentity } from '../utils/loaded-plugins';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { workflowWakeScheduleTarget } from './wake-schedule';

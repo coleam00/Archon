@@ -338,6 +338,20 @@ Leave the `[Unreleased]` header with nothing under it.
    Read the page once as an operator would: put notes about the same command or client
    together, and correct a note that a later change made untrue.
 
+6. **Test timing table** — only when `scripts/update-test-weights.ts` exists. At every release,
+   refresh `scripts/test-weights.json`, which splits the test jobs into even parts, from the
+   newest scheduled `dev` run the script accepts:
+
+```bash
+for RUN in $(gh run list --repo coleam00/Archon --workflow test.yml --branch dev --event schedule --status success --limit 7 --json databaseId --jq '.[].databaseId'); do
+  bun scripts/update-test-weights.ts "$RUN" && break
+done
+```
+
+Some scheduled runs skip the Windows test jobs, and the script refuses those. If it accepts
+none, release with the table as it is: a weight only balances the parts, and an old or missing
+one never leaves a test out.
+
 ### Step 7: Present for Review
 
 Show the user:
@@ -356,6 +370,7 @@ Only after user approval:
 ```bash
 # Stage version file, workspace packages, lockfile, and changelog
 git add <version-file> packages/*/package.json <lockfile> CHANGELOG.md packages/docs-web
+git add scripts/test-weights.json   # only when Step 6 refreshed it
 git commit -m "Release x.y.z"
 
 # Push dev
