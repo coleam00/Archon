@@ -23,7 +23,6 @@ import type {
   BranchName,
   GitResult,
   WorkspaceSyncResult,
-  WorkspaceSyncMode,
   WorkspaceSyncState,
   WorktreePath,
 } from './types';
@@ -162,62 +161,60 @@ export async function getDefaultRemote(repoPath: RepoPath): Promise<string | nul
   return choice.kind === 'remote' ? choice.name : null;
 }
 
+export interface BaseFetchOptions {
+  remote: string;
+  /**
+   * What every remote read (default-branch detection, the fetch) authenticates with; this
+   * process's env when unset.
+   */
+  env?: NodeJS.ProcessEnv;
+}
+
 /**
- * Sync workspace with its remote.
- * Fetches the base branch from the remote, then updates local state according to mode.
+ * Fetch the base branch into its remote-tracking ref and return its name. The checkout is
+ * neither read nor moved.
  *
- * Modes:
- * - fast-forward (default): fetch, then move the checkout as `fastForwardCheckout` does,
- *   whose `CheckoutNotMovedError` means the fetch succeeded.
- * - fetch-only: fetch and classify without touching the working tree.
- *
- * Branch resolution:
- * - If baseBranch is provided: Uses that branch (from config). Fails with actionable
- *   error if the branch doesn't exist - no silent fallback.
- * - If baseBranch is omitted: Auto-detects the default branch via git.
+ * With no `baseBranch`, the remote's default branch is used. A named branch the remote does
+ * not have throws `ConfiguredBaseBranchNotFoundError`; there is no fallback to the default.
+ */
+export async function fetchBaseBranch(
+  repoPath: RepoPath,
+  baseBranch: BranchName | undefined,
+  { remote, env }: BaseFetchOptions
+): Promise<BranchName> {
+  const branch = baseBranch ?? (await getDefaultBranch(repoPath, remote, env));
+  try {
+    await fetchBranch(repoPath, remote, branch, { timeout: 60000, env });
+  } catch (error) {
+    const err = error as Error;
+    // Only a configured base is reported as a missing base branch; a default branch that
+    // cannot be fetched is an ordinary sync failure.
+    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
+    throw new Error(`Sync fetch from ${remote}/${branch} failed: ${err.message}`, {
+      cause: error,
+    });
+  }
+  return branch;
+}
+
+/**
+ * Fetch the base branch as `fetchBaseBranch` does, then move the checkout as
+ * `fastForwardCheckout` does, whose `CheckoutNotMovedError` means the fetch succeeded.
  *
  * @param workspacePath - Path to the workspace (canonical repo, not worktree)
- * @param baseBranch - Optional base branch name (e.g., 'main', 'develop'). If omitted, auto-detects default branch
- * @param options - Optional settings:
- *   - `mode`: sync mode. Defaults to non-destructive fast-forward.
- *   - `remote` (default 'origin'): git remote name to fetch from.
- * @returns Branch used plus whether sync was performed
- * @throws Error with actionable message if configured branch doesn't exist
  */
 export async function syncWorkspace(
   workspacePath: RepoPath,
   baseBranch?: BranchName,
-  options?: {
-    mode?: WorkspaceSyncMode;
-    remote?: string;
-    /**
-     * What every remote read (default-branch detection, the fetch) authenticates with; this
-     * process's env when unset.
-     */
-    env?: NodeJS.ProcessEnv;
-  }
+  { remote = 'origin', env }: Partial<BaseFetchOptions> = {}
 ): Promise<WorkspaceSyncResult> {
-  const mode = options?.mode ?? 'fast-forward';
-  const remote = options?.remote ?? 'origin';
-  const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote, options?.env));
-
-  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
-
-  const checkout =
-    mode === 'fetch-only'
-      ? await classifyCheckout(
-          workspacePath,
-          branchToSync,
-          remote,
-          await readsAsModified(workspacePath)
-        )
-      : await fastForwardCheckout(workspacePath, branchToSync, remote);
+  const branch = await fetchBaseBranch(workspacePath, baseBranch, { remote, env });
+  const checkout = await fastForwardCheckout(workspacePath, branch, remote);
   const { previousHead, newHead } = checkout;
 
   return {
-    branch: branchToSync,
+    branch,
     synced: true,
-    mode,
     ...checkout,
     updated: previousHead !== newHead && previousHead !== '',
   };
@@ -236,12 +233,7 @@ async function fastForwardCheckout(
   branch: BranchName,
   remote: string
 ): Promise<CheckoutPosition> {
-  const position = await classifyCheckout(
-    workspacePath,
-    branch,
-    remote,
-    await hasTrackedModifications(workspacePath)
-  );
+  const position = await classifyCheckout(workspacePath, branch, remote);
   if (position.state !== 'behind') return position;
   if ((await getCurrentBranchStrict(workspacePath)) !== branch) return position;
 
@@ -288,26 +280,6 @@ async function indexLockPath(workspacePath: RepoPath): Promise<string> {
     { timeout: 10000 }
   );
   return stdout.trim();
-}
-
-async function fetchWorkspaceBranch(
-  workspacePath: RepoPath,
-  branchToSync: BranchName,
-  remote: string,
-  baseBranch: BranchName | undefined,
-  env: NodeJS.ProcessEnv | undefined
-): Promise<void> {
-  try {
-    await fetchBranch(workspacePath, remote, branchToSync, { timeout: 60000, env });
-  } catch (error) {
-    const err = error as Error;
-    // Only a configured base is reported as a missing base branch; a default branch that
-    // cannot be fetched is an ordinary sync failure.
-    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
-    throw new Error(`Sync fetch from ${remote}/${branchToSync} failed: ${err.message}`, {
-      cause: error,
-    });
-  }
 }
 
 async function readShortSha(workspacePath: RepoPath, ref: string): Promise<string> {
@@ -435,21 +407,20 @@ export async function mergeBase(
 /**
  * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
  * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
- * The remote branch is read first: one that is missing throws whatever the checkout's state.
- * `modified` is the caller's reading of the tracked files: one that acts on the state passes
- * the settled `hasTrackedModifications`, and one that only fetches need not wait for it.
+ * The remote branch is read before HEAD: one that is missing throws whatever the checkout's
+ * state.
  */
 async function classifyCheckout(
   workspacePath: RepoPath,
   branch: BranchName,
-  remote: string,
-  modified: boolean
+  remote: string
 ): Promise<CheckoutPosition> {
   const at = (state: WorkspaceSyncState, head: string): CheckoutPosition => ({
     state,
     previousHead: head,
     newHead: head,
   });
+  const modified = await hasTrackedModifications(workspacePath);
   const remoteSha = await readSha(workspacePath, `${remote}/${branch}`);
   if (modified) {
     return at('dirty', await readShortSha(workspacePath, 'HEAD'));

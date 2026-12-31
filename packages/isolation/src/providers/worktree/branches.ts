@@ -11,11 +11,11 @@ import { createHash } from 'crypto';
 
 import {
   execFileAsync,
+  fetchBaseBranch,
   fetchWithRetry,
   inspectRemoteBranch,
   landingBranchRef,
   listWorktrees,
-  syncWorkspace,
   toBranchName,
   toRepoPath,
   type RepoPath,
@@ -198,10 +198,7 @@ async function createFromSameRepoPR(
   remote: string
 ): Promise<boolean> {
   try {
-    await syncWorkspace(toRepoPath(repoPath), toBranchName(prBranch), {
-      mode: 'fetch-only',
-      remote,
-    });
+    await fetchBaseBranch(toRepoPath(repoPath), toBranchName(prBranch), { remote });
   } catch (error) {
     const err = error as Error;
     throw new Error(`Fetch ${remote}/${prBranch} failed: ${err.message}`, { cause: err });

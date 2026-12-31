@@ -62,12 +62,6 @@ export async function addLockedWorktree(
   setupLockReason: string,
   checkout: string
 ): Promise<void> {
-  if (await readWorktreeRegistration(toRepoPath(repoPath), worktreePath)) {
-    throw new IsolationFailure(
-      'worktree_registered',
-      `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
-    );
-  }
   // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
   // Under the canonical path (`canonicalPath`), the form destroy removes it by.
   const addedSafeDirectory = await addSafeDirectory(
@@ -85,12 +79,42 @@ export async function addLockedWorktree(
         path: worktreePath,
         checkout,
         lockReason: setupLockReason,
-      }).catch((error: unknown) => {
-        throw asAddError(error);
+      }).catch(async (error: unknown) => {
+        const addError = asAddError(error);
+        throw (
+          (await registeredPathFailure(repoPath, worktreePath, setupLockReason, addError)) ??
+          addError
+        );
       });
       if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
+  );
+}
+
+/**
+ * The refusal to report when a failed add met a path that is registered while nothing is
+ * there. Git makes that refusal itself; this only names it.
+ */
+async function registeredPathFailure(
+  repoPath: string,
+  worktreePath: string,
+  setupLockReason: string,
+  addError: WorktreeAddError
+): Promise<IsolationFailure | undefined> {
+  try {
+    if (await pathExists(worktreePath)) return undefined;
+    const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
+    // This attempt's own lock means its add got as far as registering, then failed.
+    if (registration === null || registration.lockReason === setupLockReason) return undefined;
+  } catch (err) {
+    getLog().warn({ repoPath, worktreePath, err }, 'worktree.registration_inspection_failed');
+    return undefined;
+  }
+  return new IsolationFailure(
+    'worktree_registered',
+    `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`,
+    addError
   );
 }
 

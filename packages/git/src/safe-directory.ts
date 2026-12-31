@@ -131,7 +131,11 @@ async function gitAcceptsOwnership(path: string): Promise<boolean> {
       if (!isMissingPathError(error)) throw error;
       scratch = await mkdtemp(join(await nearestExistingAncestor(path), '.archon-owner-probe-'));
       probe = scratch;
-      await execFileAsync('git', ['init', '--quiet', scratch], { timeout: 10000, env });
+      // No template: copying git's sample hooks would only cost time.
+      await execFileAsync('git', ['init', '--quiet', '--template=', scratch], {
+        timeout: 10000,
+        env,
+      });
     }
     // An empty value clears every safe.directory entry, so only ownership is judged.
     await execFileAsync('git', ['-c', 'safe.directory=', '-C', probe, 'rev-parse', '--git-dir'], {

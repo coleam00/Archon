@@ -69,7 +69,6 @@ export const mockSyncWorkspace = mock<typeof Git.syncWorkspace>(() =>
   Promise.resolve({
     branch: toBranchName('main'),
     synced: true,
-    mode: 'fast-forward',
     state: 'in_sync',
     previousHead: 'abc12345',
     newHead: 'abc12345',
