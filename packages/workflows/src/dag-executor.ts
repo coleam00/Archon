@@ -133,10 +133,7 @@ export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<
 }
 
 type DagPassResult =
-  | string
-  | undefined
-  | ContainerPauseReceipt
-  | { kind: 'source_release'; released: boolean };
+  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean };
 
 async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
   const {
