@@ -558,14 +558,20 @@ describe('trigger durable execution', () => {
         await run(requestId);
       const recorded = receipts();
 
-      // Refused before anything is recorded: a name given by both flags, and an assignment
-      // without '='.
+      // Refused before anything is recorded: a name given by both flags, an assignment
+      // without '=', and a name no workflow can declare, from either flag.
       await expect(
         fire(host, { config: mappedConfig, inputs, input: ['key=issue-947'] })
       ).rejects.toThrow("Input 'key' is given by both --inputs and --input");
       const malformed = fire(host, { config: mappedConfig, input: ['hunter2'] });
-      await expect(malformed).rejects.toThrow('Invalid input assignment');
+      await expect(malformed).rejects.toThrow("number 1 has no '='");
       await expect(malformed).rejects.not.toThrow('hunter2');
+      const misnamed = join(root, 'misnamed.json');
+      writeFileSync(misnamed, JSON.stringify({ '1x': 'v' }));
+      for (const given of [{ input: ['1x=v'] }, { inputs: misnamed }])
+        await expect(fire(host, { config: mappedConfig, ...given })).rejects.toThrow(
+          "Invalid input name '1x'"
+        );
       expect(receipts()).toBe(recorded);
 
       // An --input value is an event input, not a launch literal: a workflow that declares no

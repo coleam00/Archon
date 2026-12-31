@@ -2452,25 +2452,34 @@ describe('--json on a command that prints only text', () => {
   });
 });
 
-describe('workflow argument refusals', () => {
+describe('number flag refusals', () => {
   const cases: [string, string[], string][] = [
     [
       'a non-positive wait timeout',
-      ['wait', 'some-run-id', '--timeout', '0'],
+      ['workflow', 'wait', 'some-run-id', '--timeout', '0'],
       '--timeout must be a positive number',
     ],
-    ['a non-positive runs limit', ['runs', '--limit', '0'], '--limit must be a positive integer'],
+    [
+      'a non-positive runs limit',
+      ['workflow', 'runs', '--limit', '0'],
+      '--limit must be a positive integer',
+    ],
+    ...['0x10', '1e1', ' 5'].flatMap(limit =>
+      [
+        ['workflow', 'runs'],
+        ['workflow', 'items'],
+        ['trigger', 'list'],
+      ].map((command): [string, string[], string] => [
+        `'${limit}' as the limit of ${command.join(' ')}`,
+        [...command, '--limit', limit],
+        `takes a whole number, not '${limit}'`,
+      ])
+    ),
   ];
 
   for (const [name, args, error] of cases) {
     it(`refuses ${name}`, async () => {
-      const { status, envelope } = await jsonError([
-        'workflow',
-        ...args,
-        '--json',
-        '--cwd',
-        listRepo,
-      ]);
+      const { status, envelope } = await jsonError([...args, '--json', '--cwd', listRepo]);
 
       expect({ status, envelope: envelope() }).toMatchObject({
         status: 1,

@@ -2,13 +2,13 @@
 /**
  * Unit tests for the declared-input contract module (#2470, #2554).
  *
- * These cover the two pieces every invocation surface shares: the `name=value` grammar
- * a textual channel speaks, and the structured error data that lets a surface re-shape
+ * These cover the two pieces every invocation surface shares: the names it refuses before
+ * it records a start, and the structured error data that lets a surface re-shape
  * a contract violation's remediation without parsing the message string.
  */
 import { describe, test, expect } from 'bun:test';
 import {
-  parseInputAssignments,
+  assertInputNames,
   resolveDeclaredInputs,
   defaultRunInputs,
   missingInputsText,
@@ -18,66 +18,14 @@ import {
   type StartMessage,
 } from './workflow-inputs';
 
-describe('parseInputAssignments (#2554)', () => {
-  test('parses one assignment per entry', () => {
-    expect(parseInputAssignments(['scope=api', 'style=terse'])).toEqual({
-      scope: 'api',
-      style: 'terse',
-    });
+describe('assertInputNames', () => {
+  test('takes every name a workflow can declare', () => {
+    expect(() => assertInputNames(['scope', 'base-branch', '_internal'])).not.toThrow();
   });
 
-  test('splits on the FIRST = so a value may contain =', () => {
-    expect(parseInputAssignments(['query=a=b=c'])).toEqual({ query: 'a=b=c' });
-  });
-
-  test('accepts an empty value as a deliberate empty string', () => {
-    expect(parseInputAssignments(['scope='])).toEqual({ scope: '' });
-  });
-
-  test('accepts hyphens and underscores in a name, matching the shared grammar', () => {
-    expect(parseInputAssignments(['base-branch=dev', '_internal=1'])).toEqual({
-      'base-branch': 'dev',
-      _internal: '1',
-    });
-  });
-
-  test('returns an empty map for no assignments', () => {
-    expect(parseInputAssignments([])).toEqual({});
-  });
-
-  test('rejects an entry with no = by position without echoing it', () => {
-    const parse = () => parseInputAssignments(['scope=api', 'hunter2']);
-    expect(parse).toThrow(WorkflowInputContractError);
-    expect(parse).toThrow(/position 2/);
-    expect(parse).toThrow(/expected 'name=value'/);
-    expect(parse).not.toThrow(/hunter2/);
-  });
-
-  test('uses the path grammar without echoing an entry with no =', () => {
-    const parse = () => parseInputAssignments(['hunter2'], 'path');
-    expect(parse).toThrow(/position 1/);
-    expect(parse).toThrow(/expected 'name=path'/);
-    expect(parse).not.toThrow(/hunter2/);
-  });
-
-  test('rejects a name that is not a valid input name', () => {
-    // Leading digit and a dot are both outside INPUT_NAME_PATTERN.
-    expect(() => parseInputAssignments(['1scope=api'])).toThrow(/Invalid input name/);
-    expect(() => parseInputAssignments(['my.key=api'])).toThrow(/Invalid input name/);
-    expect(() => parseInputAssignments(['=api'])).toThrow(/Invalid input name/);
-  });
-
-  test('never echoes the value back in a bad-name error', () => {
-    // The message reaches the user's terminal; the name identifies the flag to fix,
-    // while the value after `=` is user content and often a secret.
-    expect(() => parseInputAssignments(['1bad=hunter2'])).toThrow(/'1bad'/);
-    expect(() => parseInputAssignments(['1bad=hunter2'])).not.toThrow(/hunter2/);
-  });
-
-  test('rejects a duplicate name rather than silently taking the last', () => {
-    expect(() => parseInputAssignments(['scope=api', 'scope=web'])).toThrow(
-      /Duplicate input 'scope'/
-    );
+  test('refuses a name no workflow can declare, naming it', () => {
+    for (const name of ['1x', 'my.key', ''])
+      expect(() => assertInputNames(['scope', name])).toThrow(`Invalid input name '${name}'`);
   });
 });
 
@@ -107,10 +55,10 @@ describe('resolveDeclaredInputs structured error data (#2554)', () => {
     expect(err.undeclared).toEqual([]);
   });
 
-  test('a grammar error carries neither list', () => {
+  test('a malformed name carries neither list', () => {
     let caught: unknown;
     try {
-      parseInputAssignments(['nope']);
+      assertInputNames(['1x']);
     } catch (err) {
       caught = err;
     }

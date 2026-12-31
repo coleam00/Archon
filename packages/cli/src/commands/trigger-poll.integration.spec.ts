@@ -150,9 +150,13 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     });
     expect(await receipts()).toHaveLength(1);
 
-    for (const invalid of ['[]', '{bad json', '{"":1}']) {
+    for (const [invalid, refusal] of [
+      ['[]', '--inputs'],
+      ['{bad json', '--inputs'],
+      ['{"":1}', "Invalid input name ''"],
+    ] as const) {
       await writeFile(inputsPath, invalid);
-      await expect(fireAndExecute(host, fire)).rejects.toThrow('--inputs');
+      await expect(fireAndExecute(host, fire)).rejects.toThrow(refusal);
     }
     expect(await receipts()).toHaveLength(1);
 
