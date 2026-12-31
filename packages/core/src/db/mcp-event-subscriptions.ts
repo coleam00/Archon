@@ -6,6 +6,7 @@
  * reads, writes or deletes them, and the only one that encrypts and decrypts their secrets, with
  * the key every stored credential uses. Nothing here logs a URL, a secret or a hash.
  */
+import { createLogger } from '@archon/paths/logger';
 import { decryptToken, encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import { pool } from './connection';
 import { toHydratedTimestamp } from './timestamps';
@@ -55,24 +56,60 @@ const COLUMNS =
  */
 const ENDED_ROW_KEPT_MS = 60 * 60 * 1000;
 
+/** Created on first use, so a test's logger mock is in place. */
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  cachedLog ??= createLogger('db.mcp_event_subscriptions');
+  return cachedLog;
+}
+
 const millis = (value: Date | string): number => toHydratedTimestamp(value).getTime();
 
-function subscriptionOf(row: McpEventSubscriptionRow): McpEventSubscription {
+/** The secrets of a row, or undefined when this install's key is not the one that encrypted them. */
+function secretsOf(
+  row: McpEventSubscriptionRow
+): Pick<McpEventSubscription, 'secret' | 'previousSecret'> | undefined {
+  // Outside the catch: a malformed key is the operator's to fix, not an unreadable row.
   const key = getEncryptionKey();
+  try {
+    return {
+      secret: decryptToken(row.secret_encrypted, key),
+      ...(row.previous_secret_encrypted !== null &&
+        row.previous_secret_expires_at !== null && {
+          previousSecret: {
+            secret: decryptToken(row.previous_secret_encrypted, key),
+            expiresAt: millis(row.previous_secret_expires_at),
+          },
+        }),
+    };
+  } catch (err) {
+    getLog().warn(
+      {
+        err,
+        subscriptionId: row.id,
+        hint: 'A stored webhook subscription could not be read with the current credential key. It counts as ended; its client can subscribe again.',
+      },
+      'db.mcp_event_subscription_unreadable'
+    );
+    return undefined;
+  }
+}
+
+/**
+ * A row as its subscription. One whose secrets cannot be read counts as gone: nothing can be
+ * signed for it, and the client's next subscribe verifies its callback again and overwrites the
+ * row. Throwing instead would refuse that subscribe too, for good.
+ */
+function subscriptionOf(row: McpEventSubscriptionRow): McpEventSubscription | undefined {
+  const secrets = secretsOf(row);
+  if (secrets === undefined) return undefined;
   return {
     id: row.id,
     principal: row.principal,
     name: row.event_name,
     arguments: JSON.parse(row.arguments) as Record<string, unknown>,
     url: row.callback_url,
-    secret: decryptToken(row.secret_encrypted, key),
-    ...(row.previous_secret_encrypted !== null &&
-      row.previous_secret_expires_at !== null && {
-        previousSecret: {
-          secret: decryptToken(row.previous_secret_encrypted, key),
-          expiresAt: millis(row.previous_secret_expires_at),
-        },
-      }),
+    ...secrets,
     token: { kind: row.token_kind, hash: row.token_hash },
     expiresAt: millis(row.expires_at),
     createdAt: millis(row.created_at),
@@ -95,7 +132,7 @@ export async function listMcpEventSubscriptions(name: string): Promise<McpEventS
     `SELECT ${COLUMNS} FROM remote_agent_mcp_event_subscriptions WHERE event_name = $1 ORDER BY id`,
     [name]
   );
-  return result.rows.map(subscriptionOf);
+  return result.rows.map(subscriptionOf).filter(subscription => subscription !== undefined);
 }
 
 /** Store `subscription`, in place of the row with its id, and delete rows that ended long ago. */

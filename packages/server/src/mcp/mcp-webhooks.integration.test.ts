@@ -30,9 +30,8 @@ const { registerMcpRoute } = await import('./mcp-route');
 const { MCP_WEBHOOKS_OFF_HINTS } = await import('./mcp-webhooks');
 const { attentionInstall, openAsk } = await import('../test-support/attention-install');
 const { openStoreAsk, storeQueue } = await import('../test-support/store-attention');
-const { newWebhookSecret, signedWith, subscribe, subscribeRequest, webhookReceiver } = await import(
-  '../test-support/webhook-receiver'
-);
+const { CALLBACK, newWebhookSecret, signedWith, subscribe, subscribeRequest, webhookReceiver } =
+  await import('../test-support/webhook-receiver');
 
 afterAll(async () => {
   await closeDatabase();
@@ -344,4 +343,34 @@ describe.concurrent('attention.changed by webhook', () => {
       expect(receiver.controls).toEqual([]);
     }
   );
+});
+
+// Alone: the key it changes is the install's, so every other subscription would be unreadable.
+test('after the credential key changes, a client can subscribe the same callback again', async () => {
+  const { app, install, token, secret } = await serve();
+  const { id } = await subscribe(app, token, { secret });
+  const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
+  process.env.TOKEN_ENCRYPTION_KEY = 'b'.repeat(64);
+  try {
+    const restarted = appOver(install.queue);
+    const ended = await mcpAnswer(
+      await mcpRequest(
+        restarted.app,
+        'events/unsubscribe',
+        { name: 'attention.changed', delivery: { mode: 'webhook', url: CALLBACK } },
+        { authorization: `Bearer ${token}` }
+      )
+    );
+    expect(ended.error?.message).toBe('Subscription not found');
+    expect((await subscribe(restarted.app, token, { secret })).id).toBe(id);
+    install.items = [openAsk('a')];
+    install.move();
+    const [event] = await restarted.receiver.received(1);
+    if (event === undefined) throw new Error('no event');
+    expect(named(event)).toBe('a opened');
+    expect(signedWith(event, secret)).toBe(true);
+  } finally {
+    if (savedKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+    else process.env.TOKEN_ENCRYPTION_KEY = savedKey;
+  }
 });

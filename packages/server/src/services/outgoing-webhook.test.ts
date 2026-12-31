@@ -71,10 +71,16 @@ test('http and a private address are refused without a connection, even marked a
 test('a name is checked at every send: refused with any private address, also after a public one', async () => {
   const names = resolvingTo(['93.184.216.34', '127.0.0.1'], ['93.184.216.34'], ['127.0.0.1']);
   const url = `https://callback.example:${String(port)}/`;
-  // Stands in for the connection to the public address, which no test makes.
-  const connect = spyOn(https, 'request').mockImplementation(() => {
+  const pinned: unknown[] = [];
+  // Stands in for the connection to the public address, which no test makes, and asks the
+  // lookup it was given where that connection would go.
+  const connect = spyOn(https, 'request').mockImplementation(((
+    _url: unknown,
+    options: https.RequestOptions
+  ) => {
+    options.lookup?.('callback.example', { all: true }, (_err, found) => pinned.push(found));
     throw new Error('a connection was allowed');
-  });
+  }) as never);
   try {
     expect(await sendOutgoingWebhook(request(url))).toEqual(REFUSED);
     expect(connect).not.toHaveBeenCalled();
@@ -83,6 +89,7 @@ test('a name is checked at every send: refused with any private address, also af
     expect(await sendOutgoingWebhook(request(url))).toEqual(REFUSED);
     expect(connect).toHaveBeenCalledTimes(1);
     expect(names.lookups()).toBe(3);
+    expect(pinned).toEqual([[{ address: '93.184.216.34', family: 4 }]]);
   } finally {
     connect.mockRestore();
     names.restore();
