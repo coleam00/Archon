@@ -133,10 +133,11 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation: resumeSnapshot.unfinishedInvocations?.get(
-        nodeInvocationKey(scopeName, ctx.loopGroupPath)
-      )?.invocation ?? {
-        ...newNodeInvocation(ctx.loopGroupPath),
+      // Set on a resumed invocation too: an earlier version may have recorded it without.
+      invocation: {
+        ...(resumeSnapshot.unfinishedInvocations?.get(
+          nodeInvocationKey(scopeName, ctx.loopGroupPath)
+        )?.invocation ?? newNodeInvocation(ctx.loopGroupPath)),
         fanOutPath: instanceFanOutPath(scope, snapshot),
       },
     }),

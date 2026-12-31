@@ -51,9 +51,16 @@ const BLOCKS: Record<string, string> = {
   nested: list('inner', 'checks', 'all_success'),
 };
 
-async function runMain(
-  nodes: string
-): Promise<{ run: WorkflowRun; events: TerminalRecordEvent[]; record: TerminalRecord }> {
+interface MainRun {
+  run: WorkflowRun;
+  events: TerminalRecordEvent[];
+  record: TerminalRecord;
+  /** Resumes the run as if its first pass had recorded only `events`. */
+  resumeAfter(events: InMemoryStore['events']): Promise<TerminalRecord>;
+  store: InMemoryStore;
+}
+
+async function runMain(nodes: string): Promise<MainRun> {
   const write = (name: string, body: string): Promise<void> =>
     writeFile(
       join(cwd, '.archon', 'workflows', `${name}.yaml`),
@@ -73,8 +80,30 @@ async function runMain(
   });
   const run = [...store.runs.values()].find(({ workflow_name }) => workflow_name === 'main');
   if (!run) throw new Error('main has no run');
-  const events = store.events.filter(({ workflow_run_id }) => workflow_run_id === run.id);
-  return { run, events, record: recordOf(run, events) };
+  const eventsOf = () => store.events.filter(({ workflow_run_id }) => workflow_run_id === run.id);
+  const resumeAfter = async (events: InMemoryStore['events']): Promise<TerminalRecord> => {
+    store.events = events;
+    const prior = await store.getDagResumeSnapshot(run.id);
+    await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      main,
+      'goal',
+      undefined,
+      {
+        preCreatedRun: await store.resumeWorkflowRun(run.id),
+        priorCompletedNodes: prior.completedNodeOutputs,
+        priorUsage: prior,
+      }
+    );
+    const resumed = await store.getWorkflowRun(run.id);
+    if (!resumed) throw new Error('main has no run');
+    return recordOf(resumed, eventsOf());
+  };
+  const events = eventsOf();
+  return { run, events, record: recordOf(run, events), resumeAfter, store };
 }
 
 const recordOf = (run: WorkflowRun, events: readonly TerminalRecordEvent[]): TerminalRecord =>
@@ -125,4 +154,25 @@ test('a run recorded before invocations named their lists still names its first 
     return { ...event, data: { ...data, invocation: { ...invocation, fanOutPath: undefined } } };
   });
   expect(recordOf(run, old).first_failed_node).toEndWith('__check');
+});
+
+test('an item an earlier version left without its list gets it when the run resumes', async () => {
+  const { store, resumeAfter } = await runMain(list('each', 'checks', 'all_done') + last);
+  const joined = store.events.findIndex(
+    ({ step_name, event_type }) => step_name === 'each' && event_type === 'node_completed'
+  );
+  expect(joined).toBeGreaterThan(0);
+  const old = store.events.slice(0, joined).map(event => {
+    const { node, invocation, ...data } = (event.data ?? {}) as {
+      node?: { kind: string };
+      invocation?: object;
+    };
+    if (node?.kind !== 'compose_fan_out_instance') return event;
+    return {
+      ...event,
+      data: { ...data, node, invocation: { ...invocation, fanOutPath: undefined } },
+    };
+  });
+  expect(old).not.toEqual(store.events.slice(0, joined));
+  expect((await resumeAfter(old)).first_failed_node).toBe('last');
 });
