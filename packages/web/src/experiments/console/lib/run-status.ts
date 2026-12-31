@@ -30,7 +30,7 @@ export const statusGlyph: Record<RunStatus, string> = {
 
 /**
  * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
- * A surface that names such a run asks here instead of repeating the condition.
+ * For a surface that shows the node or the reason; the run's label is `runStatusLabel`'s.
  */
 export function workflowEnding(
   run: Pick<Run, 'status' | 'cancelledByNode'>
