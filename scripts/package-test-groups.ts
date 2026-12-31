@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import ts from 'typescript';
+import { isMockModuleCall } from './check-mock-modules';
 
 export const TEST_ISOLATION_DIRECTIVE = '// @archon-test-isolated';
 
@@ -203,25 +205,108 @@ export function resolvePackageTestGroups(
   return groupDiscoveredTestFiles(packageDirectory, candidates);
 }
 
+/**
+ * Whether loading a module calls `mock.module()`. A call inside a function counts as offered, not
+ * made: a test that calls such a function, or a helper that passes one to a hook such as
+ * `beforeEach`, is not seen, and that test needs the directive by hand.
+ */
+function mocksOnLoad(path: string, source: string): boolean {
+  // Parsing every module would be slow, and few contain the text.
+  if (!source.includes('mock.module(')) return false;
+  const visit = (node: ts.Node): boolean =>
+    isMockModuleCall(node) || (!ts.isFunctionLike(node) && ts.forEachChild(node, visit) === true);
+  return visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+}
+
+/** The repository's code files a module imports: static, re-exported, required and dynamic. */
+function importedFiles(path: string, source: string): string[] {
+  const loader = /\.[jt]sx$/.test(path) ? 'tsx' : 'ts';
+  let imports: Bun.Import[];
+  try {
+    imports = new Bun.Transpiler({ loader }).scanImports(source);
+  } catch (cause) {
+    throw new Error(`Cannot read the imports of ${path}: ${String(cause)}`, { cause });
+  }
+  return imports.flatMap(({ path: specifier }) => {
+    if (/^(?:node|bun):/.test(specifier)) return [];
+    let resolved: string;
+    try {
+      resolved = Bun.resolveSync(specifier, dirname(path));
+    } catch {
+      // Bun reports an import that does not resolve when the test loads it.
+      return [];
+    }
+    const isCode = /\.(?:[cm]?[jt]s|[jt]sx)$/.test(resolved);
+    return isCode && !/[\\/]node_modules[\\/]/.test(resolved) ? [resolved] : [];
+  });
+}
+
+/**
+ * Finds the nearest module a test file imports, at any depth, that replaces a module while it
+ * loads. The returned function reads each module once, however many test files reach it.
+ */
+function mockingHelperFinder(): (testFile: string) => string | undefined {
+  const modules = new Map<string, { imports: string[]; mocks: boolean }>();
+  const read = (path: string): { imports: string[]; mocks: boolean } => {
+    let module = modules.get(path);
+    if (module === undefined) {
+      const source = readFileSync(path, 'utf8');
+      module = { imports: importedFiles(path, source), mocks: mocksOnLoad(path, source) };
+      modules.set(path, module);
+    }
+    return module;
+  };
+  return testFile => {
+    // A set iterates over what is added to it on the way, so this walks breadth-first.
+    const reached = new Set(read(testFile).imports);
+    for (const path of reached) {
+      const { imports, mocks } = read(path);
+      if (mocks) return path;
+      for (const imported of imports) reached.add(imported);
+    }
+    return undefined;
+  };
+}
+
 function groupDiscoveredTestFiles(packageDirectory: string, files: readonly string[]): string[][] {
   if (files.length === 0) throw new Error('Test discovery found no tests under src');
+  // Module resolution returns real paths.
+  const root = realpathSync(packageDirectory);
+  const findMockingHelper = mockingHelperFinder();
   const isolated: string[][] = [];
   const shared: string[] = [];
   const unmarkedMocks: string[] = [];
+  const unmarkedHelperMocks: string[] = [];
   for (const file of files) {
     const source = readTestSource(packageDirectory, file);
-    if (source.split(/\r?\n/, 1)[0] === TEST_ISOLATION_DIRECTIVE) isolated.push([file]);
-    else if (source.includes('mock.module(')) unmarkedMocks.push(file);
-    else shared.push(file);
+    if (source.split(/\r?\n/, 1)[0] === TEST_ISOLATION_DIRECTIVE) {
+      isolated.push([file]);
+      continue;
+    }
+    if (source.includes('mock.module(')) {
+      unmarkedMocks.push(file);
+      continue;
+    }
+    const helper = findMockingHelper(join(root, file));
+    if (helper === undefined) shared.push(file);
+    else {
+      const name = relative(root, helper).replaceAll('\\', '/');
+      unmarkedHelperMocks.push(`${file} (through ${name})`);
+    }
   }
-  // A direct mock.module() call in the shared process would leak into every other
-  // unmarked file. Mocks reached through a helper cannot be seen here; those files
-  // still need the directive by hand.
+  // A module replaced in the shared process would leak into every other unmarked file.
+  const refusals: string[] = [];
   if (unmarkedMocks.length > 0) {
-    throw new Error(
+    refusals.push(
       `These tests call mock.module() but do not start with "${TEST_ISOLATION_DIRECTIVE}": ${unmarkedMocks.join(', ')}`
     );
   }
+  if (unmarkedHelperMocks.length > 0) {
+    refusals.push(
+      `These tests replace a module through a helper they import but do not start with "${TEST_ISOLATION_DIRECTIVE}": ${unmarkedHelperMocks.join(', ')}`
+    );
+  }
+  if (refusals.length > 0) throw new Error(refusals.join('\n'));
   return shared.length > 0 ? [...isolated, shared] : isolated;
 }
 
