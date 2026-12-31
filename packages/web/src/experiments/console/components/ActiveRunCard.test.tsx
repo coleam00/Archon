@@ -3,7 +3,8 @@ import { Window } from 'happy-dom';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { toRun, type Run, type StuckRun } from '../primitives/run';
+import { type Run, type StuckRun, toListedRun } from '../primitives/run';
+import { listedRun } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunRows } from './ActiveRunRows';
@@ -233,14 +234,16 @@ describe('an expanded card', () => {
   });
 
   test('a run from a plugin platform shows the platform it was recorded with', () => {
-    const run = toRun({
-      id: 'plugin-run',
-      workflow_name: 'review',
-      codebase_id: null,
-      status: 'running',
-      started_at: '2026-12-07T00:00:00.000Z',
-      platform_type: 'matrix',
-    });
+    const run = toListedRun(
+      listedRun({
+        id: 'plugin-run',
+        workflow_name: 'review',
+        codebase_id: null,
+        status: 'running',
+        started_at: '2026-12-07T00:00:00.000Z',
+        platform_type: 'matrix',
+      })
+    );
     const html = render(run, true);
     expect(html).toContain('title="Origin: matrix"');
     expect(html).toContain('>matrix</span>');
@@ -421,23 +424,25 @@ test('an expanded card for a run on no item has no Item row', () => {
 });
 
 test('a run no host continues reads as Needs you reads it, in a card and a row, with no resume time', () => {
-  const run = toRun({
-    id: 'given-up',
-    workflow_name: 'review',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-12-07T00:00:00.000Z',
-    metadata: {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'hold',
-        waitingSince: '2026-12-07T00:00:00.000Z',
-        resumeAt: '2026-12-07T01:00:00.000Z',
-        pauseId: 'p1',
+  const run = toListedRun(
+    listedRun({
+      id: 'given-up',
+      workflow_name: 'review',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T00:00:00.000Z',
+      metadata: {
+        wait: {
+          owner: 'node',
+          kind: 'time',
+          nodeId: 'hold',
+          waitingSince: '2026-12-07T00:00:00.000Z',
+          resumeAt: '2026-12-07T01:00:00.000Z',
+          pauseId: 'p1',
+        },
       },
-    },
-  });
+    })
+  );
   const stuck: StuckRun = {
     runId: 'given-up',
     workflow: 'review',

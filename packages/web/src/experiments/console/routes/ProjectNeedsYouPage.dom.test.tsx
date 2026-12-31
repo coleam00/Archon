@@ -16,7 +16,12 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import {
+  abandonAnswer,
+  detailFixture,
+  detailRun,
+  type DetailRun,
+} from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -543,7 +548,7 @@ const STALLED_ENTRIES = STALLED_CALLS.map(
   })
 );
 /** Answers a read of the stalled run as `run` has it, and keeps the body of each end-turn request. */
-function serveStalledRun(run: object): { bodies: string[]; restore: () => void } {
+function serveStalledRun(run: Partial<DetailRun>): { bodies: string[]; restore: () => void } {
   const bodies: string[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -556,7 +561,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
         });
       }
       return Response.json({
-        run: {
+        run: detailRun({
           id: 'run-9',
           workflow_name: 'review',
           codebase_id: 'web',
@@ -564,9 +569,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
           started_at: minutesAgo(60),
           metadata: { tool_call_attention: STALLED_CALLS },
           ...run,
-          nodes: [],
-          known_paths: [],
-        },
+        }),
         events: [],
       });
     },
@@ -617,7 +620,7 @@ test("each stalled stream is a card with its open calls, and its action ends all
   }
 });
 
-test.each([
+test.each<[string, Partial<DetailRun>, RegExp]>([
   ['cleared', { metadata: { tool_call_attention: [] } }, /cleared/],
   ['was left by an owner that is gone', { owner_observation: 'unreachable' }, /owner is gone/],
 ])(

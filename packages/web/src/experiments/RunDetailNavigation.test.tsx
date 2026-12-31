@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { set, invalidate } from './console/store/cache';
 import { K } from './console/store/keys';
 import { detailFixture } from './console/primitives/run.test-fixtures';
-import { toRun } from './console/primitives/run';
+import { toDetailRun } from './console/primitives/run';
 import { toRunEvent } from './console/primitives/event';
 import type { Project } from './console/primitives/project';
 import type { WorkflowGraphNode } from './console/primitives/workflow-graph';
@@ -43,7 +43,7 @@ const originalFetch = globalThis.fetch;
 beforeEach(() => {
   localStorage.clear();
   set(K.run('run-1'), {
-    run: toRun(detailFixture.run),
+    run: toDetailRun(detailFixture.run),
     events: [
       ...detailFixture.events.map(toRunEvent),
       toRunEvent({
@@ -125,7 +125,7 @@ function query(): URLSearchParams {
 
 function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void {
   set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+    run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
     events: detailFixture.events.map(toRunEvent),
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
     knownPaths,
@@ -396,7 +396,7 @@ test.each(['link', 'graph click'])(
     expect(container.querySelector('#node-transition-outcome')).toBeNull();
     await act(async () => {
       set(K.run('run-1'), {
-        run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+        run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
         events: [
           ...detailFixture.events.map(toRunEvent),
           toRunEvent({
@@ -435,7 +435,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
     { id: 'outcome', kind: 'prompt', dependsOn: ['all'] },
   ] satisfies WorkflowGraphNode[]);
   set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+    run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
     events: [
       ...detailFixture.events.map(toRunEvent),
       toRunEvent({ ...detailFixture.events[0], id: 'all-event', step_name: 'all' }),
