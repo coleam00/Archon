@@ -172,7 +172,7 @@ A `loop` takes `provider`, `model`, `pi`, `allowed_tools`, `denied_tools`, `idle
 
 ## Keys that are wrong
 
-- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing.
+- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing. `archon validate workflows`, `archon workflow list` and `archon workflow run` name the key, and `archon workflow get <id> --verbose` lists the keys a run ignored.
 - **A key of another node kind is an error.** So is a loop setting outside `loop:` or `loop_group:`.
 - **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format` on `loop_group`.
 - A warning belongs to the file that has the key. Validate an included workflow by its own name.

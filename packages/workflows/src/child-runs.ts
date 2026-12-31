@@ -169,7 +169,7 @@ export async function runChildWorkflow(
     if (source.stopped) return source.outcome;
     const discovered = await resolveChildWorkflow(launch, source.value);
     if (discovered.stopped) return discovered.outcome;
-    const { workflow, source: workflowSource } = discovered.value;
+    const { workflow, source: workflowSource, parseWarnings } = discovered.value;
     const guard = await guardChildAncestry(launch, workflow);
     if (guard.stopped) return guard.outcome;
     const inputs = resolveChildInputs(args, workflow);
@@ -186,6 +186,7 @@ export async function runChildWorkflow(
     const start = await startChildRun(launch, {
       source: source.value,
       workflow,
+      parseWarnings,
       inputs: prepared.value.inputs,
       prepared: prepared.value.config,
       placement: placement.value,
@@ -558,9 +559,8 @@ async function isolatedChildPlacement(
   }
 }
 
-interface ChildRunPlan {
+interface ChildRunPlan extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
   readonly source: PreparedWorkflowSource;
-  readonly workflow: ResolvedWorkflow;
   readonly inputs: Record<string, JsonValue> | undefined;
   readonly prepared: PreparedRunAiConfiguration;
   readonly placement: ChildPlacement;
@@ -659,6 +659,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
   return {
     opts: {
       preCreatedRun: childRun,
+      parseWarnings: plan.parseWarnings,
       ...inheritedChildOptions(launch, plan.source),
       ...(runConfig ? { runConfig } : {}),
       resolvedBaseBranch: childBaseBranch(isolationEnv, parentBaseBranch),
