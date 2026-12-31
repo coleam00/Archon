@@ -846,7 +846,7 @@ async function followUnclaimed(
   } = options;
   let polls = 0;
   const followed = await followReceipts(
-    QUEUED,
+    { status: 'admitted', runId: run.id },
     [admittedAs(run.id)],
     undefined,
     {
