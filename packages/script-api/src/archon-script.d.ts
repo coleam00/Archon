@@ -3682,6 +3682,7 @@ declare module 'archon:script' {
       };
       readonly cancelled?: true;
       readonly restartable?: true;
+      readonly restart: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3721,7 +3722,7 @@ declare module 'archon:script' {
         readonly firstFailedAt: string;
         readonly lastFailedAt: string;
       };
-      readonly restart: 'record' | 'binding';
+      readonly restart: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -5499,6 +5500,7 @@ declare module 'archon:script' {
         };
         readonly cancelled?: true;
         readonly restartable?: true;
+        readonly restart: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -5538,7 +5540,7 @@ declare module 'archon:script' {
           readonly firstFailedAt: string;
           readonly lastFailedAt: string;
         };
-        readonly restart: 'record' | 'binding';
+        readonly restart: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

@@ -1,15 +1,19 @@
 /**
  * Conformance for the project a start records (`startProject`), run by the SQLite and PostgreSQL
  * integration tests: reading a start never needs its folder, so one that stops an item stays on it
- * while the folder is gone, and leaves only with its project.
+ * while the folder is gone, and leaves only with its project. In attention, that start and one
+ * still being prepared carry their item with its title.
  */
 import { expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
+import { attentionQueueSource } from '../operations/attention-queue';
 import { withdrawStart } from '../workflows/withdraw-start';
 import { deleteCodebase } from './codebases';
 import type { Harness } from './item-asks.conformance';
@@ -73,6 +77,44 @@ export function describeSqlStartProjectConformance(makeHarness: () => Promise<Ha
       await deleteCodebase(CONFORMANCE_CODEBASE_ID);
       expect(await withdraw()).toMatchObject({ from: 'refused', source: 'not_captured' });
       expect((await read())?.withdrawn).toBe(true);
+    }));
+
+  test('a refused start and one being prepared are in attention with the title of their item, null until one is set', () =>
+    withHarness(async harness => {
+      const { store, db } = harness;
+      const { folder } = await refusedOnItem(harness);
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: folder, storage_key: null },
+        folder
+      );
+      // A start being prepared has an item only once something else has written the item.
+      await store.recordItemChange({ projectKey, key: 'issue-8', change: 'x', fromRun: null });
+      const preparing = await starts(harness).claimed('issue-8', { cwd: folder }, null);
+      // Attention lists it once its preparer is provably gone: a process of this host that exited.
+      const preparer = Bun.spawn(['true']);
+      await preparer.exited;
+      await db.query(
+        'UPDATE remote_agent_start_receipt_bindings SET preparation_process = $2 WHERE receipt_id = $1',
+        [
+          preparing.receiptId,
+          JSON.stringify({ host: hostname(), pid: preparer.pid, instance: 'x' }),
+        ]
+      );
+      const source = attentionQueueSource(store, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      });
+      expect(await listAttentionQueue(source)).toMatchObject([
+        { kind: 'refused_start', item: { projectKey, key: 'issue-7', title: null } },
+        { kind: 'preparation_lost', item: { projectKey, key: 'issue-8', title: null } },
+      ]);
+
+      await store.recordItemTitle({ projectKey, key: 'issue-7', title: 'Refused' });
+      await store.recordItemTitle({ projectKey, key: 'issue-8', title: 'Being prepared' });
+      expect(await listAttentionQueue(source)).toMatchObject([
+        { kind: 'refused_start', item: { key: 'issue-7', title: 'Refused' } },
+        { kind: 'preparation_lost', item: { key: 'issue-8', title: 'Being prepared' } },
+      ]);
     }));
 
   test('a start an older binary recorded has no project and is read by its folder', () =>
