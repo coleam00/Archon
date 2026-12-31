@@ -57,7 +57,7 @@ afterEach(async () => {
   served?.restore();
   served = undefined;
   dom.localStorage.clear();
-  invalidate('runs');
+  for (const prefix of ['runs', 'attention']) invalidate(prefix);
 });
 
 /** Mounts the page over a server that holds `rows`, read anew for each request. */
@@ -65,7 +65,7 @@ async function mountOver(rows: () => readonly ListedRun[], url = '/console'): Pr
   await unmount?.();
   served?.restore();
   served = serveRuns(rows);
-  set(K.railAttention, NOTHING_WAITS);
+  set(K.attention, NOTHING_WAITS);
   set(K.projectAttention('p1'), NOTHING_WAITS);
   set(K.projects, []);
   const mounted = await mountTree(
@@ -174,7 +174,7 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
 
 /** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
 async function mountBeforeFeed(): Promise<HTMLElement> {
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
+  set(K.attention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter>
       <RunsPage />
@@ -300,7 +300,7 @@ test('Retry reads a failed runs feed again, and the error stays until a read suc
 test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
   const root = await mountOver(() => []);
   await act(async () =>
-    set(K.railAttention, {
+    set(K.attention, {
       ...NOTHING_WAITS,
       degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'bad' }],
     })
@@ -311,7 +311,7 @@ test('an incomplete attention read with nothing in it does not read as nothing n
 test('an empty list kept after a failed refresh does not read as nothing needing you', async () => {
   const mounted = await mount();
   expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Nothing needs you');
-  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  await act(() => reload(K.attention, () => Promise.reject(new Error('offline'))));
   expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
 });
 
@@ -387,7 +387,7 @@ test.each(['all', 'web'])(
       degraded: [],
     };
     await act(async () => {
-      set(K.railAttention, attention);
+      set(K.attention, attention);
       set(K.projectAttention('web'), attention);
     });
     await press(
@@ -449,7 +449,7 @@ test.each([
     const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
     let row: ListedRun = { ...waitingRun, status };
     const root = await mountOver(() => [row]);
-    await act(async () => set(K.railAttention, { ...NOTHING_WAITS, stuck }));
+    await act(async () => set(K.attention, { ...NOTHING_WAITS, stuck }));
     const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
     globalThis.confirm = () => true;
     globalThis.fetch = Object.assign(
