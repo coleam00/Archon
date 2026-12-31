@@ -79,7 +79,7 @@ async function markRejected(query: Query, input: FailedPreparation): Promise<boo
       startBindingPreparationStatusSchema.enum.rejected,
       input.error,
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
-      storedRefusal(rejectedPreparationRefusal(input)),
+      refusalColumn(rejectedPreparationRefusal(input)),
       input.codebaseId ?? null,
     ]
   );
@@ -87,7 +87,7 @@ async function markRejected(query: Query, input: FailedPreparation): Promise<boo
 }
 
 /** A refusal as its column holds it, or SQL NULL for none. */
-function storedRefusal(refusal: BindingRefusal | undefined): string | null {
+export function refusalColumn(refusal: BindingRefusal | undefined): string | null {
   return refusal === undefined ? null : JSON.stringify(refusal);
 }
 

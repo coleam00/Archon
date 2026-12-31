@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
+import {
+  evaluatedBindingRefusal,
+  refusalRedelivers,
+} from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import {
   ItemStartsMovedError,
@@ -39,6 +42,7 @@ import {
   recordRefusedHandoffStops,
 } from './item-stops';
 import { keepMessage, settleKeptMessages } from './kept-messages';
+import { refusalColumn } from './refused-preparation';
 import { recordRefusalFacts } from './refused-starts';
 import { closeRefusalsReplacedByStart } from './replaced-starts';
 import { firstReceiptOf, retryingReceiptSql } from './retry-chain';
@@ -493,10 +497,13 @@ function newStartIds({ bindings, evaluatedBindings = [] }: SourceReceiptAcceptan
 /** Keep the message an acceptance is of, when it has one and a binding needs it to start. */
 async function keepRefusedMessage(
   query: Query,
-  { receipt, evaluatedBindings = [] }: SourceReceiptAcceptance,
+  { receipt, route, evaluatedBindings = [] }: SourceReceiptAcceptance,
   message: KeptSourceMessage | undefined
 ): Promise<void> {
-  if (message !== undefined && evaluatedBindings.some(rejectedBySource))
+  if (
+    message !== undefined &&
+    evaluatedBindings.some(item => refusalRedelivers(evaluatedBindingRefusal(item, route)))
+  )
     await keepMessage(query, receipt.id, message);
 }
 
@@ -540,7 +547,7 @@ async function insertEvaluatedBindings(
   projectId: ProjectIdOf
 ): Promise<void> {
   for (const evaluated of recorded.evaluatedBindings ?? []) {
-    const refusal = evaluatedRefusal(evaluated, recorded.route);
+    const refusal = refusalColumn(evaluatedBindingRefusal(evaluated, recorded.route));
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
        (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit,start_id,codebase_id)
@@ -605,41 +612,6 @@ async function projectWithoutFolder(
 function recordedInputNames(intent: ResourceStartBindingIntent | undefined): string | null {
   const inputs = intent?.eventInputs;
   return inputs === undefined ? null : JSON.stringify(Object.keys(inputs));
-}
-
-type EvaluatedBinding = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
-
-/**
- * Whether an evaluated binding was rejected before a start was recorded, by its source or by its
- * wake's resolution, which only the event itself can start: one the hand-off refused says so.
- */
-const rejectedBySource = ({ status, refused }: EvaluatedBinding): boolean =>
-  status === 'rejected' && refused === undefined;
-
-/**
- * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
- * rejection is the hand-off's, with the binding's own report when it cannot start, or a wake's
- * refused while it mapped, with its `wake` route. Any other was made before a start was
- * recorded, by the source while mapping the event or by the wake's resolution here
- * (`rejected_by_source`): only the event coming back starts it, so it records the route its
- * source named for that (`refusalRedelivers`), the `fault` its source named, which lists it in
- * attention when it is on no item (`messageEntryKey`), and the reason as `problem`, masked and cut
- * (`storedProblem`), so attention shows what to fix. `preparation_error` keeps it whole for
- * `start inspect` and older binaries.
- */
-function evaluatedRefusal(
-  evaluated: EvaluatedBinding,
-  route: SourceReceiptAcceptance['route']
-): string | null {
-  if (rejectedBySource(evaluated))
-    return storedBindingRefusal('rejected_by_source', {
-      ...(route === undefined ? {} : { route }),
-      ...(evaluated.fault === undefined ? {} : { fault: evaluated.fault }),
-      problem: storedProblem(evaluated.reason),
-    });
-  if (evaluated.status !== 'rejected' || evaluated.refused === undefined) return null;
-  const { workflow: _workflow, reason, ...detail } = evaluated.refused;
-  return storedBindingRefusal(reason, detail);
 }
 
 /**
