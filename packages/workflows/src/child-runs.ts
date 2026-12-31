@@ -349,7 +349,8 @@ async function resolveChildWorkflow(
     const { workflows, errors } = await discoverWorkflowsWithConfig(
       args.cwd,
       deps.loadConfig,
-      childSource.roots
+      childSource.roots,
+      { admittedRun: args.resumeChild !== undefined }
     );
     const resolved = resolveWorkflowName(
       childWorkflowName,

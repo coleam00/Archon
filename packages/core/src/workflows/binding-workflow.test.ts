@@ -7,14 +7,13 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { asksSettledBindingCheck } from './asks-settled';
 import {
   BindingMissingInputsError,
   resolveBindingInputs,
   selectStartedWorkflow,
   startedWorkflowInputProblems,
 } from './binding-workflow';
-import { runEndedBindingCheck } from './run-ended-checks';
+import { onBindingCheck } from './on-binding-checks';
 import { missingInputsText, WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 
 const track = trackTempRoots();
@@ -142,23 +141,25 @@ describe('trigger check refuses what a fire refuses', () => {
       const problems =
         kind === 'runEnded'
           ? (
-              await runEndedBindingCheck(
+              await onBindingCheck(
                 {
                   file: 'b.json',
                   sourceInstanceId: 'b',
                   binding,
-                  runEnded: { workflowName: 'plan', outcome: 'ready' },
+                  kind: 'runEnded',
+                  trigger: { workflowName: 'plan', outcome: 'ready' },
                 },
                 deps
               )
             ).problems
           : (
-              await asksSettledBindingCheck(
+              await onBindingCheck(
                 {
                   file: 'b.json',
                   sourceInstanceId: 'b',
                   binding,
-                  asksSettled: { workflowName: 'plan', settled: 'any' },
+                  kind: 'asksSettled',
+                  trigger: { workflowName: 'plan', settled: 'any' },
                 },
                 deps
               )
@@ -181,7 +182,7 @@ describe('trigger check refuses what a fire refuses', () => {
     );
     const check = async (inputs: Record<string, string>, mapped: string[]) =>
       (
-        await runEndedBindingCheck(
+        await onBindingCheck(
           {
             file: 'b.json',
             sourceInstanceId: 'b',
@@ -194,7 +195,8 @@ describe('trigger check refuses what a fire refuses', () => {
               overlap: 'queue' as const,
               launch: { cwd: root, workflowName: 'build', inputs, isolation: { kind: 'default' } },
             },
-            runEnded: {
+            kind: 'runEnded',
+            trigger: {
               workflowName: 'plan',
               outcome: 'ready',
               inputs: Object.fromEntries(mapped.map(name => [name, { input: name }])),
@@ -225,7 +227,7 @@ describe('trigger check refuses what a fire refuses', () => {
     );
     const check = async (option: string) =>
       (
-        await asksSettledBindingCheck(
+        await onBindingCheck(
           {
             file: 'b.json',
             sourceInstanceId: 'b',
@@ -243,7 +245,8 @@ describe('trigger check refuses what a fire refuses', () => {
                 isolation: { kind: 'default' },
               },
             },
-            asksSettled: { workflowName: 'plan', settled: 'answered', option },
+            kind: 'asksSettled',
+            trigger: { workflowName: 'plan', settled: 'answered', option },
           },
           deps
         )

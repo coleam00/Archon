@@ -281,8 +281,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
     // Losing launch policy or child provenance changes execution or checkout release safety.
     if (
       metadata &&
-      ('github_context' in metadata ||
-        RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
+      (RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
         SUBRUN_METADATA_KEYS.parentNodeId in metadata)
     ) {
       getLog().error(
@@ -291,7 +290,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
       );
       throw new Error(
         `Failed to serialize workflow metadata: ${err.message}. ` +
-          'Metadata contains required workflow context, AI configuration or child provenance.'
+          'Metadata contains required AI configuration or child provenance.'
       );
     }
 

@@ -4,7 +4,8 @@ import { access, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import { Codebase } from '../types';
 import { moveProjectRemedy } from '../utils/codebase-path';
 
@@ -35,7 +36,7 @@ mock.module('./connection', () => ({
     },
   }),
   getDatabaseType: () => 'postgresql',
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
 }));
 
 import {

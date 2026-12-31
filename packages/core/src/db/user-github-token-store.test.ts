@@ -1,14 +1,15 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 
 const mockQuery = createMockQuery();
 mock.module('./connection', () => ({
   pool: { query: mockQuery },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
 }));
 
 const mockRefresh = mock(async () => ({

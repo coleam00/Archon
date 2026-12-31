@@ -72,7 +72,8 @@ export function createWakeMapping(deps: Pick<BindingDefinitionsDeps, 'loadConfig
       const discovered = await discoverWorkflowsWithConfig(
         launch.cwd,
         deps.loadConfig,
-        capturedSourceRoots(capture.anchor)
+        capturedSourceRoots(capture.anchor),
+        { admittedRun: true }
       );
       const waitingWorkflow = discovered.workflows.find(
         found => found.workflow.name === wake.workflowName

@@ -13,12 +13,12 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
-  onForm,
   type OnBinding,
   type OnBindingFile,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { runEndedBindingCheck } from './run-ended-checks';
+import { onBindingCheck } from './on-binding-checks';
+import { boundEnd } from './trigger-files';
 
 /**
  * An outcome after which a run's item stops: see `runEndedStops`. `unless` names what the
@@ -88,7 +88,7 @@ export async function runEndedStops(
   const started = ({ binding }: OnBindingFile): string => binding.launch.workflowName;
   const { read, bound } = await placeBindings(
     [
-      ...on.map(file => ({ candidate: file, named: [started(file), onForm(file).workflowName] })),
+      ...on.map(file => ({ candidate: file, named: [started(file), file.trigger.workflowName] })),
       ...others.map(file => ({ candidate: file, named: [started(file)] })),
     ],
     deps
@@ -111,13 +111,16 @@ async function placeBindings(
   const read: PlacedBinding[] = [];
   const bound = new Set<string>();
   for (const { candidate, named } of bindings) {
-    // A binding whose checkout is gone never starts; `runEndedTriggerCheck` reports it.
+    // A binding whose checkout is gone never starts; `triggerChecks` reports it.
     if (!existsSync(candidate.binding.launch.cwd)) continue;
     const project = (await bindingProjectKey(candidate, deps)) ?? candidate.binding.launch.cwd;
-    if ('runEnded' in candidate && candidate.runEnded.linked === undefined) {
-      const { problems, startsStep } = await runEndedBindingCheck(candidate, deps);
-      if (problems.length === 0 && startsStep)
-        bound.add(stopKey(project, candidate.runEnded.workflowName, candidate.runEnded.outcome));
+    if ('kind' in candidate) {
+      const end = boundEnd(candidate);
+      if (end !== null && end.linked === undefined) {
+        const { problems, startsStep } = await onBindingCheck(candidate, deps);
+        if (problems.length === 0 && startsStep)
+          bound.add(stopKey(project, end.workflowName, end.outcome));
+      }
     }
     read.push({ project, candidate, named });
   }
