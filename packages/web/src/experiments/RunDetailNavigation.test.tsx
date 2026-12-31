@@ -139,6 +139,8 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
     repositoryUrl: null,
     lastSyncedAt: null,
     itemPacks: [],
+    duplicateOf: null,
+    problem: null,
   } satisfies Project);
   set(graphKey, [
     { id: 'outcome', kind: 'prompt', dependsOn: [] },
