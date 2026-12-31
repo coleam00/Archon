@@ -39,7 +39,6 @@ export {
   listNotifiedTerminalRuns,
 } from './workflow-run-lists';
 export {
-  listResumableRunsByParentConversation,
   listResumableRunsForConversation,
   resumeWorkflowRun,
   recoverCancelledFanOutRun,

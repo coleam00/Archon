@@ -1,16 +1,13 @@
 /**
  * A run the chat assistant starts or resumes through its tools, end to end on this server: the
- * real chat turn, operator table, drain, engine and SQLite of the chat-start harness, with a
- * scripted provider in the model's place.
+ * real chat turn, operator table, drain, engine and SQLite of the chat-start harness.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCodebase } from '@archon/core/db/codebases';
 import { getDatabase } from '@archon/core/db/connection';
 import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
-import { clearRegistry, getRegistration, registerProvider } from '@archon/providers/registry';
-import type { IAgentProvider, NativeTool } from '@archon/providers/types';
 import {
   chatStartPaths,
   conversationRow,
@@ -22,58 +19,23 @@ import {
   resultCard,
   runOf,
   runsOf,
+  scriptAssistant,
   sentTo,
   THREAD,
   useChatStartFixture,
+  waitFor,
   WEB,
 } from '../test/chat-start-harness';
 
 useChatStartFixture();
 
-type Call = (tool: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
-/** What the assistant does in its next reply. */
-let reply: (call: Call) => Promise<void>;
-
-beforeEach(() => {
-  const claude = getRegistration('claude');
-  const scripted: IAgentProvider = {
-    getType: () => 'claude',
-    getCapabilities: () => claude.capabilities,
-    listModels: () => Promise.reject(new Error('the chat asks for no model list')),
-    checkCredential: () => Promise.reject(new Error('the chat checks no credential')),
-    async *sendQuery(_prompt, _cwd, _session, options) {
-      const tools: readonly NativeTool[] = options?.nativeTools ?? [];
-      // A query without the chat's tools is the one that titles the conversation.
-      if (tools.length > 0)
-        await reply(async (name, input) => {
-          const tool = tools.find(candidate => candidate.name === name);
-          if (tool === undefined) throw new Error(`the turn has no ${name} tool`);
-          return JSON.parse(await tool.handler(input)) as Record<string, unknown>;
-        });
-      yield { type: 'agent_message_chunk', text: 'Done as asked.' };
-      yield { type: 'result', sessionId: 'session-1' };
-    },
-  };
-  clearRegistry();
-  registerProvider({ ...claude, factory: () => scripted });
-});
-afterEach(clearRegistry);
-
 test('beside a paused run the assistant starts a new one, and resumes the paused one only by its id', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run gated first task');
+  await chat.start('gated');
   const { id: old } = await runOf('gated');
   await paused(old, 'review');
 
-  let started: Record<string, unknown> = {};
-  reply = async call => {
-    started = await call('runStart', {
-      workflow: 'gated',
-      project: 'project',
-      message: 'another task',
-    });
-  };
-  await chat.type('fix something else');
+  const started = await chat.start('gated');
   // The thread keeps one checkout, which the paused run holds.
   expect(started).toMatchObject({ ok: true, status: 'queued' });
   expect(chat.started.map(start => start.runId)).toEqual([old, String(started.runId)]);
@@ -83,10 +45,10 @@ test('beside a paused run the assistant starts a new one, and resumes the paused
   const question = (await posted(chat, THREAD, 'Approve the plan?')).text;
   const ref = /--ref (\S+)/.exec(question)?.[1];
   const replies: Record<string, unknown>[] = [];
-  reply = async call => {
+  scriptAssistant(async call => {
     replies.push(await call('attentionAnswer', { ref, choose: ['approve'] }));
     replies.push(await call('runResume', { run: old }));
-  };
+  });
   await chat.type('approve the first one and go on with it');
   expect(replies).toMatchObject([{ ok: true }, { ok: true }]);
   await paused(old, 'ask');
@@ -96,13 +58,32 @@ test('beside a paused run the assistant starts a new one, and resumes the paused
   await createSqlWorkflowOperations().abandonWorkflow(old, { kind: 'user', userId: chat.userId });
 }, 60_000);
 
+test('a failed run is resumed under its own id when the assistant is asked to go on with it', async () => {
+  await writeFile(
+    join(chatStartPaths().project, '.archon', 'workflows', 'fails-once.yaml'),
+    'name: fails-once\ndescription: fails the first time\nworktree:\n  enabled: false\nnodes:\n' +
+      '  - id: flaky\n    bash: test -e tried || { touch tried; exit 1; }\n'
+  );
+  const chat = await openChat();
+  await chat.start('fails-once');
+  await chat.settled();
+  const { id, status } = await runOf('fails-once');
+  expect(status).toBe('failed');
+
+  let resumed: Record<string, unknown> = {};
+  scriptAssistant(async call => {
+    resumed = await call('runResume', { run: id });
+  });
+  await chat.type('go on with the failed run');
+  expect(resumed).toMatchObject({ ok: true });
+  await waitFor(async () => (await runOf('fails-once')).status === 'completed', 'the resumed run');
+  await chat.settled();
+  expect(await runsOf('fails-once')).toHaveLength(1);
+}, 60_000);
+
 test('on the web, a workflow with a worktree of its own starts at once and its result reaches the chat', async () => {
   const chat = await openChat();
-  let started: Record<string, unknown> = {};
-  reply = async call => {
-    started = await call('runStart', { workflow: 'clean-wt', project: 'project', message: 'go' });
-  };
-  await chat.type('run clean-wt', 'web');
+  const started = await chat.start('clean-wt', 'web');
   expect(started).toMatchObject({ ok: true, status: 'admitted' });
   await chat.settled();
   expect(resultCard(chat.sent, String(started.runId))).toMatchObject({
@@ -128,7 +109,7 @@ test('after a start that is refused or fails in another project, the thread keep
     legacyId,
   ]);
   const chat = await openChat();
-  await chat.type('/workflow run clean-wt');
+  await chat.start('clean-wt');
   await chat.settled();
   const bound = await conversationRow(THREAD);
   expect(bound.isolation_env_id).not.toBeNull();
@@ -136,12 +117,12 @@ test('after a start that is refused or fails in another project, the thread keep
   const unknown = { workflow: 'not-there', project: 'second', message: 'go' };
   let refused: Record<string, unknown> = {};
   let failure: unknown;
-  reply = async call => {
+  scriptAssistant(async call => {
     refused = await call('runStart', unknown);
     await call('runStart', { ...unknown, project: 'legacy' }).catch((error: unknown) => {
       failure = error;
     });
-  };
+  });
   await chat.type('run it on second, then on legacy');
   expect(refused).toMatchObject({ ok: false, refusal: { code: 'unknown_workflow' } });
   expect(String(failure)).toContain('not absolute');
@@ -149,12 +130,12 @@ test('after a start that is refused or fails in another project, the thread keep
 
   // Called at once: the refusal of the first must not undo the move of the second.
   let both: Record<string, unknown>[] = [];
-  reply = async call => {
+  scriptAssistant(async call => {
     both = await Promise.all([
       call('runStart', unknown),
       call('runStart', { ...unknown, workflow: 'next' }),
     ]);
-  };
+  });
   await chat.type('run both on second');
   expect(both).toMatchObject([{ ok: false }, { ok: true }]);
   expect((await conversationRow(THREAD)).codebase_id).toBe(secondId);

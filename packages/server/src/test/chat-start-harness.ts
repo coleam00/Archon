@@ -1,9 +1,10 @@
 /**
  * Chat conversations on real SQLite, the real engine and the server's real resource-start
  * host, for the chat-start integration tests: every message typed goes through core
- * `handleMessage` under its conversation's lock, as a chat host delivers it, and a
- * `/workflow` start goes through the operator table's `runStart`, which this server's host
- * drains (`createServerResourceStartHost`), as the server wires it (`serverOperatorDeps`).
+ * `handleMessage` under its conversation's lock, as a chat host delivers it, and is answered by
+ * the real chat turn with a scripted provider in the model's place (`scriptAssistant`). A start
+ * its `runStart` tool makes is drained by this server's host (`createServerResourceStartHost`),
+ * as the server wires it (`serverOperatorDeps`).
  */
 import { afterEach, beforeEach, expect, mock } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
@@ -29,6 +30,8 @@ import {
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { clearRegistry, getRegistration, registerProvider } from '@archon/providers/registry';
+import type { IAgentProvider, NativeTool } from '@archon/providers/types';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
@@ -152,6 +155,7 @@ export function useChatStartFixture(): void {
   });
 
   afterEach(async () => {
+    clearRegistry();
     await closeDatabase();
     for (const [key, value] of [
       ['ARCHON_HOME', saved.home],
@@ -184,6 +188,52 @@ export function initGitProject(checkout: string): void {
     });
     expect(git.exitCode, git.stderr.toString()).toBe(0);
   }
+}
+
+/** Calls one of the chat turn's tools and returns its answer. */
+type AssistantCall = (
+  tool: string,
+  input: Record<string, unknown>
+) => Promise<Record<string, unknown>>;
+
+/** Put a scripted provider in the model's place: `act` is what it does in each reply from now on. */
+export function scriptAssistant(act: (call: AssistantCall) => Promise<void>): void {
+  const claude = getRegistration('claude');
+  const scripted: IAgentProvider = {
+    getType: () => 'claude',
+    getCapabilities: () => claude.capabilities,
+    listModels: () => Promise.reject(new Error('the chat asks for no model list')),
+    checkCredential: () => Promise.reject(new Error('the chat checks no credential')),
+    async *sendQuery(_prompt, _cwd, _session, options) {
+      const tools: readonly NativeTool[] = options?.nativeTools ?? [];
+      // A query without the chat's tools is the one that titles the conversation.
+      if (tools.length > 0)
+        await act(async (name, input) => {
+          const tool = tools.find(candidate => candidate.name === name);
+          if (tool === undefined) throw new Error(`the turn has no ${name} tool`);
+          return JSON.parse(await tool.handler(input)) as Record<string, unknown>;
+        });
+      yield { type: 'agent_message_chunk', text: 'Done as asked.' };
+      yield { type: 'result', sessionId: 'session-1' };
+    },
+  };
+  clearRegistry();
+  registerProvider({ ...claude, factory: () => scripted });
+}
+
+/**
+ * Script the assistant to start `workflow` in the project `project` once per reply. The returned
+ * function gives the last start's answer, as the assistant reads it.
+ */
+export function scriptStart(workflow: string): () => Record<string, unknown> {
+  let answer: Record<string, unknown> | undefined;
+  scriptAssistant(async call => {
+    answer = await call('runStart', { workflow, project: 'project', message: 'go' });
+  });
+  return () => {
+    if (answer === undefined) throw new Error(`the assistant started no ${workflow}`);
+    return answer;
+  };
 }
 
 export interface Sent {
@@ -220,6 +270,8 @@ export interface Chat {
   operatorDeps: OperatorDeps;
   /** Type `text` in the Slack thread, or in the web conversation; resolves once handled. */
   type: (text: string, where?: 'slack' | 'web') => Promise<void>;
+  /** Ask the assistant there to start `workflow`; resolves to its `runStart` tool's answer. */
+  start: (workflow: string, where?: 'slack' | 'web') => Promise<Record<string, unknown>>;
   /** Every run the host started has settled: its executor ended and its end was delivered. */
   settled: () => Promise<void>;
 }
@@ -335,6 +387,11 @@ export async function openChat(): Promise<Chat> {
     serverStarts,
     operatorDeps,
     type,
+    start: async (workflow, where) => {
+      const answer = scriptStart(workflow);
+      await type(`run ${workflow}`, where);
+      return answer();
+    },
     settled,
   };
 }
