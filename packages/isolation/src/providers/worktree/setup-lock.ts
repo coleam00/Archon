@@ -69,27 +69,36 @@ export async function addLockedWorktree(
     toRepoPath(repoPath)
   );
   const hookExists = await postCheckoutHookExists(repoPath);
-  await rollBackOnFailure(
+  const refusal = await rollBackOnFailure(
     toRepoPath(repoPath),
     worktreePath,
     setupLockReason,
     async () => {
-      await runWorktreeCommand(repoPath, {
-        run: 'add',
-        path: worktreePath,
-        checkout,
-        lockReason: setupLockReason,
-      }).catch(async (error: unknown) => {
+      try {
+        await runWorktreeCommand(repoPath, {
+          run: 'add',
+          path: worktreePath,
+          checkout,
+          lockReason: setupLockReason,
+        });
+      } catch (error) {
         const addError = asAddError(error);
-        throw (
-          (await registeredPathFailure(repoPath, worktreePath, setupLockReason, addError)) ??
+        const refused = await registeredPathFailure(
+          repoPath,
+          worktreePath,
+          setupLockReason,
           addError
         );
-      });
+        // Returned, not thrown: git created nothing, so there is nothing to roll back.
+        if (refused) return refused;
+        throw addError;
+      }
       if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
+      return undefined;
     },
     { allowMissingIndex: !hookExists }
   );
+  if (refusal) throw refusal;
 }
 
 /**

@@ -395,6 +395,8 @@ describe('WorktreeProvider against real git', () => {
     const failure = await typedFailure(provider.create(attempt));
 
     expect(failure.kind).toBe('worktree_registered');
+    // Nothing was created, so the refusal must not speak of a workspace left behind.
+    expect(failure).not.toHaveProperty('cleanupFailure');
     expect(await registeredWorktrees()).toContain(resolve(path));
     expect(await branchCommit('new-task')).toBeNull();
   });
