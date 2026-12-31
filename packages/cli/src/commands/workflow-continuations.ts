@@ -283,8 +283,7 @@ export async function workflowContinuationCommand(
   /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
 ): Promise<CommandExit<'workflow wake'>> {
-  // Before the try: a mistyped command is not a failed start of the watch.
-  if (args.length) throw new WrongUse();
+  if (args.length) throw new WrongUse(); // Before the try: no failed start of the watch.
   const json = values.json === true;
   try {
     return await wake(host, values, json, started, await observation?.());
