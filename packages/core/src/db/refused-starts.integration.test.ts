@@ -95,6 +95,7 @@ async function claimed(
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: actor as null,
+      ...(actor === null ? { firedSource: { file: '/build.json', fix: 'fix' } } : {}),
       ...receipt,
     },
     outcome: 'matched',

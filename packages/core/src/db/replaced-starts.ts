@@ -1,16 +1,18 @@
 /**
  * What replaces a refused start, and the write that ends it: the one owner of both.
  *
- * - On an item: work the refusal did not see there (`laterWorkOn`), whatever caused the start.
+ * - On an item: work the refusal did not see there (`laterWorkOn`), unless an event made the start.
+ * - A start an event made (a webhook, a label, a comment): nothing. Later work cannot read the
+ *   event, so it does not answer it, on an item or on none (`refusalStandsAlone`).
  * - A timer's start: a later start of the same rule on the same item, or on none
  *   (`laterStartOf`), a fire by hand included. A restart: a later restart of the same run.
- * - Any other start on no item (a message, an event, a fire, a run's end): nothing. A later message
- *   does not answer an earlier one, so each stands until it is retried or withdrawn.
+ * - Any other start on no item (a fire, a run's end): nothing. Each stands until it is retried or
+ *   withdrawn.
  *
  * The transaction that records the later work closes the refusal and names that work
- * (`closeReplaced`), so its end outlives the run. A message its source refused
- * (`refusalRedelivers`) is never closed: only the message itself, whose content may be kept,
- * starts it.
+ * (`closeReplaced`), so its end outlives the run. A message its source refused before a start was
+ * recorded (`refusalRedelivers`) is never closed either, though work on its item takes it off the
+ * list: only the message itself, whose content may be kept, starts it.
  *
  * Reads ask the same two questions of a refusal still open (`refusalStanding`,
  * `listStoredRefusedStarts`), since its end is not always stored: an older binary may have recorded
@@ -18,7 +20,9 @@
  * and the later work's may have overlapped without seeing each other.
  */
 import {
+  madeByEvent,
   refusalRedelivers,
+  refusalStandsAlone,
   storedBindingRefusalSchema,
 } from '@archon/workflows/schemas/binding-refusal';
 import {
@@ -55,13 +59,15 @@ export interface RefusedStartRow {
   updated_at: string | Date;
   source_instance_id: string;
   source_actor: unknown;
+  delivery_id: string | null;
+  fired_source: unknown;
   received_at: string | Date;
 }
 
 /** A refused start's row, whatever its status is now: a closed one keeps its refusal. */
 export const REFUSAL_SELECT = `SELECT b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.refusal,
             b.runs_seen_recorded, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
-            r.source_instance_id, r.source_actor, r.received_at
+            r.source_instance_id, r.source_actor, r.delivery_id, r.fired_source, r.received_at
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id`;
 
@@ -90,32 +96,27 @@ const REFUSAL_SAW = {
  *
  * A refusal an older binary wrote recorded no runs (`runs_seen_recorded` is null), so for it
  * alone "a step it did not see" is the rule that binary listed it by: a step started on the
- * item after its row was last written. New refusals never read a clock.
+ * item after its row was last written. New refusals never read a clock. That rule covers a start
+ * an event made too, so an update does not list years of old ones; its end is not stored.
  */
 export async function laterWorkOn(
   query: TransactionQuery,
   { receiptId, bindingId }: Refusal,
   itemId: string
 ): Promise<string | null> {
-  const refused = await query<{
-    runs_seen_recorded: unknown;
-    source_actor: string | null;
-    delivery_id: string | null;
-  }>(
-    `SELECT b.runs_seen_recorded, r.source_actor, r.delivery_id
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.receipt_id = $1 AND b.binding_id = $2`,
+  const refused = await query<RefusedStartRow>(
+    `${REFUSAL_SELECT} WHERE b.receipt_id = $1 AND b.binding_id = $2`,
     [receiptId, bindingId]
   );
   const row = refused.rows[0];
+  if (row !== undefined && standsAlone(row)) return null;
   const engineEvent = causingRun(row?.source_actor) === undefined ? null : row?.source_actor;
   const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
   const sameCause = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
                           WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
                             AND (sibling.id = $2
                               OR (sibling.source_actor = $4 AND sibling.delivery_id = $5)))`;
-  const recorded = (row?.runs_seen_recorded ?? null) !== null;
+  const recorded = row !== undefined && !byOlderBinary(row);
   // $3 names the binding: in the snapshot's key, or the older binary's row and its time.
   const unseen = await query<{ id: string }>(
     recorded
@@ -136,18 +137,43 @@ export async function laterWorkOn(
  * writes the same source actor text). Starts are ordered by when their receipts were received, and
  * at one time by insertion. A binding that matched nothing, or an event its source rejected, made
  * no start. A start that was withdrawn still counts: it brings no earlier refusal back.
- *
- * One an older binary refused on no item (`runs_seen_recorded` is null) keeps the rule that binary
- * listed it by, any later start of its binding, so an update does not list years of old refusals.
  */
 export async function laterStartOf(
   query: TransactionQuery,
   row: RefusedStartRow
 ): Promise<string | null> {
-  if (refusalRedelivers(storedRefusal(row.refusal))) return null;
   const params: unknown[] = [row.source_instance_id, row.binding_id];
   const same = sameThing(params, row);
-  if (same === null) return null;
+  return same === null ? null : nextStart(query, row, params, same);
+}
+
+/**
+ * Whether an older binary refused start `row` on no item and any later start of its binding
+ * exists: the rule that binary listed it by, so an update does not list years of old refusals.
+ * Only the listing asks: it is no end, and nothing stores it.
+ */
+export async function hiddenByOlderRule(
+  query: TransactionQuery,
+  row: RefusedStartRow
+): Promise<boolean> {
+  // Operators' starts share one binding without being starts of one thing.
+  if (
+    !byOlderBinary(row) ||
+    row.item_key !== null ||
+    row.source_instance_id === OPERATOR_START_SOURCE_ACTOR
+  )
+    return false;
+  return (await nextStart(query, row, [row.source_instance_id, row.binding_id], '')) !== null;
+}
+
+/** The first start of `row`'s binding after it that `same` admits (`$1` and `$2` name the binding). */
+async function nextStart(
+  query: TransactionQuery,
+  row: RefusedStartRow,
+  params: unknown[],
+  same: string
+): Promise<string | null> {
+  if (refusalRedelivers(storedRefusal(row.refusal))) return null;
   const tie = getDialect().rowOrderTieBreaker;
   const after = params.push(row.receipt_id);
   for (;;) {
@@ -179,6 +205,19 @@ const causeOf = (row: RefusedStartRow): StartCause | null =>
     sourceActor: row.source_actor,
   });
 
+/** Whether an older binary recorded refusal `row`: every current one marks the runs it saw. */
+const byOlderBinary = (row: RefusedStartRow): boolean => (row.runs_seen_recorded ?? null) === null;
+
+/** Whether refused start `row` stands until it is retried, whatever starts later (`refusalStandsAlone`). */
+export const standsAlone = (row: RefusedStartRow): boolean =>
+  !byOlderBinary(row) &&
+  refusalStandsAlone({
+    cause: causeOf(row),
+    firedSource: row.fired_source,
+    intent: row.intent,
+    refusal: storedRefusal(row.refusal),
+  });
+
 /** SQL naming the later starts (`lr`, `lb`) that are of the same thing as `row`; null when none is. */
 function sameThing(params: unknown[], row: RefusedStartRow): string | null {
   switch (causeOf(row)?.kind) {
@@ -190,15 +229,8 @@ function sameThing(params: unknown[], row: RefusedStartRow): string | null {
         ? ` AND ${key} IS NULL`
         : ` AND ${key} = $${String(params.push(row.item_key))}`;
     }
-    default: {
-      const olderBinary = (row.runs_seen_recorded ?? null) === null;
-      // Operators' starts share one binding without being starts of one thing.
-      return olderBinary &&
-        row.item_key === null &&
-        row.source_instance_id !== OPERATOR_START_SOURCE_ACTOR
-        ? ''
-        : null;
-    }
+    default:
+      return null;
   }
 }
 
@@ -257,8 +289,6 @@ export async function closeRefusalsReplacedByStart(
     [receiptId]
   );
   for (const row of open) {
-    const kind = causeOf(row)?.kind;
-    if (kind !== 'timer' && kind !== 'restart') continue;
     const by = await laterStartOf(query, row);
     if (by === null) continue;
     const refusal = { receiptId: String(row.receipt_id), bindingId: row.binding_id };
@@ -266,7 +296,10 @@ export async function closeRefusalsReplacedByStart(
   }
 }
 
-/** The open refusals `where` names that can be replaced, in one order, so two writes never cross. */
+/**
+ * The open refusals `where` names that later work may close, in one order, so two writes never
+ * cross. A start an event made is never one, whichever binary recorded it.
+ */
 async function openRefusals(
   query: TransactionQuery,
   where: string,
@@ -276,7 +309,10 @@ async function openRefusals(
     `${REFUSAL_SELECT} WHERE ${OPEN_REFUSAL} AND ${where} ORDER BY b.receipt_id, b.binding_id`,
     params
   );
-  return rows.filter(row => !refusalRedelivers(storedRefusal(row.refusal)));
+  return rows.filter(
+    row =>
+      !refusalRedelivers(storedRefusal(row.refusal)) && !madeByEvent(causeOf(row), row.fired_source)
+  );
 }
 
 /**

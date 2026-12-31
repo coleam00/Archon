@@ -11,7 +11,7 @@ import {
 } from '../start-commands';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
-import { OPERATOR_START_BINDING_ID } from './resource-start';
+import { OPERATOR_START_BINDING_ID, type StartCause } from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import {
   stoppedLimitSchema,
@@ -167,6 +167,28 @@ export function refusalRetryable(refused: {
     (refused.messageKept === true && refusalRedelivers(refused.refusal))
   );
 }
+
+/**
+ * Whether an event from a source (a webhook, a label, a comment) made a start, given its `cause`
+ * and the source its receipt stored. A fire by hand has the same cause but stores the trigger file
+ * it read (`firedSource`), which no event does.
+ */
+export const madeByEvent = (cause: StartCause | null, firedSource: unknown): boolean =>
+  cause?.kind === 'receipt' && (firedSource ?? null) === null;
+
+/**
+ * Whether a refused start stands until it is retried, whatever starts later on its item or from
+ * its rule: an event made it and its start was recorded. No later work reads the event, so only
+ * the retry answers it. One with no recorded start has no such retry and does not stand alone.
+ */
+export const refusalStandsAlone = (refused: {
+  cause: StartCause | null;
+  firedSource: unknown;
+  intent: unknown;
+  refusal: { reason: string } | null | undefined;
+}): boolean =>
+  madeByEvent(refused.cause, refused.firedSource) &&
+  refusedStartRetryable(refused.intent, refused.refusal);
 
 /**
  * Whether a receipt's binding is offered `archon start retry`: it was refused, can be retried

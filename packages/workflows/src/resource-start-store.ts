@@ -221,9 +221,8 @@ export type { HeldStart } from './schemas/hold';
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it. With `messages` it is the newest
- * of the messages a rule refused for one fault, on no item (`itemKey` null). `codebase` is the project recorded with it or its checkout is registered as or, when neither
- * resolves, the project of the run that caused it; `item` is the item its key names there.
+ * another item, or on this one when its stop no longer shows it. `codebase` is the project recorded
+ * with it or its checkout's or, failing both, its causing run's; `item` is its key's there.
  */
 export interface RefusedStart {
   startId: string | null;
@@ -234,13 +233,14 @@ export interface RefusedStart {
   itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
-  /** Set when this entry stands for every message of a source that failed its rule the same way. */
+  /** Set on the newest message of a source that failed its rule, for every one that failed the same way. */
   messages: RefusedMessages | null;
   causedBy: RefusalCause | null;
   /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
   restartOf: string | null;
-  /** A timer made it (`startCause`), so its rule's next start replaces it. */
+  /** A timer made it, so its rule's next start replaces it; an event did, so only its retry answers it. */
   timer: boolean;
+  standsAlone: boolean;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;

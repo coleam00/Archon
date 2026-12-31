@@ -1662,6 +1662,7 @@ function refuseObservedStart(fault?: Error): void {
         causedBy: null,
         restartOf: null,
         timer: false,
+        standsAlone: false,
         retryable: true,
       })
     );

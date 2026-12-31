@@ -13,7 +13,8 @@
  *
  * Whether a refused start still stops its item is decided in one place, `refusalStanding`: the
  * write that records a refusal copies the runs on its item (`recordRefusalFacts`), and the
- * refusal stops the item until work it did not see starts there (`laterWorkOn`).
+ * refusal stops the item until work it did not see starts there (`laterWorkOn`), or, when an event
+ * made the start, until it is retried.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -44,11 +45,13 @@ import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import {
   closeRefusalsReplacedByStart,
+  hiddenByOlderRule,
   laterStartOf,
   laterWorkOn,
   OPEN_REFUSAL,
   REFUSAL_SELECT,
   type RefusedStartRow,
+  standsAlone,
   storedRefusal,
 } from './replaced-starts';
 import { workOrderStore } from './work-order-store';
@@ -87,6 +90,8 @@ export interface StoredRefusedStart {
   restartOf: string | null;
   /** A timer made it, so its rule's next start replaces it (`laterStartOf`). */
   timer: boolean;
+  /** No later work replaces it (`standsAlone`). */
+  standsAlone: boolean;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
 }
@@ -116,7 +121,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       row.item_key !== null || entries.has(row) || !refusalRedelivers(storedRefusal(row.refusal))
   );
   for (const row of shown) {
-    if ((await laterStartOf(query, row)) !== null) continue;
+    if ((await laterStartOf(query, row)) !== null || (await hiddenByOlderRule(query, row)))
+      continue;
     const read = await storedRefusedStart(query, row);
     if (read === null || (await stopShowsRefusal(query, read.start, read.causing))) continue;
     const messages = entries.get(row);
@@ -314,6 +320,7 @@ async function storedRefusedStart(
       causeCodebaseId: causedBy?.codebaseId ?? null,
       restartOf,
       timer: cause?.kind === 'timer',
+      standsAlone: standsAlone(row),
       retryable: refusalRetryable({
         intent: row.intent,
         refusal: refusal.data,
@@ -331,7 +338,7 @@ async function storedRefusedStart(
  * made. The refusal may come before its item row exists, or before its project is resolved,
  * so it copies the runs of every item with its key: run ids are unique, so another project's
  * runs never match one on this item. One on no item saw none, and the mark says only that this
- * binary's rule for it applies (`laterStartOf`). Then close it when a later start of its timer or
+ * binary's rules for it apply (`hiddenByOlderRule`). Then close it when a later start of its timer or
  * restarted run was recorded already. A binding row with no refusal records nothing.
  */
 export async function recordRefusalFacts(

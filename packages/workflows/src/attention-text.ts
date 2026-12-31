@@ -678,17 +678,26 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
  * A start listed on its own item that was refused and that no step there has answered since:
  * what it was for, the run that caused it when one did, why, what fixes it, and what moves it
  * on. A run on the item, or the binding starting on it, closes it; a refused restart only a step
- * on the item. On no item see `itemlessRefusalClearsText`. The item's end hides it while the end holds.
+ * on the item; a timer's also its next tick, refused or not; one an event made only its retry
+ * (`standsAlone`). On no item see `itemlessRefusalClearsText`. The item's end hides it while the end holds.
  */
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const { start, messages } = item;
   if (messages !== undefined) return refusedMessagesLines(start, messages);
-  const { workflow, itemKey, limit, causedBy, restartOf } = start;
+  const { workflow, itemKey, limit, causedBy, restartOf, bindingId } = start;
   const lines = refusedStartDetailLines(start);
-  // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
-  // one there. Closing the causing run's own stop clears nothing.
+  // What takes it off the list (`replaced-starts.ts` in core): a step on the item, or this binding
+  // starting one there. Closing the causing run's own stop clears nothing.
   if (itemKey === null) lines.push(itemlessRefusalClearsText(start));
   else if (restartOf !== undefined) lines.push(`this clears when a step starts on item ${itemKey}`);
+  else if (start.standsAlone)
+    lines.push(
+      `this stays until it is retried: an event made this start, and no later step on item ${itemKey} answers it`
+    );
+  else if (start.timer)
+    lines.push(
+      `this clears when a step starts on item ${itemKey}, or when binding ${bindingId} next starts there, from a tick or a fire; a refusal of that start takes its place, so read its id here again before you retry it`
+    );
   else if (limit === undefined)
     lines.push(
       `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,

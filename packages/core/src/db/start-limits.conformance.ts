@@ -78,6 +78,8 @@ export function starts(harness: Harness) {
         receivedAt: new Date().toISOString(),
         occurredAt: null,
         sourceActor,
+        // With no actor it is a fire by hand, which stores the file it read.
+        ...(sourceActor === null ? { firedSource: { file: '/binding.json', fix: 'fix' } } : {}),
         ...(itemKey === undefined ? {} : { itemKey }),
         ...(retry === undefined ? {} : { retries: retry.refused }),
       },

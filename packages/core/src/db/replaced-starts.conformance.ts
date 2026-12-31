@@ -28,8 +28,10 @@ import { insertWorkflowRun } from './workflow-run-transitions';
 
 const BINDING = 'rule';
 const TIMER = { source: TIMER_SOURCE_ACTOR, id: BINDING };
+/** An event's actor: its source instance and who did it there. */
+const EVENT = { source: 'github', id: 'octocat' };
 
-/** A start of `rule`: received in `minute`, on `item` or none. */
+/** A start of `rule`: received in `minute`, on `item` or none; a fire by hand unless `actor`. */
 interface Start {
   minute?: number;
   item?: string;
@@ -52,6 +54,7 @@ async function received(
       receivedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
       occurredAt: null,
       sourceActor: actor,
+      ...(actor === null ? { firedSource: { file: '/rule.json', fix: 'fix' } } : {}),
       ...(item === undefined ? {} : { itemKey: item }),
       ...(retries === undefined ? {} : { retries }),
     },
@@ -201,6 +204,32 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
     })
   );
 
+  test('a run on its item does not answer a refused start an event made: it stays listed, and its retry is recorded', () =>
+    withHarness(async harness => {
+      const { store, db } = harness;
+      const itemId = await itemOf(harness, await failOnItem(harness, 'plan', 'pr-1'));
+      const start = await refused(harness, { item: 'pr-1', actor: EVENT });
+      const step = await failOnItem(harness, 'unrelated-lint', 'pr-1');
+      expect(await standing(harness, start, itemId)).toEqual({ state: 'outstanding' });
+      expect(await store.listRefusedStarts()).toMatchObject([
+        { receiptId: start, standsAlone: true },
+      ]);
+
+      // One an older binary refused still leaves the list by that binary's rule, with no end stored.
+      await db.query(
+        `UPDATE remote_agent_start_receipt_bindings
+            SET runs_seen_recorded = NULL, updated_at = '2020-01-01 00:00:00' WHERE receipt_id = $1`,
+        [start]
+      );
+      await store.resumeWorkflowRun(step);
+      expect((await standing(harness, start, itemId)).state).toBe('moved_on');
+      expect(await listed(harness)).toEqual([]);
+      expect((await stateOf(harness, start)).status).toBe('refused');
+
+      const retry = await received(store, { item: 'pr-1', actor: EVENT, retries: start });
+      expect((await store.getStartReceipt(start))?.bindings[0]?.retriedBy).toBe(retry);
+    }));
+
   test('deleting the run that replaced a refused start does not open it again', () =>
     withHarness(async harness => {
       const seen = await failOnItem(harness, 'plan', 'pr-1');
@@ -278,11 +307,12 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       })
   );
 
-  test('a later start of its rule does not answer a refused message, fire or run-caused start on no item', () =>
+  test('a later start of its rule does not answer a refused event, fire or run-caused start on no item', () =>
     withHarness(async harness => {
       const starts: string[] = [];
       for (const [minute, source] of [
         null,
+        EVENT.source,
         RUN_SOURCE_ACTOR,
         RUN_ENDED_SOURCE_ACTOR,
         RUN_FAILED_SOURCE_ACTOR,
@@ -294,7 +324,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
             actor: source === null ? null : { source, id: randomUUID() },
           })
         );
-      await received(harness.store, { minute: 9 });
+      await received(harness.store, { minute: 9, actor: EVENT });
       expect(await listed(harness)).toEqual(starts.sort());
       // Attention and the read of one start agree.
       for (const start of starts) expect((await stateOf(harness, start)).status).toBe('refused');

@@ -9,7 +9,10 @@ import type {
   IResourceStartStore,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusalStandsAlone,
+  refusedStartRetryable,
+} from '@archon/workflows/schemas/binding-refusal';
 import { startCause } from '@archon/workflows/schemas/resource-start';
 
 const log = createLogger('refused-drain-start');
@@ -43,6 +46,7 @@ export function refusedStartOf(
     causedBy: null,
     restartOf: cause.kind === 'restart' ? cause.runId : null,
     timer: cause.kind === 'timer',
+    standsAlone: refusalStandsAlone({ cause, firedSource: receipt.firedSource, intent, refusal }),
     retryable: refusedStartRetryable(intent, refusal),
   });
 }

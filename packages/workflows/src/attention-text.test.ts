@@ -732,6 +732,42 @@ describe('messages a rule refused for the same fault', () => {
   });
 });
 
+describe('what clears a refused start on its item', () => {
+  const linesFor = (made: { timer?: true; standsAlone?: true }) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused:r-1:tick',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
+      start: {
+        startId: 's-1',
+        receiptId: 'r-1',
+        bindingId: 'tick',
+        hostId: null,
+        workflow: 'triage',
+        itemKey: 'issue-7',
+        reason: 'workflow_unknown',
+        reasonText: 'unknown workflow',
+        retryable: true,
+        ...made,
+      },
+    }).join('\n');
+
+  test("a timer's is replaced by its next tick, a refused one too", () => {
+    expect(linesFor({ timer: true })).toContain('a refusal of that start takes its place');
+  });
+
+  test("an event's is not cleared by a step", () => {
+    const lines = linesFor({ standsAlone: true });
+    expect(lines).toContain('this stays until it is retried');
+    expect(lines).not.toContain('this clears when');
+  });
+});
+
 describe('a start its source rejected, listed on its item', () => {
   const linesFor = (
     route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']
