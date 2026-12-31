@@ -3,9 +3,9 @@
  *
  * ## Why this exists (#2400)
  *
- * Pino's default destination opens fd 1 in non-blocking mode as a side effect
- * of `@archon/paths` being imported — every CLI command inherits that fd
- * state. On a non-blocking pipe (`archon … | less`, `archon … | head`,
+ * fd 1 can be in non-blocking mode: the logger of the time put it there when
+ * `@archon/paths` was imported, and whoever shares the pipe can still do so
+ * (see the maintainer warning). On a non-blocking pipe (`archon … | less`, `archon … | head`,
  * `archon … | grep`), `console.log` calls that exceed the pipe's buffer can
  * silently drop the unwritten tail and exit 0 (see the file-redirect vs pipe
  * asymmetry in `utils/stdout.ts`). PR #2389 fixed the machine-readable
@@ -44,21 +44,20 @@
  * - `console.log` and `console.info` are patched; `console.warn` /
  *   `console.error` are NOT. They write to stderr, which carries short
  *   diagnostics rather than command output, and `console.warn` is also used
- *   by CLI commands as the deliberate "non-pino diagnostic" channel (e.g.
+ *   by CLI commands as the deliberate "non-logger diagnostic" channel (e.g.
  *   `workflow.ts`); routing it through `writeStdout` would change where it
  *   lands, which is a separate decision.
  * - `console.info` shares fd 1 with `console.log` in Bun (it is an alias, not
  *   a stderr method), so it would be vulnerable to the same truncation and
  *   is patched to the same delegate.
  * - Color is hard-disabled: Bun's built-in would colorize on TTY, but human
- *   CLI text (`console.log(\`some text\`)`) does not depend on ANSI. Pino
- *   pretty-printing (used when the log destination is a TTY, see
- *   `paths/src/logger.ts`) still colorizes its own output.
+ *   CLI text (`console.log(\`some text\`)`) does not depend on ANSI. The
+ *   logger still colorizes its own lines on a TTY (see `paths/src/logger.ts`).
  * - Idempotent: a second call is a no-op so re-imports don't double-wrap.
  *
  * ## Maintainer warning
  *
- * The CLI now sends pino to stderr (`setLogDestination` in `cli.ts`), except
+ * The CLI sends log lines to stderr (`setLogDestination` in `cli.ts`), except
  * for `archon serve`. That does not retire this patch: a non-blocking flag
  * belongs to the open file description, which fd 1 and fd 2 share whenever
  * they point at the same pipe or terminal (`2>&1`, a pty), Bun's own pipe

@@ -95,7 +95,7 @@ export {
   setLogSink,
   rootLogger,
 } from './logger';
-export type { Logger } from './logger';
+export type { Logger, LogLevel } from './logger';
 
 // Build-time constants (substituted at compile time by scripts/compile-archon.ts)
 export {

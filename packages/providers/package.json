@@ -52,7 +52,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "pino": "^9",
     "ajv": "^8.21.0"
   },
   "peerDependencies": {

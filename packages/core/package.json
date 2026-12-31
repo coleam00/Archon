@@ -70,8 +70,7 @@
     "@archon/chat-contract": "workspace:*"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1",
-    "pino": "^9"
+    "@types/pg": "^8.23.1"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

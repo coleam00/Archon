@@ -6,9 +6,8 @@
  * The bug only exists when fd 1 is a **non-blocking pipe**, which is what a
  * shell creates for `archon ... --json | jq`. Two things had to be true at once:
  *
- *  1. Importing `@archon/paths` builds the pino root logger, whose default
- *     destination puts fd 1 into non-blocking mode. Every CLI command imports it
- *     transitively — a bare `bun script.ts` does not, and keeps fd 1 blocking.
+ *  1. fd 1 was in non-blocking mode. The root logger of the time put it there when
+ *     `@archon/paths` was imported; a process sharing the pipe can still do so.
  *  2. On a non-blocking pipe a large `write(2)` returns a SHORT count, and
  *     `console.log` discards the remainder without error.
  *
@@ -178,11 +177,11 @@ describePosix('CLI human-readable console.log over a real pipe (#2400)', () => {
   let scratch: string;
 
   function runShell(script: string): { status: number | null; stdout: string } {
-    // LOG_LEVEL=silent silences pino's diagnostic lines so two CLI invocations
+    // LOG_LEVEL=silent silences the logger's diagnostic lines so two CLI invocations
     // produce byte-identical stdout (each invocation carries a unique timestamp
     // + pid in the first JSON line; the human-readable payload underneath is
-    // stable, but pino's preamble is not). Without this the test would diff on
-    // the pino preamble and pass trivially even when the real payload truncates.
+    // stable, but the log preamble is not). Without this the test would diff on
+    // the log preamble and pass trivially even when the real payload truncates.
     const result = spawnSync('bash', ['-c', script], {
       env: { ...process.env, ARCHON_HOME: archonHome, LOG_LEVEL: 'silent' },
       encoding: 'utf8',

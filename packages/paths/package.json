@@ -67,8 +67,6 @@
   },
   "dependencies": {
     "dotenv": "^18.0.10",
-    "pino": "^9",
-    "pino-pretty": "^13.2.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

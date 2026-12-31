@@ -33,7 +33,7 @@
  *     or `LOG_LEVEL=debug`/`trace`. Silent by default — these run before
  *     parseArgs() so they would otherwise leak into interactive command output.
  *   - Silent in the common case (no archon-owned env files present).
- *   - Emits to stderr (operator signal) — Pino logger is not yet initialized
+ *   - Emits to stderr (operator signal) — the logger is not yet initialized
  *     at this point in boot.
  *   - Passes `{ quiet: true }` to suppress dotenv's own `injected env` line.
  */
@@ -60,7 +60,7 @@ function displayPath(p: string): string {
   return p;
 }
 
-// Verbosity is signaled via env vars because this runs before parseArgs() and Pino.
+// Verbosity is signaled via env vars because this runs before parseArgs() and the logger.
 export function isVerboseBoot(): boolean {
   if (process.env.ARCHON_VERBOSE_BOOT === '1') return true;
   const level = process.env.LOG_LEVEL?.toLowerCase();
