@@ -68,6 +68,7 @@ A repository's `.archon/.env` may not set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, 
 | `PORT` | Default 3090; 3000 in Docker |
 | `HOST` | The address it listens on. Default `127.0.0.1`, or `0.0.0.0` when web login guards the API. **It decides who can reach the install** |
 | `ARCHON_PUBLIC_URL` | The [public `https` address](/deployment/public-url/) |
+| `ARCHON_MCP_WEBHOOKS` | `true` lets [MCP clients subscribe by webhook](/guides/mcp-connector/#by-webhook). Needs an `https` `ARCHON_PUBLIC_URL`. Default `false` |
 | `ARCHON_BASE_PATH` | A path prefix your proxy strips, such as `/tools/archon` |
 | `WEB_UI_ORIGIN` | Other origins whose pages may call the API, comma-separated, such as `https://ui.example.com`. Not `*`. Default: only the console. [Which requests are refused](/reference/security/#requests-from-other-websites) |
 | `MAX_CONCURRENT_CONVERSATIONS` | Chats answered at once. Default 10 |

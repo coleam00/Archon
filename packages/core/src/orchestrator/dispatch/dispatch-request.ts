@@ -1,92 +1,48 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { messageInput } from '@archon/workflows/workflow-inputs';
-import { invokeOperation } from '../../operations/operation';
-import { operatorOperations } from '../../operations/operator-operations';
-import type { RunStartRefusal, RunStarted } from '../../operations/run-start-operation';
+import type { RunStartRefusal } from '../../operations/run-start-operation';
+import { isNotBegunRefusal } from '../../operations/start-read-back';
 import { getLog } from '../agent-log';
-import { chatWriters } from '../chat-writers';
-import { inputsHeldBackByResume, sendRunStartNotices } from './gates';
-import { continuesImplicitly, detectContinuation, type Continuation } from './request';
+import { continuesImplicitly, detectContinuation } from './request';
 import { continueResume } from './resume';
 import { buildFailedRunResumePrompt } from './resume-prompt';
-import { inspectStartCommand, type StartName } from '@archon/workflows/start-commands';
 import { createDispatchScope, type DispatchScope, type DispatchTarget } from './scope';
+import { inspectIt, sendRunStartNotices, startInConversation } from './start';
 
 /**
- * Dispatch a workflow after the orchestrator resolves a project: continue the conversation's
+ * Dispatch a typed `/workflow run` once its project is known: continue the conversation's
  * paused run of it through `runResume`, offer the resume or abandon choice for any other prior
  * run, or start a fresh run through `runStart`. Either way it returns once the table admitted,
  * queued or refused it; the run settles on its host, which streams it into the conversation.
  */
 export async function dispatchWorkflowRequest(target: DispatchTarget): Promise<void> {
   const scope = createDispatchScope(target);
-  const { conversation, codebase } = scope;
   const workflow = target.request.definition;
-  const continuation = await detectContinuation(scope, target.request, workflow);
-  if (continuation === undefined) return;
+  const resumableRun = await detectContinuation(scope, target.request, workflow);
+  if (resumableRun === undefined) return;
+  if (resumableRun === null) return startRun(scope, workflow);
 
-  await sendRunStartNotices(scope, workflow);
-  if (await offerResumeChoice(scope, workflow, continuation)) return;
-
-  // The start selects its project in this turn, under the conversation's lock. A thread that
-  // names another project drops that project's checkout; the drain binds the run's checkout
-  // only while the conversation is on this project (`bindConversationCheckout`).
-  await chatWriters.selectConversationProject(conversation.id, codebase.id, 'keep-same-project');
-
-  const { resumableRun, willContinueExistingRun } = continuation;
-  if (willContinueExistingRun && resumableRun) {
-    await continueResume(scope, {
-      workflow,
-      resumableRun,
-      deferredInputError: inputsHeldBackByResume(scope, workflow),
-    });
-    return;
-  }
-  await startRun(scope, workflow);
+  await sendRunStartNotices(scope, { workflow, parseWarnings: scope.parseWarnings });
+  if (continuesImplicitly(resumableRun)) await continueResume(scope, workflow, resumableRun);
+  else await offerResumeChoice(scope, workflow, resumableRun);
 }
 
-/**
- * Start a fresh run through the operator table's `runStart`, for this conversation, as this
- * message's actor. The table's drain validates the inputs, checks the forge and credentials,
- * picks the checkout (the conversation's, when it has one) and admits, queues or refuses the
- * start; a refusal is sent as the table words it (`refusalText`).
- */
+/** Start a fresh run of `workflow` in the conversation's project, and send a refusal. */
 async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promise<void> {
-  const { platform, conversationId, conversation, codebase, options } = scope;
-  const inputs = options.inputs ?? {};
-  const outcome = await invokeOperation(
-    operatorOperations.runStart,
-    options.operatorDeps,
-    {
-      workflow: workflow.name,
-      project: codebase.id,
-      message: scope.userMessage,
-      ...(Object.keys(inputs).length > 0 ? { inputs: { ...inputs } } : {}),
-      conversation: conversation.id,
-      ...(options.pullRequest === undefined ? {} : { pullRequest: options.pullRequest }),
-    },
-    scope.actor,
-    platform.getPlatformType()
+  const { platform, conversationId, codebase, userMessage, parseWarnings } = scope;
+  const outcome = await startInConversation(
+    scope,
+    { workflow: workflow.name, project: codebase.id, message: userMessage },
+    platform.getPlatformType(),
+    async () => ({ workflow, parseWarnings })
   );
-  if (!outcome.ok) {
-    getLog().info(
-      { workflowName: workflow.name, conversationId, refusal: outcome.refusal.code },
-      'orchestrator.run_start_refused'
-    );
-    await platform.sendMessage(conversationId, refusalText(workflow, outcome.refusal), {
-      segment: 'new',
-    });
-    return;
-  }
-  const started = outcome.result;
-  const notice = startNotice(workflow.name, started);
-  // Its own bubble on the web: it must not read as the end of the run's earlier streamed text,
-  // such as the parse warnings `sendRunStartNotices` sent.
-  if (notice !== undefined) await platform.sendMessage(conversationId, notice, { segment: 'new' });
-  options.onRunStarted?.(started);
+  // A start that is recorded but did not begin is already posted (`startInConversation`).
+  if (outcome.ok || isNotBegunRefusal(outcome.refusal)) return;
+  await platform.sendMessage(conversationId, refusalText(workflow, outcome.refusal), {
+    segment: 'new',
+  });
 }
-
-const inspectIt = (start: StartName): string => `Inspect it: \`${inspectStartCommand(start)}\``;
 
 /**
  * The table's refusal in words a chat user can act on. A written start's refusal keeps the
@@ -109,8 +65,7 @@ function refusalText(workflow: ResolvedWorkflow, refusal: RunStartRefusal): stri
       const ask =
         names.length === 0
           ? ''
-          : `Ask the assistant to start **${workflowName}** with a value for ${names.join(', ')}; ` +
-            'its `invoke_workflow` tool supplies inputs. ';
+          : `Ask the assistant to start **${workflowName}** with a value for ${names.join(', ')}. `;
       return (
         `${refusal.message}\n${ask}` +
         `No worktree was created and no AI cost was incurred. ${inspectIt(refusal)}`
@@ -124,39 +79,14 @@ function refusalText(workflow: ResolvedWorkflow, refusal: RunStartRefusal): stri
 }
 
 /**
- * What the conversation is told of a start its host did not admit at once: what a queued
- * start waits behind, or that no host has prepared it yet (a hold keeps it, or no host is
- * running), with the command that says which, as `archon workflow run` prints. An admitted
- * run is announced where it streams, by its host.
- */
-function startNotice(workflowName: string, started: RunStarted): string | undefined {
-  if (started.status === 'pending')
-    return (
-      `⏳ The start of **${workflowName}** is recorded, but no host has prepared it yet: a hold ` +
-      'may keep it, or no host is running. It starts once one prepares it. ' +
-      inspectIt(started)
-    );
-  if (started.status !== 'queued') return undefined;
-  const disposition = started.start.bindings[0]?.disposition;
-  const behind =
-    disposition?.status !== 'queued'
-      ? 'the runs holding its slot'
-      : disposition.blocker.kind === 'run'
-        ? `run \`${disposition.blocker.id}\``
-        : `queued start \`${disposition.blocker.id}\``;
-  return `⏳ **${workflowName}** is queued as run \`${String(started.runId)}\` behind ${behind}; it starts when that ends.`;
-}
-
-/**
  * A prior run that is not paused is not continued implicitly: show the
- * resume / abandon / force choice instead. True when shown.
+ * resume / abandon / force choice instead.
  */
 async function offerResumeChoice(
   scope: DispatchScope,
   workflow: ResolvedWorkflow,
-  { resumableRun }: Continuation
-): Promise<boolean> {
-  if (resumableRun === null || continuesImplicitly(resumableRun)) return false;
+  resumableRun: WorkflowRun
+): Promise<void> {
   getLog().info(
     {
       workflowName: workflow.name,
@@ -169,5 +99,4 @@ async function offerResumeChoice(
     scope.conversationId,
     buildFailedRunResumePrompt(scope.platform, workflow.name, resumableRun, scope.userMessage)
   );
-  return true;
 }

@@ -4,7 +4,7 @@
  * again, follows the file's start config: rebuilt when it is prepared, or taken from its
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -42,6 +43,7 @@ import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
+import { createRunFailedStarts } from './run-failed';
 import { createSqlWorkflowHost } from './sql-host';
 import { startNamed } from './start-state';
 import { drainedHosts } from './trigger-host';
@@ -917,6 +919,40 @@ test('a start refused after its causing run was deleted is listed, with the reas
   ]);
 });
 
+test('on a replaced engine a refusal by the trigger file waits for the installed one, and an unreadable file is still tried', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+  const file = join(getTriggersPath(), 'stage-b.json');
+  const registered = await readFile(file, 'utf8');
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    await writeFile(file, '{ not json');
+    for (let pass = 0; pass < 2; pass += 1)
+      await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine.*stage-b\.json/),
+    });
+
+    await rm(file);
+    await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine/),
+    });
+    expect(setupped.refusedStarts).toEqual([]);
+
+    await writeFile(file, registered);
+    changed.mockReturnValue(false);
+    await setupped.pass();
+    expect(setupped.started).toHaveLength(1);
+  } finally {
+    changed.mockRestore();
+  }
+});
+
 test('an unreadable trigger file of another source does not affect a start whose own file is found', async () => {
   const setupped = await setup();
   const { receiptId, release } = await queueB(setupped);
@@ -984,7 +1020,10 @@ async function settleAsk(
     ...runs,
     ...(handoff ? { id: handoff.runId } : {}),
     workflow_name: 'plan',
-    ...(handoff ? { metadata: asksCheckoutMetadata({ handoff, worktree: project }) } : {}),
+    metadata: {
+      inputs: { issue: 'Fix the login page' },
+      ...(handoff ? asksCheckoutMetadata({ handoff, worktree: project }) : {}),
+    },
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
@@ -1022,6 +1061,75 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   expect(status).toBe('admitted');
   expect(inputs).toMatchObject({ decision: expect.stringContaining('Keep the flag?') });
 });
+
+/** A failed run of stage-a on issue-1 given an issue, and the receipt its failure writes. */
+async function failA({ store, runs, onDeps }: Setup): Promise<string> {
+  const inputs = { issue: 'Fix the login page' };
+  const run = await store.createWorkflowRun({
+    ...runs,
+    workflow_name: 'stage-a',
+    metadata: { inputs },
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  const claimed = await store.getWorkflowRun(run.id);
+  if (!claimed) throw new Error('run missing');
+  const [receipt] = await createRunFailedStarts({
+    ...onDeps,
+    endedCheckout: () => Promise.reject(new Error('no checkout here')),
+    readItemAnswers: () => Promise.reject(new Error('no answers here')),
+  })({ run: claimed, declaredInputs: ['issue'], inputs, failure: 1 });
+  if (!receipt) throw new Error('no start matched');
+  await store.failWorkflowRun(run.id, 'boom');
+  return (await store.acceptStartReceipt(receipt)).receiptId;
+}
+
+// Each starts stage-b with an `issue` that is not the run's own input, until its file is edited.
+for (const [event, workflowName, first, cause] of [
+  ['runFailed', 'stage-a', { item: 'key' }, failA],
+  ['asksSettled', 'plan', { answers: true }, settleAsk],
+] as const) {
+  const reading = (issue: Record<string, unknown>) => ({
+    [event]: {
+      workflowName,
+      ...(event === 'asksSettled' ? { settled: 'any' } : {}),
+      inputs: { issue },
+    },
+  });
+  /** A pending start whose file is edited to read the run's input `name`, after a pass. */
+  const editedToRead = async (name: string) => {
+    const setupped = await setup();
+    await writeFile(
+      join(project, '.archon/workflows/plan.yaml'),
+      'name: plan\ndescription: Plan\ninputs:\n  issue: { required: true }\nnodes:\n  - id: a\n    bash: echo a\n'
+    );
+    await stage(['issue']);
+    await trigger(reading(first));
+    const receiptId = await cause(setupped);
+    await trigger(reading({ input: name }));
+    await setupped.pass();
+    return { setupped, receiptId };
+  };
+
+  test(`a pending ${event} start whose file now reads an undeclared input is refused`, async () => {
+    const { setupped, receiptId } = await editedToRead('isue');
+    expect(setupped.started).toEqual([]);
+    expect(setupped.refusedStarts).toMatchObject([{ receiptId, reason: 'inputs_unmapped' }]);
+    expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+      status: 'rejected',
+      error: expect.stringContaining(
+        `input 'issue' reads 'isue', which '${workflowName}' does not declare`
+      ),
+    });
+  });
+
+  test(`a pending ${event} start whose file now reads a declared input starts with it`, async () => {
+    const { setupped, receiptId } = await editedToRead('issue');
+    expect(await startedInputs(setupped, receiptId)).toEqual({
+      status: 'admitted',
+      inputs: { issue: 'Fix the login page' },
+    });
+  });
+}
 
 test('a pending start of settled asks whose file newly takes a checkout without a hand-off is refused', async () => {
   const setupped = await setup();

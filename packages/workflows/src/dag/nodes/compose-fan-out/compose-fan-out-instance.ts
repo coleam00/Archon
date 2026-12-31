@@ -18,7 +18,7 @@ import {
   serializeNodeStateRecord,
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
-import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import type { FanOutFrame, NodeExecutionRecord } from '../../../schemas/node-execution';
 import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
@@ -33,6 +33,7 @@ import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import { restoredNodeOutput } from '../../resume-state';
 import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
@@ -102,16 +103,17 @@ function threadCompletedInnerNodes(
     const persisted = priorOutputs.get(stepNamePrefix + innerNode.id);
     if (persisted === undefined) continue;
     priorNodes.set(innerNode.id, persisted);
-    nodeOutputs.set(innerNode.id, {
-      state: 'completed',
-      output: persisted.output,
-      ...(persisted.structuredOutput !== undefined
-        ? { structuredOutput: persisted.structuredOutput }
-        : {}),
-      ...(persisted.execution !== undefined ? { execution: persisted.execution } : {}),
-    });
+    nodeOutputs.set(innerNode.id, restoredNodeOutput(innerNode, persisted));
   }
   return { priorNodes, nodeOutputs };
+}
+
+/** The composed fan-outs around an instance, its own included. */
+function instanceFanOutPath(
+  { ctx, fanOutScopeName }: ComposeInstanceScope,
+  { identity }: FanOutInstanceSnapshot
+): FanOutFrame[] {
+  return [...ctx.fanOutPath, { scope: fanOutScopeName, identity }];
 }
 
 function startInstanceExecution(
@@ -125,9 +127,13 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation:
-        resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopGroupPath))
-          ?.invocation ?? newNodeInvocation(ctx.loopGroupPath),
+      // Set on a resumed invocation too: an earlier version may have recorded it without.
+      invocation: {
+        ...(resumeSnapshot.unfinishedInvocations?.get(
+          nodeInvocationKey(scopeName, ctx.loopGroupPath)
+        )?.invocation ?? newNodeInvocation(ctx.loopGroupPath)),
+        fanOutPath: instanceFanOutPath(scope, snapshot),
+      },
     }),
     diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
   };
@@ -209,7 +215,6 @@ function instanceRunContext(
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    configuredCommandFolder: ctx.configuredCommandFolder,
     issueContext: ctx.issueContext,
     persistScope: ctx.persistScope,
     itemScope: ctx.itemScope,
@@ -234,10 +239,7 @@ function instanceRunContext(
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
     loopGroupPath: ctx.loopGroupPath,
-    fanOutPath: [
-      ...ctx.fanOutPath,
-      { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
-    ],
+    fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
     loopBodyScopes: [],

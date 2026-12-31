@@ -40,11 +40,11 @@ mock.module('@archon/paths', () => ({
 // fixture's, since this test runs from source; it is handed over only once the host really
 // recorded one, so a host that stops recording hands off nothing. The real reader is kept
 // first: Bun can patch the imported namespace in place, and the mock would then call itself.
-const realEngineFingerprint = await import('./engine-fingerprint');
+const realEngineFingerprint = await import('@archon/paths/engine-fingerprint');
 const realLoadedEngine = realEngineFingerprint.loadedEngine;
-type LoadedEngine = import('./engine-fingerprint').LoadedEngine;
+type LoadedEngine = import('@archon/paths/engine-fingerprint').LoadedEngine;
 let recorded: LoadedEngine | null = null;
-mock.module('./engine-fingerprint', () => ({
+mock.module('@archon/paths/engine-fingerprint', () => ({
   ...realEngineFingerprint,
   loadedEngine: () => (realLoadedEngine() === null ? null : recorded),
 }));

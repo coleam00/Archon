@@ -60,13 +60,10 @@ describe('detectContinuation', () => {
     const other = failedRun('run-other', 'unhandled_error');
 
     listResumableRunsByParentConversation.mockResolvedValueOnce([gone]);
-    expect(await detectContinuation(scope, request, workflow)).toEqual({
-      resumableRun: null,
-      willContinueExistingRun: false,
-    });
+    expect(await detectContinuation(scope, request, workflow)).toBeNull();
 
     // Beside it, another failed run is the one candidate, not one of two.
     listResumableRunsByParentConversation.mockResolvedValueOnce([gone, other]);
-    expect((await detectContinuation(scope, request, workflow))?.resumableRun).toBe(other);
+    expect(await detectContinuation(scope, request, workflow)).toBe(other);
   });
 });

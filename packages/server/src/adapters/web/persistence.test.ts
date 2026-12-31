@@ -118,6 +118,21 @@ describe('MessagePersistence', () => {
     });
   });
 
+  test('a flush that stores messages says so once, and one that stores nothing says nothing', async () => {
+    const emitEvent = mock(async (_conversationId: string, _event: string) => {});
+    persistence = new MessagePersistence(emitEvent);
+    await persistence.flush('conv-1');
+    expect(emitEvent).not.toHaveBeenCalled();
+
+    persistence.appendText('conv-1', 'first');
+    persistence.appendText('conv-1', 'second', { segment: 'new' });
+    await persistence.flush('conv-1');
+    expect(mockAddMessage).toHaveBeenCalledTimes(2);
+    expect(emitEvent.mock.calls.map(([id, event]) => [id, JSON.parse(event).type])).toEqual([
+      ['conv-1', 'messages_stored'],
+    ]);
+  });
+
   test.each([1, 2])(
     'stops after persistence write %s fails and warns without retrying',
     async failAt => {
@@ -134,7 +149,10 @@ describe('MessagePersistence', () => {
       expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(
         failAt === 1 ? ['first'] : ['first', 'second']
       );
-      expect(emitEvent).toHaveBeenCalledTimes(1);
+      // The first message was stored when the second write is the one that failed.
+      expect(emitEvent.mock.calls.map(([, event]) => JSON.parse(event).type)).toEqual(
+        failAt === 1 ? ['warning'] : ['warning', 'messages_stored']
+      );
       expect(emitEvent.mock.calls[0]?.[0]).toBe('conv-1');
       expect(JSON.parse(emitEvent.mock.calls[0]?.[1] ?? '{}')).toEqual({
         type: 'warning',
@@ -206,6 +224,34 @@ describe('MessagePersistence', () => {
       persistence.appendText('conv-1', 'skip me', { category: 'isolation_context' });
       void persistence.flush('conv-1');
       expect(mockAddMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  test('a run that begins and ends during a reply leaves the text of the reply and its own whole', async () => {
+    persistence.appendText('conv-1', "I'll ");
+    persistence.appendText('conv-1', 'start it.');
+    persistence.appendToolCall('conv-1', { toolCallId: 't1', name: 'runStart', input: {} });
+    persistence.appendText('conv-1', 'Started, run r-1', {
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+    });
+    persistence.appendToolResult('conv-1', 't1', '{"ok":true}', 5);
+    persistence.appendText('conv-1', 'It ');
+    persistence.appendText('conv-1', 'runs.');
+    persistence.appendText('conv-1', 'Done: r-1', { category: 'workflow_result', segment: 'new' });
+    persistence.appendText('conv-1', 'Anything ');
+    persistence.appendText('conv-1', 'else?');
+    await persistence.flush('conv-1');
+
+    expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+      "I'll start it.",
+      'Started, run r-1',
+      'It runs.',
+      'Done: r-1',
+      'Anything else?',
+    ]);
+    expect(mockAddMessage.mock.calls[0]?.[3]).toMatchObject({
+      toolCalls: [{ name: 'runStart', output: '{"ok":true}' }],
     });
   });
 

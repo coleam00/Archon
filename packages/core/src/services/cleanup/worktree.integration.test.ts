@@ -5,7 +5,11 @@
  * created, with force, and keeps its branch unless it never left its start point. Runs in its own `bun test`
  * invocation (declared by @archon-test-isolated) because it mock.module's the DB connection.
  */
+import type { OperatorDeps } from '../../operations/operator-operations';
+import { MODEL_SURFACES } from '../../operations/model-surfaces';
+import type { OperationToolReply } from '../../orchestrator/operation-tools';
 import { setPlatformPolicies } from '../../platforms/registry';
+import { depsWith, operatorDepsWith } from '../../test/operator-deps';
 import * as gitModule from '@archon/git';
 import {
   afterAll,
@@ -52,6 +56,7 @@ import {
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow, IIsolationStore } from '@archon/isolation';
 import * as isolationModule from '@archon/isolation';
+import type { OpenPullRequestAnswer } from '@archon/workflows/pull-request-read';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { setLogLevel } from '@archon/paths';
 
@@ -61,7 +66,10 @@ setLogLevel('silent');
 spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 const { SqliteAdapter, sqliteDialect } = await import('../../db/adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
+const connection = await import('../../db/connection');
 mock.module('../../db/connection', () => ({
+  // The operator table, which the chat tool's call loads, links more of it than these tests use.
+  ...connection,
   pool: db,
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
@@ -88,6 +96,7 @@ const { completeBranch } = await import('../../operations/isolation-complete');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
+const { setOpenPullRequestSource } = await import('../open-pull-requests');
 
 /** Bind a chat conversation to `envId`, as the drain does for a start that names one. */
 async function bindConversation(envId: string, workingPath: string): Promise<void> {
@@ -383,6 +392,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   setPlatformPolicies([]);
+  // The remotes here are local paths, which no forge plugin serves.
+  setOpenPullRequestSource(() => async () => ({ state: 'no_forge' }));
   await emptyDatabase();
   await copyTree(template, track(root));
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
@@ -1582,6 +1593,117 @@ test.each([false, true])(
   }
 );
 
+/**
+ * Each way a worktree is cleaned up on its own terms, on a remote that is not on GitHub: how
+ * the worktree gets there, and the cleanup, which returns what kept the worktree.
+ */
+const FORGE_ROWS = [
+  {
+    row: 'a named branch, pushed and idle for six weeks, by the schedule',
+    named: true,
+    merged: false,
+    clean: async () => (await runScheduledCleanup()).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch already on the base branch, by the merged cleanup',
+    named: true,
+    merged: true,
+    clean: async () => (await sweepMerged(codebaseId, repo)).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: "a run's own pushed branch, by the merged cleanup",
+    named: false,
+    merged: false,
+    clean: async () => (await sweepMerged(codebaseId, repo)).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch already on the base branch, by completing it',
+    named: true,
+    merged: true,
+    clean: async () => {
+      const outcome = await completeBranch({ branch: env.branch_name });
+      return outcome.ok ? [] : [outcome.refusal.message];
+    },
+  },
+];
+
+describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, clean }) => {
+  const REMOTE_URL = 'https://forge.example/acme/app.git';
+  const asked: unknown[][] = [];
+  let exec: { mockRestore(): void };
+
+  beforeEach(async () => {
+    asked.length = 0;
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    await commitSixWeeksAgo('feature');
+    await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
+    if (merged) await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+    await git(repo, 'fetch', '-q', 'origin');
+    await db.query(
+      `UPDATE remote_agent_isolation_environments
+       SET created_at = datetime('now', '-42 days'), workflow_id = $1 WHERE id = $2`,
+      [named ? 'named' : env.workflow_id, env.id]
+    );
+    const originalExec = gitModule.execFileAsync;
+    exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) =>
+      file === 'git' && args.includes('get-url')
+        ? { stdout: `${REMOTE_URL}\n`, stderr: '' }
+        : originalExec(file, args, options)
+    );
+  });
+  afterEach(() => exec.mockRestore());
+
+  async function commitSixWeeksAgo(file: string): Promise<void> {
+    await writeFile(join(env.working_path, file), file);
+    await git(env.working_path, 'add', file);
+    const date = new Date(Date.now() - 42 * 24 * 60 * 60 * 1000).toISOString();
+    process.env.GIT_COMMITTER_DATE = date;
+    try {
+      await git(env.working_path, 'commit', '-qm', file, '--date', date);
+    } finally {
+      delete process.env.GIT_COMMITTER_DATE;
+    }
+  }
+
+  const answers = (answer: OpenPullRequestAnswer): void =>
+    setOpenPullRequestSource(() => async (...read) => {
+      asked.push(read);
+      return answer;
+    });
+
+  async function expectKept(kept: boolean): Promise<void> {
+    expect(existsSync(env.working_path)).toBe(kept);
+    expect(await status()).toBe(kept ? 'active' : 'destroyed');
+  }
+
+  test('an open pull request keeps it, and the reason says so', async () => {
+    answers({ state: 'open', url: 'https://forge.example/acme/app/pull/7' });
+    expect((await clean()).join()).toMatch(/PR is open|open PR on origin/);
+    await expectKept(true);
+    expect(asked).toEqual([[REMOTE_URL, env.branch_name, codebaseId]]);
+  });
+
+  test('a lookup that failed keeps it, and the reason names what failed', async () => {
+    answers({ failure: { kind: 'timeout', message: 'forge plugin timed out' } });
+    expect((await clean()).join()).toContain('forge plugin timed out');
+    await expectKept(true);
+  });
+
+  test.each(['none', 'no_forge'] as const)('%s leaves it to Git, which removes it', async state => {
+    answers({ state });
+    expect(await clean()).toEqual([]);
+    await expectKept(false);
+  });
+
+  test('no open pull request does not cover a commit that was never pushed', async () => {
+    await commitSixWeeksAgo('unpushed');
+    answers({ state: 'none' });
+    await clean();
+    await expectKept(true);
+  });
+});
+
 test('merged cleanup reports a gone checkout and leaves its worktrees and records alone', async () => {
   // A worktree outside the checkout survives the checkout's deletion, so the sweep could touch it.
   const outside = join(root, 'outside');
@@ -2540,10 +2662,35 @@ describe('a checkout someone holds is never removed', () => {
     expect(await status()).toBe('active');
   });
 
-  test("chat /remove-project removes the project's worktrees from disk", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-    expect(reply).toContain('removed');
+  /** Remove the project as the assistant's `projectRemove` tool does, over the real store and removal. */
+  async function chatRemove(): Promise<OperationToolReply> {
+    const { invokeOperationTool } = await import('../../orchestrator/operation-tools');
+    const { operatorOperations } = await import('../../operations/operator-operations');
+    const { deleteProject } = await import('../../operations/project-delete');
+    return invokeOperationTool(
+      operatorOperations,
+      operatorDepsWith({
+        projects: depsWith<OperatorDeps['projects']>(
+          { codebases: codebaseDb, deleteProject },
+          'project dep'
+        ),
+      }),
+      'projectRemove',
+      { project: 'test/repo' },
+      { kind: 'operator' },
+      MODEL_SURFACES.chat
+    );
+  }
+
+  /** The refusal the assistant reads. */
+  function refusalMessage(reply: OperationToolReply): string {
+    if (reply.ok || !('refusal' in reply)) throw new Error('The removal was not refused.');
+    return reply.refusal.message;
+  }
+
+  test("the chat tool removes the project's worktrees from disk", async () => {
+    const reply = await chatRemove();
+    expect(reply).toMatchObject({ ok: true });
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
@@ -2607,12 +2754,11 @@ describe('a checkout someone holds is never removed', () => {
     };
   }
 
-  test("chat /remove-project removes Archon's clone with its worktrees and row", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test("the chat tool removes Archon's clone with its worktrees and row", async () => {
     const { restore } = await asManagedClone();
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-      expect(reply).toContain('removed');
+      const reply = await chatRemove();
+      expect(reply).toMatchObject({ ok: true });
     } finally {
       restore();
     }
@@ -2621,13 +2767,12 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test("chat /remove-project keeps Archon's clone while a run works in it without a worktree", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test("the chat tool keeps Archon's clone while a run works in it without a worktree", async () => {
     const { clone, restore } = await asManagedClone();
     const holder = await seedRunAt(clone, 'running');
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-      expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
+      const reply = await chatRemove();
+      expect(refusalMessage(reply)).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
     } finally {
       restore();
     }
@@ -2746,11 +2891,13 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test('chat /remove-project refuses while a run holds one of its worktrees', async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test('the chat tool refuses while a run holds one of its worktrees', async () => {
     const holder = await seedRunAt(env.working_path, 'running');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-    expect(reply).toContain(`run ${holder.slice(0, 8)} is running`);
+    const reply = await chatRemove();
+    expect(refusalMessage(reply)).toContain(`run ${holder.slice(0, 8)} is running`);
+    expect(refusalMessage(reply)).toContain(
+      `archon project remove --project ${codebaseId} --force`
+    );
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();

@@ -12,19 +12,16 @@ import {
   type KeptSourceMessage,
   ObservationMetNoWaitError,
 } from '@archon/workflows/webhook-source-plugin';
-import { bindingRefusal, type IsKnownUser, refusalText } from './binding-acceptance';
+import { type DeliveryChecks, judgeDelivery, refusalText } from './binding-acceptance';
 
 const log = createLogger('webhook-sources');
 
-export interface SourceAdmissionStore {
+export interface SourceAdmissionStore extends DeliveryChecks {
   acceptReceipt: IWorkflowStore['acceptStartReceipt'];
-  isKnownUser: IsKnownUser;
-  hasDeliveryReceipt: (sourceInstanceId: string, deliveryId: string) => Promise<boolean>;
 }
 
 export type SourceAdmission =
-  | { outcome: 'conflict' }
-  | { outcome: 'accepted'; receiptId: string; replay: boolean };
+  { outcome: 'conflict' } | { outcome: 'accepted'; receiptId: string; replay: boolean };
 
 /** A check of the acceptance itself failed, so nothing was recorded. */
 export class SourceAcceptanceRefusedError extends Error {}
@@ -46,22 +43,12 @@ export async function admitSourceAcceptance(
       `Webhook source '${sourceInstanceId}' returned a receipt for another source`
     );
   }
-  // A redelivery keeps the binding snapshot of its first acceptance, so today's users
-  // must not turn a recorded delivery into a failure; the store answers replay or
-  // conflict for it. This lookup is the only run-as gate before persistence. It holds
-  // because receipts are never deleted: retention would let a vanished receipt pass
-  // here as an unvalidated first acceptance.
-  const { deliveryId } = acceptance.receipt;
-  const recorded =
-    deliveryId !== null && (await store.hasDeliveryReceipt(sourceInstanceId, deliveryId));
-  for (const binding of recorded ? [] : acceptance.bindings) {
-    const refusal = await bindingRefusal(binding, store.isKnownUser);
-    if (refusal !== null) {
-      log.error({ sourceInstanceId, stage: 'run_as' }, 'webhook_source_failed');
-      throw new SourceAcceptanceRefusedError(
-        `Webhook source '${sourceInstanceId}': ${refusalText(refusal)}`
-      );
-    }
+  const { refusal } = await judgeDelivery(acceptance.receipt, acceptance.bindings, store);
+  if (refusal !== null) {
+    log.error({ sourceInstanceId, stage: 'run_as' }, 'webhook_source_failed');
+    throw new SourceAcceptanceRefusedError(
+      `Webhook source '${sourceInstanceId}': ${refusalText(refusal)}`
+    );
   }
   try {
     return { outcome: 'accepted', ...(await store.acceptReceipt(acceptance, keep)) };

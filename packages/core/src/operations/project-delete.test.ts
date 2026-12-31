@@ -19,9 +19,9 @@ import {
 describe('projectRemovalRefusalOf', () => {
   const holder = runHolder({ id: 'run-1', status: 'running' });
   const cases: [Error, ProjectRemovalRefusal['kind']][] = [
-    [new ProjectCheckoutsHeldError([{ envId: 'env-1', holder }]), 'checkouts_held'],
+    [new ProjectCheckoutsHeldError('codebase-1', [{ envId: 'env-1', holder }]), 'checkouts_held'],
     [
-      new ProjectCloneHoldsOtherCheckoutsError(['project other at /x']),
+      new ProjectCloneHoldsOtherCheckoutsError('codebase-1', ['project other at /x']),
       'clone_holds_other_checkouts',
     ],
     [new ProjectClonePathUnreadableError('/x', new Error('EACCES')), 'clone_path_unreadable'],

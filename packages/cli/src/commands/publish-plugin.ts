@@ -1,140 +1,161 @@
-import { randomBytes } from 'node:crypto';
-import { copyFile, lstat, rename } from 'node:fs/promises';
+/**
+ * The one way installed plugin files change: `changeInstalledFiles`, written so that a process
+ * that ends at any moment leaves a change the next lock holder can undo (`settleInterruptedChange`).
+ *
+ * Everything here works in one folder, `mutationWorkPath`, which holds the staged files, the
+ * files a change moved out, and the journal that says where those belong. Only the holder of
+ * the plugin mutation lock touches it; the lock creates it and clears it.
+ */
+import { readFile } from 'node:fs/promises';
+import { basename, join, relative, sep } from 'node:path';
+import { z } from 'zod';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import type { HandleRetryClock } from '@archon/paths/windows-handles';
+import { pathExists, stagingName } from '@archon/core/plugins/common';
 import { removeUnlocked, renameUnlocked } from './unlocked-file';
 
-interface Publication {
-  stagedReceipt: string;
-  receiptFile: string;
-  /** Each staged file and the path it is published to, executable first. */
-  staged: readonly { from: string; to: string }[];
-  previousFiles: readonly string[];
+/** On the plugins folder's own filesystem, so that files move in and out by rename. */
+export function mutationWorkPath(pluginsDir: string): string {
+  return join(pluginsDir, '.mutation-work');
+}
+
+function journalPath(pluginsDir: string): string {
+  return join(mutationWorkPath(pluginsDir), 'journal.json');
 }
 
 /**
- * Moves a plugin's staged files and its receipt into place, then removes the files the
- * previous receipt owned that this install no longer does. Any failure restores the
- * previous install from backups taken up front, so the receipt never names a file that
- * is not there. A file Windows reports as held is retried on `clock`, the system clock
- * by default.
+ * `path` is relative to the plugins folder and uses `/`, since a host and a container mount that
+ * folder at different paths. `backup` is the name in the working folder that the file moves to,
+ * or null when there was no file.
  */
-export async function publishPlugin(
-  publication: Publication,
+const journalSchema = z.object({
+  entries: z.array(z.object({ path: z.string(), backup: z.string().nullable() })),
+});
+type Entry = z.infer<typeof journalSchema>['entries'][number];
+
+/** A plugin change failed or was interrupted, and what was installed before is not back. */
+export class PluginRecoveryError extends Error {
+  constructor(pluginsDir: string, paths: readonly string[], undoFailure: Error, cause?: Error) {
+    super(
+      `${cause ? `Plugin change failed: ${cause.message}. It` : 'An interrupted plugin change'} could not be undone; recovery required: ${paths.join(', ')} (previous files are in ${mutationWorkPath(pluginsDir)}). ${undoFailure.message}. The next plugin command tries the recovery again.`,
+      { cause: cause ?? undoFailure }
+    );
+    this.name = 'PluginRecoveryError';
+  }
+}
+
+export interface InstalledFilesChange {
+  /** Installed paths to take out, the executable first and the receipt, if it goes, last. */
+  leaving: readonly string[];
+  /** Staged files and where each goes, the executable first and the receipt last. */
+  staged: readonly { from: string; to: string }[];
+}
+
+/**
+ * Takes out `leaving` and whatever is at the staged files' targets, then places the staged
+ * files. Any failure puts back what was there.
+ *
+ * The order keeps an executable from ever being on disk beside a receipt or companion of
+ * another version, also when the process ends between two steps: the executable leaves first and
+ * arrives last. So nothing that starts a plugin has to know about a change in progress.
+ */
+export async function changeInstalledFiles(
+  pluginsDir: string,
+  { leaving, staged }: InstalledFilesChange,
   clock?: HandleRetryClock
 ): Promise<void> {
-  const { stagedReceipt, receiptFile, staged, previousFiles } = publication;
-  const backups = await backupInstalledFiles(receiptFile, previousFiles, clock);
-  // Paths this publication has replaced, created or removed, in order. A step that
-  // throws leaves its path untouched, so rollback restores exactly these.
-  const changed: string[] = [];
-
+  const targets = staged.map(file => file.to);
+  // Both executables, the old and the new, before any companion or receipt.
+  const paths = new Set([...leaving.slice(0, 1), ...targets.slice(0, 1), ...leaving, ...targets]);
+  const entries: Entry[] = [];
+  for (const path of paths) {
+    entries.push({
+      path: relative(pluginsDir, path).split(sep).join('/'),
+      backup: (await pathExists(path)) ? stagingName(basename(path)) : null,
+    });
+  }
+  await replaceFileAsync(journalPath(pluginsDir), JSON.stringify({ entries }));
   try {
-    // Receipt first: the other order could strand a file no receipt owns, which
-    // every later install would refuse to replace.
-    await rename(stagedReceipt, receiptFile);
-    changed.push(receiptFile);
-    for (const { from, to } of staged) {
-      await renameUnlocked(from, to, clock);
-      changed.push(to);
-    }
-    const targets = new Set(staged.map(file => file.to));
-    for (const path of previousFiles) {
-      if (targets.has(path)) continue;
-      await removeUnlocked(path, clock);
-      changed.push(path);
-    }
-  } catch (error) {
-    const recovery = await restoreChangedFiles(changed, backups, clock);
-    // An untouched file needs no restore, so its backup is only discarded. Renaming it
-    // back would race the same lock that may have failed the publication.
-    const leftovers = await discardBackups(
-      backups,
-      [...backups.keys()].filter(p => !changed.includes(p)),
-      clock
-    );
-    const reason = (error as Error).message;
-    if (recovery.length) {
-      throw new Error(
-        `Plugin publication failed and rollback failed; recovery required: ${recovery.join(', ')}. ${reason}${leftoverNote(leftovers)}`,
-        { cause: error }
+    for (const { path, backup } of entries) {
+      if (backup === null) continue;
+      await renameUnlocked(
+        join(pluginsDir, path),
+        join(mutationWorkPath(pluginsDir), backup),
+        clock
       );
     }
-    throw new Error(
-      `Plugin publication failed; previous install restored: ${receiptFile}. ${reason}${leftoverNote(leftovers)}`,
-      { cause: error }
-    );
-  }
-  // Publication has committed; leftover backups must not turn success into refusal.
-  for (const leftover of await discardBackups(backups, backups.keys(), clock)) {
-    console.warn(`Plugin backup cleanup failed: ${leftover}`);
-  }
-}
-
-async function backupInstalledFiles(
-  receiptFile: string,
-  previousFiles: readonly string[],
-  clock: HandleRetryClock | undefined
-): Promise<Map<string, string>> {
-  const backups = new Map<string, string>();
-  try {
-    for (const path of new Set([receiptFile, ...previousFiles])) {
-      try {
-        await lstat(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw error;
-      }
-      const backup = `${path}.${randomBytes(6).toString('hex')}.partial`;
-      backups.set(path, backup);
-      await copyFile(path, backup);
-    }
+    for (const { from, to } of [...staged].reverse()) await renameUnlocked(from, to, clock);
+    // The commit: without a journal there is nothing to undo.
+    await removeUnlocked(journalPath(pluginsDir), clock);
   } catch (error) {
-    const leftovers = await discardBackups(backups, backups.keys(), clock);
+    await undoChange(pluginsDir, entries, clock, error as Error);
     throw new Error(
-      `Plugin could not back up installed files: ${receiptFile}. ${(error as Error).message}${leftoverNote(leftovers)}`,
+      `Plugin change failed; previous install restored. ${(error as Error).message}`,
       { cause: error }
     );
   }
-
-  return backups;
 }
 
-async function restoreChangedFiles(
-  changed: readonly string[],
-  backups: ReadonlyMap<string, string>,
-  clock: HandleRetryClock | undefined
-): Promise<string[]> {
-  const recovery: string[] = [];
-  for (const path of changed) {
-    const backup = backups.get(path);
-    try {
-      if (backup === undefined) await removeUnlocked(path, clock);
-      else await renameUnlocked(backup, path, clock);
-    } catch {
-      recovery.push(backup === undefined ? path : `${path} (backup: ${backup})`);
+/**
+ * Puts back what was installed before the change `entries` describes. It can end at any step and
+ * run again: a file whose backup is gone was never moved or is already back, so it is left alone.
+ */
+async function undoChange(
+  pluginsDir: string,
+  entries: readonly Entry[],
+  clock: HandleRetryClock | undefined,
+  cause?: Error
+): Promise<void> {
+  const work = mutationWorkPath(pluginsDir);
+  try {
+    const moved: Entry[] = [];
+    for (const entry of entries) {
+      if (entry.backup === null || (await pathExists(join(work, entry.backup)))) moved.push(entry);
     }
-  }
-  return recovery;
-}
-
-/** Removes the backups of `paths` and returns a description of each one left behind. */
-async function discardBackups(
-  backups: ReadonlyMap<string, string>,
-  paths: Iterable<string>,
-  clock: HandleRetryClock | undefined
-): Promise<string[]> {
-  const leftovers: string[] = [];
-  for (const path of paths) {
-    const backup = backups.get(path);
-    if (backup === undefined) continue;
-    try {
-      await removeUnlocked(backup, clock);
-    } catch (error) {
-      leftovers.push(`${backup} (${(error as Error).message})`);
+    for (const { path } of moved) await removeUnlocked(join(pluginsDir, path), clock);
+    for (const { path, backup } of moved.reverse()) {
+      if (backup !== null) await renameUnlocked(join(work, backup), join(pluginsDir, path), clock);
     }
+    await removeUnlocked(journalPath(pluginsDir), clock);
+  } catch (error) {
+    const paths = entries.map(({ path }) => join(pluginsDir, path));
+    throw new PluginRecoveryError(pluginsDir, paths, error as Error, cause);
   }
-  return leftovers;
 }
 
-const leftoverNote = (leftovers: string[]): string =>
-  leftovers.length ? ` Remove leftover backups: ${leftovers.join(', ')}.` : '';
+/** Whether a change was interrupted, or failed and could not be undone. */
+export function hasInterruptedChange(pluginsDir: string): Promise<boolean> {
+  return pathExists(journalPath(pluginsDir));
+}
+
+/** Undoes the change an earlier lock holder left unfinished, if there is one. */
+export async function settleInterruptedChange(
+  pluginsDir: string,
+  clock?: HandleRetryClock
+): Promise<void> {
+  if (!(await hasInterruptedChange(pluginsDir))) return;
+  const journal = journalPath(pluginsDir);
+  let entries: Entry[];
+  try {
+    ({ entries } = journalSchema.parse(JSON.parse(await readFile(journal, 'utf8'))));
+  } catch (error) {
+    throw new PluginRecoveryError(pluginsDir, [journal], error as Error);
+  }
+  await undoChange(pluginsDir, entries, clock);
+}
+
+/**
+ * Removes the working folder, unless its journal still needs it. What cannot be removed is no
+ * part of any install, so it is reported and left for the next lock holder.
+ */
+export async function clearMutationWork(
+  pluginsDir: string,
+  clock?: HandleRetryClock
+): Promise<void> {
+  try {
+    if (await hasInterruptedChange(pluginsDir)) return;
+    await removeUnlocked(mutationWorkPath(pluginsDir), clock);
+  } catch (error) {
+    console.warn(`Plugin cleanup failed: ${(error as Error).message}`);
+  }
+}

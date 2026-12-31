@@ -39,7 +39,8 @@ import type { PlainExit } from '../utils/exit-codes';
  * read (or that shares its source with another of its form) is listed under `unread`, with why
  * and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
- * wherever they live, is listed under `bindings` (`checkFireBindings`). `events` is what
+ * wherever they live, is listed under `bindings` (`checkFireBindings`), and so is each installed
+ * timer whose file has no `schedule`, which fails the check. `events` is what
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
  * binding file that does not load, an old sources file still named, and a running watcher that
  * runs another set than the files hold each fail the check. `stops`
@@ -145,8 +146,8 @@ export async function checkTriggers(
     ...checked,
     // Not a problem: the exit status ignores it, and attention lists such an item.
     stopsExplained:
-      'Outcomes of the workflows the bindings above name, started by any of them or ended or asking in an on binding, that do not end the item (returns.ends) and that no run-ended file without problems binds to a step on the item itself (a linked file starts on other items, and a file that starts a workflow declaring observes: true starts no step), of a workflow that is a step of its item (not observes: true). A run on an item that ends in one stops the item, and `archon workflow attention` lists it as stopped; `unless` names the asks or waits the workflow can leave instead, and then it stops only when the run leaves none.',
-    stops: await runEndedStops([...bindings, ...fire.readable], deps),
+      'Outcomes of the workflows the bindings above name, started by any of them or ended, failed or asking in an on binding, that do not end the item (returns.ends) and that no run-ended file without problems binds to a step on the item itself (a linked file starts on other items, and a file that starts a workflow declaring observes: true starts no step), of a workflow that is a step of its item (not observes: true). A run on an item that ends in one stops the item, and `archon workflow attention` lists it as stopped; `unless` names the asks or waits the workflow can leave instead, and then it stops only when the run leaves none.',
+    stops: await runEndedStops(bindings, fire.readable, deps),
     events: {
       ...events,
       // Not a problem: archon serve observes too.

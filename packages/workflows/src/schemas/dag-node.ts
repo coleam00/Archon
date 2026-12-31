@@ -144,9 +144,7 @@ export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
  * takes this type. `resolveWorkflow` (graph-plan.ts) is where it becomes `DagNode`.
  */
 export type AuthoredNode =
-  | Exclude<DagNode, LoopGroupNode>
-  | AuthoredLoopGroupNode
-  | IncludeDirective;
+  Exclude<DagNode, LoopGroupNode> | AuthoredLoopGroupNode | IncludeDirective;
 
 /** An authored entry that is not itself an include, though its loop body may hold one. */
 export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;

@@ -38,20 +38,12 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     return { ...start, platform, onRunStarted };
   }
 
-  test("a /workflow run start writes one runStart receipt for the conversation, carrying the caller's inputs", async () => {
-    const start = startOperatorDeps(makeCodebase(), makeDispatchConversation());
-    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    await fixture.dispatchWithInputs(
-      makePlatform(),
-      { diff: 'D1' },
-      fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }),
-      start.deps
-    );
+  test('a /workflow run start writes one runStart receipt for the conversation', async () => {
+    const { written } = await dispatchStart({ status: 'admitted' });
 
-    expect(start.written).toHaveLength(1);
-    const binding = start.written[0]?.bindings[0];
+    expect(written).toHaveLength(1);
+    const binding = written[0]?.bindings[0];
     expect(binding?.launch.workflowName).toBe('test-workflow');
-    expect(binding?.launch.inputs).toEqual({ diff: 'D1' });
     expect(binding?.startOverrides?.conversation).toBe(makeDispatchConversation().id);
     expect(binding?.startOverrides?.message).toBe('test message');
   });
@@ -125,7 +117,6 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     const text = String(platform.sendMessage.mock.calls[0]?.[1]);
     expect(text.startsWith((await tableRefusal(answer)).message)).toBe(true);
     expect(text).toContain("start **test-workflow** with a value for 'diff'");
-    expect(text).toContain('`invoke_workflow`');
     expect(onRunStarted).not.toHaveBeenCalled();
   });
 
@@ -156,7 +147,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     expect(conversationId).toBe('conv-1');
     expect(notice).toContain('a hold may keep it');
     expect(notice).toContain(`archon start inspect ${startId}`);
-    expect(options).toEqual({ segment: 'new' });
+    expect(options).toEqual({ category: 'workflow_dispatch_status', segment: 'new' });
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('pending');
   });
 
@@ -182,7 +173,10 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     const notice = String(platform.sendMessage.mock.calls[0]?.[1]);
     expect(notice).toContain('queued');
     expect(notice).toContain('blocking-run-1');
-    expect(platform.sendMessage.mock.calls[0]?.[2]).toEqual({ segment: 'new' });
+    expect(platform.sendMessage.mock.calls[0]?.[2]).toEqual({
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+    });
     expect(onRunStarted).toHaveBeenCalledTimes(1);
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('queued');
   });

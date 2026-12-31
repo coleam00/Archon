@@ -87,8 +87,10 @@ import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { endFailuresAfter, recordOutlasted } from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
+import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { newRunMetadata } from './run-repairs';
 import { sqlInList } from './sql-in-list';
+import { takeItemTurnsOf } from './take-turn';
 import { closeAbandonedFailures, takeRefusedRestarts } from './withdrawn-starts';
 
 export type WorkflowRunInsert = Parameters<IWorkflowStore['createWorkflowRun']>[0];
@@ -132,7 +134,7 @@ export async function insertWorkflowRun(
         "A run cannot have both a parent run and an item of its own: a child run belongs to its root run's item"
       );
     }
-    const row = await insertRunRow(
+    const { refused_item_id: refusedItem, ...row } = await insertRunRow(
       query,
       data,
       metadataJson,
@@ -140,6 +142,7 @@ export async function insertWorkflowRun(
       origin,
       itemId
     );
+    await closeRefusalsMovedOnBy(query, refusedItem);
     return normalizeWorkflowRun(row);
   } catch (error) {
     throw new Error(`Failed to create workflow run: ${(error as Error).message}`, {
@@ -155,17 +158,15 @@ async function insertRunRow(
   physicalConversationId: string,
   origin: WorkflowRunOrigin,
   itemId: string | null
-): Promise<WorkflowRunRow> {
-  // The run id is a UUID wherever it is read: resource admission validates it as one
-  // (`preparedRunShape`), and every caller-side handle — `workflow get`, `resume`,
-  // `--item` — is that value. A caller may reserve it (`prepareWorkflowSource`); otherwise
-  // the store generates it here rather than leaving the table's legacy hex default in
-  // place, which would produce a run no admission accepts.
-  const result = await query<WorkflowRunRow>(
+): Promise<WorkflowRunRow & { refused_item_id: string | null }> {
+  // The run id is a UUID wherever it is read (`preparedRunShape`). A caller may reserve it
+  // (`prepareWorkflowSource`); otherwise it is generated here, since no admission accepts a run
+  // with the table's legacy hex default.
+  const result = await query<WorkflowRunRow & { refused_item_id: string | null }>(
     `INSERT INTO remote_agent_workflow_runs
        (workflow_name, conversation_id, codebase_id, user_message, metadata, working_path, parent_conversation_id, user_id, parent_run_id, adopted_from_run_id, origin, item_id, id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-       RETURNING *, CAST(origin AS TEXT) AS origin`,
+       RETURNING *, CAST(origin AS TEXT) AS origin, ${refusedItemOf('remote_agent_workflow_runs')} AS refused_item_id`,
     [
       data.workflow_name,
       physicalConversationId,
@@ -312,24 +313,18 @@ export async function claimPendingWorkflowRun(
  * is still the set it probed.
  *
  * The status set is exactly what the two resume lookups can return —
- * listResumableRunsByParentConversation ('failed'/'paused') and
- * getPausedWorkflowRun ('paused'). `pending` and `running` are deliberately NOT
- * matched: neither lookup can ever return them, so leaving them alone cannot
- * cause the stale continuation this exists to prevent, while cancelling them
- * would stop live work that may belong to another process entirely (a CLI run,
- * a webhook-triggered run, a scheduled dispatch).
+ * listResumableRunsByParentConversation ('failed'/'paused') and getPausedWorkflowRun ('paused').
+ * `pending` and `running` are deliberately NOT matched: leaving them cannot cause the stale
+ * continuation this prevents, and cancelling them would stop work another process may own.
  *
- * The transaction first locks every existing run in the conversation, including
- * running intermediates. That makes the paused/failed snapshot and the bulk
- * UPDATE one ownership decision: a concurrent resume either wins before the
- * lock or waits until reset has cancelled the run. Locking the running rows too
- * prevents a status-gap run from becoming paused between the snapshot and the
- * UPDATE and being cancelled without appearing in the returned outcomes.
+ * The transaction takes the turns of the items its runs are on, then locks every run in the
+ * conversation, running ones included. That makes the paused/failed snapshot and the bulk UPDATE
+ * one ownership decision: a concurrent resume wins before the lock or waits until reset has
+ * cancelled the run, and no running run pauses in between and is cancelled unreported.
  *
- * SQLite deliberately cannot use UPDATE RETURNING. Returning the locked
- * snapshot and verifying UPDATE rowCount preserves the same contract in both
- * dialects; any phantom or stale-snapshot mismatch throws and rolls back rather
- * than reporting a false all-clear.
+ * SQLite deliberately cannot use UPDATE RETURNING. Returning the locked snapshot and verifying
+ * UPDATE rowCount preserves the same contract in both dialects; any phantom or stale-snapshot
+ * mismatch throws and rolls back rather than reporting a false all-clear.
  */
 export async function cancelResumableRunsForConversation(
   conversationId: string,
@@ -337,21 +332,23 @@ export async function cancelResumableRunsForConversation(
   usage?: ReadonlyMap<string, RunEndUsage>
 ): Promise<WorkflowRun[]> {
   const dialect = getDialect();
+  const inConversation = '(conversation_id = $1 OR parent_conversation_id = $1)';
   let cancelledRuns: WorkflowRun[];
   let refusedByCaller = false;
   try {
     const candidates = await listResumableRunsForConversation(conversationId);
     const artifacts = await observeTerminalArtifacts(candidates);
     cancelledRuns = await getDatabase().withTransaction(async query => {
+      await takeItemTurnsOf(query, inConversation, [conversationId]);
       const refusedRestarts = await takeRefusedRestarts(
         query,
         candidates.map(run => run.id)
       );
       const snapshot = await query<WorkflowRunRow>(
         `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-         WHERE conversation_id = $1 OR parent_conversation_id = $2
+         WHERE ${inConversation}
          ORDER BY started_at DESC, ${dialect.rowOrderTieBreaker} DESC${dialect.rowLock()}`,
-        [conversationId, conversationId]
+        [conversationId]
       );
       const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
       // The caller's refusal (authorization, or a snapshot that is not the one it judged)
@@ -365,11 +362,11 @@ export async function cancelResumableRunsForConversation(
       if (resumable.length === 0) return [];
       await closeAbandonedFailures(query, resumable, refusedRestarts);
 
-      const cancelParams: unknown[] = [conversationId, conversationId];
+      const cancelParams: unknown[] = [conversationId];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = $${String(cancelParams.push(workflowRunStatusSchema.enum.cancelled))}, completed_at = ${dialect.now()}
-         WHERE (conversation_id = $1 OR parent_conversation_id = $2)
+         WHERE ${inConversation}
            AND status IN (${sqlInList(cancelParams, RESUMABLE_WORKFLOW_STATUSES)})`,
         cancelParams
       );
@@ -426,6 +423,7 @@ export async function completeWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     written = await getDatabase().withTransaction(async query => {
+      await takeItemTurnsOf(query, 'id = $1', [id]);
       const started: SourceReceiptAcceptance[] = [];
       const update = metadata
         ? await mergeMetadata(
@@ -489,10 +487,9 @@ export async function completeWorkflowRun(
  * is dead. Both are non-terminal states owned by this process, so failing either is the
  * same decision. Terminal rows still never transition.
  *
- * `exitReason` is the run's categorical cause, recorded on the terminal event and — with
- * `signal`, when a signal arriving at the owning process is what stopped the run — on the
- * run row as `metadata.stop_reason` for the operator surfaces to read (#3479). A
- * `preflightRefusal` is recorded beside it on both, and `baseChanged` on the run row only.
+ * `exitReason` is the run's categorical cause, recorded on the terminal event and, with the
+ * `signal` that stopped the run at its owning process, on the run row as `metadata.stop_reason`
+ * (#3479). `preflightRefusal` is recorded beside it on both, `baseChanged` on the run row only.
  */
 export async function failWorkflowRun(
   id: string,
@@ -525,6 +522,7 @@ export async function failWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      await takeItemTurnsOf(query, 'id = $1', [id]);
       const locked = await lockedRunRow(query, id);
       const update = await mergeMetadata(
         { table: 'remote_agent_workflow_runs', id },
@@ -553,6 +551,7 @@ export async function failWorkflowRun(
         { query }
       );
       if ((update.rowCount ?? 0) > 0) {
+        await writeEndUsage(query, locked && { id, ...locked }, options.usage, 'failed');
         const record = await insertTerminalWorkflowEvent(
           query,
           {
@@ -600,6 +599,7 @@ export async function cancelWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      await takeItemTurnsOf(query, 'id = $1', [id]);
       const refusedRestarts = await takeRefusedRestarts(query, [id]);
       // The locked row decides whether this cancel records its metadata (and a `cancel:` node's
       // completion): as in the other stores, a run another writer failed first gets neither.

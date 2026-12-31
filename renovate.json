@@ -30,20 +30,5 @@
     ],
     "enabled": true
   },
-  "osvVulnerabilityAlerts": true,
-  "packageRules": [
-    {
-      "description": [
-        "An override reaches the installed tree WITHOUT passing the range check that governs every",
-        "other route, so a major bump here can force a dependent past its own declared range with",
-        "no error. Live at this commit: msw@2.12.10 declares path-to-regexp ^6.3.0 while the",
-        "override resolves 8.4.2. Patch and minor still flow - that is the class this file exists",
-        "to automate. Note this covers a major that is itself a security fix; those are rare",
-        "(vulnerabilityFixStrategy defaults to 'lowest') and become a human decision too."
-      ],
-      "matchDepTypes": ["overrides"],
-      "matchUpdateTypes": ["major"],
-      "enabled": false
-    }
-  ]
+  "osvVulnerabilityAlerts": true
 }

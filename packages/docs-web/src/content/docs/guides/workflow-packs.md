@@ -33,6 +33,7 @@ Archon ships `sdlc-reference`, a small pack to learn from; `archon plugin copy s
     └── fix.yaml
 ```
 
+- Every workflow has its own folder. A workflow file directly in the pack's folder is not a workflow of the pack, and `pack.yaml` does not apply to it. `archon validate workflows` warns about it when the pack has a `pack.yaml` and no `archon-plugin.json`. In a pack with an `archon-plugin.json`, such as a copy of an installed one, the file is not loaded at all and `validate workflows` does not warn.
 - A `command:` or `script:` name is looked up in the workflow's own folder, then in `.shared/`, and **nowhere else**. A pack never uses files from `.archon/commands` or from another pack.
 - A node reads a document of the pack through `$PACK_DIR`: `$PACK_DIR/.shared/policy/style.md`.
 - Workflows call each other by the `name:` in the YAML, not by the file name.
@@ -93,7 +94,7 @@ inputs:
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here and in the project's file: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes, so quote a `default:` in a pack that must load there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 

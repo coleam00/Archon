@@ -29,7 +29,7 @@ import type {
   MetricReport,
   MetricsReport,
 } from '@archon/workflows/schemas/metric';
-import { writeStderr, writeStdout } from '../utils/stdout';
+import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 
 export interface MetricsCommandOptions {
@@ -65,7 +65,7 @@ async function resolveProject(host: MetricsHost, spec: string): Promise<MetricsP
   const { project } = resolved;
   const codebase = await host.records.codebases.getCodebase(project.codebaseId);
   // Removed between the two reads: the project names nothing now.
-  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec, { byKey: true }));
+  if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec));
   return {
     key: project.key,
     name: project.name,
@@ -297,7 +297,9 @@ export async function metricsCommand(
     queried = await queryReport(host, name, options, io.now);
   } catch (error) {
     if (!(error instanceof MetricsQueryError || error instanceof MetricsUsageError)) throw error;
-    await stderr(`Error: ${error.message}\n`);
+    const message = `Error: ${error.message}`;
+    if (options.json) await writeJsonLine({ ok: false, error: message }, stdout);
+    else await stderr(`${message}\n`);
     return error instanceof MetricsByModelNodeError || error instanceof MetricsDimensionKeyError
       ? COMMAND_EXITS.metrics.unknownSplit.code
       : 1;
@@ -323,12 +325,8 @@ async function writeReport(
   stdout: typeof writeStdout,
   stderr: typeof writeStderr
 ): Promise<CommandExit<'metrics'>> {
-  // Same document form as writeJsonLine, through the injectable stdout.
-  await stdout(
-    json
-      ? `${JSON.stringify({ ...report, item_metrics: items?.report ?? null }, null, 2)}\n`
-      : `${reportText(report)}${items === null ? '' : itemMetricsText(items)}`
-  );
+  if (json) await writeJsonLine({ ...report, item_metrics: items?.report ?? null }, stdout);
+  else await stdout(`${reportText(report)}${items === null ? '' : itemMetricsText(items)}`);
   for (const refusal of report.refused) await stderr(`${refusalLine(refusal)}\n`);
   for (const failure of items?.report.errors ?? [])
     await stderr(`error: item metrics of ${failure.pack} (${failure.source}): ${failure.error}\n`);

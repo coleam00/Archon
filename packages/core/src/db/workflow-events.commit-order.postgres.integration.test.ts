@@ -1,3 +1,4 @@
+// @archon-test-postgres
 /**
  * Integration test: on PostgreSQL, `event_order` follows commit order, so a reader
  * that has seen order N never later finds a newly committed row below N.

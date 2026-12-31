@@ -22,7 +22,7 @@ import * as archonPaths from '@archon/paths';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
 
 type LoadConfig = Parameters<typeof discoverWorkflowsWithConfig>[1];
 
@@ -68,8 +68,8 @@ async function exists(path: string): Promise<boolean> {
 
 /** The stamp of what live discovery from `root` reads; null when a link makes it blind. */
 async function discoveryStamp(root: string, loadConfig: LoadConfig): Promise<string | null> {
-  const roots = liveSourceRoots(root);
-  const folder = (await loadConfig(root)).commands?.folder;
+  const roots = liveSourceRoots(root, workflowSourceConfigFrom(await loadConfig(root)));
+  const folder = roots.config.command_folder;
   const out: string[] = [];
   for (const path of [
     join(root, '.archon'),

@@ -42,8 +42,7 @@ export type CompleteBranchResult = z.infer<typeof completeBranchResultSchema>;
 
 type CompletionRefusal = Exclude<IsolationRefusal, { code: 'not_permitted' | 'input_invalid' }>;
 type CompleteBranchOutcome =
-  | { ok: true; result: CompleteBranchResult }
-  | { ok: false; refusal: CompletionRefusal };
+  { ok: true; result: CompleteBranchResult } | { ok: false; refusal: CompletionRefusal };
 
 function refuse(refusal: CompletionRefusal): Extract<CompleteBranchOutcome, { ok: false }> {
   return { ok: false, refusal };

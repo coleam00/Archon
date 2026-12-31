@@ -161,9 +161,7 @@ function errorCode(error: unknown): string | number | undefined {
  * else the `--hostname` and the `HOST/OWNER/REPO` selector to ask by.
  */
 type GithubRemote =
-  | { kind: 'none' }
-  | { kind: 'unaskable' }
-  | { kind: 'repo'; hostname: string; selector: string };
+  { kind: 'none' } | { kind: 'unaskable' } | { kind: 'repo'; hostname: string; selector: string };
 
 /**
  * A remote on github.com or on the GitHub Enterprise Server `GITHUB_URL` names.
@@ -173,7 +171,7 @@ type GithubRemote =
  * https endpoints from it, so a server on http or a non-default port cannot be
  * asked.
  */
-function githubRemote(remoteUrl: string): GithubRemote {
+export function githubRemote(remoteUrl: string): GithubRemote {
   const parsed = parseGitRemote(remoteUrl);
   if (parsed.kind !== 'git') return { kind: 'none' };
   const remote = parsed.remote;

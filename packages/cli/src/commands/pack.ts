@@ -70,7 +70,12 @@ import {
   packWorkflows,
 } from '@archon/workflows/pack-graph';
 import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
-import { listInstalledPacks, liveSourceRoots } from '@archon/workflows/workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  listInstalledPacks,
+  liveSourceRoots,
+  looseFilesOfPack,
+} from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { createCliGithubDeps } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
@@ -431,6 +436,8 @@ interface DeclaredPack {
   workflowNames: readonly string[];
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
+  /** Why a workflow file in the pack's folder is not one of its workflows (`looseFilesOfPack`). */
+  looseFiles: readonly string[];
   /** The installed copy's commit; undefined for a pack read or installed from a folder. */
   version?: string;
 }
@@ -446,7 +453,9 @@ async function installedVersion(
 ): Promise<string | undefined> {
   const [copy, ...others] = loaded;
   if (copy === undefined || others.length > 0 || copy.source !== 'installed') return undefined;
-  const { packs } = await listInstalledPacks(liveSourceRoots(cwd).installed);
+  const { packs } = await listInstalledPacks(
+    liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG).installed
+  );
   const record = packs.find(pack => pack.key === copy.key)?.record;
   return record && 'commit' in record ? record.commit : undefined;
 }
@@ -457,11 +466,13 @@ async function findPack(
   explicitSource: boolean
 ): Promise<DeclaredPack> {
   const discovered = await loadWorkflows(cwd, loadConfig);
-  const workflows = packWorkflows(discovered, packKey, cwd);
-  const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const looseFiles = await looseFilesOfPack(roots, packKey);
+  const workflows = packWorkflows(discovered, packKey, cwd, looseFiles);
+  const copies = await packCopies(discovered, roots, packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   // A pack that declares no bindings has an empty set: what an apply brings the files to.
-  const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
+  const scope = await packBindingScope(roots, workflows);
   const version = await installedVersion(cwd, copies.loaded);
   return {
     key: packKey,
@@ -469,6 +480,7 @@ async function findPack(
     bindings: scope?.bindings ?? {},
     workflowNames: scope?.names ?? [],
     workflows: workflows.map(entry => entry.workflow),
+    looseFiles,
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -488,7 +500,10 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
 /** An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name. */
 function workflowNameFor(pack: DeclaredPack, id: string, declared: string): string {
   const name = packWorkflowName(pack.workflowNames, declared);
-  if (name === undefined) throw new Error(packBindingWorkflowMissing(pack.key, id, declared));
+  if (name === undefined)
+    throw new Error(
+      [packBindingWorkflowMissing(pack.key, id, declared), ...pack.looseFiles].join('\n')
+    );
   return name;
 }
 

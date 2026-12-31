@@ -5,7 +5,8 @@
  * operator's changes, destruction proves ownership before it removes anything, a pull
  * request's head arrives only through the ref the forge named, a create recovers once
  * another git process releases its lock or finishes its worktree entry, a clone Archon
- * manages keeps the work it holds, and a failed add
+ * manages keeps the work it holds, a repository with no remote is cut from its exact
+ * current branch, a path git still lists is refused, and a failed add
  * leaves no branch of its own, or names commands that show and delete one that holds
  * commits. The logic around those calls (base selection, adoption, rollback order, the
  * setup lock) is proved fast in worktree-create.test.ts and worktree-destroy.test.ts.
@@ -316,6 +317,43 @@ describe('WorktreeProvider against real git', () => {
     expect(recreated.metadata.creationId).not.toBe(fresh.metadata.creationId);
   });
 
+  describe('a repository with no remote, and no base named', () => {
+    const unbasedTask = (): IsolationRequest => ({
+      ...request,
+      workflowType: 'task',
+      taskBranch: { kind: 'new', branch: toBranchName('new-task') },
+    });
+
+    test('is cut from the current branch when a tag at another commit shares its name', async () => {
+      await git(repoPath, 'switch', '-q', '-c', 'v1');
+      await git(repoPath, 'tag', 'v1');
+      await git(repoPath, 'commit', '-q', '--allow-empty', '-m', 'after the tag');
+      const tip = await branchCommit('v1');
+      expect((await git(repoPath, 'rev-parse', 'refs/tags/v1')).trim()).not.toBe(tip ?? '');
+
+      const env = await provider.create(unbasedTask());
+
+      if (env.metadata.provenance !== 'created') throw new Error('expected fresh creation');
+      expect(env.resolvedBaseBranch).toBe('v1');
+      expect(env.metadata.cutFromCommit).toBe(tip ?? 'no commit on v1');
+      expect((await git(env.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(tip ?? '');
+    });
+
+    test('is refused on a detached HEAD', async () => {
+      await git(repoPath, 'switch', '-q', '--detach');
+      const failure = await typedFailure(provider.create(unbasedTask()));
+      expect(failure.kind).toBe('no_local_base');
+      expect(failure.message).toContain('HEAD is detached');
+    });
+
+    test('is refused on a branch with no commit', async () => {
+      await git(repoPath, 'switch', '-q', '--orphan', 'unborn');
+      const failure = await typedFailure(provider.create(unbasedTask()));
+      expect(failure.kind).toBe('no_local_base');
+      expect(failure.message).toContain("'unborn' has no commit yet");
+    });
+  });
+
   test('a worktree made under a linked ARCHON_HOME is recorded as Git records it', async () => {
     // The probe of #6973: a home reached through a link gave the record a second spelling.
     const linkedHome = join(root, 'linked-home');
@@ -346,6 +384,21 @@ describe('WorktreeProvider against real git', () => {
     expect(await branchCommit('new-task')).toBeNull();
     // An add that got as far as its checkout is never tried again.
     expect(await readFile(join(repoPath, '.git', 'hook-runs'), 'utf8')).toBe('ran\n');
+  });
+
+  test('a path Git still lists after its directory was deleted is refused, and nothing changes', async () => {
+    const attempt = newTaskAttempt();
+    const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+    await git(repoPath, 'worktree', 'add', '-q', '-b', 'earlier', path);
+    await rm(path, { recursive: true });
+
+    const failure = await typedFailure(provider.create(attempt));
+
+    expect(failure.kind).toBe('worktree_registered');
+    // Nothing was created, so the refusal must not speak of a workspace left behind.
+    expect(failure).not.toHaveProperty('cleanupFailure');
+    expect(await registeredWorktrees()).toContain(resolve(path));
+    expect(await branchCommit('new-task')).toBeNull();
   });
 
   describe("a create that meets another start's half-written worktree entry", () => {

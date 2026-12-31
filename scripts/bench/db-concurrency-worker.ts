@@ -45,9 +45,7 @@ export interface WorkerConfig {
 export type ParentMessage = { type: 'go'; startAt: number };
 
 export type WorkerMessage =
-  | { type: 'ready' }
-  | { type: 'result'; result: WorkerResult }
-  | { type: 'error'; message: string };
+  { type: 'ready' } | { type: 'result'; result: WorkerResult } | { type: 'error'; message: string };
 
 export interface WorkerResult {
   /** Statements that failed SQLITE_BUSY, each one retried or rolled back by the adapter. */
@@ -216,7 +214,7 @@ async function resourceWaiters(count: number) {
     wait: () =>
       Promise.all(
         runs.map(run =>
-          holdWorkflowResource(deps, platform, run.id, `/bench/${run.id}`, workflow, run, false)
+          holdWorkflowResource(deps, platform, run.id, `/bench/${run.id}`, workflow, run)
         )
       ),
     stop: async () => {

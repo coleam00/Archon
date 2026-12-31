@@ -13,6 +13,7 @@ import {
 } from './schemas/run-metadata';
 import { CONTINUATION_RETRY_METADATA_KEY } from './schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from './schemas/continuation-give-up';
+import { CONTINUATION_REFUSED_METADATA_KEY } from './schemas/continuation-refusal';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import { OPERATOR_PAUSE_METADATA_KEY } from './schemas/operator-pause';
 import { STOP_REQUEST_METADATA_KEY } from './schemas/run-stop-request';
@@ -42,6 +43,7 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
     [RUN_FAILED_METADATA_KEY]: null,
     [CONTINUATION_RETRY_METADATA_KEY]: null,
     [CONTINUATION_GIVEN_UP_METADATA_KEY]: null,
+    [CONTINUATION_REFUSED_METADATA_KEY]: null,
     [CAPACITY_WAIT_METADATA_KEY]: null,
     [SOURCE_RELEASE_METADATA_KEY]: null,
     [OPERATOR_PAUSE_METADATA_KEY]: null,

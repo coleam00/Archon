@@ -1,4 +1,5 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
+import { instantSchema } from '@archon/workflows/schemas/instant';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import {
   runStopRequestSchema,
@@ -28,6 +29,7 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
+import { packGraphNodeSchema } from '@archon/workflows/pack-graph-nodes';
 import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
@@ -464,6 +466,11 @@ export const itemReadQuerySchema = z.object({
 /** GET /api/packs/{pack}/graph response: the pack's stages and run-ended arrows. */
 export const packGraphResponseSchema = packGraphSchema.meta({ id: 'PackGraph' });
 
+/** GET /api/workflows/runs/{runId}/graph response: the nodes of the workflow the run ran. */
+export const workflowRunGraphResponseSchema = z
+  .object({ nodes: z.array(packGraphNodeSchema) })
+  .openapi('WorkflowRunGraph');
+
 /** GET /api/items response: the item, its runs, open questions and answers. */
 export const itemReadResponseSchema = itemReadSchema.meta({ id: 'ItemRead' });
 
@@ -510,16 +517,33 @@ export const artifactFileSchema = z
 export const listArtifactsResponseSchema = z
   .object({
     files: z.array(artifactFileSchema),
+    unreadable: z.array(z.string()).openapi({
+      description:
+        'Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself.',
+    }),
   })
   .openapi('ListArtifactsResponse');
 
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
-  status: workflowRunStatusSchema.optional(),
+  status: z
+    .string()
+    .transform(text => text.split(','))
+    .pipe(z.tuple([workflowRunStatusSchema], workflowRunStatusSchema))
+    .optional()
+    .openapi({
+      description: `Keep only the runs in one of these statuses, comma-separated (${workflowRunStatusSchema.options.join(', ')}). The counts per status ignore it.`,
+    }),
   codebaseId: z.string().optional(),
-  search: z.string().optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
+  search: z.string().optional().openapi({
+    description:
+      'Keep only the runs whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored.',
+  }),
+  after: instantSchema.optional(),
+  before: instantSchema.optional(),
+  endedAfter: instantSchema.optional().openapi({
+    description: 'Keep only the runs that ended at or after this time, an ISO date.',
+  }),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
 });

@@ -1008,6 +1008,75 @@ describe('discovery carries the pack', () => {
     expect(errors).toEqual([]);
     expect(workflows.map(w => w.workflow.name)).toEqual(['reader']);
   });
+
+  describe("a number as a workflow's own default for a setting", () => {
+    const workflowYaml = (name: string, inputs: string) =>
+      `name: ${name}\ndescription: d\ninputs:\n${inputs}nodes:\n  - id: a\n    bash: echo hi\n`;
+    beforeEach(() => writeDeclaration('alpha', 'inputs:\n  version:\n    default: "9"\n'));
+
+    it.each(['5', '1.10'])('starts a run with %s as it is written', async written => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', `  version:\n    default: ${written}\n`)
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const start = () =>
+        resolveRunStartInputs({ root: cwd }, { root: cwd }, workflows[0].workflow, undefined);
+      expect(await start()).toEqual({ inputs: { version: written } });
+
+      await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+      await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), 'settings:\n  version: 2.0\n');
+      expect(await start()).toEqual({ inputs: { version: '2.0' } });
+    });
+
+    it('keeps a quoted default, and the number of an input that is no setting', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', '  version:\n    default: "1.10"\n  own:\n    default: 1.10\n')
+      );
+      const { workflows } = await discover();
+      expect(workflows[0]?.workflow.inputs).toEqual({
+        version: { default: '1.10' },
+        own: { default: 1.1 },
+      });
+    });
+
+    it.each([
+      ['an alias', '  own:\n    default: &v 1.10\n  version:\n    default: *v\n'],
+      ['a duplicated key', '  version:\n    default: 1.10\n    default: 1.20\n'],
+    ])('refuses it with %s, but not for an admitted run', async (_case, inputs) => {
+      await writePackWorkflow('alpha', 'one', workflowYaml('one', inputs));
+      const { workflows, errors } = await discover();
+      expect(workflows).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ workflowName: 'one' });
+      expect(errors[0]?.error).toContain("Input 'version'");
+      expect(errors[0]?.error).toContain('in quotes');
+
+      const admitted = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows).toHaveLength(1);
+    });
+
+    it('reaches a workflow that includes the block', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'block',
+        'name: block\ndescription: d\ninputs:\n  version:\n    default: 1.10\nnodes:\n  - id: a\n    prompt: "v=$INPUTS.version"\n'
+      );
+      await writePackWorkflow(
+        'alpha',
+        'parent',
+        'name: parent\ndescription: d\nnodes:\n  - id: child\n    include: block\n'
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const parent = workflows.find(w => w.workflow.name === 'parent');
+      expect(JSON.stringify(parent?.workflow.nodes)).toContain('1.10');
+    });
+  });
 });
 
 describe('--input may set a pack setting for one run', () => {

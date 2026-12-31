@@ -1,5 +1,14 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+
+/**
+ * Every path under a plugins folder but the lock file, which any plugin command creates and none
+ * removes. So this shows what a command installed or left behind.
+ */
+export async function pluginFolderEntries(pluginsDir: string): Promise<string[]> {
+  const entries = await readdir(pluginsDir, { recursive: true });
+  return entries.filter(entry => entry !== '.mutation-lock.db').sort();
+}
 
 export async function fixtureGit(cwd: string, ...args: string[]): Promise<string> {
   const child = Bun.spawn(

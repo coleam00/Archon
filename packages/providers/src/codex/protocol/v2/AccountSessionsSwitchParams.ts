@@ -4,7 +4,7 @@
 
 export type AccountSessionsSwitchParams = {
 /**
- * Opaque active-login identifier returned by accountSession/list.
+ * Opaque saved-login identifier returned by accountSession/list.
  */
 sessionId: string,
 /**

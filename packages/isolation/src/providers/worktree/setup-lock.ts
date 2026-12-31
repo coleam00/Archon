@@ -62,12 +62,6 @@ export async function addLockedWorktree(
   setupLockReason: string,
   checkout: string
 ): Promise<void> {
-  if (await readWorktreeRegistration(toRepoPath(repoPath), worktreePath)) {
-    throw new IsolationFailure(
-      'worktree_registered',
-      `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
-    );
-  }
   // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
   // Under the canonical path (`canonicalPath`), the form destroy removes it by.
   const addedSafeDirectory = await addSafeDirectory(
@@ -75,22 +69,61 @@ export async function addLockedWorktree(
     toRepoPath(repoPath)
   );
   const hookExists = await postCheckoutHookExists(repoPath);
-  await rollBackOnFailure(
+  const refusal = await rollBackOnFailure(
     toRepoPath(repoPath),
     worktreePath,
     setupLockReason,
     async () => {
-      await runWorktreeCommand(repoPath, {
-        run: 'add',
-        path: worktreePath,
-        checkout,
-        lockReason: setupLockReason,
-      }).catch((error: unknown) => {
-        throw asAddError(error);
-      });
+      try {
+        await runWorktreeCommand(repoPath, {
+          run: 'add',
+          path: worktreePath,
+          checkout,
+          lockReason: setupLockReason,
+        });
+      } catch (error) {
+        const addError = asAddError(error);
+        const refused = await registeredPathFailure(
+          repoPath,
+          worktreePath,
+          setupLockReason,
+          addError
+        );
+        // Returned, not thrown: git created nothing, so there is nothing to roll back.
+        if (refused) return refused;
+        throw addError;
+      }
       if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
+      return undefined;
     },
     { allowMissingIndex: !hookExists }
+  );
+  if (refusal) throw refusal;
+}
+
+/**
+ * The refusal to report when a failed add met a path that is registered while nothing is
+ * there. Git makes that refusal itself; this only names it.
+ */
+async function registeredPathFailure(
+  repoPath: string,
+  worktreePath: string,
+  setupLockReason: string,
+  addError: WorktreeAddError
+): Promise<IsolationFailure | undefined> {
+  try {
+    if (await pathExists(worktreePath)) return undefined;
+    const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
+    // This attempt's own lock means its add got as far as registering, then failed.
+    if (registration === null || registration.lockReason === setupLockReason) return undefined;
+  } catch (err) {
+    getLog().warn({ repoPath, worktreePath, err }, 'worktree.registration_inspection_failed');
+    return undefined;
+  }
+  return new IsolationFailure(
+    'worktree_registered',
+    `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`,
+    addError
   );
 }
 

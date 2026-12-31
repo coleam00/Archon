@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { dagNodeSchema } from '../../../schemas';
 import { resolveNodeOutputField } from '../../../output-ref';
 import type { NodeOutput } from '../../../schemas';
+import { withEngineResultSchemas } from '../../../completed-asks';
 import { ExecOutputContractError, certifyExecOutput } from './exec-output';
 
 describe('exec composition-only output certification', () => {
@@ -49,5 +50,35 @@ describe('exec metric record certification', () => {
     });
     expect(() => certifyExecOutput(node, stdout, [])).toThrow(ExecOutputContractError);
     expect(() => certifyExecOutput(node, stdout, [])).toThrow('/metrics/0/value');
+  });
+});
+
+describe('exec ask certification', () => {
+  it("fails a script that prints an ask offering the reserved 'other'", () => {
+    const [node] = withEngineResultSchemas({
+      nodes: [
+        dagNodeSchema.parse({
+          id: 'decide',
+          bash: 'print',
+          output_format: { type: 'object', properties: {} },
+        }),
+      ],
+      returns: 'decide',
+      result: { asks: 'asks' },
+    }).nodes;
+    if (node?.kind !== 'exec') throw new Error('Expected a bash node');
+    const stdout = JSON.stringify({
+      asks: [
+        {
+          question: 'Which way?',
+          context: 'Nothing settles it.',
+          options: ['keep', 'drop', 'other'].map(id => ({ id, does: 'd', cost: 'c' })),
+          recommendation: null,
+          artifacts: [],
+        },
+      ],
+    });
+    expect(() => certifyExecOutput(node, stdout, [])).toThrow(ExecOutputContractError);
+    expect(() => certifyExecOutput(node, stdout, [])).toThrow("options[2].id 'other' is reserved");
   });
 });

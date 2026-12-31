@@ -102,13 +102,18 @@ export type McpAnswer =
   | { result: Record<string, unknown>; error?: undefined }
   | { error: { code: number; message: string }; result?: undefined };
 
+/** What serves `/mcp` to a test: an app in this process, or a server reached by its address. */
+export interface McpEndpoint {
+  request(path: string, init: RequestInit): Response | Promise<Response>;
+}
+
 /**
  * One MCP request to `app`'s `/mcp`, as a 2026-07-28 client sends it: the per-request `_meta`
  * envelope and the headers that must agree with the body. Answers the HTTP response; a JSON
  * body or an SSE stream are both read by `mcpAnswer`.
  */
 export async function mcpRequest(
-  app: OpenAPIHono,
+  app: McpEndpoint,
   method: string,
   params: Record<string, unknown>,
   headers: Readonly<Record<string, string>> = {}
@@ -238,5 +243,75 @@ export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperation
     },
     callNamed: async (declared, name, input) =>
       send((await createOperatorToken(declared)).token, name, input),
+  };
+}
+
+/** One message of an event stream: a notification, or the answer that ends the stream. */
+export interface McpStreamMessage {
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+/** An open `events/stream` of `attention.changed`, read one message at a time. */
+export interface McpEventStream {
+  /** The next message but heartbeats; throws when none comes within `withinMs`. */
+  next(withinMs?: number): Promise<McpStreamMessage>;
+  /** Drop the connection, as a client that goes away does. */
+  drop(): Promise<void>;
+}
+
+/** Open an event stream on `app`'s `/mcp` as the holder of `token`, from `cursor` or from now. */
+export async function mcpEventStream(
+  app: OpenAPIHono,
+  token: string,
+  params: { cursor?: string; arguments?: Record<string, unknown> } = {}
+): Promise<McpEventStream> {
+  const response = await mcpRequest(
+    app,
+    'events/stream',
+    { name: 'attention.changed', ...params },
+    { authorization: `Bearer ${token}` }
+  );
+  if (response.body === null) throw new Error('The stream has no body.');
+  if (!(response.headers.get('content-type') ?? '').startsWith('text/event-stream'))
+    throw new Error(`Not a stream: ${String(response.status)} ${await response.text()}`);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  /** Whole messages only: an SSE message ends at a blank line. */
+  const read = async (): Promise<McpStreamMessage> => {
+    for (;;) {
+      const end = text.indexOf('\n\n');
+      if (end === -1) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('The stream ended.');
+        text += value;
+        continue;
+      }
+      const data = text
+        .slice(0, end)
+        .split('\n')
+        .find(line => line.startsWith('data: {'));
+      text = text.slice(end + 2);
+      if (data === undefined) continue;
+      const message = JSON.parse(data.slice('data: '.length)) as McpStreamMessage;
+      if (message.method !== 'notifications/events/heartbeat') return message;
+    }
+  };
+  // Kept across calls: a call that found nothing in time leaves its read for the next one.
+  let pending: Promise<McpStreamMessage> | undefined;
+  return {
+    next: async (withinMs = 5000) => {
+      pending ??= read();
+      const message = await Promise.race([pending, Bun.sleep(withinMs)]);
+      if (message === undefined) throw new Error('No message came in time.');
+      pending = undefined;
+      return message;
+    },
+    drop: async () => {
+      pending?.catch(() => undefined);
+      await reader.cancel();
+    },
   };
 }

@@ -8,6 +8,7 @@ import {
   cancelRun,
   fetchArtifact,
   getRun,
+  getRunGraph,
   listRuns,
   listRunsNeedingAttention,
 } from './runs';
@@ -38,6 +39,30 @@ describe('run responses', () => {
     expect(detail.events).toMatchObject([
       { id: 'event-1', runId: 'run-1', kind: 'node_transition', transition: 'completed' },
     ]);
+  });
+
+  test("getRunGraph reads the run's own graph and leaves out loop body nodes", async () => {
+    const node = { blocks: [], fanOut: null, loopGroup: null };
+    const graph: components['schemas']['WorkflowRunGraph'] = {
+      nodes: [
+        { ...node, id: 'sh', kind: 'bash', dependsOn: [] },
+        { ...node, id: 'rounds', kind: 'loop_group', dependsOn: ['sh'] },
+        { ...node, id: 'rounds.inner', kind: 'prompt', dependsOn: [], loopGroup: 'rounds' },
+      ],
+    };
+    const requested: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return Response.json(graph);
+      },
+      { preconnect: originalFetch.preconnect }
+    );
+    expect(await getRunGraph('run-1')).toEqual([
+      { id: 'sh', dependsOn: [], kind: 'bash' },
+      { id: 'rounds', dependsOn: ['sh'], kind: 'loop_group' },
+    ]);
+    expect(requested).toEqual(['/api/workflows/runs/run-1/graph']);
   });
 
   test('listRuns retains dashboard enrichment without a terminal record', async () => {
@@ -102,7 +127,10 @@ test('artifact bytes use a generated route with the complete encoded filename', 
     expect(input).toBe('/api/artifacts/run%2F1/nested%2Fa%20b%25.md');
     return Promise.resolve(new Response('# artifact\n'));
   }) as typeof fetch;
-  expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
+  expect(await fetchArtifact('run/1', 'nested/a b%.md')).toEqual({
+    kind: 'text',
+    text: '# artifact\n',
+  });
 });
 
 test('a failed artifact read keeps its status and the server message with its whole detail', async () => {
@@ -247,6 +275,7 @@ describe('an entry no run holds that is not an ask', () => {
     summary: null,
     failed: { error: 'provider stream ended before settled', resumeRefusal: 'checkout_released' },
     restartable: true,
+    restart: 'record',
   };
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {

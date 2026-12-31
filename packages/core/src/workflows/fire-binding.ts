@@ -28,7 +28,13 @@ import {
   registeredProjectKeyForPath,
   resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
-import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
+import {
+  type BindingRefusal,
+  bindingRefusal,
+  judgeDelivery,
+  knownUserIn,
+  refusalText,
+} from './binding-acceptance';
 import type { WorkflowHost } from './host-store';
 import { findOrRegisterCodebase } from './resource-start-host';
 import type { ClockTime } from './clock-times';
@@ -96,14 +102,17 @@ export function fireConfig(json: unknown): TriggerConfig {
   return value.data;
 }
 
+function refusedFire(refusal: BindingRefusal): FireRefusedError {
+  return new FireRefusedError(refusalText(refusal), { problem: `${refusal.problem}.` });
+}
+
 /** A start runs as its binding's user, so a fire of one naming an unknown user is refused. */
 export async function assertKnownRunAsUser(
   host: { records: { users: Pick<WorkflowHost['records']['users'], 'getUserById'> } },
   config: TriggerConfig
 ): Promise<void> {
   const refusal = await bindingRefusal(config.binding, knownUserIn(host.records.users));
-  if (refusal !== null)
-    throw new FireRefusedError(refusalText(refusal), { problem: `${refusal.problem}.` });
+  if (refusal !== null) throw refusedFire(refusal);
 }
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
@@ -325,15 +334,15 @@ export async function fireBinding(
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   const sourceActor = firedBy(caller, config);
-  // A redelivery keeps the binding snapshot of its first acceptance, so today's users
-  // must not turn a recorded delivery into a failure; the store answers replay or
-  // conflict for it. This lookup is the only run-as gate before persistence. It holds
-  // because receipts are never deleted: retention would let a vanished receipt pass
-  // here as an unvalidated first acceptance.
-  const recorded =
-    deliveryId !== null &&
-    (await store.hasStartReceiptForDelivery(config.sourceInstanceId, deliveryId));
-  if (!recorded) await assertKnownRunAsUser(host, config);
+  const { recorded, refusal } = await judgeDelivery(
+    { sourceInstanceId: config.sourceInstanceId, deliveryId },
+    [config.binding],
+    {
+      isKnownUser: knownUserIn(host.records.users),
+      hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
+    }
+  );
+  if (refusal !== null) throw refusedFire(refusal);
   const startOverrides = await fire.startOverrides?.(recorded);
   const { cwd } = config.binding.launch;
   const itemKey = await fireItemKey({

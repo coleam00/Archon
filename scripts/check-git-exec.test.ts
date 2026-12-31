@@ -4,7 +4,6 @@ import {
   checkRepository,
   checkSource,
   checkWorktreeCommands,
-  isTestSource,
 } from './check-git-exec';
 
 const check = (text: string): string[] => checkSource('packages/x/src/a.ts', text);
@@ -79,20 +78,6 @@ describe('git exec boundary', () => {
     ['await fetch(url);'],
   ])('allows what does not spell a git fetch: %s', text => {
     expect(checkFetches('packages/x/src/a.ts', text)).toEqual([]);
-  });
-
-  test('test code is not engine code', () => {
-    for (const file of [
-      'packages/x/src/a.test.ts',
-      'packages/x/src/a.spec.ts',
-      'packages/x/src/a.conformance.ts',
-      'packages/x/src/test-utils.ts',
-      'packages/x/src/test/harness.ts',
-      'packages/x/src/test-support/fixture.ts',
-      'packages/x/src/workflows/test-fixtures/author.ts',
-    ])
-      expect(isTestSource(file)).toBe(true);
-    expect(isTestSource('packages/x/src/latest.ts')).toBe(false);
   });
 
   test('the repository starts git and runs worktree commands and fetches only where they are owned', () => {

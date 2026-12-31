@@ -69,7 +69,6 @@ export const mockSyncWorkspace = mock<typeof Git.syncWorkspace>(() =>
   Promise.resolve({
     branch: toBranchName('main'),
     synced: true,
-    mode: 'fast-forward',
     state: 'in_sync',
     previousHead: 'abc12345',
     newHead: 'abc12345',
@@ -122,13 +121,6 @@ mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: async () => null,
@@ -302,6 +294,7 @@ mock.module('../db/operator-tokens', () => ({
   createOperatorToken: notUsedHere,
   listOperatorTokens: notUsedHere,
   revokeOperatorToken: notUsedHere,
+  operatorTokenHash: notUsedHere,
   operatorTokenName: notUsedHere,
   turnCredentialActor: notUsedHere,
   mintTurnCredential: mockMintTurnCredential,
@@ -400,6 +393,7 @@ mock.module('../db/messages', () => ({
 }));
 const {
   generatedTaskBranch,
+  githubRemote,
   IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
@@ -416,6 +410,7 @@ mock.module('@archon/isolation', () => ({
   resolveWorktreeBase: mock(async () => {
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
+  githubRemote,
   getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
     state: 'NONE',
   })),
@@ -443,6 +438,7 @@ mock.module('../utils/workflow-source-root', () => ({
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
@@ -511,7 +507,6 @@ mock.module('../db/user-ai-prefs-store', () => ({
   setUserTiers: mock(() => Promise.resolve()),
   setUserAliases: mock(() => Promise.resolve()),
   setUserDefault: mock(() => Promise.resolve()),
-  clearUserAiPrefs: mock(() => Promise.resolve()),
 }));
 // Reset the shared filesystem predicate across all suites, including project
 // commands, so a dispatch test cannot leak its filesystem assumptions.

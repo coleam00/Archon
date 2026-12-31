@@ -12,7 +12,9 @@ import {
   CheckoutNotMovedError,
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
+  fetchBaseBranch,
   chooseRemote,
+  getCurrentBranchStrict,
   getGitCheckoutIdentity,
   mkdirAsync,
   recordUntrackedCopies,
@@ -581,19 +583,7 @@ async function resolveLocalBase(repoPath: RepoPath, preferred?: PreferredBase): 
     return preferred.branch;
   }
 
-  let current: string;
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'symbolic-ref', '--quiet', '--short', 'HEAD'],
-      { timeout: 10000 }
-    );
-    current = stdout.trim();
-  } catch (error) {
-    // Exit 1 is git's answer for a detached HEAD; anything else is a real failure.
-    if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
-    current = '';
-  }
+  const current = await getCurrentBranchStrict(repoPath);
   if (!current) {
     throw new IsolationFailure(
       'no_local_base',
@@ -676,11 +666,11 @@ async function syncWorkspaceBeforeCreate(
     );
     // A clone Archon manages follows its base while it holds no work of its own. A locally
     // registered repository is the operator's checkout: it is only fetched, never moved.
-    const { branch } = await syncWorkspace(repoPath, base ? toBranchName(base.branch) : undefined, {
-      mode: isInsideArchonWorkspaces(repoPath) ? 'fast-forward' : 'fetch-only',
-      remote,
-      env: remoteEnv,
-    });
+    const named = base ? toBranchName(base.branch) : undefined;
+    const options = { remote, env: remoteEnv };
+    const branch = isInsideArchonWorkspaces(repoPath)
+      ? (await syncWorkspace(repoPath, named, options)).branch
+      : await fetchBaseBranch(repoPath, named, options);
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;
   } catch (error) {

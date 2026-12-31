@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Octokit } from '@octokit/rest';
 import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
-import { rateLimited } from './api';
+import { GitHubError } from '@archon/core/github-auth/github-client';
+import type { GitHubApi, IssueRef } from './conversation-api';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';
 
@@ -18,13 +18,7 @@ interface CommentTarget {
   number: number;
 }
 
-// A type alias, not an interface: Octokit's parameters need the implicit index signature.
-type CommentParams = {
-  owner: string;
-  repo: string;
-  issue_number: number;
-  body: string;
-};
+type CommentParams = IssueRef & { body: string };
 
 export function buildConversationId(owner: string, repo: string, number: number): string {
   return `${owner}/${repo}#${String(number)}`;
@@ -43,28 +37,14 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
  * reply twice; the forge dispatch holds the same rule for every write.
  */
 function isRateLimitedError(error: unknown): boolean {
-  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
-    return false;
-  }
-  if (!('response' in error) || typeof error.response !== 'object' || error.response === null) {
-    return false;
-  }
-  const { response } = error;
-  if (!('headers' in response) || typeof response.headers !== 'object' || !response.headers) {
-    return false;
-  }
-  // Octokit lower-cases header names; its type allows number values.
-  const headers = response.headers as Record<string, unknown>;
-  return rateLimited(error.status, name =>
-    headers[name] === undefined ? undefined : String(headers[name])
-  );
+  return error instanceof GitHubError && error.detail.kind === 'rate_limited';
 }
 
 export interface CommentDeliveryOptions {
   /** Per-user attribution is an App-mode feature; PAT mode always posts as the token owner. */
   appMode: boolean;
-  /** REST API root the per-user client calls (`GitHubHost.apiBaseUrl`). */
-  apiBaseUrl: string;
+  /** The API client for a user's own token. */
+  apiFor: (token: string) => GitHubApi;
   callApi: GitHubApiCall;
   retryDelayMs: (attempt: number) => number;
   /**
@@ -84,8 +64,8 @@ export class CommentDelivery {
    * posts come from the installation.
    */
   private readonly actor = new AsyncLocalStorage<string | undefined>();
-  /** userId → short-lived Octokit built from the user's token (amortizes construction). */
-  private readonly userOctokitCache = new Map<string, { octokit: Octokit; expiresAt: number }>();
+  /** userId → the user's token, kept briefly so each comment does not read the token store. */
+  private readonly userTokens = new Map<string, { token: string; expiresAt: number }>();
 
   constructor(private readonly options: CommentDeliveryOptions) {}
 
@@ -188,9 +168,7 @@ export class CommentDelivery {
     actorUserId: string | undefined
   ): Promise<void> {
     if (actorUserId && (await this.postAsUser(actorUserId, params, conversationId))) return;
-    await this.options.callApi(params.owner, params.repo, octokit =>
-      octokit.rest.issues.createComment(params)
-    );
+    await this.options.callApi(params.owner, params.repo, api => api.createComment(params));
     getLog().debug({ conversationId, attribution: 'bot' }, 'github.comment_posted');
   }
 
@@ -204,41 +182,38 @@ export class CommentDelivery {
     params: CommentParams,
     conversationId: string
   ): Promise<boolean> {
-    const userOctokit = await this.getUserOctokit(userId);
-    if (!userOctokit) return false;
+    const token = await this.userToken(userId);
+    if (!token) return false;
     try {
-      await userOctokit.rest.issues.createComment(params);
+      await this.options.apiFor(token).createComment(params);
       getLog().debug({ conversationId, attribution: 'user' }, 'github.comment_posted');
       return true;
     } catch (err) {
-      if ((err as { status?: number }).status !== 401) throw err;
-      this.userOctokitCache.delete(userId);
+      if (!(err instanceof GitHubError && err.status === 401)) throw err;
+      this.userTokens.delete(userId);
       getLog().warn({ conversationId }, 'github.user_token_comment_fallback');
       return false;
     }
   }
 
   /**
-   * Build a short-lived Octokit authenticated as the given user, or null when
-   * per-user routing is unavailable (no resolver, or the user isn't
-   * connected). The underlying token store refreshes on read, so a brief TTL
+   * The given user's token, or undefined when per-user routing is unavailable
+   * (no resolver, or the user isn't connected). The underlying token store refreshes on read, so a brief TTL
    * bounds staleness without re-fetching the token per comment.
    */
-  private async getUserOctokit(userId: string): Promise<Octokit | null> {
+  private async userToken(userId: string): Promise<string | undefined> {
     const { getUserToken } = this.options;
-    if (!getUserToken) return null;
-    const cached = this.userOctokitCache.get(userId);
-    if (cached && Date.now() < cached.expiresAt) return cached.octokit;
+    if (!getUserToken) return undefined;
+    const cached = this.userTokens.get(userId);
+    if (cached && Date.now() < cached.expiresAt) return cached.token;
     let token: string | undefined;
     try {
       token = await getUserToken(userId);
     } catch (err) {
       getLog().warn({ err: toError(err), userId }, 'github.user_token_resolve_failed');
-      return null;
+      return undefined;
     }
-    if (!token) return null;
-    const octokit = new Octokit({ auth: token, baseUrl: this.options.apiBaseUrl });
-    this.userOctokitCache.set(userId, { octokit, expiresAt: Date.now() + 5 * 60 * 1000 });
-    return octokit;
+    if (token) this.userTokens.set(userId, { token, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return token;
   }
 }

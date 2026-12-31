@@ -401,9 +401,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('archon start inspect r-1');
   // It says how it clears: a step on the item, or its binding firing again.
   expect(provider).toContain(
-    'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
+    'this start clears when a step starts on item issue-1, or when binding build fires again and starts it'
   );
-  expect(provider).toContain('or when binding build fires again and starts it');
+  expect(provider).toContain(
+    'archon workflow run --workflow build --project <project> --item issue-1'
+  );
   // A start refused after it was recorded, whose start is not kept, has none to start again,
   // and the text says so without claiming it was refused while its inputs were mapped.
   expect(provider).toContain(
@@ -596,6 +598,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     item: { id: 'i-1', projectKey: 'acme/web', key: 'release 1' },
     stoppedIn: { runId: 'run-9', workflow: 'deliver', outcome: 'replan' },
     summary: 'The plan missed the schema change.',
+    restart: 'record',
   };
   const block = attentionItemLines(stopped, 'brief').join('\n');
   expect(block).toContain("deliver ended as 'replan'");
@@ -641,6 +644,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
       stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
       summary: null,
       failed: { error: '(exec_failed) no pr input given', resumeRefusal: null },
+      restartable: true,
     },
     'brief'
   ).join('\n');

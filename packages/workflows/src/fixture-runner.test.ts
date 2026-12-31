@@ -129,7 +129,7 @@ async function commitEmptyCheckout(cwd: string): Promise<void> {
 }
 
 function isolatedSourceRoots(cwd: string): LiveWorkflowSourceRoots {
-  const roots = liveSourceRoots(cwd);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   return {
     ...roots,
     globalWorkflows: join(cwd, '.empty', 'global-workflows'),
@@ -1398,6 +1398,11 @@ describe('runFixtures', () => {
     ['a duration', { duration_ms: 86_400_000 }, { status: 'satisfied', waited_ms: 86_400_000 }],
     ['a timestamp', { until: '2026-08-25T22:00:00Z' }, { status: 'satisfied', waited_ms: 0 }],
     [
+      'a time without seconds',
+      { until: '2026-08-25T22:00Z' },
+      { status: 'satisfied', waited_ms: 0 },
+    ],
+    [
       'an event that arrives',
       { event: 'checks.done', deadline_ms: 60_000 },
       { status: 'satisfied', waited_ms: 5, event: 'checks.done', payload: { green: true } },
@@ -1793,7 +1798,7 @@ Ignored, because a fixture's name ends in .stubs.yaml:
       workflows: workflowsOnDisk(cwd, ['ship-wf'], listedPack),
       cwd,
       sourceRoots: {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, '.empty', 'global-workflows'),
         bundledWorkflows: bundled,
       },

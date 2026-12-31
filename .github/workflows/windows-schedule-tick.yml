@@ -39,6 +39,7 @@ on:
       - packages/cli/src/utils/detached-run-control*
       - packages/cli/src/utils/workflow-host*
       - packages/cli/src/utils/cli-program-arguments*
+      - packages/paths/src/cli-command*
       - packages/core/src/services/windows-run-job*
 
 env:

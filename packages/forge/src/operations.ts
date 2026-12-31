@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import { pluginNameSchema } from '@archon/paths/plugin-command';
 import {
@@ -209,9 +210,9 @@ export const PLUGIN_ICON_MAX_CHARS = 16 * 1024;
  * A declared remote alias key: the plain `host[:port]` authority dispatch looks up. A URL,
  * a path or userinfo is never an extracted authority, so a plugin that declared one would
  * handshake successfully and then resolve nothing, with nothing naming the bad declaration.
- * `parseRemoteUrl` owns what an authority can be, so a key must be one it extracts unchanged:
- * a port it canonicalizes, such as a declared `:0443` the lookup would ask for as `:443`, and
- * an authority it rejects are both keys no remote can ever match.
+ * Dispatch looks up a remote's canonical `host[:port]`, so a key must already be canonical:
+ * a declared `:0443`, which the lookup asks for as `:443`, is refused, and so is an authority
+ * that is not valid in a URL.
  */
 const remoteAliasKeySchema = z
   .string()
@@ -375,7 +376,7 @@ export const forgeErrorSchema = z.object({
    * When a `rate_limited` limit ends, as the forge reported it. Absent when it reported
    * none. Readers act on it only with `kind: 'rate_limited'`.
    */
-  retryAt: z.iso.datetime({ offset: true }).optional(),
+  retryAt: isoTime({ offset: true }).optional(),
 });
 export type ForgeError = z.infer<typeof forgeErrorSchema>;
 const responseBase = z.object({ operationId: z.string().min(1) });
@@ -688,7 +689,7 @@ export const forgeOperationAuditSchema = z.object({
   textMasked: textMaskedSchema.optional(),
   // Set on a refused attempt the host waits out; it resends the same operation at `until`
   // unless a signal ends the wait first, when the refusal is the call's answer.
-  limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
+  limitWait: z.object({ until: isoTime({ offset: true }) }).optional(),
 });
 
 export function summarizeChecks(

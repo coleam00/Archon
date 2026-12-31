@@ -87,8 +87,7 @@ export function readGitHubAppEnv(env: NodeJS.ProcessEnv): Partial<Record<GitHubA
 
 /** Where the install's GitHub App private key comes from. */
 export type GitHubAppPrivateKeySource =
-  | { kind: 'inline'; value: string }
-  | { kind: 'path'; path: string };
+  { kind: 'inline'; value: string } | { kind: 'path'; path: string };
 
 /**
  * The App private key's source in `env`: a nonblank inline `GITHUB_APP_PRIVATE_KEY` wins over a

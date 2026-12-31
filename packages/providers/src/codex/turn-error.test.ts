@@ -70,6 +70,7 @@ describe('classifyTurnError', () => {
     ['apiKeySpendLimitExceeded', 'quota_exhausted'],
     ['projectSpendLimitExceeded', 'quota_exhausted'],
     ['organizationSpendLimitExceeded', 'quota_exhausted'],
+    ['gatewaySpendLimitExceeded', 'quota_exhausted'],
     ['rateLimitExceeded', 'rate_limited'],
     ['serverOverloaded', 'overloaded'],
     ['internalServerError', 'transient'],

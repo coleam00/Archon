@@ -5,19 +5,21 @@
  * read-only snapshot. So a start is reported waiting for the limit when the next drain would
  * hold it for that as of the snapshot; an admission committing meanwhile can make it stale.
  * Without a limit, a drain here decides one resource alone (`drainDecision`), reads no other
- * resource and takes no `lockAdmission`; the usage-limit report then reads that same decision.
+ * resource and takes no `lockAdmission`; the other reports then read that same decision.
  */
 import {
   admittedStarts,
   decideHostStarts,
   drainableStarts,
   drainDecision,
+  runHeldStarts,
   usageLimitedStarts,
 } from '@archon/workflows/host-start-decision';
-import type { HostStartVerdict } from '@archon/workflows/host-start-decision';
+import type { HostQueueDrain, HostStartVerdict } from '@archon/workflows/host-start-decision';
 import type {
   QueuedStart,
   ResourceSlotOccupancy,
+  RunHeldStart,
   UsageLimitedStart,
 } from '@archon/workflows/resource-start-store';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
@@ -38,15 +40,22 @@ import { sqlInList } from './sql-in-list';
  * `room` for the run limit. Locks each resource the host queues on and reads it beside the
  * transaction's `facts`; `known` is a resource the caller already locked and read. `readOnly`
  * reads each resource without locking it or releasing its dead holders, for a report read in a
- * read-only transaction.
+ * read-only transaction. `only` leaves out every request it does not name (`HostQueueDrain`).
  */
 export async function readHostDecision(
   query: TransactionQuery,
   facts: AdmissionFacts,
   hostId: string,
   room: number,
-  known?: { resource: string; slot: ResourceSlotOccupancy },
-  readOnly = false
+  {
+    known,
+    readOnly = false,
+    only,
+  }: {
+    known?: { resource: string; slot: ResourceSlotOccupancy };
+    readOnly?: boolean;
+    only?: HostQueueDrain['only'];
+  } = {}
 ): Promise<HostStartVerdict[]> {
   const queued = await query<{ id: string; resource_key: string }>(
     `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
@@ -58,7 +67,7 @@ export async function readHostDecision(
   if (known) slots.set(known.resource, known.slot);
   for (const { resource_key: resource } of queued.rows)
     if (!slots.has(resource)) slots.set(resource, await readSlot(query, facts, resource, readOnly));
-  const order = queued.rows.map(row => String(row.id));
+  const order = queued.rows.map(row => String(row.id)).filter(id => only?.has(id) ?? true);
   return decideHostStarts({ hostId, slots, order, room });
 }
 
@@ -89,15 +98,15 @@ async function readSlot(
 export async function drainAdmits(
   query: TransactionQuery,
   facts: AdmissionFacts,
-  hostId: string,
-  resource: string,
+  { hostId, resource, only }: HostQueueDrain,
   slot: ResourceSlotOccupancy
 ): Promise<QueuedStart[]> {
   const runLimit = await readRunLimit(query, facts.config);
-  if (!runLimit) return drainableStarts(slot, hostId);
+  if (!runLimit) return drainableStarts(slot, hostId, only);
   const room = Math.max(0, runLimit.limit - runLimit.live);
   const admits: QueuedStart[] = [];
-  for (const verdict of await readHostDecision(query, facts, hostId, room, { resource, slot })) {
+  const known = { resource, slot };
+  for (const verdict of await readHostDecision(query, facts, hostId, room, { known, only })) {
     if (verdict.verdict !== 'admit') continue;
     if (verdict.resource !== resource) break;
     admits.push(verdict.start);
@@ -147,6 +156,15 @@ export async function readDrainableStarts(
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<string[]> {
   return admittedStarts(await nextDrainVerdicts(query, facts, readOnly)).map(start => start.id);
+}
+
+/** The queued starts that wait for runs now (`runHeldStarts`), as their next drain decides them. */
+export async function readRunHeldStarts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<RunHeldStart[]> {
+  return runHeldStarts(await nextDrainVerdicts(query, facts, readOnly));
 }
 
 /**
@@ -208,6 +226,6 @@ async function queuedVerdicts(
   );
   const verdicts: HostStartVerdict[] = [];
   for (const { host_id: hostId } of hosts.rows)
-    verdicts.push(...(await readHostDecision(query, facts, hostId, room, undefined, readOnly)));
+    verdicts.push(...(await readHostDecision(query, facts, hostId, room, { readOnly })));
   return verdicts;
 }

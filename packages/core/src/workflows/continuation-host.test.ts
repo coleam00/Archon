@@ -283,7 +283,8 @@ describe('continuation host scanner', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       'wait-poison',
       '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -346,7 +347,8 @@ describe('a refused continuation keeps the wake report kinds', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       id,
       kind === 'waiting_for_capacity' ? '2026-08-24T11:00:00.000Z' : '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -409,6 +411,37 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
       metadata: { scheduled_resume: null, stop_reason: { reason: 'outcome_unknown' } },
     });
     expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
+  test('a failed run whose user lacks a required connection loses its scheduled resume', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('unconnected-quota', 'failed', {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-08-24T11:00:00.000Z',
+          deadlineAt: '2026-08-25T11:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 2,
+          error: 'usage limit reached',
+        },
+      }),
+    ]);
+    const outcomes = await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: {
+        kind: 'requirement_unmet',
+        message: 'connect first',
+        requirement: 'github',
+        userId: 'user-a',
+      },
+    }));
+    expect(outcomes).toEqual([
+      { runId: 'unconnected-quota', kind: 'requirement_unmet', message: 'connect first' },
+    ]);
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('unconnected-quota', {
+      metadata: { scheduled_resume: null },
+    });
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
 
@@ -476,7 +509,8 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
     'full',
     '2026-08-24T11:00:00.000Z',
-    timeCursor
+    timeCursor,
+    undefined
   );
 });
 
@@ -560,7 +594,8 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
         expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
           candidate.id,
           new Date(now.getTime() + 60_000).toISOString(),
-          timeCursor
+          timeCursor,
+          undefined
         );
       } finally {
         reader.mockRestore();
@@ -632,7 +667,8 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     } finally {
       reader.mockRestore();
@@ -910,7 +946,8 @@ async function expectDiscoveryRecovery(
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     }
   } finally {

@@ -18,7 +18,9 @@ import {
   invokeOperation,
   operationNames,
   type AnyOperation,
+  type OperationOutcome,
   type OperationPermission,
+  type OperationResult,
   type OperationTable,
   type Refusal,
   type TableDeps,
@@ -151,8 +153,19 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
   actor: RunActor,
   via: RecordSurface
 ): Promise<OperationToolReply> {
+  return toolReply(name, via, () =>
+    invokeOperation(table[name], depsOf(table, deps, name), raw, actor, via)
+  );
+}
+
+/** The reply to a call of operation `name`, as `invokeOperationTool` describes it. */
+async function toolReply(
+  name: string,
+  via: RecordSurface,
+  call: () => Promise<OperationOutcome<OperationResult, Refusal>>
+): Promise<OperationToolReply> {
   try {
-    const outcome = await invokeOperation(table[name], depsOf(table, deps, name), raw, actor, via);
+    const outcome = await call();
     return outcome.ok ? { ok: true, ...outcome.result } : { ok: false, refusal: outcome.refusal };
   } catch (e: unknown) {
     const err = toError(e);
@@ -165,18 +178,26 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
   }
 }
 
+/** How a surface runs the entries it adds something to, each by its name and still through the table. */
+type OwnCalls<T extends OperationTable> = {
+  readonly [N in keyof T]?: (raw: unknown) => Promise<OperationOutcome<OperationResult, Refusal>>;
+};
+
 /**
  * Every entry of `table` a model may call as a chat tool for `actor`, run over `deps` and
- * recorded as coming through `via`.
+ * recorded as coming through `via`. The surface runs the entries in `own` itself; their tools
+ * and replies stay the table's.
  */
 export function operationTools<T extends OperationTable>(
   table: T,
   deps: TableDeps<T>,
   actor: RunActor,
-  via: RecordSurface
+  via: RecordSurface,
+  own: OwnCalls<T> = {}
 ): NativeTool[] {
   return modelOperationNames(table).map(name => {
     const operation = table[name];
+    const ownCall = own[name];
     return {
       name,
       description: operationToolDescription(operation),
@@ -184,7 +205,11 @@ export function operationTools<T extends OperationTable>(
         jsonSchema: toolInputSchema(operation) as Record<string, z.core.util.JSONType>,
       },
       handler: async (input): Promise<string> =>
-        JSON.stringify(await invokeOperationTool(table, deps, name, input, actor, via)),
+        JSON.stringify(
+          ownCall === undefined
+            ? await invokeOperationTool(table, deps, name, input, actor, via)
+            : await toolReply(name, via, () => ownCall(input))
+        ),
     };
   });
 }

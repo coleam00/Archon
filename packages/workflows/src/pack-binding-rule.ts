@@ -210,8 +210,7 @@ export function packBindingWorkflowMissing(packKey: string, id: string, declared
 
 /** What fires a binding, as the self-start refusal names it. Run-failed bindings have no `linked`. */
 export type BindingFire =
-  | { kind: 'run_ended'; outcome: string; linked: boolean }
-  | { kind: 'run_failed' };
+  { kind: 'run_ended'; outcome: string; linked: boolean } | { kind: 'run_failed' };
 
 /**
  * The refusal of a binding that starts `fired`, the workflow whose end or failure fires it,

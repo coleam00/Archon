@@ -1,6 +1,6 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { dirname } from 'path';
-import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths';
+import { resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
@@ -118,8 +118,8 @@ type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][n
 
 /**
  * The directories a run's record names, each from the helper that owns its layout. The
- * artifact kinds come from the same root the artifacts route reads, so a run with no
- * resolvable storage root gets none of them rather than a guessed path.
+ * artifact kinds come from the directory the artifacts routes read, so a run whose output
+ * location is unknown gets none of them rather than a guessed path.
  */
 async function runKnownPaths(
   run: Pick<WorkflowRun, 'id' | 'working_path' | 'output_root' | 'codebase_id' | 'metadata'>
@@ -127,9 +127,8 @@ async function runKnownPaths(
   const paths: KnownPath[] = [];
   if (run.working_path) paths.push({ kind: 'worktree', path: run.working_path });
   const codebase = run.codebase_id ? await codebaseDb.getCodebase(run.codebase_id) : null;
-  const root = resolveRunStorageRoot(run, codebase);
-  if (root !== null) {
-    const artifacts = getRunArtifactsDirForRoot(root, run.id);
+  const artifacts = resolveRunArtifactsDir(run, codebase);
+  if (artifacts !== null) {
     paths.push(
       { kind: 'run_artifacts', path: artifacts },
       { kind: 'artifact_runs', path: dirname(artifacts) }
@@ -152,18 +151,10 @@ export function registerDashboardRunsRoute(
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
-        c,
-        dashboardRunsQuerySchema
-      );
+      const { search, ...filters } = getValidatedQuery(c, dashboardRunsQuerySchema);
       const result = await workflowDb.listDashboardRuns({
-        status,
-        codebaseId,
+        ...filters,
         search: search?.trim() || undefined,
-        after,
-        before,
-        limit,
-        offset,
       });
       const progress = await readDashboardRunProgress(result.runs);
       return c.json({

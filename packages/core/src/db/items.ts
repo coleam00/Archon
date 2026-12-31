@@ -18,15 +18,15 @@ import {
 } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 
-interface ItemRow {
+export interface ItemRow {
   id: string;
   project_key: string;
   key: string;
   title: string | null;
 }
 /** The columns every read of an item takes, from `remote_agent_items i`. */
-const ITEM_COLUMNS = 'i.id, i.project_key, i.key, i.title';
-const itemOf = (row: ItemRow): WorkflowItem => ({
+export const ITEM_COLUMNS = 'i.id, i.project_key, i.key, i.title';
+export const itemOf = (row: ItemRow): WorkflowItem => ({
   id: row.id,
   projectKey: row.project_key,
   key: row.key,
@@ -107,16 +107,12 @@ export async function getItemRuns(
   runs: AttentionRead<WorkflowRun>[];
   descendantIds: string[];
 } | null> {
-  const found = await pool.query<ItemRow>(
-    `SELECT ${ITEM_COLUMNS} FROM remote_agent_items i WHERE i.project_key = $1 AND i.key = $2`,
-    [projectKey, itemKey]
-  );
-  const row = found.rows[0];
-  if (!row) return null;
+  const item = await findItem(projectKey, itemKey);
+  if (!item) return null;
   const result = await pool.query<WorkflowRunRow>(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin FROM remote_agent_workflow_runs r
       WHERE r.item_id = $1 ORDER BY r.started_at, r.${getDialect().rowOrderTieBreaker}`,
-    [row.id]
+    [item.id]
   );
   const runs = result.rows.map((run): AttentionRead<WorkflowRun> => {
     try {
@@ -132,9 +128,9 @@ export async function getItemRuns(
     }
   });
   return {
-    item: itemOf(row),
+    item,
     runs,
-    descendantIds: await descendantRunIds(pool.query.bind(pool), row.id),
+    descendantIds: await descendantRunIds(pool.query.bind(pool), item.id),
   };
 }
 
@@ -160,12 +156,12 @@ export async function descendantRunIds(query: TransactionQuery, itemId: string):
 
 /** The item `key` names in project `projectKey`, or null when nothing has written it yet. */
 export async function findItem(projectKey: string, key: string): Promise<WorkflowItem | null> {
-  const result = await pool.query<{ id: string; project_key: string; key: string }>(
-    'SELECT id, project_key, key FROM remote_agent_items WHERE project_key = $1 AND key = $2',
+  const result = await pool.query<ItemRow>(
+    `SELECT ${ITEM_COLUMNS} FROM remote_agent_items i WHERE i.project_key = $1 AND i.key = $2`,
     [projectKey, key]
   );
   const row = result.rows[0];
-  return row ? { id: row.id, projectKey: row.project_key, key: row.key } : null;
+  return row ? itemOf(row) : null;
 }
 
 export async function getItem(id: string): Promise<WorkflowItem | null> {
@@ -194,11 +190,8 @@ export async function listItemsInWindow(query: {
     query.since.toISOString(),
     query.until.toISOString(),
   ];
-  // Julian days compare SQLite's datetime('now') text with an ISO parameter correctly.
-  const [from, to] =
-    getDatabaseType() === 'sqlite'
-      ? ['julianday(r.started_at) >= julianday($2)', 'julianday(r.started_at) < julianday($3)']
-      : ['r.started_at >= $2::timestamptz', 'r.started_at < $3::timestamptz'];
+  const sql = getDialect();
+  const startedAt = sql.instant('r.started_at');
   let after = '';
   if (query.afterItemId !== null) {
     params.push(query.afterItemId);
@@ -209,7 +202,9 @@ export async function listItemsInWindow(query: {
     `SELECT ${ITEM_COLUMNS} FROM remote_agent_items i
       WHERE i.project_key = $1 ${after}
         AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs r
-                     WHERE r.item_id = i.id AND ${from} AND ${to})
+                     WHERE r.item_id = i.id
+                       AND ${startedAt} >= ${sql.instant('$2')}
+                       AND ${startedAt} < ${sql.instant('$3')})
       ORDER BY CAST(i.id AS TEXT) LIMIT $${String(params.length)}`,
     params
   );

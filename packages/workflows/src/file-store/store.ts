@@ -99,7 +99,7 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      ? new ResumeCheckoutReleasedError(run, true)
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
@@ -325,7 +325,7 @@ export async function createFileWorkflowStore(
             workingPath: path,
           });
           if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
-            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
           checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -612,8 +612,8 @@ export async function createFileWorkflowStore(
       const kept = await keptFromSlot(due);
       return due.filter(run => !kept.has(run.id)).slice(0, limit);
     },
-    deferWorkflowContinuation: (id, retry, cursor) =>
-      write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
+    deferWorkflowContinuation: (id, retry, cursor, refused) =>
+      write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
     answerAttentionWait: (id, answered) =>
       write([id], view => view.answerAttentionWait(id, answered)),
     expireAttentionWait: (id, pauseId, now) =>

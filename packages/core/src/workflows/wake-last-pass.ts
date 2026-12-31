@@ -124,9 +124,7 @@ export function wakeLastPassPath(
  * conflated them would report a watcher that writes a broken record as one never run.
  */
 export type WakeLastPassRead =
-  | { kind: 'none' }
-  | { kind: 'read'; pass: WakeLastPass }
-  | { kind: 'unreadable'; reason: string };
+  { kind: 'none' } | { kind: 'read'; pass: WakeLastPass } | { kind: 'unreadable'; reason: string };
 
 /** The last pass recorded for the installed job (`WakeLastPassRead`). */
 export async function readWakeLastPass(path = wakeLastPassPath()): Promise<WakeLastPassRead> {

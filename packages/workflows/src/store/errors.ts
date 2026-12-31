@@ -4,6 +4,8 @@ import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { existsSync, statSync } from 'node:fs';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
+import { restartFrom } from '../schemas/restart-from';
+import { START_AGAIN_WITH } from '../run-failed-text';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /** Only a zero-row pause CAS produces this error; storage failures must propagate. */
@@ -61,8 +63,7 @@ export class WorkflowResourceBusyError extends Error {
 /**
  * Another run of the same workflow holds the item this run is on (`holdsItem`), so this run
  * cannot be claimed or resumed now. Thrown by `claimPendingWorkflowRun` and
- * `resumeWorkflowRun`; nothing was written. A pending run that gets it waits and asks again,
- * or is refused under `--no-wait`.
+ * `resumeWorkflowRun`; nothing was written. A pending run that gets it waits and asks again.
  */
 export class WorkflowItemHeldError extends Error {
   constructor(
@@ -78,15 +79,13 @@ export class WorkflowItemHeldError extends Error {
 
 /**
  * Another run holds the checkout this run would start in (`decideCheckout`). Thrown by
- * `claimPendingWorkflowRun`; nothing was written and the run is still pending. `heldByCaller`:
- * the holder is the run that started this one from a node, or one of its ancestors.
+ * `claimPendingWorkflowRun`; nothing was written and the run is still pending.
  */
 export class CheckoutHeldError extends Error {
   constructor(
     public readonly runId: string,
     public readonly holderRunId: string,
-    public readonly workingPath: string,
-    public readonly heldByCaller = false
+    public readonly workingPath: string
   ) {
     super(`Checkout '${workingPath}' is held by run ${holderRunId}.`);
     this.name = 'CheckoutHeldError';
@@ -128,7 +127,7 @@ export class ResumeCheckoutHeldError extends Error {
  * A hold keeps the start (`keepingHolds`), so admission does not admit it. Thrown by
  * `admitPendingRun`, by `claimPendingWorkflowRun` for a top-level run nothing admitted, and by
  * `resumeWorkflowRun` for a failed top-level run; nothing was written. A hand start that gets
- * it waits and asks again, or is refused under `--no-wait`. `holds` is every hold keeping it.
+ * it waits and asks again. `holds` is every hold keeping it.
  */
 export class StartHeldError extends Error {
   constructor(public readonly holds: readonly Hold[]) {
@@ -141,8 +140,7 @@ export class StartHeldError extends Error {
  * The install's run limit (`concurrency.runs`) is full and the run is not inside a tree that
  * already counts, so it is not admitted now. Thrown by `admitPendingRun`,
  * `claimPendingWorkflowRun` and `resumeWorkflowRun` (a hand start, or a failed tree's resume);
- * nothing was written. A hand start that gets it waits and asks again, or is refused under
- * `--no-wait`.
+ * nothing was written. A hand start that gets it waits and asks again.
  */
 export class RunLimitError extends Error {
   constructor(public readonly runLimit: RunLimit) {
@@ -206,19 +204,36 @@ const abandonStep = (runId: string): string =>
 const restartStep = (runId: string): string =>
   `runRestart (on the CLI: \`${restartRunCommand(runId)}\`)`;
 
+/** What the advice for a gone checkout reads of a run. */
+type GoneCheckoutRun = Pick<WorkflowRun, 'id' | 'status' | 'parent_run_id' | 'metadata'>;
+
 /**
- * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
+ * The restart `checkoutGoneAdvice` names for a run: its own, or for a sub-run its parent's, which
+ * is ended first (the advice says so). Never the sub-run's own: alone it runs outside its parent.
+ * None for a run that does not start again from its record (`restartFrom`).
+ */
+const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
+  run.parent_run_id === null && restartFrom(run) !== 'record'
+    ? undefined
+    : restartRunCommand(run.parent_run_id ?? run.id);
+
+/**
+ * What to do with `run` once its checkout is gone. A `workflow:` sub-run
  * restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
- * ended and restarted.
+ * ended and restarted. A run on a pull request's head is started again by what started it.
  */
-export function checkoutGoneAdvice(
-  runId: string,
-  status: WorkflowRunStatus,
-  parentRunId: string | null
-): string {
+export function checkoutGoneAdvice(run: GoneCheckoutRun): string {
+  const { id: runId, status, parent_run_id: parentRunId } = run;
   if (parentRunId !== null)
     return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${abandonStep(parentRunId)}, then start it again from its record with ${restartStep(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+  const restart = restartFrom(run);
+  if (restart !== 'record') {
+    const again = `start its work again with ${START_AGAIN_WITH[restart]}`;
+    return status === 'failed'
+      ? `If the checkout is gone, ${again}`
+      : `If the checkout is gone, end it with ${abandonStep(runId)}, then ${again}`;
+  }
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with ${restartStep(runId)}`
     : `If the checkout is gone, end it with ${abandonStep(runId)}, then start it again from its record with ${restartStep(runId)}`;
@@ -236,27 +251,27 @@ export function checkoutGoneAdvice(
  * parent.
  */
 export class ResumeCheckoutReleasedError extends Error {
-  /**
-   * The restart the message names: the run's own, or for a sub-run its parent's, which is
-   * ended first (the message says so). Never the sub-run's own: alone it runs outside its parent.
-   */
-  public readonly restartCommand: string;
+  public readonly runId: string;
+  public readonly status: WorkflowRunStatus;
+  /** The restart the message names, if any (`goneCheckoutRestart`). */
+  public readonly restartCommand: string | undefined;
 
   constructor(
-    public readonly runId: string,
-    public readonly status: WorkflowRunStatus,
-    public readonly gone: boolean,
-    parentRunId: string | null
+    run: GoneCheckoutRun,
+    public readonly gone: boolean
   ) {
+    const { id: runId, status } = run;
     super(
       (gone
         ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
         : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
           'Resuming again can work if the removal fails and leaves its checkout in place. ') +
-        checkoutGoneAdvice(runId, status, parentRunId)
+        checkoutGoneAdvice(run)
     );
     this.name = 'ResumeCheckoutReleasedError';
-    this.restartCommand = restartRunCommand(parentRunId ?? runId);
+    this.runId = runId;
+    this.status = status;
+    this.restartCommand = goneCheckoutRestart(run);
   }
 }
 
@@ -325,26 +340,26 @@ export class ResumeOutcomeUnknownError extends Error {
  * Nothing was written and the run keeps `status`.
  */
 export class ResumeCheckoutMissingError extends Error {
+  public readonly runId: string;
   /** The restart the message names, as `ResumeCheckoutReleasedError.restartCommand`. */
-  public readonly restartCommand: string;
+  public readonly restartCommand: string | undefined;
 
   constructor(
-    public readonly runId: string,
-    public readonly path: string,
-    status: WorkflowRunStatus,
-    parentRunId: string | null
+    run: GoneCheckoutRun,
+    public readonly path: string
   ) {
     super(
-      `Run ${runId} cannot resume: its working path no longer exists: ${path}. It stays ${status}. ` +
-        checkoutGoneAdvice(runId, status, parentRunId)
+      `Run ${run.id} cannot resume: its working path no longer exists: ${path}. It stays ${run.status}. ` +
+        checkoutGoneAdvice(run)
     );
     this.name = 'ResumeCheckoutMissingError';
-    this.restartCommand = restartRunCommand(parentRunId ?? runId);
+    this.runId = run.id;
+    this.restartCommand = goneCheckoutRestart(run);
   }
 }
 
 /** What {@link missingResumeCheckout} reads of a run. */
-type CheckoutRun = Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>;
+type CheckoutRun = GoneCheckoutRun & Pick<WorkflowRun, 'working_path'>;
 
 /**
  * The refusal of a resume of `run` when its recorded working path is gone from this host, or
@@ -360,7 +375,7 @@ export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingEr
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    return new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
+    return new ResumeCheckoutMissingError(run, run.working_path);
   }
 }
 

@@ -1,23 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { foregroundCaller } from './calling-node';
+import { callingRunId } from './calling-node';
 
-describe('foregroundCaller', () => {
+describe('callingRunId', () => {
   const node = {
     WORKFLOW_ID: 'calling-run',
     ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'calling-run', path: 'build' }),
   };
 
-  test('a foreground start from a node names the run of that node', () => {
-    expect(foregroundCaller(false, node)).toEqual({ callerRunId: 'calling-run' });
+  test('names the run of the calling node, and none outside a node', () => {
+    expect(callingRunId(node)).toBe('calling-run');
+    expect(callingRunId({})).toBeUndefined();
   });
 
-  test('a detached start, and a start outside any node, name no caller', () => {
-    expect(foregroundCaller(true, node)).toEqual({});
-    expect(foregroundCaller(false, {})).toEqual({});
-  });
-
-  test('a WORKFLOW_ID the node identity does not confirm is refused', () => {
-    expect(() => foregroundCaller(false, { ...node, WORKFLOW_ID: 'another-run' })).toThrow(
+  test('refuses a WORKFLOW_ID the node identity does not confirm', () => {
+    expect(() => callingRunId({ ...node, WORKFLOW_ID: 'another-run' })).toThrow(
       'ARCHON_NODE_EXECUTION does not match WORKFLOW_ID'
     );
   });

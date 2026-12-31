@@ -6,6 +6,7 @@ import { runScheduledCleanup } from '../cleanup-service';
 import { cleanupMergedWorktrees } from './merged-sweep';
 import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
+import { setOpenPullRequestSource } from '../open-pull-requests';
 import {
   mockChooseRemote,
   NO_PR,
@@ -26,6 +27,7 @@ import {
   mockDestroy,
   mockGetPrState,
   mockGetPrsForCommit,
+  mockGithubRemote,
   mockExecFileAsync,
   mockLiveRunOwner,
   mockGetById,
@@ -315,6 +317,63 @@ describe('cleanupMergedWorktrees', () => {
     expect(result.skipped).toEqual([
       { branchName: 'pr-unavailable', reason: 'PR state lookup failed — merge state unverifiable' },
     ]);
+  });
+
+  test('opens the forge plugin reads once for all the worktrees of a sweep', async () => {
+    mockGithubRemote.mockReturnValue({ kind: 'none' });
+    mergedSweepFinds(worktreeEnv('one'), worktreeEnv('two'));
+    let opened = 0;
+    setOpenPullRequestSource(() => {
+      opened += 1;
+      return async (_remote, branch) => ({
+        failure: { kind: 'timeout', message: `no answer about ${branch}` },
+      });
+    });
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.skipped).toEqual(
+      ['one', 'two'].map(branchName => ({
+        branchName,
+        reason: `PR state lookup failed (no answer about ${branchName}) — merge state unverifiable`,
+      }))
+    );
+    expect(opened).toBe(1);
+  });
+
+  test('keeps a merged worktree on another forge when the host set no way to ask it', async () => {
+    mockGithubRemote.mockReturnValue({ kind: 'none' });
+    mockIsBranchMerged.mockResolvedValue(true);
+    mergedSweepFinds(worktreeEnv('unasked'));
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.removed).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        branchName: 'unasked',
+        reason:
+          'PR state lookup failed (this host cannot ask forge plugins) — merge state unverifiable',
+      },
+    ]);
+  });
+
+  test.each<ReturnType<typeof Isolation.githubRemote>>([
+    { kind: 'repo', hostname: 'github.com', selector: 'github.com/test/repo' },
+    { kind: 'unaskable' },
+  ])('asks no plugin about a GitHub remote ($kind)', async remote => {
+    mockGithubRemote.mockReturnValue(remote);
+    mergedSweepFinds(worktreeEnv('on-github'));
+    let asked = 0;
+    setOpenPullRequestSource(() => async () => {
+      asked += 1;
+      return { state: 'none' };
+    });
+
+    await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(asked).toBe(0);
+    expect(mockGetPrState).toHaveBeenCalledTimes(1);
   });
 
   test.each<{

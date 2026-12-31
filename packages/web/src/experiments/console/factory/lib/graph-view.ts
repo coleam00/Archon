@@ -42,8 +42,7 @@ export interface DecisionPoint {
  * each run is one, numbered and bounded by its result at `round` and `allowance`.
  */
 export type RoundsSource =
-  | { workflow: string; loop: string }
-  | { workflow: string; round: string; allowance?: string };
+  { workflow: string; loop: string } | { workflow: string; round: string; allowance?: string };
 
 /** Where a workflow's runs name the change they proposed, in their result. */
 export interface ChangeSource {

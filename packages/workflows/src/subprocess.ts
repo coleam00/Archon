@@ -126,7 +126,7 @@ export function isSubprocessTimeout(error: RawSubprocessRejection): boolean {
  * `cmd` and `spawnargs` are not redundant with `message`. They can be the only
  * carriers when the rejection is not a non-zero exit: an output-limit overflow
  * rejects with a `message` that names the limit — no argv at all — so the
- * credentials survive solely in `cmd`. Pino serializes every enumerable `err`
+ * credentials survive solely in `cmd`. The logger writes every enumerable `err`
  * property, so an unredacted `cmd` writes the token to the detached-run log even
  * when `message` is already clean.
  */

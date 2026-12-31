@@ -35,6 +35,7 @@ let started: Record<string, unknown>[] = [];
 /** Resolves when the runs feed may answer; a test that holds it sees the feed loading. */
 let feedAnswers: Promise<void> = Promise.resolve();
 let feedFails = false;
+let feedRuns: Parameters<typeof toRun>[0][] = [];
 let detailRequests: string[] = [];
 let detailFails = false;
 /** How the workflows list answers when no test `offer`ed it; null leaves it loading. */
@@ -44,6 +45,7 @@ beforeEach(() => {
   started = [];
   feedAnswers = Promise.resolve();
   feedFails = false;
+  feedRuns = [];
   detailRequests = [];
   detailFails = false;
   workflowsAnswer = null;
@@ -65,7 +67,7 @@ beforeEach(() => {
         await feedAnswers;
         return feedFails
           ? Response.json({ error: 'feed down' }, { status: 500 })
-          : Response.json({ runs: [], counts: {}, total: 0 });
+          : Response.json({ runs: feedRuns, counts: {}, total: feedRuns.length });
       }
       if (url.startsWith('/api/runs/attention'))
         return Response.json({ runs: [], items: [], answerRefusals: [] });
@@ -201,23 +203,19 @@ async function settle(): Promise<void> {
 }
 
 /** A list row: a list response never carries a run's supplied inputs. */
-function warmSummaryList(): void {
-  set(K.runs('p1'), {
-    runs: [
-      toRun({
-        id: 'run-1',
-        workflow_name: 'build',
-        codebase_id: 'p1',
-        status: 'completed',
-        started_at: '2026-11-24T10:00:00Z',
-        completed_at: '2026-11-24T10:05:00Z',
-        user_message: '',
-        metadata: {},
-      }),
-    ],
-    counts: { all: 1, running: 0, paused: 0, failed: 0, cancelled: 0, completed: 1, pending: 0 },
-    total: 1,
-  });
+function serveSummaryList(): void {
+  feedRuns = [
+    {
+      id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: 'p1',
+      status: 'completed',
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:05:00Z',
+      user_message: '',
+      metadata: {},
+    },
+  ];
 }
 
 // `a-other` sorts first, so the card's default pick competes with the re-run's workflow.
@@ -292,7 +290,7 @@ test('the card does not start a re-run until it knows the workflow declares its 
 
 test('re-running a summary list row reads the detail first and restores its supplied inputs', async () => {
   offer({ name: 'build', inputs: { issue: {} } });
-  warmSummaryList();
+  serveSummaryList();
   await follow('/console/p/p1');
   await click(
     [...container.querySelectorAll('button')].find(button =>
@@ -313,7 +311,7 @@ test('re-running a summary list row reads the detail first and restores its supp
 
 test('a failed detail read for a summary re-run stays on the list and shows the error', async () => {
   offer({ name: 'build', inputs: { issue: {} } });
-  warmSummaryList();
+  serveSummaryList();
   detailFails = true;
   await follow('/console/p/p1');
   await click(

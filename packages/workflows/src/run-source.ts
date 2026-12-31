@@ -16,7 +16,6 @@ import { resolveAdoptedRunDir, resolveProjectPaths } from './run-paths';
 import {
   WORKFLOW_SOURCE_METADATA_KEY,
   readWorkflowSourceState,
-  type ResolvedWorkflow,
   type WorkflowLoadError,
   type WorkflowExecutionResult,
   type WorkflowRun,
@@ -223,9 +222,9 @@ export async function withCapturedSource<T>(
  * cannot be read, verified, or no longer contains its workflow: a run that froze its
  * source must continue with that source or stop.
  *
- * The full discovery result comes back with it so a caller that needs the other entries —
- * parse warnings, load errors, source counts — does not run discovery a second time over
- * the same roots.
+ * The workflow comes back with its parse warnings, and with the full discovery result, so a
+ * caller that needs the other entries, load errors or source counts does not run discovery a
+ * second time over the same roots.
  */
 export async function resolveContinuationWorkflow(
   deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
@@ -248,8 +247,8 @@ export async function resolveContinuationWorkflow(
   const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, roots, {
     admittedRun: true,
   });
-  const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
-  if (!workflow) {
+  const found = workflows.find(entry => entry.workflow.name === run.workflow_name);
+  if (!found) {
     const readErrors = errors.filter(error => error.errorType === 'read_error');
     // Incomplete discovery cannot prove that the verified capture lacks the workflow.
     if (readErrors.length > 0) {
@@ -265,12 +264,12 @@ export async function resolveContinuationWorkflow(
       capture.anchor.root
     );
   }
-  return { workflow, roots, workflows, errors };
+  return { workflow: found.workflow, parseWarnings: found.parseWarnings, roots, workflows, errors };
 }
 
 /** What a continuation resolved to, plus the discovery it already paid for. */
-export interface ResolvedContinuation {
-  workflow: ResolvedWorkflow;
+export interface ResolvedContinuation
+  extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
   roots: WorkflowSourceRoots;
   workflows: readonly WorkflowWithSource[];
   errors: readonly WorkflowLoadError[];
@@ -417,7 +416,6 @@ export async function prepareWorkflowSource(
   const capture = await captureWorkflowSource({
     sourceRoot: opts.sourceRoot,
     captureRoot: join(archonPaths.getArchonHome(), 'staged-source', captureId),
-    commandFolder: sourceConfig.command_folder,
     sourceConfig,
     ...(opts.installedFrom !== undefined ? { installedFrom: opts.installedFrom } : {}),
     ...(opts.origin !== undefined ? { origin: opts.origin } : {}),

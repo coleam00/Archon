@@ -82,7 +82,7 @@ export function conversationDetachTests(
   let userId: string;
   const input = (): Parameters<typeof detachConversationProject>[0] => ({
     conversationId,
-    projectName,
+    project: projectName,
     platformType: 'telegram',
   });
 
@@ -329,7 +329,7 @@ export function conversationDetachTests(
           name,
           projectId,
         ]);
-        expect(await detachConversationProject({ ...input(), projectName: name })).toEqual({
+        expect(await detachConversationProject({ ...input(), project: name })).toEqual({
           status: 'detached',
           projectName: name,
         });
@@ -350,33 +350,75 @@ export function conversationDetachTests(
     });
 
     for (const name of ['', '   ', 'wrong', 'my app', 'My App']) {
-      test(`refuses invalid exact name ${JSON.stringify(name)} without changes`, async () => {
+      test(`refuses a text that names no project ${JSON.stringify(name)} without changes`, async () => {
         const before = await snapshot();
-        expect(await detachConversationProject({ ...input(), projectName: name })).toEqual({
+        expect(await detachConversationProject({ ...input(), project: name })).toEqual({
           status: 'refused',
-          reason: 'name',
+          reason: 'not-bound',
         });
         expect(await snapshot()).toEqual(before);
       });
     }
 
+    for (const spelling of ['id', 'key'] as const) {
+      test(`detaches a renamed project by its ${spelling}`, async () => {
+        const key = `acme/${projectId}`;
+        await db.query('UPDATE remote_agent_codebases SET storage_key = $1 WHERE id = $2', [
+          key,
+          projectId,
+        ]);
+        expect(
+          await detachConversationProject({
+            ...input(),
+            project: spelling === 'id' ? projectId : key,
+          })
+        ).toEqual({ status: 'detached', projectName });
+      });
+    }
+
+    test("a name that is another project's key is ambiguous, and changes nothing", async () => {
+      const otherId = crypto.randomUUID();
+      await db.query(
+        "INSERT INTO remote_agent_codebases (id, name, default_cwd, storage_key) VALUES ($1, $2, '/shop', $3)",
+        [otherId, `shop ${otherId}`, `acme/${projectId}`]
+      );
+      await db.query('UPDATE remote_agent_codebases SET name = $1 WHERE id = $2', [
+        `acme/${projectId}`,
+        projectId,
+      ]);
+      const before = await snapshot();
+      expect(await detachConversationProject({ ...input(), project: `acme/${projectId}` })).toEqual(
+        {
+          status: 'refused',
+          reason: 'ambiguous',
+          candidates: expect.arrayContaining([
+            { id: projectId, name: `acme/${projectId}`, default_cwd: projectPath },
+            { id: otherId, name: `shop ${otherId}`, default_cwd: '/shop' },
+          ]),
+        }
+      );
+      expect(await snapshot()).toEqual(before);
+    });
+
     test('case-only mismatch, another project, duplicate name and neutral binding refuse', async () => {
       const before = await snapshot();
       expect(
-        (await detachConversationProject({ ...input(), projectName: projectName.toLowerCase() }))
-          .status
+        (await detachConversationProject({ ...input(), project: projectName.toLowerCase() })).status
       ).toBe('refused');
       await db.query(
         "INSERT INTO remote_agent_codebases (name, default_cwd) VALUES ('Other Project', '/other')"
       );
       expect(
-        (await detachConversationProject({ ...input(), projectName: 'Other Project' })).status
+        (await detachConversationProject({ ...input(), project: 'Other Project' })).status
       ).toBe('refused');
       await db.query(
         "INSERT INTO remote_agent_codebases (name, default_cwd) VALUES ($1, '/duplicate')",
         [projectName]
       );
-      expect((await detachConversationProject(input())).status).toBe('refused');
+      expect(await detachConversationProject(input())).toMatchObject({
+        status: 'refused',
+        reason: 'ambiguous',
+      });
       expect(await snapshot()).toEqual(before);
       await db.query('UPDATE remote_agent_conversations SET codebase_id = NULL WHERE id = $1', [
         conversationId,

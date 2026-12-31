@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { archonCliInvocation } from '@archon/paths/cli-command';
+import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -38,7 +38,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
-import { scheduledCliProgramArguments, stableExecutable } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
 const tempRoots: string[] = [];

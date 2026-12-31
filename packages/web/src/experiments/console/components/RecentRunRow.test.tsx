@@ -52,13 +52,29 @@ test('a run ended by its own cancel node says so and shows the first line of its
     </MemoryRouter>
   );
   const texts = [...document.body.querySelectorAll('span')].map(span => span.textContent);
-  expect(texts).toContain('ended by the workflow');
-  expect(texts).not.toContain('cancelled');
+  expect(texts).toContain('Ended by the workflow');
+  expect(texts).not.toContain('Cancelled');
   const reason = [...document.body.querySelectorAll('span')].find(
     span => span.textContent === 'nothing to ship'
   );
   expect(reason?.getAttribute('title')).toBe('nothing to ship\nthe plan is empty');
   expect(document.body.textContent).not.toContain('the plan is empty');
+});
+
+test.each([
+  { status: 'completed', label: 'Completed' },
+  { status: 'failed', label: 'Failed' },
+  { status: 'cancelled', label: 'Cancelled' },
+] as const)('the row of an ordinary $status run says $label', ({ status, label }) => {
+  const run = toRun({ ...detailFixture.run, status, outcome: null, completed_outcome: null });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RecentRunRow run={run} />
+    </MemoryRouter>
+  );
+  const texts = [...document.body.querySelectorAll('span')].map(span => span.textContent);
+  expect(texts).toContain(label);
 });
 
 /** The row for a run with `message` and `start_origin`, on item `itemKey`. */

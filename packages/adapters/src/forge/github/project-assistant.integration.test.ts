@@ -2,7 +2,7 @@ import { depsWith, operatorDepsWith, unusedOperatorDeps } from '@archon/core/tes
 import { AppNotInstalledError } from '@archon/core/github-auth/errors';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { startOperatorDeps } from '@archon/core/test/start-operator-deps';
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -43,21 +43,22 @@ beforeEach(() => {
 // Only GitHub transport is fake; project registration, configuration and conversation
 // persistence use the real implementations. The lock of `adapter` stops before the turn;
 // `turnAdapter` runs it, and each of its cases fails before a model call.
-mock.module('@octokit/rest', () => ({
-  Octokit: class {
-    rest = {
-      repos: { get: async () => ({ data: { default_branch: 'main' } }) },
-      issues: {
-        listComments: async () => ({ data: [] }),
-        createComment: async ({ body }: { body: string }) => {
-          posted.push(body);
-          return { data: {} };
-        },
-      },
-    };
+const github = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/graphql') {
+      const issueOrPullRequest = { comments: { nodes: [] } };
+      return Response.json({ data: { repository: { issueOrPullRequest } } });
+    }
+    if (request.method === 'POST') {
+      posted.push(((await request.json()) as { body: string }).body);
+      return Response.json({}, { status: 201 });
+    }
+    return Response.json({ default_branch: 'main' });
   },
-}));
-
+});
 const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
 setPlatformPolicies([]);
 // The host registers providers before loading configuration.
@@ -68,6 +69,7 @@ const { closeDatabase, getDatabase } = await import('@archon/core/db/connection'
 const { getCodebase, listCodebaseClaims } = await import('@archon/core/db/codebases');
 const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
 const { GitHubAdapter } = await import('./adapter');
+const { githubApi } = await import('./conversation-api');
 const { getOrCreateCodebaseForRepo } = await import('./registration');
 const { githubPluginMetadata } = await import('./operations');
 const { clearRemoteAliasSource, setRemoteAliasSource } = await import(
@@ -109,8 +111,14 @@ const turnAdapter = new GitHubAdapter(
   },
   unusedOperatorDeps
 );
+const { origin } = github.url;
+for (const each of [adapter, turnAdapter]) {
+  // @ts-expect-error - the private API client keeps its real transport, to the server above
+  each.apiFor = token => githubApi({ apiBaseUrl: origin, graphqlUrl: `${origin}/graphql` }, token);
+}
 
 afterAll(async () => {
+  await github.stop(true);
   await closeDatabase();
   await removeTempTree(root);
   if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;

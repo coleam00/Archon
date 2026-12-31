@@ -614,7 +614,7 @@ describe('workflowDryRunCommand — workflow selection', () => {
     expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
   });
 
-  // #2213 — `--json` silences Pino entirely (cli.ts sets the level to 'silent'),
+  // #2213 — `--json` silences the logger entirely (cli.ts sets the level to 'silent'),
   // so stderr is the only channel left. This asserts only the CHANNEL
   // (console.warn, not console.log).
   it('warns on stderr about keys the engine drops, even in json mode', async () => {

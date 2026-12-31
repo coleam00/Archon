@@ -35,6 +35,7 @@ export const mockRefuseUnappliedStartPoint = mock(
 const {
   worktreeRegistrationMetadata,
   generatedTaskBranch,
+  githubRemote,
   IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
@@ -53,6 +54,7 @@ mock.module('@archon/isolation', () => ({
   resolveWorktreeBase: mock(async () => {
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
+  githubRemote,
   getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
     state: 'NONE',
   })),
@@ -108,6 +110,7 @@ export const mockGetCurrentBranchStrict = mock(
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),

@@ -11,6 +11,7 @@ import { isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
 import type { WorkflowPack } from './schemas/pack-settings';
+import type { AskDeclaration } from './schemas/ask-option';
 
 /** Engine-private per-node metadata attached during load-time include expansion.
  * Symbols survive object spreads but stay out of YAML, JSON, API payloads, and
@@ -23,8 +24,7 @@ import type { WorkflowPack } from './schemas/pack-settings';
 export const COMPILED_LOOP_COMMAND = Symbol('archon.compiled-loop-command');
 
 export type CompiledLoopCommand =
-  | { prompt: string; error?: never }
-  | { prompt?: never; error: string };
+  { prompt: string; error?: never } | { prompt?: never; error: string };
 
 export interface LoopWithCompiledCommand {
   [COMPILED_LOOP_COMMAND]?: CompiledLoopCommand;
@@ -158,6 +158,30 @@ export function readComposedFanOutBody(node: object): readonly DagNode[] | undef
 
 export function attachComposedFanOutBody(node: object, body: readonly DagNode[]): void {
   (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY] = body;
+}
+
+/**
+ * The properties of a node's output that hold engine asks, each with the declaration its asks
+ * are held to. `withEngineResultSchemas` records it where it adds the ask schema, because the
+ * schema alone does not say that a property named `asks` is the engine's, and cannot hold every
+ * rule of an ask. The output check reads it (`validateNodeOutput`). A map, since an inlined
+ * returns node can carry its block's asks property and its includer's. It carries no refs, so
+ * neither rewrite pass walks it.
+ */
+const ENGINE_ASKS = Symbol('archon.engine-asks');
+
+export type EngineAsks = Readonly<Record<string, AskDeclaration>>;
+
+interface NodeWithEngineAsks {
+  [ENGINE_ASKS]?: EngineAsks;
+}
+
+export function readEngineAsks(node: object): EngineAsks | undefined {
+  return (node as NodeWithEngineAsks)[ENGINE_ASKS];
+}
+
+export function attachEngineAsks(node: object, asks: EngineAsks): void {
+  (node as NodeWithEngineAsks)[ENGINE_ASKS] = asks;
 }
 
 /**
@@ -379,6 +403,8 @@ function preserveEngineMetadata(source: AuthoredNode, target: AuthoredNode): voi
   setSessionArgument(target, readSessionArgument(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
   attachWorkflowScopedFields(target, readWorkflowScopedFields(source));
+  const engineAsks = readEngineAsks(source);
+  if (engineAsks !== undefined) attachEngineAsks(target, engineAsks);
   // Each copy gets its own body: a block included at two sites runs in two scopes, and
   // the provider walk and the validator key what they resolve by node object.
   const fanOutBody = readComposedFanOutBody(source);

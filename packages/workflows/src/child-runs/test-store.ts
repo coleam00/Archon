@@ -13,6 +13,7 @@ import {
   FAN_OUT_CANCEL_REASONS,
   runEndUsageWrite,
   runStopRequestWrite,
+  sitsAtConsumableWait,
   waitCompletionEvents,
   WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
@@ -266,8 +267,12 @@ export class InMemoryStore {
   // without items refuses start receipts. Async so a refusal the decision throws rejects.
   failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
     if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
-    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
-    if (!failed) return { failed: false };
+    const current = this.runs.get(id);
+    const failed = prepareWorkflowRunFailure(id, current, error, options);
+    if (!current || !failed) return { failed: false };
+    const spent = runEndUsageWrite(current, options?.usage, 'failed');
+    failed.metadata = mergeRunMetadata(failed.metadata, spent?.metadata);
+    this.events.push(...(spent?.rows ?? []));
     this.runs.set(id, { ...failed, completed_at: new Date() });
     return { failed: true };
   };
@@ -294,15 +299,7 @@ export class InMemoryStore {
     completion
   ) => {
     const r = this.runs.get(id);
-    const wait = r?.metadata.wait as WorkflowWaitContext | undefined;
-    const cursorMatches =
-      wait?.kind === 'attention' && waitContext.kind === 'attention'
-        ? wait.waitingSince === waitContext.waitingSince
-        : wait !== undefined &&
-          'resumeAt' in wait &&
-          'resumeAt' in waitContext &&
-          wait.resumeAt === waitContext.resumeAt;
-    if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
+    if (r && sitsAtConsumableWait(r, waitContext)) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;
       // Mirror the real store: both rows land in the same transaction as the cursor

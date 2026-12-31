@@ -12,6 +12,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import { setOpenPullRequestSource } from '@archon/core/services/open-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -33,7 +34,6 @@ import {
   type InputOf,
   type OperationTable,
   type PermissionDeps,
-  type Refusal,
   type RefusalOf,
   type ResultOf,
   type TableDeps,
@@ -58,22 +58,23 @@ import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
+import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { cliPullRequestReader } from '../utils/command-host';
+import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
-import { operationExit, refusalExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
+import { printRefusal } from '../utils/print-refusal';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
   ATTENTION_OPERATION_TEXT,
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
-import { START_OPERATION_TEXT } from './start-operation-text';
+import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -94,6 +95,7 @@ import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
+import { refusalInFlagWords } from './refusal-in-flag-words';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
@@ -329,39 +331,6 @@ async function readInput(
   }
 }
 
-/**
- * An `input_invalid` refusal with the input keys named whose flag spelling `raw` holds as a
- * top-level key (`"inside-home"` for `insideHome`). Flags fill their keys by name, so only
- * `--data-file` JSON can hold one; it stays refused, never read as an alias.
- */
-function namingMeantKeys<R extends Refusal>(
-  refusal: R,
-  input: Readonly<Record<string, CliInputFlag | undefined>>,
-  raw: unknown
-): R {
-  if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
-  const given = Object.keys(raw);
-  const meant = Object.entries(input).flatMap(([key, input]) => {
-    if (input === undefined) return [];
-    const flag = inputFlagName(key, input);
-    return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
-  });
-  if (meant.length === 0) return refusal;
-  const hint = `the JSON keys are the input names, not their flag spellings: ${meant.join(', ')}`;
-  return { ...refusal, message: `${refusal.message}; ${hint}` };
-}
-
-/** Print a refusal and return its exit code. */
-async function printRefusal<R extends Refusal>(
-  refusal: R,
-  json: boolean | undefined,
-  text: ((refusal: R) => string) | undefined
-): Promise<CliExit> {
-  if (json) await writeJsonLine({ ok: false, refusal });
-  else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
-  return refusalExit();
-}
-
 /** Print a result, then follow it when the host does, and give the command's exit code. */
 async function finish<Op extends AnyOperation, N extends string>(
   name: N,
@@ -440,7 +409,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   const outcome =
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
-    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
+    const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
     return printRefusal(refusal, json, text?.refusal);
   }
   return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
@@ -455,10 +424,19 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           ? await refuseQueuedStart(host, result)
           : { ok: true, result },
       // `--json` prints the start alone: a transcript after it would break the one JSON line.
-      follow: async (result, flags, json) =>
-        json || flags['no-follow'] === true
-          ? 0
-          : (await import('./workflow-run-follow')).followStartedRun(host, result, cwd),
+      // The workflow keys Archon ignores go to stderr either way.
+      follow: async (result, flags, json) => {
+        const { printStartParseWarnings } = await import('./workflow-run-preflight');
+        const sayIgnoredKeys = (runId: string): Promise<void> =>
+          printStartParseWarnings(host, runId);
+        if (json || flags['no-follow'] === true) {
+          // A start still to be prepared has no run id and no frozen definition to read.
+          if (result.runId !== null) await sayIgnoredKeys(result.runId);
+          return 0;
+        }
+        const { followStartedRun } = await import('./workflow-run-follow');
+        return followStartedRun(host, result, cwd, callingRunId(), sayIgnoredKeys);
+      },
     },
     attentionFeed: {
       input: input =>
@@ -490,13 +468,11 @@ async function refuseQueuedStart(
   if (withdrawn === null || 'status' in withdrawn)
     return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
-  const left =
-    withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';
   return {
     ok: false,
     refusal: {
       code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. It was withdrawn${left}`,
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. ${withdrawnText(withdrawn)}`,
       startId: start.startId,
       receiptId: start.receiptId,
       reason,
@@ -579,6 +555,9 @@ export async function cliOperatorDeps(
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
   // A CLI wakes no runs, so an answer reports whether a waker on the install does.
   const hostWaking = 'wakes_none';
+  // Set here and not in `loadRoute`: only the caller knows the environment that may name the
+  // plugins, and every CLI path to a worktree cleanup builds these deps.
+  setOpenPullRequestSource(cliOpenPullRequestReads(forgeTrustedEnv));
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,

@@ -55,7 +55,7 @@ If a call that starts work was cut off, look before you repeat it: `archon workf
 
 ## Name a project, run, item or ask
 
-- **Project:** its id, name or key, as `archon project list` prints them. Upper and lower case matter. The id never changes. The key is set when the project is registered and stays the same after a rename. When two projects share a name, the command refuses with both ids. The commands that change a project take its id or name, not its key.
+- **Project:** its id, name or key, as `archon project list` prints them. Upper and lower case matter. The id never changes. The key is set when the project is registered and stays the same after a rename. A name or key that matches several projects is refused with their ids.
 - **Run:** its full id. Commands that change a run accept nothing shorter. `workflow get`, `logs`, `artifacts` and `wait` also take the short id that `workflow runs` prints, but only in the run's project. `archon workflow runs --json` has the full ids.
 - **Item:** its key together with its project, such as `--project my-app --item issue-42`. Most commands that act on a run take this in place of `--run`. When several runs match, they refuse and list them.
 - **Ask, or any other entry of attention:** its `ref`, copied whole from `archon workflow attention`. It names one question at one moment, so an answer that comes too late is refused and changes nothing. `archon workflow attention --all --json | jq '.items[] | select(.kind == "ask")'` lists the questions that wait for an answer.
@@ -108,7 +108,7 @@ archon workflow get "$id" --json | jq -e '.status == "completed" and .outcome !=
 ```
 
 - **In CI, keep `--no-worktree`.** The run then works on the commit that is checked out, also in a shallow clone. Without it, a run gets a new worktree cut from the base branch. It checks that code and not yours, and can pass. In a shallow clone it is refused.
-- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine.
+- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine. Workflow keys that Archon ignores are named on stderr, so stdout stays one JSON document.
 - Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` exits 1.
 - `workflow wait` returns when the run ends or needs someone. Without `--timeout <seconds>` it waits as long as that takes. If your shell gives up first, call it again. The run does not notice.
 - `outcome` is `succeeded`, `failed`, or null when the workflow declares no verdict. A workflow that ends in one of several named outcomes has the name in `completed_outcome`.

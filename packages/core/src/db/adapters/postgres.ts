@@ -115,9 +115,7 @@ SELECT
  * process nobody reads (the wake job, `--json`). `recreateMissingTables` is the way back.
  */
 type SchemaState =
-  | { kind: 'current' }
-  | { kind: 'behind' }
-  | { kind: 'tables_lost'; tables: string[] };
+  { kind: 'current' } | { kind: 'behind' } | { kind: 'tables_lost'; tables: string[] };
 
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
@@ -635,6 +633,10 @@ export const postgresDialect: SqlDialect = {
 
   timestamp(at: Date): string {
     return at.toISOString();
+  },
+
+  instant(expr: string): string {
+    return `${expr}::timestamptz`;
   },
 
   jsonMerge(column: string, paramIndex: number): string {

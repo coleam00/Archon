@@ -70,18 +70,9 @@ export function readCallingSimulation(env: NodeJS.ProcessEnv): NodeProcessIdenti
   return parseNodeIdentity(env)?.simulation;
 }
 
-/**
- * The run whose node made this foreground start, so a start that would wait for that run, or
- * one of its ancestors, is refused (`ExecuteWorkflowOptions.callerRunId`). A detached child
- * inherits the node's environment from the shell that launched it, but it waits for its caller
- * to end, so it names none.
- */
-export function foregroundCaller(
-  detachedProcessOwner: boolean,
-  env: NodeJS.ProcessEnv = process.env
-): { callerRunId?: string } {
-  if (detachedProcessOwner || !env.WORKFLOW_ID) return {};
-  return { callerRunId: readCallingNode(env.WORKFLOW_ID, env).runId };
+/** The run whose node made this call; undefined for a call made outside a node. */
+export function callingRunId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.WORKFLOW_ID ? readCallingNode(env.WORKFLOW_ID, env).runId : undefined;
 }
 
 /**

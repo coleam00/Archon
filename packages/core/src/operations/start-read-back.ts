@@ -14,7 +14,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
-import type { DeclaredRefusal } from './operation';
+import type { DeclaredRefusal, Refusal } from './operation';
 import {
   startRetrier,
   startRetrierSchema,
@@ -36,6 +36,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
     withdrawn: binding.withdrawn,
+    replacedBy: binding.replaced?.by ?? null,
   }));
 }
 
@@ -150,6 +151,11 @@ export const notBegunRefusals = {
   },
 } as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
 
+/** Whether `refusal` is of a start that is recorded and may still run, unlike a refused one. */
+export function isNotBegunRefusal(refusal: Refusal): boolean {
+  return Object.hasOwn(notBegunRefusals, refusal.code);
+}
+
 /** For an operation that answers `refused` when the start it wrote is refused. */
 export const startRefusedRefusals = {
   refused: {
@@ -245,9 +251,9 @@ async function readBack(
     bindings: startBindingsOf(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
-  // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
-  const withdrawn = inspected.bindings.some(binding => binding.withdrawn);
-  if (rejected === undefined && (inspected.outcome === 'matched' || withdrawn))
+  // Refused at the hand-off and withdrawn or replaced since, its receipt still reads unmatched.
+  const ended = inspected.bindings.some(binding => binding.withdrawn || binding.replaced);
+  if (rejected === undefined && (inspected.outcome === 'matched' || ended))
     return { startId, start, inspected };
   return { startId, start, inspected, refused: refusedStart(inspected, rejected) };
 }

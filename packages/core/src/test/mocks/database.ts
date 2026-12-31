@@ -57,6 +57,7 @@ export const mockPostgresDialect: SqlDialect = {
     return `(EXTRACT(EPOCH FROM (NOW() - ${column})) / 86400)::float8`;
   },
   timestamp: postgresDialect.timestamp,
+  instant: postgresDialect.instant,
   jsonText: postgresDialect.jsonText,
   jsonRemove: postgresDialect.jsonRemove,
   rowLock: postgresDialect.rowLock,

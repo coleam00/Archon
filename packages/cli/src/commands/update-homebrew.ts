@@ -16,7 +16,7 @@
  * `brew update` changes no installed package and no Archon state, so a failure there leaves
  * nothing to undo.
  */
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { homebrewPrefix } from '@archon/paths/install-kind';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {

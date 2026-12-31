@@ -320,7 +320,7 @@ function subprocessDiagnostic(
  * tail of stderr and stdout — stderr keeps budget priority, stdout gets the
  * remainder, so scripts that report failure context on stdout stay visible.
  * Log fields expose a controlled, tail-truncated subset — never the full `err`
- * object, to prevent Pino's default error serializer from emitting three copies
+ * object, to prevent the logger's error serializer from emitting three copies
  * of the script body (`err.message`, `err.stack`, `err.cmd`).
  *
  * `command` is the executable the caller spawned; pass it only when it is what ran.
@@ -332,7 +332,14 @@ export function formatSubprocessFailure(
   err: Partial<
     Pick<
       RawSubprocessRejection,
-      'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed' | 'outputLimit'
+      | 'message'
+      | 'stderr'
+      | 'stdout'
+      | 'code'
+      | 'signal'
+      | 'killed'
+      | 'commandFailed'
+      | 'outputLimit'
     >
   >,
   label: string,
@@ -355,7 +362,9 @@ export function formatSubprocessFailure(
       ? ` [exit ${String(err.code)}]`
       : errorCode
         ? ` [error ${errorCode}]`
-        : '';
+        : err.signal
+          ? ` [signal ${err.signal}]`
+          : '';
 
   const exitCode = typeof err.code === 'number' ? err.code : undefined;
   return {
@@ -454,5 +463,4 @@ export function isInlineScript(script: string): boolean {
 
 /** A phase of `executeWorkflow` either hands its value on or ends the execution with a result. */
 export type RunPhase<T> =
-  | { stopped: false; value: T }
-  | { stopped: true; result: WorkflowExecutionResult };
+  { stopped: false; value: T } | { stopped: true; result: WorkflowExecutionResult };

@@ -49,7 +49,9 @@ import { describeSqlGuardedStartConformance } from './guarded-starts.conformance
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
+import { describeReplacedStartConformance } from './replaced-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlEventSignalCandidateConformance } from './event-signal-candidates.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
@@ -131,8 +133,10 @@ describeSqlUsageHistoryConformance(makeHarness);
 describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);
+describeReplacedStartConformance(makeHarness);
 describeKeptMessageConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
+describeSqlEventSignalCandidateConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 describeSqlAdmissionOrderConformance(makeHarness);
 describeSqlAdmissionReportConformance(makeHarness);
@@ -267,6 +271,7 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
   );
   for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
   // SQLite, unlike PostgreSQL, refuses to drop a column an index reads.
+  await db.query('DROP INDEX idx_workflow_runs_ended');
   await db.query('DROP INDEX idx_workflow_runs_ended_failed');
   await db.query('DROP INDEX idx_workflow_runs_ended_named');
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');

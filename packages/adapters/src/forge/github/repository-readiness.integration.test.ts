@@ -20,6 +20,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ReadinessAuth } from './repository-readiness';
@@ -159,7 +160,12 @@ test('/commands lists a project whose first webhook clone failed, once a later o
   await expect(webhook()).rejects.toThrow('offline');
 
   const conversation = await getOrCreateConversation('github', `acme/${repo}#1`, await webhook());
-  const reply = await handleCommand(conversation, '/commands', { kind: 'operator' });
+  const reply = await handleCommand(
+    conversation,
+    '/commands',
+    { kind: 'operator' },
+    unusedOperatorDeps
+  );
   expect(reply).toMatchObject({
     success: true,
     message: expect.stringContaining(`review - ${join('.archon/commands', 'review.md')}`),

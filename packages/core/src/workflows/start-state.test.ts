@@ -75,6 +75,11 @@ test.each<[string, Partial<StartBindingInspection>, StartState]>([
   ['preparing', { status: 'preparing' }, { ...WAITS, preparing: true, problem: null }],
   ['withdrawn', { withdrawn: true }, { status: 'withdrawn' }],
   [
+    'replaced',
+    { replaced: { at: '2026-12-01T00:00:00.000Z', by: 'run-2' } },
+    { status: 'replaced', by: 'run-2' },
+  ],
+  [
     'queued',
     { disposition: { status: 'queued', requestId: 'r', blocker } },
     { status: 'queued', requestId: 'r' },

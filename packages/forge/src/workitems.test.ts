@@ -632,6 +632,9 @@ test('an overview answers its repository, window and limit with open items of ea
     });
   expect(matches(request, overview({}))).toBe(true);
   expect(matches(request, overview({ pull_requests: undefined, issues: undefined }))).toBe(true);
+  // A plugin may send a time without its seconds.
+  const minute = { ...issue, updatedAt: '2026-11-21T10:00Z' };
+  expect(matches(request, overview({ issues: [minute] }))).toBe(true);
   for (const wrong of [
     overview({ repo: { ...repo, path: 'other/repo' } }),
     overview({ since: '2026-11-19T00:00:00Z' }),

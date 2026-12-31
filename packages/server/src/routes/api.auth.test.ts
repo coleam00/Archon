@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
 import type { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
+import { matchedRoutes } from 'hono/route';
 import { SSEStreamingApi } from 'hono/streaming';
 import { WebAdapter } from '../adapters/web';
 import { MessagePersistence } from '../adapters/web/persistence';
@@ -71,7 +72,7 @@ const mockFindOrCreateUser = mock<typeof findOrCreateUserByPlatformIdentity>(
   })
 );
 
-// --- Operator tokens: each live token by the name it stands for ---
+// --- Operator tokens: each live token, its own hash here, by the name it stands for ---
 const operatorTokens = new Map<string, string>();
 mock.module('@archon/core/db/operator-tokens', () => ({
   OPERATOR_TOKEN_PREFIX: 'archon_op_',
@@ -80,7 +81,8 @@ mock.module('@archon/core/db/operator-tokens', () => ({
   }),
   listOperatorTokens: mock(async () => []),
   revokeOperatorToken: mock(async () => false),
-  operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+  operatorTokenHash: (token: string) => token,
+  operatorTokenName: async (hash: string) => operatorTokens.get(hash) ?? null,
   TURN_CREDENTIAL_PREFIX: 'archon_turn_',
   mintTurnCredential: mock(async () => {
     throw new Error('not used here');
@@ -140,6 +142,7 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
@@ -251,7 +254,9 @@ describe('console dashboard SSE endpoint and disconnect lifecycle', () => {
         const app = new OpenAPIHono({ defaultHook: validationErrorHook });
         app.use('*', async (c, next) => {
           await next();
-          c.header('X-Test-Route', c.req.routePath);
+          // Of the matched GET routes, the first registered answers.
+          const answered = matchedRoutes(c).find(route => route.method === 'GET');
+          c.header('X-Test-Route', answered?.path ?? '');
         });
         makeApp(adapter, app);
         for (let i = 0; i < 2; i++) {

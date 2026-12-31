@@ -444,7 +444,7 @@ describe("telemetry keys in a repository's .archon/.env", () => {
 });
 
 describe('LOG_LEVEL from an Archon env file', () => {
-  let levelBefore: string;
+  let levelBefore: typeof rootLogger.level;
   beforeEach(() => {
     levelBefore = rootLogger.level;
     resetLogLevelOverride();

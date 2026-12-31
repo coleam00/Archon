@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 /**
  * Integration test: provider-attempt holders against a REAL Postgres server.
  *
