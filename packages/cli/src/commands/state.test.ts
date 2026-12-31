@@ -349,7 +349,7 @@ test('a refused name is answered with the name and the rule of its schema', asyn
   const { invoke, output, store, env } = await fixture();
   for (const name of ['review/Fix_Login', 'Bad Name', 'review//1', '', 'x'.repeat(201)]) {
     const rule = stateDocumentNameSchema.safeParse(name).error?.issues[0]?.message;
-    expect(rule).toContain('1 to 200 characters of a-z, 0-9');
+    expect(rule).toContain('1 to 200 characters of [a-z0-9._-]');
     const refusal = { ok: false, error: `Invalid document name '${name}': ${rule}`, code: 1 };
     expect(await invoke('get', '', {}, env, [name])).toBe(1);
     expect(output.at(-1)).toEqual(refusal);
@@ -365,7 +365,7 @@ test('a refused flag value is answered with the flag and what it accepts', async
     return (output.at(-1) as { error: string }).error;
   };
   expect(await refusal('list', { prefix: 'Bad X' }, [])).toStartWith(
-    "Invalid --prefix 'Bad X': expected at most 200 characters of a-z"
+    "Invalid --prefix 'Bad X': expected at most 200 characters of [a-z0-9._-] and slashes"
   );
   expect(await refusal('log', { limit: '0' })).toBe("Invalid --limit '0': expected at least 1");
   expect(await refusal('log', { limit: 'ten' })).toBe(

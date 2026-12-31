@@ -3,14 +3,16 @@ import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowRunStatus } from './schemas/run-status';
 
 export const STATE_DOCUMENT_LIMIT = 64 * 1024;
-const NAME_CHARACTERS = 'a-z, 0-9, `.`, `_` and `-`';
+const NAME_LIMIT = 200;
+/** What a name's parts are made of, as the inside of a regex character class. */
+const NAME_CHARACTERS = 'a-z0-9._-';
 /** What a name may contain, in the words every refusal of one uses. */
-const NAME_RULE = `expected 1 to 200 characters of ${NAME_CHARACTERS}, in parts separated by single slashes`;
+const NAME_RULE = `expected 1 to ${String(NAME_LIMIT)} characters of [${NAME_CHARACTERS}], in parts separated by single slashes`;
 export const stateDocumentNameSchema = z
   .string()
   .min(1, NAME_RULE)
-  .max(200, NAME_RULE)
-  .regex(/^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/, NAME_RULE);
+  .max(NAME_LIMIT, NAME_RULE)
+  .regex(new RegExp(`^[${NAME_CHARACTERS}]+(?:/[${NAME_CHARACTERS}]+)*$`), NAME_RULE);
 export type StateValue = z.infer<ReturnType<typeof z.json>>;
 function isStateValue(value: unknown, ancestors = new Set<object>()): value is StateValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
@@ -136,8 +138,8 @@ export function stateScopeKey(scope: StateScope): string {
 export const stateNamePrefixSchema = z
   .string()
   .regex(
-    /^[a-z0-9._/-]{0,200}$/u,
-    `expected at most 200 characters of ${NAME_CHARACTERS}, and slashes`
+    new RegExp(`^[/${NAME_CHARACTERS}]{0,${String(NAME_LIMIT)}}$`, 'u'),
+    `expected at most ${String(NAME_LIMIT)} characters of [${NAME_CHARACTERS}] and slashes`
   );
 export const stateDocumentSummarySchema = z.object({
   name: stateDocumentNameSchema,
@@ -259,12 +261,13 @@ export class StateDocumentTooLargeError extends Error {
     super(`State document '${name}' is ${String(bytes)} bytes; limit is ${String(limit)}`);
   }
 }
-/** A stored revision that does not fit its schema; the message never quotes what is stored. */
-export class StateRevisionUnreadableError extends Error {}
-/** The error a store throws when a revision did not parse; any other failure stays itself. */
+/**
+ * The error a store throws when a revision did not parse; any other failure stays itself.
+ * The message never quotes what is stored.
+ */
 export function stateRevisionReadError(name: string, revision: number, error: unknown): unknown {
   if (!(error instanceof z.ZodError || error instanceof SyntaxError)) return error;
-  return new StateRevisionUnreadableError(
+  return new Error(
     `State document '${name}' cannot be read: its stored revision ${String(revision)} is not valid`,
     { cause: error }
   );
