@@ -207,12 +207,12 @@ test('a followed start sent back from the queue is followed to its run, and one 
   }
 });
 
-test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 1', async () => {
+test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 2', async () => {
   const s = await queuedBehindARun();
   await s.store.withdrawQueuedResourceStart(s.first);
   const errors = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await s.follow()).toBe(1);
+    expect(await s.follow()).toBe(2);
     expect(errors.mock.calls).toEqual([['Error: The start was withdrawn before it ran.']]);
   } finally {
     errors.mockRestore();
