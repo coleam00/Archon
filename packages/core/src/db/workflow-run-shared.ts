@@ -189,11 +189,6 @@ export function runEndedAt(alias?: string): string {
   return `COALESCE(${column('completed_at')}, CASE WHEN ${resumed} > ${started} THEN ${resumed} ELSE ${started} END)`;
 }
 
-/** SQL fragment reading an integer from a JSON column at a dotted key path. */
-export function jsonIntExtract(col: string, path: string): string {
-  return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;
-}
-
 /**
  * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
  * malformed row must read as NULL instead of failing the whole scan.

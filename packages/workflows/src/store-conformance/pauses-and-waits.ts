@@ -259,13 +259,14 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         'wait_continued',
       ]);
       await store.resumeWorkflowRun(run.id);
-      expect(
-        await store.clearWorkflowWaitContext(
-          run.id,
-          { ...wait, resumeAt: schedule.deadlineAt },
-          completion
-        )
-      ).toEqual({ cleared: false });
+      for (const older of [
+        { ...wait, resumeAt: schedule.deadlineAt },
+        { ...wait, pauseId: 'older' },
+      ]) {
+        expect(await store.clearWorkflowWaitContext(run.id, older, completion)).toEqual({
+          cleared: false,
+        });
+      }
       const results = await eight(() => store.clearWorkflowWaitContext(run.id, wait, completion));
       expect(results.filter(result => result.cleared)).toHaveLength(1);
       const winner = results.find(result => result.cleared);

@@ -77,6 +77,7 @@ import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlEventSignalCandidateConformance } from './event-signal-candidates.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
 import { ADMISSION_LOCK_KEY } from './resource-slots';
@@ -772,6 +773,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   describeSqlLaunchRecordConformance(makeHarness);
+  describeSqlEventSignalCandidateConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   describeSqlAdmissionOrderConformance(makeHarness);
   describeSqlAdmissionReportConformance(makeHarness);

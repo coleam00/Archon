@@ -31,6 +31,7 @@ import { describeRunHoldConformance } from './store-conformance/run-holds';
 import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-claims';
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
+import { describeEventSignalConformance } from './store-conformance/event-signals';
 import { describeStartReceiptConformance } from './store-conformance/start-receipts';
 import { describeUnknownOutcomeConformance } from './store-conformance/unknown-outcome';
 
@@ -90,6 +91,7 @@ export function describeWorkflowStoreConformance(
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);
     describeOperatorPauseConformance(() => harness.store);
+    describeEventSignalConformance(() => harness.store);
     describeAttentionConformance(current);
     describeStalledAttentionConformance(current);
     describeElsewhereAttentionConformance(current);

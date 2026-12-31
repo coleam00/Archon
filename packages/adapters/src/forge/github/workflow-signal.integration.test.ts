@@ -19,6 +19,7 @@ const {
   getDatabase,
   getWorkflowRun,
   pauseWorkflowRunForWait,
+  requestRunStop,
   updateWorkflowRun,
 } = await import('@archon/core/db');
 const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
@@ -36,7 +37,7 @@ afterAll(async () => {
 });
 
 describe('GitHub completed-check workflow signal — real SQLite', () => {
-  test('signals only the persisted wait that owns the qualified pull request', async () => {
+  test('signals the one run that waits on the pull request and was not asked to stop', async () => {
     await database.query(
       `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
        VALUES ('check-signal-conversation', 'web', 'check-signal-conversation')`,
@@ -85,6 +86,8 @@ describe('GitHub completed-check workflow signal — real SQLite', () => {
 
     await seedRun('owned-pr-run', 'example/repo');
     await seedRun('different-repo-run', 'other/repo');
+    await seedRun('stopping-run', 'example/repo');
+    await requestRunStop('stopping-run', { at: new Date(now).toISOString(), by: null });
 
     const payload = JSON.stringify({
       action: 'completed',
@@ -124,5 +127,7 @@ describe('GitHub completed-check workflow signal — real SQLite', () => {
     });
     const differentRun = await getWorkflowRun('different-repo-run');
     expect(differentRun?.metadata.wait).toEqual(wait);
+    const stoppingRun = await getWorkflowRun('stopping-run');
+    expect(stoppingRun?.metadata.wait).toEqual(wait);
   });
 });
