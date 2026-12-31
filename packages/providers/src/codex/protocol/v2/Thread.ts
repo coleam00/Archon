@@ -149,7 +149,7 @@ name: string | null,
  */
 daybreakEnabled: boolean | null,
 /**
- * Whether the live thread joined the Daybreak propagation experiment at startup.
+ * For older clients, whether Daybreak propagation was enabled at session startup.
  * Null when only stored metadata is available. Older servers can omit this field.
  */
 daybreakProgramPropagationEnrolled: boolean | null,

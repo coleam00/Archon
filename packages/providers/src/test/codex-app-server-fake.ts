@@ -580,6 +580,7 @@ function pluginReadResponse(name: string, mcpServers: string[]): PluginReadRespo
 function turnOf(status: TurnStatus, error: TurnError | null, id = TURN_ID): Turn {
   return {
     id,
+    clientTurnId: null,
     rootTurnId: null,
     items: [],
     itemsView: 'notLoaded',
@@ -628,8 +629,13 @@ export function itemCompleted(
   };
 }
 
-export function agentMessage(text: string, id = 'msg-1'): ServerNotification {
-  return itemCompleted({
+export function agentMessage(
+  text: string,
+  id = 'msg-1',
+  threadId = THREAD_ID,
+  turnId = TURN_ID
+): ServerNotification {
+  const item: ThreadItem = {
     type: 'agentMessage',
     moderation: null,
     id,
@@ -638,7 +644,9 @@ export function agentMessage(text: string, id = 'msg-1'): ServerNotification {
     memoryCitation: null,
     delivery: null,
     questions: null,
-  });
+    fileEnvironment: null,
+  };
+  return itemCompleted(item, threadId, turnId);
 }
 
 export function command(
