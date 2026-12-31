@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import {
+  normalTestGroups,
   parseTestPart,
   partitionTestGroups,
   resolvePackageTestConcurrency,
@@ -7,7 +8,6 @@ import {
   discoverPackageTestFiles,
   selectTestSetFiles,
   testSetFlag,
-  withoutTestFiles,
   type TestSet,
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
@@ -109,14 +109,13 @@ const testSetGroups = (set: TestSet): string[][] => {
 };
 /** A normal run's groups: every group without the scheduled-only files, which it reports. */
 const normalGroups = (): string[][] => {
-  const files = discoverPackageTestFiles(packageDir);
-  const scheduled = selectTestSetFiles(packageDir, files, 'scheduled');
+  const { groups, scheduled } = normalTestGroups(packageDir, manifest);
   if (scheduled.length > 0) {
     console.log(
       `${packageName}: skipped ${String(scheduled.length)} scheduled-only test file${scheduled.length === 1 ? '' : 's'} (\`bun run test --scheduled\` runs the scheduled set)`
     );
   }
-  return withoutTestFiles(resolvePackageTestGroups(packageDir, manifest), files, scheduled);
+  return groups;
 };
 /** Whether every selected group runs even after one fails, as a requested run does. */
 const finishEveryGroup = request !== undefined || testSet !== undefined;
