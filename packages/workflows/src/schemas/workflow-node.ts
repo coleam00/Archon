@@ -47,10 +47,7 @@ export const numericFanOutParallelismSchema = z
 export const fanOutConfigSchema = z.object({
   items: z
     .string()
-    .min(
-      1,
-      "'fan_out.items' must give a JSON array: a node's output, a workflow input or a literal list"
-    ),
+    .min(1, "'fan_out.items' must give a JSON array: a node's output or a workflow input"),
   as: z.string().optional(),
   max_parallel: z.union([numericFanOutParallelismSchema, z.literal('all')]).default(5),
   join: z.enum(['all_success', 'all_done', 'first_success']).default('all_done'),
