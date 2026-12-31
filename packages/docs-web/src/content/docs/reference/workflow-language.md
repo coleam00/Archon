@@ -126,7 +126,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
 | `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
-| `fan_out` | `include`, `workflow` | One copy for each item of a list |
+| `fan_out` | `include`, `workflow` | One copy for each item of a list. `items` is a JSON array from a step's output (`items: $files.output`) or a workflow input (`items: $INPUTS.areas`); see [run once per item](/guides/composition/#run-once-per-item-of-a-list) |
 
 ## Common node fields
 
