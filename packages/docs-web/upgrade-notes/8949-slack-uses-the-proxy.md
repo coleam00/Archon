@@ -1,4 +1,4 @@
-## Slack on a machine with `HTTPS_PROXY` set
+## Slack on a machine with `HTTPS_PROXY` set (PR 8949)
 
 **What breaks.** The Slack plugin now sends its Web API calls through the proxy in
 `HTTPS_PROXY`. Before, it ignored the variable. If the proxy does not let requests to
