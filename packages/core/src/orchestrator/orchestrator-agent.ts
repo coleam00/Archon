@@ -47,7 +47,6 @@ import {
   projectWorkflow,
   reportWorkspaceSync,
 } from './chat-context';
-import { handleWorkflowRunCommand } from './workflow-dispatch';
 import { startInConversation } from './dispatch/start';
 import { chatWriters } from './chat-writers';
 import { MODEL_SURFACES } from '../operations/model-surfaces';
@@ -61,7 +60,7 @@ function chatCommandOf(
 ): { command: commandHandler.ChatCommandRoute; args: string[] } | undefined {
   if (!trimmedMessage.startsWith('/')) return undefined;
   const { command, args } = parseSlashCommand(trimmedMessage);
-  const entry = commandHandler.findChatCommand(command);
+  const entry = commandHandler.findChatCommand(command, args);
   return entry && { command: entry, args };
 }
 
@@ -443,16 +442,7 @@ async function handleDeterministicCommand(
     operatorDeps,
     platform
   );
-  if (result.workflow === undefined) {
-    await platform.sendMessage(conversationId, result.message);
-    return true;
-  }
-  // No line of our own before the start: the table's answer is the first word on it.
-  await handleWorkflowRunCommand(platform, conversationId, conversation, result.workflow, actor, {
-    operatorDeps,
-    onRunStarted: context.onRunStarted,
-    pullRequest: context.pullRequest,
-  });
+  await platform.sendMessage(conversationId, result.message);
   return true;
 }
 

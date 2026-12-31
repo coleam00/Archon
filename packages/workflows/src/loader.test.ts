@@ -386,8 +386,8 @@ nodes:
       // The real bug behind #3196: a caller sandboxing a block it did not write got no
       // signal that its restriction never attached. A log line only an operator tailing
       // server output can see is not enough; this must land in `parseWarnings`, the
-      // channel the workflow's actual author reads via `/api/workflows` and `/workflow
-      // list` (#2213).
+      // channel the workflow's actual author reads via `/api/workflows` and `archon
+      // workflow list` (#2213).
       mockLogger.debug.mockClear();
       const result = await discoverFiles(root(), {
         'block.yaml': `
