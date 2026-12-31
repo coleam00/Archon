@@ -2,9 +2,11 @@
  * The one lock on the plugins folder. It has two parts, because neither is enough alone:
  *
  * - An exclusive SQLite transaction on `.mutation-lock.db`, which the operating system drops when
- *   its process ends, however it ends. Getting it proves that no other process on this kernel
- *   holds the lock, also where a pid or hostname says nothing: after a container was recreated,
- *   or when a new process has the old one's pid.
+ *   its process ends, however it ends. Getting it through a file this process can write proves
+ *   that no other process on this kernel holds the lock, also where a pid or hostname says nothing:
+ *   after a container was recreated, or when a new process has the old one's pid. On a file it
+ *   cannot write, SQLite grants the same transaction with a lock that others share, so that is
+ *   refused.
  * - The record `.mutation-lock`, which names the machine. A folder shared with another kernel may
  *   not carry the SQLite lock across, so a record from there is refused. An older Archon creates a
  *   directory of this name, so old and new versions refuse each other too.
@@ -12,7 +14,7 @@
  * Age never frees the lock: a slow download still owns it.
  */
 import { Database } from 'bun:sqlite';
-import { mkdir, readFile } from 'node:fs/promises';
+import { access, constants, mkdir, readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -40,8 +42,10 @@ export async function withPluginMutationLock<T>(
 ): Promise<T> {
   await mkdir(pluginsDir, { recursive: true });
   // Never written to and never deleted: two processes could then lock two different files.
-  const lock = new Database(join(pluginsDir, '.mutation-lock.db'));
+  const lockFile = join(pluginsDir, '.mutation-lock.db');
+  const lock = new Database(lockFile);
   try {
+    await assertWritable(lockFile);
     takeSqliteLock(lock, pluginsDir);
     const record = join(pluginsDir, '.mutation-lock');
     await claimRecord(record);
@@ -59,6 +63,17 @@ export async function withPluginMutationLock<T>(
   }
 }
 
+async function assertWritable(lockFile: string): Promise<void> {
+  try {
+    await access(lockFile, constants.W_OK);
+  } catch (error) {
+    throw new Error(
+      `Cannot lock the plugins folder, because this user cannot write ${lockFile}: ${(error as Error).message}. A plugin command run as another user, such as root, probably created it. Change its owner to the user that runs plugin commands, then retry. Do not delete it: a running command may hold it.`,
+      { cause: error }
+    );
+  }
+}
+
 function takeSqliteLock(lock: Database, pluginsDir: string): void {
   try {
     lock.run('PRAGMA busy_timeout = 0');
@@ -72,7 +87,10 @@ function takeSqliteLock(lock: Database, pluginsDir: string): void {
   }
 }
 
-/** Call only while holding the SQLite lock: that is what proves this machine's old owner gone. */
+/**
+ * Call only while holding the SQLite lock on a writable file: that is what proves this machine's old
+ * owner gone.
+ */
 async function claimRecord(record: string): Promise<void> {
   const self: LockOwner = {
     platform: process.platform,

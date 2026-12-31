@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -48,6 +48,31 @@ test('a live owner is refused, however long it has held the lock', async () => {
     await child.exited;
   }
 });
+
+// On such a file two commands would both get the SQLite transaction. Root can write any file.
+test.skipIf(process.getuid?.() === 0)(
+  'a lock file this user cannot write is refused, whether or not a command holds the lock',
+  async () => {
+    const pluginsDir = await pluginsFolder();
+    const file = join(pluginsDir, '.mutation-lock.db');
+    await command(pluginsDir);
+    await chmod(file, 0o444);
+    await expect(command(pluginsDir)).rejects.toThrow(file);
+
+    await chmod(file, 0o644);
+    const child = await holder(pluginsDir);
+    try {
+      const held = await readdir(pluginsDir);
+      await chmod(file, 0o444);
+      await expect(command(pluginsDir)).rejects.toThrow(file);
+      expect(await readdir(pluginsDir)).toEqual(held);
+    } finally {
+      child.kill('SIGKILL');
+      await child.exited;
+      await chmod(file, 0o644);
+    }
+  }
+);
 
 test('a second command in the same process is refused, and one after it runs', async () => {
   const pluginsDir = await pluginsFolder();
