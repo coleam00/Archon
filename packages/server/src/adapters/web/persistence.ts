@@ -311,25 +311,6 @@ export class MessagePersistence {
   }
 
   /**
-   * Remove the last segment from the persistence buffer.
-   * Called when emitRetract fires so retracted text doesn't get written to DB.
-   */
-  retractLastSegment(conversationId: string): void {
-    const buf = this.assistantBuffer.get(conversationId);
-    if (!buf || buf.segments.length === 0) return;
-    const lastSeg = buf.segments[buf.segments.length - 1];
-    if (lastSeg.toolCalls.length > 0) {
-      // Preserve tool call records — only clear the text content
-      lastSeg.content = '';
-    } else {
-      buf.segments.pop();
-      if (buf.segments.length === 0) {
-        this.assistantBuffer.delete(conversationId);
-      }
-    }
-  }
-
-  /**
    * Flush all buffered conversations. Used by shutdown and periodic flush.
    */
   async flushAll(): Promise<void> {
