@@ -280,10 +280,7 @@ const SCOPE_RANK: Readonly<Record<WorkflowSource, number>> = {
 
 /** No dispatchable workflow of the pack was discovered; the message carries the discovery errors. */
 export class PackNotFoundError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PackNotFoundError';
-  }
+  override readonly name = 'PackNotFoundError';
 }
 
 /**
@@ -344,11 +341,12 @@ export function packStages(
   return workflows.filter(entry => entry.workflow.pack?.key === packKey);
 }
 
-/** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
+/** The pack's dispatchable workflows; none found throws, with `looseFiles` (`looseFilesOfPack`). */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
-  from: string
+  from: string,
+  looseFiles: readonly string[]
 ): readonly WorkflowWithSource[] {
   const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
@@ -366,7 +364,8 @@ export function packWorkflows(
     const errors = [...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`))];
     throw new PackNotFoundError(
       [
-        `No workflow pack '${packKey}' was found from ${from}.`,
+        `No workflow ${looseFiles.length > 0 ? 'of ' : ''}pack '${packKey}' was found from ${from}.`,
+        ...looseFiles,
         ...elsewhere,
         ...errors.slice(0, 20),
       ].join('\n')

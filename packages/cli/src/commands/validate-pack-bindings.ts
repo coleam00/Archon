@@ -1,6 +1,7 @@
 /**
  * `archon validate workflows`' static checks of each pack's `.pack/pack.yaml` bindings: the
- * refusals `archon pack bindings` gives, and the inputs a start of a binding would refuse.
+ * refusals `archon pack bindings` gives, and the inputs a start of a binding would refuse. Also
+ * the workflow files beside that declaration which it does not apply to.
  */
 import { stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -15,6 +16,9 @@ import { nearestPackBindings, packStages, packWorkflowName } from '@archon/workf
 import { packBindingKind, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import { liveFiles } from '@archon/workflows/workflow-files';
+import { loosePackFiles, readScopePacks } from '@archon/workflows/pack-layout';
+import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { startedWorkflowInputProblems } from '@archon/core/workflows/binding-workflow';
 import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { makeWorkflowResult } from '@archon/workflows/validator';
@@ -61,6 +65,35 @@ function refusalResult(
     (r): ValidationIssue => ({ level: 'error', field: 'pack_bindings', ...r })
   );
   return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
+}
+
+/**
+ * Each pack of `root`, the project or explicit source, and with `includeHome` of the Archon
+ * home, that has workflow files directly in its folder (`loosePackFiles`). A warning, not an
+ * error: such a file still loads and runs, as a workflow of no pack.
+ */
+export async function loosePackFileResults(
+  root: string,
+  includeHome: boolean
+): Promise<WorkflowValidationResult[]> {
+  const packs = new Map<string, { dir: string; key: string }>();
+  for (const { dir, key } of await rootPackDirs(root))
+    if (key !== undefined) packs.set(await canonicalPath(dir), { dir, key });
+  if (includeHome) {
+    const home = await readScopePacks(liveFiles, liveSourceRoots(root).globalWorkflows);
+    // A project at the home's parent folder reads the same packs in both scopes.
+    for (const { path: dir, name: key } of home.packs)
+      packs.set(await canonicalPath(dir), { dir, key });
+  }
+  const results: WorkflowValidationResult[] = [];
+  for (const { dir, key } of packs.values()) {
+    const issues = (await loosePackFiles(liveFiles, dir, key)).map(
+      (file): ValidationIssue => ({ level: 'warning', field: 'pack_layout', ...file })
+    );
+    if (issues.length > 0)
+      results.push(makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues));
+  }
+  return results;
 }
 
 /**
