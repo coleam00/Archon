@@ -19,7 +19,7 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `workflows` | The engine: loading, validation, DAG execution, durable pauses, attention queue, store contract, file store | `forge`, `git`, `paths`, `plugin-manifest`, `provider-contract`, `script-api` | `providers` |
 | `isolation` | Worktree provider, in-place and container backends, isolation resolver | `git`, `paths`, `provider-contract`, `workflows` | |
 | `core` | Database, conversations, chat orchestrator, workflow operations and hosts, credentials, GitHub App authentication and the one GitHub HTTP client | `chat-contract`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
-| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
+| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `chat-slack` | The maintained Slack chat plugin | `chat-contract` | |
 | `server` | HTTP API, the Web adapter, webhooks, SSE, the chat plugin host, serving the console | `adapters`, `chat-contract`, `core`, `forge`, `git`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `cli` | The `archon` command and the CLI adapter | `adapters`, `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |

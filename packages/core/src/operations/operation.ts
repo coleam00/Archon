@@ -584,10 +584,12 @@ export function parseOperationInput<Schema extends z.ZodType>(
  * What every variant of a choice refused in `raw`, as one `invalid_union`. zod's own union
  * reports only the variant whose sole complaint is an unknown key, which hides the variant that
  * takes the key and lacks another. `z.xor` always reports them all. Undefined when `input` is
- * not a choice; a discriminated one already reports the variant its tag names.
+ * not a choice, or when a variant takes `raw`: then a rule on the whole input refused it, and its
+ * own message says which. A discriminated choice already reports the variant its tag names.
  */
 function everyVariantError(input: z.ZodType, raw: unknown): z.ZodError | undefined {
   if (!(input instanceof z.ZodUnion) || input instanceof z.ZodDiscriminatedUnion) return undefined;
+  if (input.options.some(option => z.safeParse(option, raw).success)) return undefined;
   const error = input.def.error as z.core.$ZodErrorMap | undefined;
   return z.xor(input.options, { error }).safeParse(raw).error;
 }

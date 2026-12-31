@@ -73,6 +73,7 @@ export const PACKAGE_LAYERING: Layering = {
       'git',
       'isolation',
       'paths',
+      'provider-contract',
       'providers',
       'workflows',
     ],
