@@ -993,7 +993,7 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
       `name: ${name}\ndescription: A stage\n${extra}nodes:\n  - id: one\n    bash: echo one\n`
     );
   await writeFile(join(project, '.archon', 'workflows', 'plan.yaml'), PLAN);
-  for (const stage of ['one', 'two', 'three', 'four']) await workflow(stage);
+  for (const stage of ['one', 'two', 'three']) await workflow(stage);
   await workflow('fixed', 'worktree: { enabled: false }\n');
 
   const plan = { workflowName: 'plan' };
@@ -1113,8 +1113,9 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
         on: { ...answered, option: 'go' },
         problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-6-option')],
       },
+      // Starts the same stage too: its option is what is reported, not the stage.
       'settled-6-option': {
-        starts: 'four',
+        starts: 'three',
         on: { ...answered, option: 'go' },
         problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-5-option')],
       },
@@ -1131,9 +1132,12 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
       },
     },
   };
-  const expected: Record<string, unknown[]> = {};
+  const expected: Record<string, unknown> = {
+    counts: { runEnded: 7, runFailed: 7, asksSettled: 8 },
+  };
   for (const [kind, files] of Object.entries(rules)) {
-    expected[kind] = [];
+    const entries: unknown[] = [];
+    expected[kind] = entries;
     for (const [id, rule] of Object.entries(files)) {
       const { starts, on, problems = [], runAsUserId = user.id, cwd = project } = rule;
       const binding = {
@@ -1153,7 +1157,7 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
         runAsUserId === user.id
           ? `archon trigger remove ${id}`
           : `set runAsUserId to a user this install knows (on the CLI: \`archon trigger whoami\` prints yours) in a copy of ${pathOf(id)} that keeps its name, then archon trigger add <copy>`;
-      expected[kind].push({
+      entries.push({
         file: pathOf(id),
         sourceInstanceId: id,
         bindingId: id,
@@ -1171,12 +1175,10 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
 
   expect(checked.exitCode).toBe(1);
   expect(checked.unread).toEqual([]);
-  expect(checked.counts).toEqual({ runEnded: 7, runFailed: 7, asksSettled: 8 });
-  // As text, so the order of the kinds and of the keys of an entry counts too.
+  // As text, so the order of the keys counts too: of the report, the counts and each entry.
   const text = (value: unknown): string => JSON.stringify(value, null, 2);
-  const kinds = Object.keys(checked).filter(key => key in expected);
-  expect(text(Object.fromEntries(kinds.map(kind => [kind, checked[kind]])))).toBe(text(expected));
-  expect(Object.keys(checked.counts as object)).toEqual(Object.keys(rules));
+  const reported = Object.entries(checked).filter(([key]) => key in expected);
+  expect(text(Object.fromEntries(reported))).toBe(text(expected));
 });
 
 /** A source plugin that observes, and describes each of its bindings. */
