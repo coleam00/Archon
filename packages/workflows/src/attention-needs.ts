@@ -35,13 +35,14 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  *   sooner by changing the credential or the limit; a stalled stream, whose turn only the
  *   operator ends; a run that failed, completed with a
  *   failed outcome, or lost its owner; work that waits for a waker while none passes; and a
- *   stream that lost coverage or ended.
+ *   stream that lost coverage, cannot read, or ended.
  * - `nothing`: everything else, a run its executor is stopping among them, and the close of an item (`resolved`, `unmatched`),
  *   which leaves nothing to do.
  *
  * The level decides what is shown. Every level shows the `answer` and `look` lines and
  * the close of an item that needed someone, so nobody keeps working on an ask that was
- * answered or moved. `notices` adds the other `nothing` lines about work, among them a
+ * answered or moved. Every level also shows `reading`, which takes back the `not_reading` line
+ * it was shown. `notices` adds the other `nothing` lines about work, among them a
  * `notice`, which says what a run did; `ready` and `bookmark` only sync a `protocol` reader.
  *
  * `resumed` is for a stream that continues an earlier one from a cursor. The reader did
@@ -54,8 +55,8 @@ export function attentionWatchReader(
   options: { resumed?: boolean } = {}
 ): (line: AttentionStreamLine) => ClassifiedAttentionStreamLine | undefined {
   const shown = new Set<string>();
-  /** What `line` asks, and whether it closes an item this watcher was shown. */
-  const read = (line: AttentionStreamLine): { needs: AttentionNeeds; closesShown?: boolean } => {
+  /** What `line` asks, and whether every level shows it although it asks nothing. */
+  const read = (line: AttentionStreamLine): { needs: AttentionNeeds; alwaysShown?: boolean } => {
     switch (line.type) {
       case 'attention':
         switch (line.item.kind) {
@@ -92,7 +93,7 @@ export function attentionWatchReader(
       case 'unmatched':
         return {
           needs: 'nothing',
-          closesShown: shown.delete(line.ref) || options.resumed === true,
+          alwaysShown: shown.delete(line.ref) || options.resumed === true,
         };
       case 'terminal':
         // A run that ran to the end and judged its work unsuccessful needs a look too. A prompt
@@ -105,6 +106,9 @@ export function attentionWatchReader(
       case 'degraded':
       case 'error':
         return { needs: 'look' };
+      case 'reading':
+        // Sent only after a `not_reading` line, which every level was shown.
+        return { needs: 'nothing', alwaysShown: true };
       case 'resumed':
       case 'notice':
       case 'ready':
@@ -114,11 +118,11 @@ export function attentionWatchReader(
     return line satisfies never;
   };
   return line => {
-    const { needs, closesShown } = read(line);
+    const { needs, alwaysShown } = read(line);
     const passes =
       level === 'protocol' ||
       needs !== 'nothing' ||
-      closesShown === true ||
+      alwaysShown === true ||
       (level === 'notices' && line.type !== 'ready' && line.type !== 'bookmark');
     return passes ? { ...line, needs } : undefined;
   };

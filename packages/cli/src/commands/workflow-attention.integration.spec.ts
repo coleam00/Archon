@@ -823,11 +823,11 @@ test('a directory in no registered project reads the whole install and says so',
     { kind: 'started', stepName: 'ask' }
   );
   const note = '(not a registered project — showing the whole install)';
-  type Options = Partial<Parameters<typeof workflowAttentionCommand>[3]>;
-  const read = (cwd: string, opts: Options) =>
+  type ReadOptions = Partial<Parameters<typeof workflowAttentionCommand>[3]>;
+  const read = (cwd: string, opts: ReadOptions) =>
     workflowAttentionCommand(host, cwd, undefined, { labels: [], ...opts });
 
-  const reads: Options[] = [
+  const reads: ReadOptions[] = [
     {},
     { countBy: 'project' },
     { countBy: 'project', since: '1h' },

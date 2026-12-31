@@ -6,7 +6,6 @@ import { attentionWatchReader, type AttentionWatchLevel } from '@archon/workflow
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  attentionProjectForCwd,
   projectRefForCodebase,
   operatorAttentionQueue,
   type RegisteredProjectRef,
@@ -31,6 +30,7 @@ import { resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { claimHolderText } from '@archon/workflows/schemas/attention-claim';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import { onStdoutReaderGone } from '../utils/stdout-reader';
 import {
   describeHold,
   describeHoldScope,
@@ -52,6 +52,7 @@ import {
 } from './workflow-shared';
 import { CommandRefused, refused } from '../utils/print-refusal';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
+import { attentionProject, scopedToCwdProject } from './cwd-project-scope';
 import { missingRunRefusal } from './run-target';
 
 export interface WorkflowAttentionOptions {
@@ -137,14 +138,17 @@ export async function attentionScope(
     return { scope: { kind: 'project', project }, scopeFallback: false };
   }
   if (opts.all) return { scope: { kind: 'all' }, scopeFallback: false };
-  if (opts.project !== undefined) {
-    const project = await requestedProject(host, opts.project);
-    return { scope: { kind: 'project', project }, scopeFallback: false };
-  }
-  const project = await attentionProjectForCwd(host.records.codebases, cwd);
-  if (project.codebaseId === null) return { scope: { kind: 'all' }, scopeFallback: true };
-  return { scope: { kind: 'project', project }, scopeFallback: false };
+  const scoped: { project?: string } = { project: opts.project };
+  const { project } = await scopedToCwdProject(host, cwd, scoped, attentionProject);
+  if (project === undefined) return { scope: { kind: 'all' }, scopeFallback: true };
+  return {
+    scope: { kind: 'project', project: await requestedProject(host, project) },
+    scopeFallback: false,
+  };
 }
+
+/** How long a stopped watch waits for the read in flight. */
+const WATCH_STOP_LIMIT_MS = 5000;
 
 /**
  * `workflow attention --watch`: stream the queue until a signal or a closed stdout. By
@@ -165,10 +169,18 @@ export async function workflowAttentionWatch(
   const { scope, scopeFallback } = await attentionScope(host, cwd, opts);
   // On stderr in every form, since stdout is the stream and a quiet one may never write a line.
   if (scopeFallback) await writeStderr(`${SCOPE_FALLBACK_NOTE}\n`);
-  let stop!: () => void;
+  let exitCode: CommandExit<'workflow attention'> = 0;
+  let stopLimit: ReturnType<typeof setTimeout> | undefined;
+  let resolveStopped!: () => void;
   const stopped = new Promise<void>(resolve => {
-    stop = resolve;
+    resolveStopped = resolve;
   });
+  const stop = (): void => {
+    // A read that never returns would hold the start, the close and the database's own close.
+    // The watch only reads, so ending the process in the middle of one loses nothing.
+    stopLimit ??= setTimeout(() => process.exit(exitCode), WATCH_STOP_LIMIT_MS);
+    resolveStopped();
+  };
   const level: AttentionWatchLevel = opts.protocol
     ? 'protocol'
     : opts.notices
@@ -189,7 +201,6 @@ export async function workflowAttentionWatch(
     const text = attentionStreamText(line, scope);
     return text.length === 0 ? Promise.resolve() : writeStdout(`${text.join('\n')}\n`);
   };
-  let exitCode: CommandExit<'workflow attention'> = 0;
   const listener = async (line: AttentionStreamLine): Promise<void> => {
     if (line.type === 'error') {
       exitCode = COMMAND_EXITS['workflow attention'].unreadableCursor.code;
@@ -213,6 +224,7 @@ export async function workflowAttentionWatch(
   // A failed write also emits on the stream itself, after the write's own rejection that the
   // listener handles; unheard, that event ends the process as an uncaught error.
   process.stdout.on('error', stop);
+  const stopReaderCheck = onStdoutReaderGone(stop);
   try {
     let watch: AttentionWatch;
     try {
@@ -230,6 +242,8 @@ export async function workflowAttentionWatch(
     await watch.close();
     return exitCode;
   } finally {
+    clearTimeout(stopLimit);
+    stopReaderCheck();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     process.stdout.off('error', stop);

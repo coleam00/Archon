@@ -1,12 +1,17 @@
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
+import { describeUnmetCompletion } from '../executor-shared';
 import type { LoopNode } from '../schemas';
+import type { LoopCheck } from './schemas';
 
 /** The completion channels a simulated loop may declare. */
 export type LoopChannels = Pick<LoopNode['loop'], LoopCompletionChannel>;
 
 /** What the dry run can conclude about one simulated iteration. */
 export type SimulatedCompletion =
-  { kind: 'field' } | { kind: 'assumed' } | { kind: 'bash' } | { kind: 'incomplete' };
+  | { kind: 'field' }
+  | { kind: 'assumed' }
+  | { kind: 'bash' }
+  | { kind: 'incomplete'; check?: LoopCheck };
 
 export function loopIterationCompletes(
   control: LoopChannels,
@@ -38,6 +43,14 @@ export function loopIterationCompletes(
   if (fieldComplete) return { kind: 'field' };
   if (assumed) return { kind: 'assumed' };
   return { kind: 'incomplete' };
+}
+
+/** What a loop that ran out of rounds never reached, and how its last executed check exited. */
+export function unmetCompletionReason(control: LoopChannels, lastCheck?: LoopCheck): string {
+  const unmet = describeUnmetCompletion(control);
+  return lastCheck === undefined
+    ? unmet
+    : `${unmet} (until_bash last exited ${String(lastCheck.exitCode)})`;
 }
 
 /** Trace reason for a simulated loop completion — see {@link loopIterationCompletes}. */

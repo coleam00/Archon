@@ -250,13 +250,17 @@ async function executeProbe(
       ctx.execWorkspace
     );
     if (spawnMessage !== undefined) throw new Error(spawnMessage);
+    const { userMessage } = formatSubprocessFailure(failure, label, command);
     if (
       typeof failure.code === 'number' &&
       !failure.signal &&
       !failure.cancelled &&
       !failure.treeSurvived
     )
-      return { kind: 'incomplete' };
-    throw new Error(formatSubprocessFailure(failure, label, command).userMessage);
+      return {
+        kind: 'incomplete',
+        check: { exitCode: failure.code, diagnostic: userMessage },
+      };
+    throw new Error(userMessage);
   }
 }

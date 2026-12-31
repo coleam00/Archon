@@ -177,7 +177,8 @@ export const workflowHelp: HelpGroup = {
           description:
             'Stream what needs someone until stopped: open items first, then items that\n' +
             'open, change or close, and runs that fail or lose their owner\n' +
-            'A degraded warning means coverage may have gaps:\n' +
+            'It says when it cannot read, and when it reads again. Any other degraded\n' +
+            'warning means coverage may have gaps:\n' +
             'https://archon.diy/getting-started/operate/#stream-the-queue',
         },
         {

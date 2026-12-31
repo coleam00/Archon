@@ -341,6 +341,47 @@ describe('runFixtures', () => {
       expect(existsSync(join(cwd, 'docs', 'probe-only'))).toBe(false);
     }
   );
+  it.each([
+    ['passes', 'complete', { expect: 'completed' }],
+    ['passes', 'fail', { expect: 'failed', 'fail-node': 'work' }],
+    ['fails', 'complete', { expect: 'failed', 'fail-node': 'work' }],
+  ] as const)(
+    'names the exit code of a check that never passed, not its output: %s, on_exhausted: %s',
+    async (verdict, onExhausted, fixture) => {
+      const { cwd } = writeTempProject({
+        workflowName: 'unpassed-wf',
+        body: Bun.YAML.stringify({ fixture, 'exec-code': true, work: 'continue' }),
+        workflowYaml: Bun.YAML.stringify({
+          name: 'unpassed-wf',
+          description: 'A check that cannot run',
+          nodes: [
+            {
+              id: 'work',
+              loop: {
+                prompt: 'review',
+                max_iterations: 2,
+                on_exhausted: onExhausted,
+                until_bash: 'echo check-output-marker >&2; exit 127',
+              },
+            },
+          ],
+        }),
+      });
+      await execFileAsync('git', ['init', '-q'], { cwd });
+      const identity = ['-c', 'user.name=fixture', '-c', 'user.email=fixture@test'];
+      await execFileAsync('git', [...identity, 'commit', '-q', '--allow-empty', '-m', 'init'], {
+        cwd,
+      });
+      const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['unpassed-wf']) });
+      expect(report.results[0]?.pass).toBe(verdict === 'passes');
+      const rendered = formatFixtureReport(report);
+      expect(rendered.match(/until_bash last exited 127/g)).toHaveLength(1);
+      for (const output of [rendered, JSON.stringify(report)]) {
+        expect(output).toContain('until_bash last exited 127');
+        expect(output).not.toContain('check-output-marker');
+      }
+    }
+  );
   it('a fixture cannot pass on generated text read from the native probe environment', async () => {
     const { cwd } = writeTempProject({
       workflowName: 'native-verdict',

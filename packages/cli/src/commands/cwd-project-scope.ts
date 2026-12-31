@@ -1,20 +1,21 @@
 /** The project scope of an operator list read, taken from the working directory. */
 import { existsSync } from 'node:fs';
-import { attentionProjectForCwd } from '@archon/core/operations/attention-queue';
 import {
   findCodebaseForCheckoutPath,
+  registeredProjectForPath,
   resolveCodebaseForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 
 type ProjectScope = { project?: string; all?: true };
+type ScopeHost = Pick<CliReaders, 'records'>;
 
 /** Finds the id of the registered project a directory is in; null when it is in none. */
-type CwdProject = (host: WorkflowHost, cwd: string) => Promise<string | null>;
+type CwdProject = (host: ScopeHost, cwd: string) => Promise<string | null>;
 
 /** The project `workflow attention` lists from a directory. */
-export const attentionProject: CwdProject = async (host, cwd) =>
-  (await attentionProjectForCwd(host.records.codebases, cwd)).codebaseId;
+export const attentionProject: CwdProject = async ({ records }, cwd) =>
+  (await registeredProjectForPath(cwd, records.codebases))?.id ?? null;
 
 /**
  * The project `workflow runs` lists from a directory: that of its checkout's root, where the
@@ -32,7 +33,7 @@ export const runsProject: CwdProject = async ({ records: { codebases } }, cwd) =
  * input. A directory in no registered project leaves the scope open: the whole install.
  */
 export async function scopedToCwdProject<I extends ProjectScope>(
-  host: WorkflowHost,
+  host: ScopeHost,
   cwd: string,
   input: I,
   projectOf: CwdProject
@@ -49,7 +50,7 @@ export async function scopedToCwdProject<I extends ProjectScope>(
  * what the command does there.
  */
 export async function scopedToCwd<I extends ProjectScope>(
-  host: WorkflowHost,
+  host: ScopeHost,
   cwd: string,
   input: I,
   projectOf: CwdProject,

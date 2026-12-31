@@ -25984,6 +25984,18 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          type: 'degraded';
+          /** @enum {string} */
+          reason: 'not_reading';
+          cursor?: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'reading';
+          cursor: string;
+        }
+      | {
+          /** @enum {string} */
           type: 'error';
           /** @enum {string} */
           error: 'cursor_invalid';

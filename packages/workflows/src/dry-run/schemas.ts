@@ -47,12 +47,22 @@ const dryRunResolutionSchema = z.object({
 });
 export type DryRunResolution = z.infer<typeof dryRunResolutionSchema>;
 
+/** How a loop's last `until_bash` check ended, when it exited nonzero. */
+const loopCheckSchema = z.object({
+  exitCode: z.number().int(),
+  /** What the check printed: masked and capped like a failed `bash:` node's reason. */
+  diagnostic: z.string(),
+});
+export type LoopCheck = z.infer<typeof loopCheckSchema>;
+
 const dryRunTraceBaseSchema = z.object({
   nodeId: z.string(),
   nodeType: z.enum(WORKFLOW_NODE_TYPES),
   resolvedText: z.string().optional(),
   output: z.string().optional(),
   iteration: z.number().int().positive().optional(),
+  /** Present when a loop ran out of rounds and `--exec-code` ran its `until_bash`. */
+  lastCheck: loopCheckSchema.optional(),
   /** Present for nodes that take an AI turn; absent for bash/script/wait/cancel. */
   resolution: dryRunResolutionSchema.optional(),
   /**
