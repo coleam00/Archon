@@ -8,7 +8,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { format } from 'node:util';
-import pino from 'pino';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { type LogDestination, rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
@@ -150,25 +149,18 @@ export function trackTempRoots(): (root: string) => string {
   };
 }
 
-/**
- * Record the structured lines every child logger writes, through the root logger's
- * stream, while still forwarding them. Pino's stream symbol is a plain `Symbol`, so it
- * must come from the pino instance that built `rootLogger`, which is this package's.
- */
+/** Record the structured lines every logger writes, while still forwarding them. */
 export function captureLogLines(): { lines: Record<string, unknown>[]; restore(): void } {
-  const stream = (rootLogger as unknown as Record<symbol, { write: (chunk: string) => unknown }>)[
-    pino.symbols.streamSym
-  ];
-  const write = stream.write;
   const lines: Record<string, unknown>[] = [];
-  stream.write = (chunk: string): unknown => {
-    lines.push(JSON.parse(chunk) as Record<string, unknown>);
-    return write.call(stream, chunk);
-  };
+  const previousSink = setLogSink((line, destination) => {
+    lines.push(JSON.parse(line) as Record<string, unknown>);
+    if (previousSink) previousSink(line, destination);
+    else process[destination].write(line);
+  });
   return {
     lines,
     restore: (): void => {
-      stream.write = write;
+      setLogSink(previousSink);
     },
   };
 }
@@ -176,7 +168,7 @@ export function captureLogLines(): { lines: Record<string, unknown>[]; restore()
 const STUB_LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
 
 /**
- * Route a stub logger's calls through a real Pino logger at `trace` and record each
+ * Route a stub logger's calls through a real logger at `trace` and record each
  * emitted line. A secret check must read these lines rather than the stub's call
  * arguments: `JSON.stringify` drops an `Error`'s message and stack, while the
  * production `err` serializer emits both.
@@ -190,7 +182,8 @@ export function captureStubLogOutput(
     lines.push(line);
     previousSink?.(line, destination);
   });
-  const realLog = rootLogger.child({}, { level: 'trace' });
+  const realLog = rootLogger.child({});
+  realLog.level = 'trace';
   const spies = STUB_LOG_LEVELS.map(level =>
     spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
       (realLog[level] as (...logArgs: unknown[]) => void)(...args);

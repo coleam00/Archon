@@ -9,6 +9,7 @@ import type {
   StartWithdrawResult,
   startOperationEntries,
 } from '@archon/core/operations/start-operations';
+import type { WithdrawnSource } from '@archon/core/workflows/queued-launch-source';
 import { snapshotNote } from '@archon/core/operations/start-retry';
 import {
   inspectStartCommand,
@@ -60,7 +61,13 @@ function withdrawnBinding(start: Extract<StartWithdrawResult, { receiptId: strin
     : `Withdrew ${startText(start)} before it was prepared; it had captured no source.`;
 }
 
-function withdrawnSource(result: Extract<StartWithdrawResult, { requestId: string }>): string {
+/** That a queued start a command refused was withdrawn, and a source it left on disk. */
+export const withdrawnText = (withdrawn: WithdrawnSource): string =>
+  withdrawn.source === 'left'
+    ? `It was withdrawn, but ${withdrawnSource(withdrawn)}`
+    : 'It was withdrawn.';
+
+function withdrawnSource(result: WithdrawnSource): string {
   switch (result.source) {
     case 'released':
       return 'its captured source was released.';

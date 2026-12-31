@@ -73,10 +73,7 @@ export interface RedriveResumeCursor {
 
 /** Every cursor `IWorkflowStore.resumeWorkflowRun` accepts. */
 export type ResumeClaimCursor =
-  | WorkflowResumeCursor
-  | OwnerlessResumeCursor
-  | ChildResumeCursor
-  | RedriveResumeCursor;
+  WorkflowResumeCursor | OwnerlessResumeCursor | ChildResumeCursor | RedriveResumeCursor;
 
 /** A cursor a caller carries to a resume before it holds the run's live-owner lease. */
 export type ResumeRequestCursor = WorkflowResumeCursor | OwnerlessResumeCheck;

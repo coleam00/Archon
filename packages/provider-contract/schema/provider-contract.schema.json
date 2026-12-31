@@ -1734,6 +1734,7 @@
               ]
             }
           ],
+          "items": false,
           "minItems": 1,
           "maxItems": 1
         }

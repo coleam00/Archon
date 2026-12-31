@@ -88,7 +88,7 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
       if (ev.type === 'workflow_status' || ev.type === 'dag_node') {
-        // Refetch every runs:* key (runs:all, runs:project:<id>).
+        // Refetch every run list and the attention lists: all are cached under this prefix.
         throttled.invalidate('runs');
         // A run that starts, pauses or ends may move its item on an open board, and may stop
         // waiting for an owner, which the attention stream sends no line for; a node does neither.

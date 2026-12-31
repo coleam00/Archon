@@ -34,8 +34,7 @@ export interface GitHubRepositoryRef {
 
 /** One repository, or every repository an owner's installation can reach (`owner/*`). */
 export type TokenReachEntry =
-  | ({ kind: 'repository' } & GitHubRepositoryRef)
-  | { kind: 'owner'; owner: string };
+  ({ kind: 'repository' } & GitHubRepositoryRef) | { kind: 'owner'; owner: string };
 
 /**
  * What a repository's installation token may reach besides the repository itself. Entries

@@ -45,8 +45,7 @@ export interface CompletionProbe<F> {
 }
 
 export type CompletionResult<F> =
-  | { kind: 'checked'; checks: LoopCompletionCheck[] }
-  | { kind: 'failed'; failure: F };
+  { kind: 'checked'; checks: LoopCompletionCheck[] } | { kind: 'failed'; failure: F };
 
 /**
  * The schema's completion channels in evaluation order. The field check runs first so a

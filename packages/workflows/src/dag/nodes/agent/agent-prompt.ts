@@ -14,8 +14,7 @@ type CommandPrompt = Awaited<ReturnType<typeof loadNodeCommandPrompt>>;
  * provider is called; `notify` says whether the user is told directly.
  */
 export type AgentPrompt =
-  | { ok: true; prompt: string }
-  | { ok: false; error: string; notify: boolean };
+  { ok: true; prompt: string } | { ok: false; error: string; notify: boolean };
 
 /**
  * Builds the prompt the provider receives from the inline prompt or the command file loaded

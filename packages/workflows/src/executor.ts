@@ -130,10 +130,6 @@ type ResumePayload =
  */
 export type ExecuteWorkflowOptions = ResumePayload &
   Partial<CheckoutCreation> & {
-    /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
-    noWait?: boolean;
-    /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
-    callerRunId?: string;
     /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
     onExecutionClaimed?: (claim: string | null) => void;
     /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */

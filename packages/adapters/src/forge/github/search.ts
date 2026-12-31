@@ -1,5 +1,6 @@
 /** `workitem.search`: issues and pull requests in one repository that match free text. */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   WORKITEM_SEARCH_DEFAULT_LIMIT,
@@ -29,7 +30,7 @@ const pageSchema = z.object({
         state: true,
         pull_request: true,
       })
-      .extend({ updated_at: z.iso.datetime({ offset: true }) })
+      .extend({ updated_at: isoTime({ offset: true }) })
   ),
 });
 type Page = z.infer<typeof pageSchema>;

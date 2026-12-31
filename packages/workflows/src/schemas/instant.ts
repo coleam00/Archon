@@ -1,3 +1,4 @@
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 
 export const INSTANT_FORMS =
@@ -8,5 +9,5 @@ export const INSTANT_FORMS =
  * midnight. A time without an offset is refused: each reader would guess a different zone.
  */
 export const instantSchema = z
-  .union([z.iso.date(), z.iso.datetime({ offset: true })], { error: `must be ${INSTANT_FORMS}` })
+  .union([z.iso.date(), isoTime({ offset: true })], { error: `must be ${INSTANT_FORMS}` })
   .transform(text => new Date(text));

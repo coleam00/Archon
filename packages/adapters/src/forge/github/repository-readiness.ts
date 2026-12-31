@@ -16,8 +16,7 @@ import { getLog } from './log';
 
 /** What readiness reads from the adapter's auth: the mode and, in App mode, the clone token. */
 export type ReadinessAuth =
-  | { kind: 'pat' }
-  | { kind: 'app'; provider: Pick<IGitHubAppAuthProvider, 'getInstallationToken'> };
+  { kind: 'pat' } | { kind: 'app'; provider: Pick<IGitHubAppAuthProvider, 'getInstallationToken'> };
 
 // Webhook readiness runs before conversation locking; adapter instances can share a checkout.
 const repositoryReadiness = new Map<string, Promise<void>>();

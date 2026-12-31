@@ -14,8 +14,7 @@ import type { RunTriggers } from './run-triggers';
 type WorkflowStarted = Extract<ChatRunEvent, { type: 'workflow_started' }>;
 /** A chat run event before routing supplies the platform conversation id. */
 type ProjectedRunEvent =
-  | Exclude<ChatRunEvent, WorkflowStarted>
-  | Omit<WorkflowStarted, 'conversationId'>;
+  Exclude<ChatRunEvent, WorkflowStarted> | Omit<WorkflowStarted, 'conversationId'>;
 
 export function runTotalCostUsd(run: WorkflowRun): number | undefined {
   return parseRunUsage(run.metadata).costUsd;

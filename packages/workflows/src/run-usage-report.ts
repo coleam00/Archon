@@ -66,8 +66,7 @@ interface MetricEvidence {
   limitations: UsageLimitation[];
 }
 export type ChildUsageReport =
-  | { evidence: UsageEvidence }
-  | { reason: 'child_unavailable' | 'child_cycle' };
+  { evidence: UsageEvidence } | { reason: 'child_unavailable' | 'child_cycle' };
 /** A child of a node that has not settled, and that node's path. */
 export type UnsettledChildReport = ChildUsageReport & { path: string };
 

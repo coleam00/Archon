@@ -8,12 +8,13 @@ container="${prefix}-app"
 volume="${prefix}-data"
 tampered_image="${prefix}:tampered"
 service="${prefix}-slack"
+holder="${prefix}-holder"
 network="${prefix}-network"
 scratch=$(mktemp -d)
 cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then docker logs "$container" 2>&1 || true; fi
-  docker rm -f "$container" "$service" >/dev/null 2>&1 || true
+  docker rm -f "$container" "$service" "$holder" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
   if [ -z "${WORKFLOW_ID:-}" ]; then
@@ -144,6 +145,46 @@ expect_log 'retained operator/slack@v0.0.1'
 stop
 test "$(installed_state)" = "$before"
 
+# A start that was killed between placing the receipt and the executable is settled by the next one.
+# --init: a process that is PID 1 cannot kill itself.
+seed_old_release
+stopped=0
+docker run --rm --init -u appuser --network none -e ARCHON_DOCKER=true \
+  -e ARCHON_TELEMETRY_DISABLED=1 -e SLACK_BOT_TOKEN=dummy \
+  -e STOP_BEFORE_RENAME_TO=archon-chat-slack \
+  -v "$volume:/.archon" -v "$root/scripts/fixtures:/app/scripts/fixtures:ro" \
+  --entrypoint bun "$image" --preload ./scripts/fixtures/stop-plugin-change.preload.ts \
+  scripts/provision-docker-plugins.ts || stopped=$?
+test "$stopped" = 137
+docker run --rm --network none --entrypoint bash -v "$volume:/.archon" "$image" -c \
+  'test -f /.archon/plugins/.mutation-work/journal.json && test ! -e /.archon/plugins/archon-chat-slack'
+start "$image" -e SLACK_BOT_TOKEN=dummy
+wait_health
+check real
+stop
+
+# The lock holds between containers that share the folder, and goes with the container that had it.
+remove_from_new_container() {
+  docker run --rm -u appuser --network none -e ARCHON_DOCKER=true -e ARCHON_TELEMETRY_DISABLED=1 \
+    --entrypoint bun -v "$volume:/.archon" "$image" run cli plugin remove "$plugin" 2>&1
+}
+docker run -d --name "$holder" -u appuser --network none -v "$volume:/.archon" \
+  -v "$root/scripts/fixtures:/app/scripts/fixtures:ro" \
+  --entrypoint bun "$image" scripts/fixtures/hold-plugin-lock.ts /.archon/plugins >/dev/null
+for ((attempt=0; attempt<30; attempt++)); do
+  if docker logs "$holder" 2>&1 | grep -qx held; then break; fi
+  sleep 1
+done
+before=$(installed_state)
+if refusal=$(remove_from_new_container); then
+  echo 'A plugin command ran while another container held the lock' >&2
+  exit 1
+fi
+grep -F 'Plugin mutation locked' <<<"$refusal"
+test "$(installed_state)" = "$before"
+docker rm -f "$holder" >/dev/null
+remove_from_new_container
+
 # Exercise the unmodified release against a controlled TLS Slack service.
 # The internal network has no route to Slack or release downloads.
 mkdir -p "$scratch/tls"
@@ -223,4 +264,4 @@ wait_health
 expect_log "Slack was not updated and stays at $plugin@$old_release"
 stop
 test "$(installed_state)" = "$before"
-echo 'Docker Slack upgrade, offline provisioning, update, retention, removal, actual release delivery and checksum refusal passed.'
+echo 'Docker Slack upgrade, offline provisioning, update, retention, removal, recovery of a stopped update, the plugin lock, actual release delivery and checksum refusal passed.'

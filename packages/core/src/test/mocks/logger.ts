@@ -1,5 +1,5 @@
 import { mock } from 'bun:test';
-import type { Logger } from 'pino';
+import type { Logger } from '@archon/paths';
 
 export interface MockLogger extends Logger {
   fatal: ReturnType<typeof mock>;

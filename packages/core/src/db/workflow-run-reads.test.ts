@@ -10,8 +10,8 @@ const loggedErrors: Record<string, unknown>[] = [];
 {
   const logger = paths.createLogger('workflow-run-reads-test');
   spyOn(paths, 'createLogger').mockReturnValue(logger);
-  spyOn(logger, 'error').mockImplementation((entry: Record<string, unknown>) => {
-    loggedErrors.push(entry);
+  spyOn(logger, 'error').mockImplementation((...args) => {
+    loggedErrors.push(args[0] as Record<string, unknown>);
   });
 }
 

@@ -78,8 +78,7 @@ export type TransactionQuery = Parameters<
 
 /** A new kind adds its liveness rule to `readSlotHolders`. */
 export type ResourceSlotHolder =
-  | { kind: 'run'; id: string }
-  | { kind: 'attempt'; id: string; owner: ProcessOwner };
+  { kind: 'run'; id: string } | { kind: 'attempt'; id: string; owner: ProcessOwner };
 
 // For a lookup of one run by id, where the primary key is the access path. Reads of the live
 // runs as a set use `liveRunCondition()` instead, whose positive form steers both planners to

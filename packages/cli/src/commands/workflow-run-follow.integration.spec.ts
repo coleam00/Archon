@@ -6,7 +6,8 @@
  * drains it into a detached executor, and the command follows the run to its end and exits with
  * its result, which for a run its own `cancel:` node ended is success. `--no-follow` returns the run's id at once, Ctrl-C stops following without
  * touching the run, and `--no-queue` refuses a start its slot would queue. `workflow try` starts
- * from a local checkout through the same operation, and `workflow dry-run` writes no run.
+ * from a local checkout through the same operation, and `workflow dry-run` writes no run. A node
+ * whose command follows a start that waits for the node's own run gets a refusal.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -144,6 +145,72 @@ test('follows a run to its end and exits with its result', async () => {
       .map(row => row.status)
       .sort()
   ).toEqual(['cancelled', 'completed', 'failed']);
+}, 90_000);
+
+/** A run of `outer` in the project's checkout, whose node starts `inner` there with `flags`. */
+async function startedFromNode(flags: string) {
+  const s = scratch();
+  const workflows = join(s.repo, '.archon', 'workflows');
+  const marker = join(s.repo, '..', 'inner-ran');
+  const inner = `workflow run --workflow inner --project follow --no-worktree ${flags}`;
+  // No `mutates_checkout: false` and no `timeout`: each run needs the checkout to itself.
+  const node = (name: string, bash: string) =>
+    `name: ${name}\ndescription: ${name}\nnodes:\n  - id: call\n    bash: |\n      ${bash}\n`;
+  writeFileSync(join(workflows, 'inner.yaml'), node('inner', `touch '${marker}'`));
+  writeFileSync(
+    join(workflows, 'outer.yaml'),
+    node('outer', `'${process.execPath}' '${CLI_PATH}' ${inner}`)
+  );
+  const outer = await cli(await registered(s), start('outer'));
+  const runs = () =>
+    readArchonDb(s.home, database =>
+      database
+        .query<{ id: string; name: string; status: string }, []>(
+          'SELECT id, workflow_name AS name, status FROM remote_agent_workflow_runs'
+        )
+        .all()
+    );
+  const outerId = runs().find(run => run.name === 'outer')?.id;
+  if (outerId === undefined) throw new Error('outer never ran');
+  return { s, outer, outerId, runs, marker };
+}
+
+test('a node that follows a start waiting for its own run gets a refusal, and the start never runs', async () => {
+  const { s, outer, outerId, runs, marker } = await startedFromNode('');
+  expect(outer.exitCode).toBe(1);
+  const transcript = await cli(s, ['workflow', 'logs', outerId]);
+  expect(transcript.stdout).toContain('The start would wait for itself');
+  expect(transcript.stdout).toContain(`from inside run ${outerId}, which holds the checkout`);
+  // Nothing is left for a later drain to start.
+  const hostId = readArchonDb(s.home, database =>
+    database
+      .query<{ host_id: string }, []>(
+        "SELECT host_id FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"
+      )
+      .get()
+  )?.host_id;
+  expect(hostId).toBeString();
+  expect((await cli(s, ['trigger', 'drain', '--host', String(hostId)])).exitCode).toBe(0);
+  expect(runs()).toEqual([{ id: outerId, name: 'outer', status: 'failed' }]);
+  expect(existsSync(marker)).toBe(false);
+}, 90_000);
+
+test('a node that starts with --no-follow ends at once, and the start runs after its run ended', async () => {
+  const { s, outer, runs, marker } = await startedFromNode('--no-follow');
+  expect(outer.exitCode).toBe(0);
+  for (let waited = 0; !existsSync(marker) && waited < 30_000; waited += 100) await Bun.sleep(100);
+  const innerId = runs().find(run => run.name === 'inner')?.id;
+  if (innerId === undefined) throw new Error('inner never ran');
+  await runStatus(s, innerId, status => status === 'completed');
+  const ended = readArchonDb(s.home, database =>
+    database
+      .query<{ inOrder: number }, []>(
+        `SELECT i.started_at >= o.completed_at AS inOrder FROM remote_agent_workflow_runs i, remote_agent_workflow_runs o
+          WHERE i.workflow_name = 'inner' AND o.workflow_name = 'outer'`
+      )
+      .get()
+  );
+  expect(ended?.inOrder).toBe(1);
 }, 90_000);
 
 test('--no-follow returns the run id once the start is admitted', async () => {

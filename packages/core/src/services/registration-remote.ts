@@ -3,7 +3,9 @@ import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
 import { createLogger, getManagedSourcePath } from '@archon/paths';
+import { shellWord } from '@archon/paths/shell-word';
 import { loadRepoConfig } from '../config/config-loader';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { quoteCommandArg } from '../utils/command-args';
 import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
 import type { Codebase } from '../schemas/codebase';
@@ -420,16 +422,17 @@ export function remoteOwnedError(
   registeredPath: string,
   missing: boolean
 ): ProjectRegistrationError {
-  const name = quoteCommandArg(owner.name);
   if (missing) {
+    const remove = operatorDeclarations.projectRemove;
     return new ProjectRegistrationError(
-      // Each command stands on its own line so it pastes without sentence punctuation.
+      // The removal command stands on its own line so it pastes without sentence punctuation.
       `Project "${owner.name}" is registered at ${owner.default_cwd}, which cannot be found.\n` +
         'If it is on a volume that is not mounted, mount it and retry.\n' +
         `If this checkout is that project moved, move it here with ${moveProjectRemedy(owner.name, registeredPath)}.\n` +
         'If it is a different project (for example the upstream of a fork), remove the ' +
-        'registration and register again:\n' +
-        `  /remove-project ${name}\n` +
+        `registration with ${remove.name} with project ${quoteCommandArg(owner.name)}, ` +
+        'then register again. On the CLI:\n' +
+        `  archon ${remove.cli.command.join(' ')} --project ${shellWord(owner.name)}\n` +
         'A CLI install that uses the file store can do neither: restore a checkout of ' +
         `that project at ${owner.default_cwd} instead.`
     );

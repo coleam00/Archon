@@ -65,6 +65,7 @@ export type WorkflowStoreReadMethod =
   | 'listRefusedStarts'
   | 'listResourceSlots'
   | 'listRunFailures'
+  | 'listRunHeldStarts'
   | 'listSkippedItemStarts'
   | 'listStartsNotPrepared'
   | 'listStateDocuments'

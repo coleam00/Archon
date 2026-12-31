@@ -237,21 +237,20 @@ type ProjectOperation = keyof typeof PROJECT_OPERATIONS;
 type TaughtOperations = { readonly [N in ProjectOperation]: boolean };
 
 /**
- * `projectAdd` and `projectMove` run as the message's sender when they are tools, and as the
- * shell's actor when they are `archon` commands: the operator, unless the shell acts as the
- * member. `/remove-project` is a chat command, which checks the sender on both channels.
+ * A project operation runs as the message's sender when it is a tool, and as the shell's actor
+ * when it is an `archon` command: the operator, unless the shell acts as the member.
  */
 function taughtProjectOperations(
   channel: LaunchChannel,
   { member, mayAdmin }: PromptAudience
 ): TaughtOperations {
-  const teaches = (name: ProjectOperation, actorMayAdmin: boolean): boolean =>
+  const actorMayAdmin = mayAdmin || (channel === 'cli' && !member);
+  const teaches = (name: ProjectOperation): boolean =>
     roleAdmits(operatorDeclarations[name].permission, actorMayAdmin);
-  const toolOrCommandMayAdmin = mayAdmin || (channel === 'cli' && !member);
   return {
-    projectAdd: teaches('projectAdd', toolOrCommandMayAdmin),
-    projectMove: teaches('projectMove', toolOrCommandMayAdmin),
-    projectRemove: teaches('projectRemove', mayAdmin),
+    projectAdd: teaches('projectAdd'),
+    projectMove: teaches('projectMove'),
+    projectRemove: teaches('projectRemove'),
   };
 }
 
@@ -269,16 +268,9 @@ function withheldLine(taught: TaughtOperations): string {
   return `To ${list} a project, the user needs an admin. Say so, and do not offer a command or the Web UI action for it. ${ADMIN_GRANT}\n`;
 }
 
-/** Removing a project, which the chat does itself, and the clone-path guidance every user gets. */
-function projectMaintenance(taught: TaughtOperations, workspaces: string): string {
-  return `${
-    taught.projectRemove
-      ? `To remove a registered project, ask the user to submit this command in this conversation:
-   /remove-project {project-name}
-
-`
-      : ''
-  }Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
+/** Where to clone a repository, and which name to use for it afterwards: every user gets it. */
+function clonePathGuidance(workspaces: string): string {
+  return `Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
 Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
 }
 
@@ -286,6 +278,7 @@ Use the name returned by registration for subsequent workflow and project comman
 function toolsProjectSetup(taught: TaughtOperations, workspaces: string): string {
   const register = operatorDeclarations.projectAdd.name;
   const move = operatorDeclarations.projectMove.name;
+  const remove = operatorDeclarations.projectRemove.name;
   const registerExample = {
     path: `${workspaces}/user/my-new-app/source`,
     name: 'my-new-app',
@@ -306,6 +299,12 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
 
 `
       : ''
+  }${
+    taught.projectRemove
+      ? `When a user asks to remove a registered project, call the \`${remove}\` tool with \`project\`, its id, name or key. If it refuses, tell the user why, naming the work that holds the project when there is some. Pass \`force: true\` only when the user asks for it after hearing that.
+
+`
+      : ''
   }When a user asks to clone a new repository:
 1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
@@ -318,7 +317,7 @@ ${
 `
     : ''
 }
-${projectMaintenance(taught, workspaces)}`;
+${clonePathGuidance(workspaces)}`;
 }
 
 /** Project Setup for a provider that reaches Archon through its shell: the user runs the commands. */
@@ -349,6 +348,12 @@ Displaying a command does not execute it. ${
    archon ${operatorDeclarations.projectMove.cli.command.join(' ')} --project "{project-name}" --path "{absolute-path}"
 `
       : ''
+  }${
+    taught.projectRemove
+      ? `To remove a registered project, ask the user to run:
+   archon ${operatorDeclarations.projectRemove.cli.command.join(' ')} --project "{project-name}"
+`
+      : ''
   }
 When asked to clone a repository, choose an unoccupied source path following the guidance below:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
@@ -359,7 +364,7 @@ ${
 `
     : ''
 }
-${projectMaintenance(taught, workspaces)}`;
+${clonePathGuidance(workspaces)}`;
 }
 
 /** How the user chooses the project, and what needs one. */

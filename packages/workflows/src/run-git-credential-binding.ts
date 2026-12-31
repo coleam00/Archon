@@ -27,8 +27,7 @@ export const ENGINE_GIT_CREDENTIAL_HOLDER = 'engine';
  * `githubApp.tokenRepositories` lists for it.
  */
 export type GitHubTokenProject =
-  | { kind: 'repository'; owner: string; repo: string }
-  | { kind: 'folder'; slug: string };
+  { kind: 'repository'; owner: string; repo: string } | { kind: 'folder'; slug: string };
 
 export interface GitCredential {
   holder: string;

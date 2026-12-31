@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -32,7 +32,15 @@
     "indentWidth": 2,
     "lineWidth": 100,
     "lineEnding": "lf",
-    "includes": ["**", "!.archon/**", "!.worktrees/**", "!**/*.yml", "!**/*.yaml", "!**/*.html"]
+    "includes": [
+      "**",
+      "!.archon/**",
+      "!.worktrees/**",
+      "!**/*.yml",
+      "!**/*.yaml",
+      "!**/*.html",
+      "!**/*.md"
+    ]
   },
   "javascript": {
     "formatter": {

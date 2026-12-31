@@ -1,11 +1,15 @@
 /** Centralized cache key constructors. Refactoring key shape = one file. */
 
+import type { RunsTabQuery } from '../primitives/run';
+
 /** A scope is either the literal 'all' or a project id. Encoded as a string. */
 export type Scope = string;
 export const ALL_SCOPE = 'all';
 
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
+
+const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
 
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
@@ -47,7 +51,13 @@ export const K = {
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
-  runs: (scope: Scope): string => `runs:${scopeKey(scope)}`,
+  /** The prefix of every run list of a scope, to refetch them all; no read uses it as its key. */
+  runs,
+  /** One page of a runs tab. */
+  runsTab: (scope: Scope, q: RunsTabQuery): string =>
+    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+  /** The runs of a scope that have not ended, whatever a tab or a search shows. */
+  activeRuns: (scope: Scope): string => `${runs(scope)}:active`,
   run: (id: string): string => `run:${id}`,
   /**
    * The graph of the workflow a run ran. Not under `run:`, which every live event refetches.

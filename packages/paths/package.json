@@ -66,10 +66,8 @@
     "test": "bun run ../../scripts/package-tests.ts"
   },
   "dependencies": {
-    "dotenv": "^17",
-    "pino": "^9",
-    "pino-pretty": "^13",
-    "zod": "^4.4.3"
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

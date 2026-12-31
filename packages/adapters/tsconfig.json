@@ -18,6 +18,7 @@
     { "path": "../git" },
     { "path": "../isolation" },
     { "path": "../paths" },
+    { "path": "../provider-contract" },
     { "path": "../providers" },
     { "path": "../workflows" }
   ]

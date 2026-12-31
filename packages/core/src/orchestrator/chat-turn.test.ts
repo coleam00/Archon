@@ -25,7 +25,7 @@ import {
   mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
-  mockDeleteCodebase,
+  mockSelectConversationProject,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateConversation,
@@ -534,12 +534,12 @@ describe('assistant command examples are ordinary text', () => {
           errors: [],
         });
         mockCaptureChatTurn.mockClear();
-        mockDeleteCodebase.mockClear();
+        mockSelectConversationProject.mockClear();
         mockUpdateSession.mockClear();
         const chunks = [
           'Example:\n/invoke-work',
           String.raw`flow assist --project my-project --prompt "Fix the \"login\" bug"` + '\n',
-          '/remove-project "demo project"\n',
+          '/setproject "demo project"\n',
           'Following answer.',
         ];
         mockSendQuery.mockImplementationOnce(async function* () {
@@ -580,7 +580,7 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
           expect(start.written).toHaveLength(0);
-          expect(mockDeleteCodebase).not.toHaveBeenCalled();
+          expect(mockSelectConversationProject).not.toHaveBeenCalled();
           expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');

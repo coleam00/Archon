@@ -17,8 +17,8 @@
     "@archon/chat-contract": "workspace:*",
     "@archon/paths": "workspace:*",
     "@archon/provider-contract": "workspace:*",
-    "semver": "^7",
-    "zod": "^4.4.3"
+    "semver": "^7.8.6",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

@@ -1,6 +1,5 @@
 export type McpServerMap =
-  | { ok: true; servers: Record<string, unknown> }
-  | { ok: false; error: string };
+  { ok: true; servers: Record<string, unknown> } | { ok: false; error: string };
 
 /**
  * The server map a parsed MCP config file declares: the top-level object itself, or

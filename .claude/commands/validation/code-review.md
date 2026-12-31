@@ -63,7 +63,7 @@ For each changed or new file, analyze for:
 - Import patterns: `import type` for type-only imports, no `import * as core`
 - Use `execFileAsync` not `exec` for git operations
 - Never `git clean -fd`
-- Structured Pino logging with `{domain}.{action}_{state}` event naming
+- Structured logging (`createLogger`) with `{domain}.{action}_{state}` event naming
 - `bun run test` not `bun test` from repo root
 - `mock.module()` isolation (separate test batches for conflicting mocks)
 - Lint passes with zero warnings (`bun run lint`)

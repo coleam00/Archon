@@ -54,6 +54,34 @@ describe('serializeLoggedError', () => {
     });
   });
 
+  test('drops those fields from every error inside the logged one', () => {
+    const sdk = (): Error =>
+      Object.assign(new Error('sdk failed'), { payload: 'payload-text', code: 1 });
+    const group = new AggregateError([sdk()], 'all failed');
+    const holder = Object.assign(new Error('held'), { inner: sdk(), errors: [sdk()] });
+    for (const error of [group, holder, new Error('outer', { cause: sdk() })]) {
+      const logged = JSON.stringify(serializeLoggedError(error));
+      expect(logged).toContain('sdk failed');
+      expect(logged).not.toContain('payload-text');
+    }
+  });
+
+  test('joins causes into the message and the stack, and survives errors that hold each other', () => {
+    const inner = new Error('inner');
+    const outer = Object.assign(new Error('outer', { cause: inner }), {
+      self: undefined as unknown,
+    });
+    outer.self = outer;
+    inner.cause = outer;
+    expect(serializeLoggedError(outer)).toMatchObject({
+      message: 'outer: inner',
+      stack: expect.stringMatching(/outer[\s\S]*\ncaused by: [\s\S]*inner/),
+    });
+    const group = new AggregateError([], 'loop');
+    group.errors.push(group);
+    expect(serializeLoggedError(group)).toMatchObject({ message: 'loop', aggregateErrors: [] });
+  });
+
   test('passes a thrown non-object through', () => {
     expect(serializeLoggedError(null as unknown as Error) as unknown).toBeNull();
     expect(serializeLoggedError('boom' as unknown as Error) as unknown).toBe('boom');

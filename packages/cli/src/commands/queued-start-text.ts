@@ -26,10 +26,7 @@ import type { UnpreparedStart, WaitingStart } from './run-target';
 
 /** The store reads that find a queued start and what it waits for. */
 export type QueuedStartRead =
-  | 'getResourceStartRequest'
-  | 'listResourceSlots'
-  | 'listHeldStarts'
-  | 'listHolds';
+  'getResourceStartRequest' | 'listResourceSlots' | 'listHeldStarts' | 'listHolds';
 
 export interface QueuedStart {
   request: ResourceStartRequestInspection;

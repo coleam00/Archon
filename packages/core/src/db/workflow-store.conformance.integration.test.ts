@@ -271,6 +271,7 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
   );
   for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
   // SQLite, unlike PostgreSQL, refuses to drop a column an index reads.
+  await db.query('DROP INDEX idx_workflow_runs_ended');
   await db.query('DROP INDEX idx_workflow_runs_ended_failed');
   await db.query('DROP INDEX idx_workflow_runs_ended_named');
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');
