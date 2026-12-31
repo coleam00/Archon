@@ -58,6 +58,34 @@ wait_health() {
   return 1
 }
 check() { docker exec -u appuser "$container" bun scripts/fixtures/check-docker-slack.ts "$1"; }
+plugin=coleam00/Archon/plugins/chat-slack
+old_release=v0.12.1
+fresh_volume() {
+  docker volume rm "$volume" >/dev/null
+  docker volume create "$volume" >/dev/null
+}
+# A volume whose Slack plugin is the real old release, as an earlier image left it. Needs network.
+seed_old_release() {
+  fresh_volume
+  docker run --rm -u appuser -e ARCHON_DOCKER=true -e ARCHON_TELEMETRY_DISABLED=1 \
+    --entrypoint bun -v "$volume:/.archon" "$image" run cli plugin add "$plugin@$old_release"
+}
+# Rewrites the installed receipt with a jq filter, then moves it to the folder of plugin id $1.
+edit_receipt() {
+  docker run --rm -u appuser --network none --entrypoint bash -v "$volume:/.archon" "$image" -ec '
+    installed=/.archon/plugins/installed
+    jq "$3" "$installed/$1/receipt.json" > /tmp/receipt.json
+    rm "$installed/$1/receipt.json"
+    mkdir -p "$installed/$2"
+    cp /tmp/receipt.json "$installed/$2/receipt.json"
+  ' _ "$plugin" "$1" "$2"
+}
+# The digests of the installed Slack executable and of every receipt.
+installed_state() {
+  docker run --rm --network none --entrypoint bash -v "$volume:/.archon" "$image" -ec \
+    'cd /.archon/plugins; find installed archon-chat-slack -type f -exec sha256sum {} + | sort -k 2'
+}
+expect_log() { docker logs "$container" 2>&1 | grep -F "$1"; }
 remove_plugin() { docker exec -u appuser "$container" bun run cli plugin remove coleam00/Archon/plugins/chat-slack; }
 
 start "$image"
@@ -86,12 +114,35 @@ check absent
 stop
 
 # Fresh home, container-env declaration, same real executable.
-docker volume rm "$volume" >/dev/null
-docker volume create "$volume" >/dev/null
+fresh_volume
 start "$image" -e SLACK_BOT_TOKEN=dummy
 wait_health
 check real
 stop
+
+# An older Slack plugin of our own ends on the image's version, offline.
+seed_old_release
+start "$image" -e SLACK_BOT_TOKEN=dummy
+wait_health
+check real
+expect_log "Updated $plugin: $old_release"
+stop
+
+# A newer one stays, and so does an older one from another source.
+edit_receipt "$plugin" '.tag = "v999.0.0"'
+before=$(installed_state)
+start "$image" -e SLACK_BOT_TOKEN=dummy
+wait_health
+expect_log "retained $plugin@v999.0.0"
+stop
+test "$(installed_state)" = "$before"
+edit_receipt operator/slack '.id = "operator/slack" | .tag = "v0.0.1"'
+before=$(installed_state)
+start "$image" -e SLACK_BOT_TOKEN=dummy
+wait_health
+expect_log 'retained operator/slack@v0.0.1'
+stop
+test "$(installed_state)" = "$before"
 
 # Exercise the unmodified release against a controlled TLS Slack service.
 # The internal network has no route to Slack or release downloads.
@@ -163,4 +214,13 @@ if docker logs "$container" 2>&1 | grep -F 'server_ready'; then
   exit 1
 fi
 stop
-echo 'Docker Slack upgrade, offline provisioning, retention, removal, actual release delivery and checksum refusal passed.'
+
+# With a working Slack installed, the same damaged bundle is reported and the server starts.
+seed_old_release
+before=$(installed_state)
+start "$tampered_image" -e SLACK_BOT_TOKEN=dummy
+wait_health
+expect_log "Slack was not updated and stays at $plugin@$old_release"
+stop
+test "$(installed_state)" = "$before"
+echo 'Docker Slack upgrade, offline provisioning, update, retention, removal, actual release delivery and checksum refusal passed.'

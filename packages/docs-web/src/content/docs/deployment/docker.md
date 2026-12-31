@@ -209,12 +209,7 @@ docker compose --profile with-db --profile cloud up -d --build
 
 The database is upgraded at the start.
 
-**The Slack plugin is not updated with the image.** A new install gets the plugin of the image's release. After that, the container keeps the one in its data volume. After an update, bring it to the newest release too:
-
-```bash
-docker compose exec -u appuser app bun run cli plugin update coleam00/Archon/plugins/chat-slack
-docker compose restart app
-```
+**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin.
 
 ## Images that runs build
 
