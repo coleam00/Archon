@@ -143,6 +143,17 @@ describe('redactCredentialValues', () => {
     expect(JSON.parse(redactLogLine(JSON.stringify({ msg: printed })))).toEqual({ msg: masked });
   });
 
+  // The first of each is what Python 3's `json.dumps` printed for the value.
+  it.each([
+    ['pässwörd-123', String.raw`{"p": "p\u00e4ssw\u00f6rd-123"}`, '{"p": "[REDACTED]"}'],
+    ['pässwörd-123', String.raw`{"p": "p\u00E4ssw\u00F6rd-123"}`, '{"p": "[REDACTED]"}'],
+    [`pä'ss€😀"-1`, String.raw`"p\u00e4'ss\u20ac\ud83d\ude00\"-1"`, '"[REDACTED]"'],
+  ])('masks %s in JSON kept in ASCII: %s', (value, printed, masked) => {
+    expect(redactKnownSecrets(printed, [value])).toBe(masked);
+    process.env.DB_PASSWORD = value;
+    expect(JSON.parse(redactLogLine(JSON.stringify({ msg: printed })))).toEqual({ msg: masked });
+  });
+
   it('masks a forge token from the process env, read at redaction time', () => {
     process.env.GH_TOKEN = 'env-github-token-value';
     process.env.GITLAB_TOKEN = 'glpat-abc123456';

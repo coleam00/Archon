@@ -134,6 +134,16 @@ function knownSecrets(extra: readonly string[]): Set<string> {
 /** The inside of a JSON string holding `text`. */
 const inJson = (text: string): string => JSON.stringify(text).slice(1, -1);
 
+/**
+ * The same from a writer that keeps JSON in ASCII, as Python does: each UTF-16 unit outside it
+ * as `\uXXXX`, in lower case hex or `upper` case.
+ */
+const inAsciiJson = (text: string, upper: boolean): string =>
+  inJson(text).replace(/[\u007f-\uffff]/g, unit => {
+    const hex = unit.charCodeAt(0).toString(16).padStart(4, '0');
+    return `\\u${upper ? hex.toUpperCase() : hex}`;
+  });
+
 /** The inside of the single quotes a shell command holds `text` in, as Archon and bash write it. */
 const inShellQuotes = (text: string): string => shellQuote(text).slice(1, -1);
 
@@ -178,7 +188,8 @@ function writtenForms(values: Iterable<string>): string[] {
       forms.add(value);
       continue;
     }
-    for (const text of [value, inJson(value)])
+    const inAscii = [inAsciiJson(value, false), inAsciiJson(value, true)];
+    for (const text of [value, inJson(value), ...inAscii])
       for (const written of [text, inShellQuotes(text), inAnsiCQuotes(text), inAnsiCOctal(text)])
         forms.add(written).add(inJson(written));
   }
