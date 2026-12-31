@@ -345,32 +345,67 @@ describe('owner observations', () => {
     item_id: null,
   });
 
+  const observing = (
+    ownerLost: NonNullable<AttentionQueueSource['ownerLost']>
+  ): AttentionQueueSource => ({
+    store: {
+      listAttentionQueueRows: async () => [],
+      getWorkflowRun: async () => null,
+      getWorkflowRunForAttention: async () => null,
+      getProjectIdentity: async () => null,
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      listAttentionClaims: async () => new Map(),
+      listEventsForRuns: async () => new Map(),
+    },
+    branchOf: async () => null,
+    ownerLost,
+  });
+
+  test('a listed lost run offers what its stop request and its start leave open', async () => {
+    const stopped: WorkflowRun = {
+      ...running('stopped'),
+      metadata: { stop_requested: { at: '2026-11-25T09:00:00.000Z', by: null } },
+    };
+    const admitted: WorkflowRun = { ...running('admitted'), status: 'pending' };
+    const listed = await listAttentionQueue(
+      observing({
+        runs: async () => [stopped, admitted],
+        observe: async () => 'unreachable',
+        awaitingExecution: async () => ({
+          state: 'unowned',
+          requestId: 'admitted',
+          hostId: 'h1',
+          executor: null,
+        }),
+      })
+    );
+    const moves = Object.fromEntries(
+      listed.flatMap(item =>
+        'kind' in item && item.kind === 'owner_lost'
+          ? [[item.ref, item.moves?.map(({ action, via }) => `${action} (${via})`)]]
+          : []
+      )
+    );
+    expect(moves).toEqual({
+      stopped: ['abandon (server)'],
+      admitted: ['execute (terminal)', 'abandon (server)'],
+    });
+  });
+
   test('run a bounded number at once, and one past its deadline reads as unknown, never gone', async () => {
     const runs = Array.from({ length: OWNER_OBSERVATION_CONCURRENCY + 2 }, (_, index) =>
       running(`run-${String(index)}`)
     );
     const started: string[] = [];
-    const source: AttentionQueueSource = {
-      store: {
-        listAttentionQueueRows: async () => [],
-        getWorkflowRun: async () => null,
-        getWorkflowRunForAttention: async () => null,
-        getProjectIdentity: async () => null,
-        getItem: async () => null,
-        getItemPriority: async () => null,
-        listAttentionClaims: async () => new Map(),
-        listEventsForRuns: async () => new Map(),
+    const source = observing({
+      runs: async () => runs,
+      // The last run is gone; every other owner hangs, as a live one can on a busy machine.
+      observe: run => {
+        started.push(run.id);
+        return run === runs.at(-1) ? Promise.resolve('unreachable') : new Promise(() => {});
       },
-      branchOf: async () => null,
-      ownerLost: {
-        runs: async () => runs,
-        // The last run is gone; every other owner hangs, as a live one can on a busy machine.
-        observe: run => {
-          started.push(run.id);
-          return run === runs.at(-1) ? Promise.resolve('unreachable') : new Promise(() => {});
-        },
-      },
-    };
+    });
     jest.useFakeTimers();
     try {
       const listed = listAttentionQueue(source);

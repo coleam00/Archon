@@ -105,7 +105,7 @@ test('a run that never began shows only the moves the engine gives, and an admit
 
 test("a paused run nothing can read or continue shows the engine's reason and moves", () => {
   const unreadable = { kind: 'unreadable' as const, detail: 'run archon workflow resume' };
-  const [broken, givenUp, unconnected, container] = cards([
+  const [broken, givenUp, unreadableSource, unconnected, container] = cards([
     {
       ...base('broken'),
       ...unreadable,
@@ -119,6 +119,13 @@ test("a paused run nothing can read or continue shows the engine's reason and mo
       reason: 'continuation_given_up',
       cause: 'the worktree it runs in was removed',
       moves: [move('abandon')],
+    },
+    {
+      ...base('unreadable-source'),
+      ...unreadable,
+      reason: 'continuation_given_up',
+      cause: 'a host could not read its source',
+      moves: [move('resume'), move('abandon')],
     },
     {
       ...base('unconnected'),
@@ -142,6 +149,8 @@ test("a paused run nothing can read or continue shows the engine's reason and mo
   expect(givenUp?.text).toContain('Cannot continue');
   expect(givenUp?.text).toContain('the worktree it runs in was removed');
   expect(givenUp?.buttons).toEqual(['Abandon']);
+  // Both give-ups share a reason; only their moves tell them apart.
+  expect(unreadableSource?.buttons).toEqual(['Resume', 'Abandon']);
   expect(unconnected?.text).toContain('GitHub not connected');
   expect(unconnected?.buttons).toEqual(['Resume', 'Abandon']);
   // The server refuses to resume it, so the card gives the command instead of a button.
