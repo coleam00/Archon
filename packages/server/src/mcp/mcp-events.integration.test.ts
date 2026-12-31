@@ -287,6 +287,8 @@ describe.concurrent('attention.changed over events/stream', () => {
     const revoked = await operatorTokens.createOperatorToken('revoked-events');
     const stream = await mcpEventStream(app, revoked.token);
     await active(stream);
+    // Revoked while the stream waits for a change, not before it starts to.
+    await quiet(stream);
     await operatorTokens.revokeOperatorToken(revoked.id);
     install.items = [openAsk('a')];
     install.move();

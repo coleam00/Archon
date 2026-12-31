@@ -23,7 +23,7 @@ import { z } from 'zod';
 import type { BearerLookup } from '../routes/api-request-auth';
 import { getLog } from '../server-log';
 
-const EVENT_NAME = 'attention.changed';
+export const ATTENTION_EVENT = 'attention.changed';
 
 /**
  * The longest cursor a stream hands out. The SDK refuses a request over 131,072 characters, so
@@ -102,7 +102,7 @@ export function mcpEvents(
 
   // One request opens one stream at most.
   let stream: AttentionStream | undefined;
-  events.registerEvent(EVENT_NAME, {
+  events.registerEvent(ATTENTION_EVENT, {
     description:
       'An attention item opened, changed or closed. Read an opened or changed one with attention_get before you act on it. A stream opened without a cursor starts from now: once it is open, call attention_list for what was open already. Opened with the cursor attention_list or attention_wait returned, it starts with what changed since.',
     inputSchema: feedSelectionSchema,
