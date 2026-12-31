@@ -116,14 +116,6 @@ const processFields = {
    * for extension wiring that's global to the Pi provider.
    */
   env: z.record(z.string(), z.string()).optional(),
-  /**
-   * Install-wide cap on simultaneous Pi provider attempts. Provider admission in
-   * core reads it from `~/.archon/config.yaml` at every attempt and enforces it
-   * across all Archon processes; extra attempts wait for a slot. Pi backends do
-   * not throttle concurrent requests, so large parallel batches without a cap
-   * hit rate limits. Omit for no Pi cap.
-   */
-  maxConcurrent: z.number().int().positive().optional(),
 };
 export const configSchemas = {
   install: z.strictObject({ ...portableFields, ...processFields }),
@@ -131,10 +123,6 @@ export const configSchemas = {
     ...portableFields,
     env: withConfigError(
       'Pi extension environment mutates process.env and is process-scoped; set assistants.pi.env in ~/.archon/config.yaml',
-      error => z.never({ error })
-    ).optional(),
-    maxConcurrent: withConfigError(
-      'Pi concurrency is an install-wide cap that provider admission enforces across processes; set assistants.pi.maxConcurrent in ~/.archon/config.yaml',
       error => z.never({ error })
     ).optional(),
   }),
