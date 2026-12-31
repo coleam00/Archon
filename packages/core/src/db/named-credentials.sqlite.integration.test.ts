@@ -404,8 +404,10 @@ test('a stored login that is not JSON is unusable, and its text never reaches th
     oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
   });
   const id = await idOf('anthropic', 'work');
+  // One identifier: the parser's error quotes the text only up to the first hyphen or space.
+  const login = 'secretCredential';
   await db.query('UPDATE remote_agent_credentials SET oauth_creds_encrypted = $1 WHERE id = $2', [
-    encryptToken('secret-credential-invalid-json', getEncryptionKey()),
+    encryptToken(login, getEncryptionKey()),
     id,
   ]);
   const logLines: string[] = [];
@@ -419,7 +421,7 @@ test('a stored login that is not JSON is unusable, and its text never reaches th
     setLogLevel(inheritedLogLevel);
   }
   expect(logLines.join('')).toContain('credential.oauth_decrypt_failed');
-  expect(logLines.join('')).not.toContain('secret-credential');
+  expect(logLines.join('')).not.toContain(login);
 });
 
 describe('defaults', () => {

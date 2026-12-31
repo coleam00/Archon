@@ -69,12 +69,15 @@ async function orphanIdentitiesOf(userId: string): Promise<void> {
   await getDatabase().query('PRAGMA foreign_keys = ON');
 }
 
-async function storedUserAndIdentityNames(): Promise<[string | null, string | null][]> {
-  return (await listUsersWithIdentities()).flatMap(user =>
-    user.identities.map((identity): [string | null, string | null] => [
-      user.display_name,
-      identity.platform_display_name,
-    ])
+/** Per platform user id: the name on its user and the name on the identity itself. */
+async function storedNames(): Promise<Record<string, [string | null, string | null]>> {
+  return Object.fromEntries(
+    (await listUsersWithIdentities()).flatMap(user =>
+      user.identities.map(identity => [
+        identity.platform_user_id,
+        [user.display_name, identity.platform_display_name],
+      ])
+    )
   );
 }
 
@@ -173,11 +176,14 @@ test('a sign-in fills a missing email and never replaces one already there', asy
 
   // Mapped before the email was known, as a trusted header maps a person: the next sign-in fills it.
   const unnamed = await findOrCreateUserByPlatformIdentity('web', 'bo');
+  const other = await findOrCreateUserByPlatformIdentity('web', 'cy');
   await findOrCreateUserByPlatformIdentity('web', 'bo', 'Bo', 'bo@example.test');
   expect(await getUserById(unnamed.id)).toMatchObject({
     display_name: 'Bo',
     email: 'bo@example.test',
   });
+  expect(await getUserById(created.id)).toEqual(created);
+  expect(await getUserById(other.id)).toEqual(other);
 
   // A GitHub profile's email stays.
   await updateUserGithubProfile(created.id, { email: 'ana@github.example' });
@@ -193,7 +199,8 @@ test.each(['telegram', 'matrix-chat'])(
     expect(logged('user.create_started')).toMatchObject([{ platform }]);
     expect(logged('user.create_completed')).toMatchObject([{ userId: created.id, platform }]);
 
-    expect(await findOrCreateUserByPlatformIdentity(platform, '7654321', 'Bob')).toEqual(created);
+    // Without a name, so that this sign-in cannot fill one the create failed to store.
+    expect(await findOrCreateUserByPlatformIdentity(platform, '7654321')).toEqual(created);
     expect(await listUsersWithIdentities()).toEqual([
       {
         ...created,
@@ -241,18 +248,24 @@ describe('a sign-in with a name', () => {
     { missing: 'neither', user: 'Kept', identity: 'Kept too', stored: ['Kept', 'Kept too'] },
   ] as const)('fills only what is missing: $missing', async ({ user, identity, stored }) => {
     const { id } = await findOrCreateUserByPlatformIdentity('slack', 'U123');
+    await linkPlatformIdentity(id, 'web', 'same-user');
+    await findOrCreateUserByPlatformIdentity('slack', 'other-user');
     await getDatabase().query('UPDATE remote_agent_users SET display_name = $1 WHERE id = $2', [
       user,
       id,
     ]);
     await getDatabase().query(
-      'UPDATE remote_agent_user_identities SET platform_display_name = $1 WHERE user_id = $2',
-      [identity, id]
+      "UPDATE remote_agent_user_identities SET platform_display_name = $1 WHERE platform_user_id = 'U123'",
+      [identity]
     );
 
     await findOrCreateUserByPlatformIdentity('slack', 'U123', 'Alice');
 
-    expect(await storedUserAndIdentityNames()).toEqual([[...stored]]);
+    expect(await storedNames()).toEqual({
+      U123: [...stored],
+      'same-user': [stored[0], null],
+      'other-user': [null, null],
+    });
   });
 
   test('succeeds when the name cannot be saved', async () => {
@@ -262,7 +275,7 @@ describe('a sign-in with a name', () => {
     expect(logged('user.profile_backfill_failed')).toMatchObject([
       { userId: user.id, err: { message: 'identity write refused' } },
     ]);
-    expect(await storedUserAndIdentityNames()).toEqual([[null, null]]);
+    expect(await storedNames()).toEqual({ U123: [null, null] });
   });
 });
 
@@ -305,17 +318,21 @@ describe('creating a user', () => {
 });
 
 test('an identity whose user is gone reads as null, and the next sign-in repairs it', async () => {
-  const gone = await findOrCreateUserByPlatformIdentity('slack', 'U123');
+  const other = await findOrCreateUserByPlatformIdentity('slack', 'other-user');
+  const gone = await findOrCreateUserByPlatformIdentity('slack', 'U123', 'Kept');
   await orphanIdentitiesOf(gone.id);
   expect(await findUserByPlatformIdentity('slack', 'U123')).toBeNull();
-  expect(await listUsersWithIdentities()).toEqual([]);
+  expect((await listUsersWithIdentities()).map(user => user.id)).toEqual([other.id]);
 
   const repaired = await findOrCreateUserByPlatformIdentity('slack', 'U123', 'Carol');
 
   expect(repaired).toMatchObject({ display_name: 'Carol', role: 'member' });
   expect(repaired.id).not.toBe(gone.id);
   expect(await findOrCreateUserByPlatformIdentity('slack', 'U123')).toEqual(repaired);
-  expect(await storedUserAndIdentityNames()).toEqual([['Carol', 'Carol']]);
+  expect(await storedNames()).toEqual({
+    U123: ['Carol', 'Kept'],
+    'other-user': [null, null],
+  });
   expect(logged('user.identity_orphan_repair_started')).toMatchObject([{ platform: 'slack' }]);
   expect(logged('user.identity_orphan_repair_completed')).toMatchObject([
     { userId: repaired.id, platform: 'slack' },
@@ -444,10 +461,14 @@ test('no log line carries a login, a name or an email', async () => {
       'Private Name',
       'private@example.test'
     );
-  // A lost race, a repair, a failed fill of the missing name, and a failed create.
+  // A lost race, a repair, a move and a relink, a failed fill of the missing name, and a failed
+  // create.
   const [user] = await Promise.all([signIn(), signIn()]);
   await orphanIdentitiesOf(user.id);
   await signIn();
+  await getDatabase().query("INSERT INTO remote_agent_users (id) VALUES ('new-owner')");
+  await linkPlatformIdentity('new-owner', 'github', 'private-login', 'Private Name', true);
+  await linkGithubIdentity('new-owner', 'private-login');
   await getDatabase().query('UPDATE remote_agent_user_identities SET platform_display_name = NULL');
   await refuseIdentity('UPDATE');
   await signIn();
@@ -464,6 +485,7 @@ test('no log line carries a login, a name or an email', async () => {
     'user.create_failed',
   ])
     expect(logged(event)).toHaveLength(1);
+  expect(logged('user.identity_linked')).toHaveLength(2);
   const written = logLines.join('');
   for (const value of ['private-login', 'Private Name', 'private@example.test'])
     expect(written).not.toContain(value);
