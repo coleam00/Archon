@@ -350,13 +350,13 @@ export function attentionStreamText(
     case 'degraded':
       if (line.reason === 'not_reading')
         return [
-          'This watch cannot read the store and shows nothing new until it can. It keeps trying, and says when it reads again. The operator log has the cause.',
+          'This watch cannot read the store and shows nothing new until it can. It keeps trying, and says when it reads again.',
         ];
       return [
         'Attention stream coverage may be incomplete because a run could not be read. Check the operator log; reconnect after repairing the read failure.',
       ];
     case 'reading':
-      return ['This watch reads again. What changed in between is shown above.'];
+      return ['This watch reads again. Nothing was lost: a change not shown yet follows.'];
     case 'bookmark':
       return [];
   }

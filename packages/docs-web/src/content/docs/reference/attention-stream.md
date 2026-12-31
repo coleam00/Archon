@@ -79,10 +79,13 @@ You get the open entries, `ready`, and then the changes after the cursor. If the
 Every level tells you, also the plain `--watch`:
 
 - `degraded` with the reason `not_reading` comes 30 to 40 seconds after the last completed read, whether the reads fail or hang. It comes once.
-- `reading` follows when the stream has caught up. What changed in between comes before it, so nothing is lost and you need not reconnect.
+- `reading` follows when the stream has caught up. Everything up to its `cursor` was sent, and later changes follow as usual, also some that happened during the outage. Nothing is lost and you need not reconnect.
 - `degraded` with the reason `run_unreadable` means there may be gaps. The operator log names the run that could not be read. Fix it, then reconnect from a cursor before the gap.
 
-The cause of either is in the server's log for the HTTP stream. The CLI writes its log to stderr, but not with `--json`: there, start the same watch without `--json` to see it.
+To find out why it is `not_reading`, read the log. For HTTP that is the server's. The CLI writes its log to stderr, but not with `--json`: start the same watch without `--json` and give it a minute.
+
+- When reads fail, the log has the store's error.
+- When it has `workflow.attention_watch_not_reading` and no read error, the reads hang. Check whether the database is locked or unreachable.
 
 So while a watch runs, its silence means that nothing in its scope needs you, except for what the stream never shows, such as `no_waker`. A watch that ended says nothing: start it again.
 

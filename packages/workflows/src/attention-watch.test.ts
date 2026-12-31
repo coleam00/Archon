@@ -2036,8 +2036,10 @@ describe('watchAttentionQueue', () => {
       const store = await makeStore();
       const failing: IWorkflowStore = Object.create(store);
       let down = false;
+      let reads = 0;
       const released = Promise.withResolvers<void>();
       failing.readWorkflowEventsAfter = async (cursor, options) => {
+        reads += 1;
         if (down && how === 'fails') throw new Error('private store detail');
         if (down) await released.promise;
         return store.readWorkflowEventsAfter(cursor, options);
@@ -2052,6 +2054,9 @@ describe('watchAttentionQueue', () => {
         down = false;
         released.resolve();
         await stream.next(line => line.type === 'reading');
+        // The third read from here starts only after two healthy polls finished.
+        const recoveredAt = reads;
+        while (reads < recoveredAt + 3) await Bun.sleep(5);
         const head = await store.getWorkflowEventHead();
         for (const level of ['quiet', 'notices', 'protocol'] as const) {
           const read = attentionWatchReader(level);
