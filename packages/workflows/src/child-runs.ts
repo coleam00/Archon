@@ -584,6 +584,7 @@ async function startChildRun(
     }
     return proceed(await recoverCancelledChildRun(launch, resumeChild.run, plan));
   } catch (err) {
+    if (isWorkflowExecutionInterruption(err)) throw err;
     return refuse(
       `Failed to create sub-run '${launch.args.childWorkflowName}': ${(err as Error).message}`
     );

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   executionClaim,
   WorkflowNotResumableError,
+  WorkflowRunPauseConflictError,
   continuablePauseCursor,
   deadlineWaitCursor,
   type IWorkflowStore,
@@ -120,6 +121,21 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       const resumed = await store.resumeWorkflowRun(run.id);
       expect(resumed.metadata.wait).toBeUndefined();
       expect((await store.getWorkflowRun(run.id))?.metadata.wait).toBeUndefined();
+    });
+
+    test('refuses to pause a run that is no longer running, changing nothing', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id);
+      const before = await store.getWorkflowRun(run.id);
+      const events = await store.listWorkflowEvents(run.id);
+      const refusal = await rejection(pauseAtAttention(store, run.id));
+      expect(refusal).toBeInstanceOf(WorkflowRunPauseConflictError);
+      expect(refusal).toMatchObject({
+        runId: run.id,
+        message: `Workflow run not found or not in running state (id: ${run.id})`,
+      });
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+      expect(await store.listWorkflowEvents(run.id)).toEqual(events);
     });
 
     test('refuses unknown wait fields without changing the run or events', async () => {

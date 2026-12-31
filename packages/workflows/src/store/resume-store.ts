@@ -7,7 +7,7 @@ export interface IRunResumeStore {
   /**
    * Flip a resumable run to `running`, mint a new execution claim and record the calling
    * process as its execution owner in the same update (`currentExecutionOwner`), or throw
-   * `WorkflowNotResumableError`. A failed or paused run resumes with or without a
+   * `WorkflowNotResumableError` (`WorkflowRunStateError` when the run is missing). A failed or paused run resumes with or without a
    * `cursor`. A `running` run resumes only with an `ownerless` cursor whose claim still
    * matches; the caller has checked that no owner answers for it, and an admitted one
    * keeps the resource slot it already holds. That cursor must carry the caller's held
@@ -47,7 +47,8 @@ export interface IRunResumeStore {
   releasePausedRunSlot(id: string, cursor: PauseCursor): Promise<{ released: boolean }>;
   /**
    * Claim an engine-cancelled fan-out child for immediate in-process recovery. Like a failed
-   * run's resume, it throws `ResumeCheckoutHeldError` while another run holds its checkout.
+   * run's resume, it throws `ResumeCheckoutHeldError` while another run holds its checkout. Any
+   * other run throws `WorkflowRunStateError`.
    */
   recoverCancelledFanOutRun(id: string, use?: CheckoutUse): Promise<CheckoutClaimedRun>;
 }

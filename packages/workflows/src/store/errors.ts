@@ -8,10 +8,24 @@ import { restartFrom } from '../schemas/restart-from';
 import { START_AGAIN_WITH } from '../run-failed-text';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
-/** Only a zero-row pause CAS produces this error; storage failures must propagate. */
-export class WorkflowRunPauseConflictError extends Error {
+/**
+ * A write refused because the run is missing or not in the state the write needs. Nothing was
+ * written. A storage failure is never this error.
+ */
+export class WorkflowRunStateError extends Error {
+  constructor(
+    public readonly runId: string,
+    message: string
+  ) {
+    super(message);
+    this.name = 'WorkflowRunStateError';
+  }
+}
+
+/** `pauseWorkflowRunForWait` refused a run that is no longer running. */
+export class WorkflowRunPauseConflictError extends WorkflowRunStateError {
   constructor(runId: string) {
-    super(`Workflow run not found or not in running state (id: ${runId})`);
+    super(runId, `Workflow run not found or not in running state (id: ${runId})`);
     this.name = 'WorkflowRunPauseConflictError';
   }
 }
@@ -25,7 +39,8 @@ export class WorkflowRunPauseConflictError extends Error {
 export class WorkflowNotResumableError extends Error {
   constructor(
     public readonly runId: string,
-    public readonly currentStatus: string
+    /** `unknown` when the run was gone by the time its status was read again. */
+    public readonly currentStatus: WorkflowRunStatus | 'unknown'
   ) {
     super(
       `Workflow run is not resumable (id: ${runId}, status: ${currentStatus}). ` +
