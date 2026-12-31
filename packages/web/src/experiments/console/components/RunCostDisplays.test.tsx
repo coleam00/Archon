@@ -42,7 +42,25 @@ const shownCost = (html: string): string | undefined => /Reported cost [^<]*/.ex
 
 afterEach(() => invalidate(K.run('run-1')));
 
-const endedRun = { ...detailFixture.run, metadata: { total_cost_usd: 1 } };
+/** A run that failed after $1 and was resumed: it runs again, and its stored total is still $1. */
+const resumedRun = {
+  ...detailFixture.run,
+  status: 'running' as const,
+  active_phase_started_at: '2026-10-05T10:00:30Z',
+  completed_at: null,
+  outcome: null,
+  completed_outcome: null,
+  attention: null,
+  terminal_record: null,
+  metadata: { total_cost_usd: 1 },
+};
+
+/** The same run once it has ended, with the total stored at its end. */
+const endedRun = {
+  ...detailFixture.run,
+  active_phase_started_at: resumedRun.active_phase_started_at,
+  metadata: { total_cost_usd: 3 },
+};
 
 for (const display of detailDisplays) {
   test.each([
@@ -53,7 +71,7 @@ for (const display of detailDisplays) {
       shown: 'Reported cost $0.036 (may be partial)',
     },
     { usage: costReport(null, 'unknown'), shown: undefined },
-  ])(`the ${display.name} of an ended run says $shown`, ({ usage, shown }) => {
+  ])(`the ${display.name} of a resumed run that ended says $shown`, ({ usage, shown }) => {
     const html = show(display, toRun({ ...endedRun, usage }));
     expect(shownCost(html)).toBe(shown);
     if (shown === undefined) expect(html).not.toContain('$');
@@ -62,18 +80,37 @@ for (const display of detailDisplays) {
 
 test('the page of a resumed run that still runs shows what it has cost so far, as not final', () => {
   const usage = costReport(3, 'unknown', [{ reason: 'run_not_ended' }]);
-  const run = toRun({ ...endedRun, status: 'running', usage });
+  const run = toRun({ ...resumedRun, usage });
   expect(shownCost(show(detailDisplays[0], run))).toBe('Reported cost $3.00 (not final)');
 });
 
 test.each([
-  { display: recentRow, status: 'completed', shown: 'Reported cost $1.00 (may be partial)' },
-  { display: activeCard, status: 'paused', shown: 'Reported cost $1.00 (may be partial)' },
-  { display: recentRow, status: 'running', shown: undefined },
-  { display: activeCard, status: 'running', shown: undefined },
-] as const)('the $display.name of a $status list row says $shown', ({ display, status, shown }) => {
-  const run = toRun({ ...endedRun, status, usage: undefined });
-  expect(shownCost(show(display, run))).toBe(shown);
+  {
+    name: 'recent row of a resumed run that ended',
+    display: recentRow,
+    run: endedRun,
+    shown: 'Reported cost $3.00 (may be partial)',
+  },
+  {
+    name: 'active card of a paused run',
+    display: activeCard,
+    run: { ...resumedRun, status: 'paused' as const },
+    shown: 'Reported cost $1.00 (may be partial)',
+  },
+  {
+    name: 'recent row of a resumed run that still runs',
+    display: recentRow,
+    run: resumedRun,
+    shown: undefined,
+  },
+  {
+    name: 'active card of a resumed run that still runs',
+    display: activeCard,
+    run: resumedRun,
+    shown: undefined,
+  },
+])('the $name says $shown', ({ display, run, shown }) => {
+  expect(shownCost(show(display, toRun({ ...run, usage: undefined })))).toBe(shown);
 });
 
 test('the result card of a run ended by its own cancel node says the workflow ended it, and why', () => {

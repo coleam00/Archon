@@ -188,10 +188,17 @@ describe('runMessageConversationId', () => {
 });
 
 describe('toRun — cost', () => {
+  /** A run that was resumed, with the total it stored when it last stopped. */
   const row = (status: Raw['status'], totalCost: unknown) => {
     const metadata: NonNullable<Raw['metadata']> = {};
     Object.assign(metadata, { total_cost_usd: totalCost });
-    return raw({ id: 'r1', workflow_name: 'plan', status, metadata });
+    return raw({
+      id: 'r1',
+      workflow_name: 'plan',
+      status,
+      metadata,
+      active_phase_started_at: '2026-06-05T10:05:00Z',
+    });
   };
 
   test.each([
