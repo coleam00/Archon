@@ -20,10 +20,14 @@ import { useEffect } from 'react';
 import { get, invalidate } from '../store/cache';
 import type { RunsAttention } from '../primitives/run';
 import { K } from './../store/keys';
+import type { components } from '@/lib/api.generated';
 import { withBasePath } from '@/lib/base-path';
 import { ATTENTION_SSE_PATH, DASHBOARD_SSE_PATH } from './sse-endpoints';
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
+
+/** The server's own name for the event, so a rename there fails the type-check here. */
+const MESSAGES_STORED: components['schemas']['MessagesStoredSseEvent']['type'] = 'messages_stored';
 
 interface ParsedEvent {
   type?: string;
@@ -281,7 +285,7 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
           });
           return;
         }
-        case 'messages_stored':
+        case MESSAGES_STORED:
           messagesDirty = true;
           break;
         case 'dag_node':
@@ -349,7 +353,7 @@ export function useConversationSSE(
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
 
       switch (ev.type) {
-        case 'messages_stored':
+        case MESSAGES_STORED:
           flushTimer ??= setTimeout(() => {
             flushTimer = null;
             invalidate(K.messages(conversationPlatformId));

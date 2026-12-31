@@ -3,6 +3,7 @@ import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import type { MessagesStoredSseEvent } from './conversation-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -231,7 +232,10 @@ export class MessagePersistence {
     if (stored) {
       void this.emitEvent(
         conversationId,
-        JSON.stringify({ type: 'messages_stored', timestamp: Date.now() })
+        JSON.stringify({
+          type: 'messages_stored',
+          timestamp: Date.now(),
+        } satisfies MessagesStoredSseEvent)
       );
     }
   }
