@@ -348,9 +348,10 @@ isolation) are reached only through the operator table, `operatorOperations` in
 
 `scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
 
-- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
-  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
-  table takes its entries from. The protected modules are the table's own imports, so a new
+- a CLI command, server route, the chat host, a chat command or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`, and `commands/` and
+  `command-handler.ts` in `packages/core/src/handlers`) imports at runtime a module the table
+  takes its entries from. The protected modules are the table's own imports, so a new
   entry module is protected the moment the table imports it. Type-only imports are allowed. A
   helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
   module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
@@ -366,9 +367,12 @@ isolation) are reached only through the operator table, `operatorOperations` in
     composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
     (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
     `cliHostWriters` (`utils/cli-host-writers.ts`);
-  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
-    composition or the file store's host; its writes are `chatWriters`
-    (`orchestrator/chat-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) and the chat commands
+    (`handlers/commands/`, `handlers/command-handler.ts`) may not import the SQL composition or
+    the file store's host; their writes are `chatWriters` (`orchestrator/chat-writers.ts`);
+- a reader module reaches a function an operation runs through its deps, such as
+  `deleteProject`. These are the functions a module on the table imports as a type only, so
+  import such an implementation with `type`: a runtime import there drops the protection;
 - the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
   operator declaration generates, or spells its route or method as anything but a literal.
 
@@ -393,7 +397,7 @@ command host. The CLI also runs the engine in-process, and the engine needs the 
 the modules that run it (run start and execution, run ownership, detached runs, continuations,
 waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
 are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
-exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+exempt from every rule but the first, and never hand a `WorkflowHost`, a store or
 `WorkflowDeps` to a command module. A route whose command runs on the engine calls an
 engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
 rather than build one itself. A module joins the engine host only when it holds the full host
@@ -402,8 +406,8 @@ schedule the operator set up once: the scheduled home backup (`commands/home-bac
 holds no host and reaches the backup operation's code directly. That is a change to the check,
 read in review. An engine-host entry whose file is gone fails the check.
 
-The chat host holds no workflow host: it reads the database modules and writes through
-`chatWriters`.
+The chat host and commands hold no workflow host: they read the database modules and write
+through `chatWriters`. A chat command that runs an operation takes the host's `OperatorDeps`.
 
 What stays around the table is on one closed list, `scripts/operator-surface-paths.ts`: each
 import, writer and Web route with its reason. A writer's entry names its surface and key

@@ -1422,7 +1422,7 @@ describe('POST /api/project/remove', () => {
   for (const failure of [
     new ActiveContainerEnvironmentsError(['new-container']),
     new ActiveWorktreeEnvironmentsError(['new-worktree']),
-    new ProjectCloneHoldsOtherCheckoutsError(['project other at /other']),
+    new ProjectCloneHoldsOtherCheckoutsError('codebase-uuid-1', ['project other at /other']),
     new ProjectClonePathUnreadableError('/other', new Error('EACCES')),
   ]) {
     test(`returns 409 for the refusal: ${failure.name}`, async () => {

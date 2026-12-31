@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import type { CommandReply, Conversation } from '../../types';
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-chat-commands-')));
@@ -57,7 +58,12 @@ async function write(file: string, body = 'Do the work.'): Promise<void> {
 }
 
 async function commands(): Promise<CommandReply> {
-  const reply = await handleCommand(conversation, '/commands', { kind: 'operator' });
+  const reply = await handleCommand(
+    conversation,
+    '/commands',
+    { kind: 'operator' },
+    unusedOperatorDeps
+  );
   if (reply.message === undefined) throw new Error('/commands did not answer with a message');
   return reply;
 }
