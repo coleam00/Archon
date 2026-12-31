@@ -3,6 +3,7 @@ import { hostname } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { withRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import type { StallMessageEventData } from '@archon/workflows/schemas/workflow-event';
 import { TOOL_CALL_ATTENTION_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
@@ -93,7 +94,15 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
           workflow_run_id: child.id,
           event_type: 'stall_message',
           step_name: 'work',
-          data: { message: spec.stallMessage },
+          data: {
+            sent: true,
+            sender: 'engine',
+            provider: 'claude',
+            count: 1,
+            limit: 2,
+            open: [],
+            text: spec.stallMessage,
+          } satisfies StallMessageEventData,
         });
       }
       if (spec.seenMinutesAgo !== undefined && spec.seenMinutesAgo !== null) {
@@ -171,7 +180,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
       expect(statusOut).not.toContain('end-turn');
       expect(statusOut).not.toContain('keep waiting');
       expect(statusOut).not.toContain('Tool calls need attention');
-      expect(statusOut).not.toContain('nudged stalled session');
+      expect(statusOut).not.toContain('Engine: ');
       expect(statusOut).not.toContain('continues by itself');
     });
   }
@@ -179,7 +188,14 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
   it('keeps present stall text and compact parent entry when the remote sub-run was seen just now', async () => {
     const { host, childIds } = await seedParentAndChildren({
       parentOwner: localOwner(424242),
-      children: [{ owner: { host: 'other-host', pid: 7 }, seenMinutesAgo: 1, stalled: true }],
+      children: [
+        {
+          owner: { host: 'other-host', pid: 7 },
+          seenMinutesAgo: 1,
+          stalled: true,
+          stallMessage: 'nudged stalled session',
+        },
+      ],
     });
     const childId = childIds[0];
 
@@ -196,6 +212,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     expect(statusOut).toContain('Tool calls need attention');
     expect(statusOut).toContain('end-turn');
     expect(statusOut).toContain('keep waiting');
+    expect(statusOut).toContain('Engine: ');
     expect(statusOut).toContain('continues by itself');
     expect(statusOut).not.toContain(`  ${childId}  child-wf`);
   });
@@ -223,6 +240,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     expect(statusOut).toContain('continues by itself');
     expect(statusOut).not.toContain('owner is gone');
     for (const childId of childIds) {
+      expect(getOut).toContain(`  ${childId}  child-wf`);
       expect(statusOut).not.toContain(`  ${childId}  child-wf`);
     }
   });

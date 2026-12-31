@@ -81,15 +81,16 @@ export function resumedOverElsewhereLines(subRuns: readonly UnfinishedSubRun[]):
 }
 
 /**
- * What `workflow get` and `workflow status` say of a run blocked on sub-runs (`block`): the text
- * every surface has for it, then each unfinished sub-run. While a sub-run's process is quiet on
- * another host, nobody can say that the run goes on by itself, so that text gives way.
+ * `workflow get` lists every unfinished sub-run. `workflow status` already shows them, so it
+ * repeats the list only when a quiet process on another host may need someone to act.
  */
 export function blockedParentLines(
   block: Parameters<typeof childBlockLines>[0],
-  subRuns: readonly UnfinishedSubRun[]
+  subRuns: readonly UnfinishedSubRun[],
+  list: 'always' | 'when_quiet' = 'always'
 ): string[] {
   const isQuiet = subRuns.some(subRun => subRun.elsewhere?.quiet === true);
+  if (list === 'when_quiet' && !isQuiet) return childBlockLines(block);
   return [
     ...(isQuiet
       ? [
