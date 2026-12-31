@@ -2,8 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
-import { RunsPage, filterRuns } from './RunsPage';
-import { invalidate, set, subscribeKey } from '../store/cache';
+import { invalidate, subscribeKey } from '../store/cache';
 import { K } from '../store/keys';
 import { toRun, type Run } from '../primitives/run';
 import { listRunsNeedingAttention } from '../skills/runs';
@@ -92,47 +91,6 @@ test('the console attention skill uses the unpaged endpoint and preserves its AP
   }
 });
 
-test('the Running tab keeps a run that finished while the page was open, and only that', () => {
-  const finished = (id: string, completed_at: string) =>
-    toRun({
-      id,
-      workflow_name: 'quick',
-      codebase_id: null,
-      status: 'completed',
-      started_at: '2026-10-12T00:00:00.000Z',
-      completed_at,
-    });
-  const runs = [
-    finished('before-open', '2026-10-12 00:00:05'),
-    finished('after-open', '2026-10-12 00:01:05'),
-  ];
-  const opened = Date.parse('2026-10-12T00:01:00.000Z');
-  expect(filterRuns(runs, 'running', '', opened).map(run => run.id)).toEqual(['after-open']);
-  expect(filterRuns(runs, 'paused', '', opened)).toEqual([]);
-});
-
-test('search finds a run by what its card leads with: item title, item key or input', () => {
-  const run = (id: string, extra: Record<string, string>) =>
-    toRun({
-      id,
-      workflow_name: 'build',
-      codebase_id: null,
-      status: 'running',
-      started_at: '2026-10-12T00:00:00.000Z',
-      ...extra,
-    });
-  const runs = [
-    run('titled', { item_key: 'issue-3', item_title: '#3 Version history for jellies' }),
-    run('keyed', { item_key: 'issue-12' }),
-    run('input', { user_message: 'Rotate the staging key' }),
-  ];
-  const ids = (query: string) => filterRuns(runs, 'all', query, 0).map(r => r.id);
-  expect(ids('JELLIES')).toEqual(['titled']);
-  expect(ids('issue-12')).toEqual(['keyed']);
-  expect(ids('staging key')).toEqual(['input']);
-  expect(ids('nothing like this')).toEqual([]);
-});
-
 function renderFeed(runs: Run[], expanded: boolean, view: RunsView = 'cards'): string {
   return renderToStaticMarkup(
     <MemoryRouter>
@@ -181,32 +139,6 @@ test('the cards view caps its width and the rows view does not', () => {
   });
   expect(renderFeed([running], false, 'cards')).toContain('max-w-280');
   expect(renderFeed([running], false, 'rows')).not.toContain('max-w-280');
-});
-
-test('the runs page starts compact and offers one details switch', () => {
-  set(K.runs('all'), {
-    runs: [
-      toRun({
-        id: 'only-run',
-        workflow_name: 'implement',
-        codebase_id: null,
-        status: 'running',
-        started_at: '2026-10-12T00:00:00.000Z',
-      }),
-    ],
-    total: 1,
-    counts: { all: 1, running: 1, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
-  });
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <RunsPage />
-    </MemoryRouter>
-  );
-  expect(html.match(/role="switch"/g)).toHaveLength(1);
-  expect(html).toContain('aria-checked="false"');
-  expect(html).toContain('Show details');
-  expect(html).toContain('data-run-id="only-run"');
-  expect(html).not.toContain('>Cancel<');
 });
 
 test.each([...RUNS_VIEWS])(

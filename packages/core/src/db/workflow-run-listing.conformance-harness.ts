@@ -115,6 +115,11 @@ export function describeRunItemListingConformance(
         item_key: null,
         item_title: null,
       });
+      for (const search of ['ACME/web#7', 'VERSION history']) {
+        const found = await store.listWorkflowRuns({ search });
+        expect(found.runs.map(run => run.id)).toEqual([onItem.id]);
+        expect([found.total, found.counts.all]).toEqual([1, 1]);
+      }
 
       // The paused-run read the attention queue uses joins the item the same way.
       for (const id of [onItem.id, child.id]) {

@@ -9149,11 +9149,15 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          status?: components['schemas']['WorkflowRunStatus'];
+          /** @description Keep only the runs in one of these statuses, comma-separated (pending, running, completed, failed, cancelled, paused). The counts per status ignore it. */
+          status?: string;
           codebaseId?: string;
+          /** @description Keep only the runs whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored. */
           search?: string;
           after?: string;
           before?: string;
+          /** @description Keep only the runs that ended at or after this time, an ISO date. */
+          endedAfter?: string;
           /** @description Page size, 1 to 200, default 50. */
           limit?: number;
           offset?: number | null;
@@ -25895,8 +25899,6 @@ export interface components {
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
       progress: components['schemas']['RunProgress'];
     };
-    /** @enum {string} */
-    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;
@@ -26044,6 +26046,8 @@ export interface components {
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     RunRecords: {
       records: components['schemas']['RunRecord'][];
       missing: string[];

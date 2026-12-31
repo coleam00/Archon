@@ -35,7 +35,7 @@ afterAll(async () => {
 test('the runs feed is refetched on a timer while it lists a running run, and not otherwise', async () => {
   const load = mock(async () => 'feed');
   function Feed({ hasRunning }: { hasRunning: boolean }): ReactElement {
-    useEntity(K.runs('refresh-test'), load);
+    useEntity(K.activeRuns('refresh-test'), load);
     useRunsRefresh('refresh-test', hasRunning);
     return <div />;
   }

@@ -3,11 +3,12 @@
  * marketplace lists. It changes nothing: each action is an `archon` command to copy and run
  * on the machine Archon runs on.
  */
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { ReadFailure } from '../components/ReadFailure';
 import * as skill from '../skills';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
 import { invalidate, useEntity } from '../store/cache';
+import { usePausedText } from '../lib/use-paused-text';
 import { K } from '../store/keys';
 
 type Installed = InstalledPlugins['plugins'][number];
@@ -290,21 +291,10 @@ function UpdateLine({
   }
 }
 
-/** How long typing must pause before the server is asked. */
-const SEARCH_PAUSE_MS = 250;
-
 /** The marketplace and its search, which the server answers with the rule the CLI uses. */
 function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(query.trim());
-    }, SEARCH_PAUSE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [query]);
+  const search = usePausedText(query.trim());
   const market = useEntity(K.pluginSearch(search), () => skill.listMarketplace(search), {
     revalidateOnSubscribe: true,
   });

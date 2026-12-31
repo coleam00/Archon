@@ -13,6 +13,7 @@ import {
   workflowWaitDue,
   type WorkflowRun,
 } from '../schemas/workflow-run';
+import { isTerminalRunStatus } from '../schemas/run-status';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import type { DashboardWorkflowRun, ListedWorkflowRun } from '../schemas/workflow-run-listing';
@@ -328,17 +329,27 @@ export function createTransactionReads(
       const nonLeaves = new Set(
         excludedLeafStatuses.size > 0 ? [...runs.values()].map(run => run.parent_run_id) : []
       );
+      const search = foldAsciiCase(options?.search ?? '');
+      const projectNames = new Map<string, string>();
+      if (search !== '')
+        for (const id of new Set([...runs.values()].flatMap(run => run.codebase_id ?? [])))
+          projectNames.set(id, foldAsciiCase((await getCodebase(id))?.name ?? ''));
       const scoped = [...runs.values()].filter(
         run =>
           (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
           (parents === undefined ||
             (run.parent_run_id !== null && parents.has(run.parent_run_id))) &&
           (!excludedLeafStatuses.has(run.status) || nonLeaves.has(run.id)) &&
-          (!options?.search ||
-            foldAsciiCase(run.workflow_name).includes(foldAsciiCase(options.search)) ||
-            foldAsciiCase(run.user_message).includes(foldAsciiCase(options.search))) &&
+          // This store holds no items, so there is no item key or title to search.
+          (search === '' ||
+            foldAsciiCase(run.workflow_name).includes(search) ||
+            foldAsciiCase(run.user_message).includes(search) ||
+            foldAsciiCase(run.id).startsWith(search) ||
+            projectNames.get(run.codebase_id ?? '')?.includes(search)) &&
           (!options?.after || run.started_at >= options.after) &&
-          (!options?.before || run.started_at < options.before)
+          (!options?.before || run.started_at < options.before) &&
+          (!options?.endedAfter ||
+            (isTerminalRunStatus(run.status) && endedAt(run) >= options.endedAfter.getTime()))
       );
       const counts = {
         all: scoped.length,
