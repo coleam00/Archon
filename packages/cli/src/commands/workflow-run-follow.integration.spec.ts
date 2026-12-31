@@ -43,6 +43,10 @@ function scratch(): Scratch {
   const workflows = join(repo, '.archon', 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'ok.yaml'), workflow('ok', 'echo follow-$ARGUMENTS'));
+  writeFileSync(
+    join(workflows, 'ignored.yaml'),
+    `${workflow('ignored', 'echo hello')}    env: { R: dropped }\n`
+  );
   writeFileSync(join(workflows, 'fails.yaml'), workflow('fails', 'exit 3'));
   writeFileSync(
     join(workflows, 'halts.yaml'),
@@ -151,6 +155,25 @@ test('--no-follow returns the run id once the start is admitted', async () => {
   // Returned while the run is still on its way: it has not completed yet.
   expect(runRows(s).find(row => row.id === result.runId)?.status).not.toBe('completed');
   await runStatus(s, result.runId, status => status === 'completed');
+}, 90_000);
+
+test('names an ignored key on stderr however it starts, and the run keeps it', async () => {
+  const s = await registered(scratch());
+  const named = "Node 'step': unknown key 'env' will be ignored.";
+  for (const flags of [[], ['--no-follow'], ['--json']]) {
+    const started = await cli(s, start('ignored', ...flags));
+    expect(started.exitCode).toBe(0);
+    expect(started.stderr).toContain(named);
+    if (!flags.includes('--json')) continue;
+    const { runId } = JSON.parse(started.stdout) as { runId: string };
+    await runStatus(s, runId, status => status === 'completed');
+    const shown = await cli(s, ['workflow', 'get', runId, '--verbose']);
+    expect(shown.stdout).toMatch(/Ignored keys \(1\):\n.*unknown key 'env'/);
+    const read = await cli(s, ['workflow', 'get', runId, '--verbose', '--json']);
+    expect(JSON.parse(read.stdout)).toMatchObject({
+      parseWarnings: [expect.stringContaining(named)],
+    });
+  }
 }, 90_000);
 
 test('Ctrl-C stops following and leaves the run running', async () => {

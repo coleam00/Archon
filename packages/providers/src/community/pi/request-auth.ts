@@ -310,12 +310,16 @@ function stripPiJsonComments(raw: string): string {
 
 const AUTH_HEADER_NAMES = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'];
 
-/** Strip the entry's own credentials, and its models' and overrides', so the delivered one wins. */
+/**
+ * Strip the entry's own credentials, and those of every object one level inside its blocks (its
+ * models and each kind of model override), so the delivered one wins. Pi owns the names of those
+ * blocks and adds new ones, so none is named here.
+ */
 function removeCompetingAuth(providerEntry: Record<string, unknown>): void {
-  const { models, modelOverrides } = providerEntry;
-  const overrides =
-    modelOverrides && typeof modelOverrides === 'object' ? Object.values(modelOverrides) : [];
-  for (const entry of [providerEntry, ...(Array.isArray(models) ? models : []), ...overrides]) {
+  const nested = Object.values(providerEntry).flatMap((block): unknown[] =>
+    block && typeof block === 'object' ? Object.values(block) : []
+  );
+  for (const entry of [providerEntry, ...nested]) {
     if (entry && typeof entry === 'object') removeAuth(entry as Record<string, unknown>);
   }
 }

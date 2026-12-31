@@ -39,7 +39,8 @@ import type { PlainExit } from '../utils/exit-codes';
  * read (or that shares its source with another of its form) is listed under `unread`, with why
  * and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
- * wherever they live, is listed under `bindings` (`checkFireBindings`). `events` is what
+ * wherever they live, is listed under `bindings` (`checkFireBindings`), and so is each installed
+ * timer whose file has no `schedule`, which fails the check. `events` is what
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
  * binding file that does not load, an old sources file still named, and a running watcher that
  * runs another set than the files hold each fail the check. `stops`

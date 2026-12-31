@@ -13,6 +13,7 @@ import { snapshotNote } from '@archon/core/operations/start-retry';
 import {
   inspectStartCommand,
   refusalRetryCommand,
+  replacedStartText,
   type StartName,
   startText,
 } from '@archon/workflows/start-commands';
@@ -143,9 +144,7 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
   const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
   switch (binding.status) {
     case 'complete':
-      return binding.withdrawn
-        ? `${subject} was ${binding.refusal === null ? '' : 'refused, then '}withdrawn before it ran.`
-        : admissionLine(subject, name, binding.disposition);
+      return endedLine(subject, binding) ?? admissionLine(subject, name, binding.disposition);
     case 'pending':
     case 'failed':
       if (binding.error !== null)
@@ -160,6 +159,16 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
     case 'unmatched':
       return `${subject} was not started: no binding matched.`;
   }
+}
+
+/** A start that ended without a run, withdrawn or replaced; undefined for one that was prepared. */
+function endedLine(
+  subject: string,
+  { replacedBy, withdrawn, refusal }: AttentionStart['bindings'][number]
+): string | undefined {
+  if (replacedBy !== null) return `${subject} ${replacedStartText(replacedBy)}.`;
+  if (!withdrawn) return undefined;
+  return `${subject} was ${refusal === null ? '' : 'refused, then '}withdrawn before it ran.`;
 }
 
 /**

@@ -108,7 +108,7 @@ archon workflow get "$id" --json | jq -e '.status == "completed" and .outcome !=
 ```
 
 - **In CI, keep `--no-worktree`.** The run then works on the commit that is checked out, also in a shallow clone. Without it, a run gets a new worktree cut from the base branch. It checks that code and not yours, and can pass. In a shallow clone it is refused.
-- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine.
+- With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine. Workflow keys that Archon ignores are named on stderr, so stdout stays one JSON document.
 - Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` exits 1.
 - `workflow wait` returns when the run ends or needs someone. Without `--timeout <seconds>` it waits as long as that takes. If your shell gives up first, call it again. The run does not notice.
 - `outcome` is `succeeded`, `failed`, or null when the workflow declares no verdict. A workflow that ends in one of several named outcomes has the name in `completed_outcome`.

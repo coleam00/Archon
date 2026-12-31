@@ -3664,6 +3664,9 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly restartOf?: string;
+        readonly timer?: boolean;
+        readonly standsAlone?: boolean;
+        readonly laterRun?: string;
         readonly retryable: boolean;
       }>;
       readonly cause?: string;
@@ -3811,6 +3814,9 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly restartOf?: string;
+        readonly timer?: boolean;
+        readonly standsAlone?: boolean;
+        readonly laterRun?: string;
         readonly retryable: boolean;
       };
       readonly messages?: {
@@ -5476,6 +5482,9 @@ declare module 'archon:script' {
             readonly workflow: string;
           };
           readonly restartOf?: string;
+          readonly timer?: boolean;
+          readonly standsAlone?: boolean;
+          readonly laterRun?: string;
           readonly retryable: boolean;
         }>;
         readonly cause?: string;
@@ -5623,6 +5632,9 @@ declare module 'archon:script' {
             readonly workflow: string;
           };
           readonly restartOf?: string;
+          readonly timer?: boolean;
+          readonly standsAlone?: boolean;
+          readonly laterRun?: string;
           readonly retryable: boolean;
         };
         readonly messages?: {

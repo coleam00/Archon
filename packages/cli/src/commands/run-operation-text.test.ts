@@ -160,6 +160,7 @@ async function queuedTexts(
           blocker: { kind: 'run' as const, id: 'holder' },
         },
         withdrawn: false,
+        replacedBy: null,
       },
     ],
   };
