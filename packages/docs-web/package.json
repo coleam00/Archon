@@ -24,6 +24,9 @@
       "src/data/plugins.test.ts",
       "src/data/plugin-installs.test.ts",
       "src/data/plugin-release.test.ts"
+    ],
+    [
+      "src/links.test.ts"
     ]
   ]
 }

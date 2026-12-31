@@ -141,7 +141,8 @@ export const workflowInputSpecSchema = z.object({
   session: z.boolean().optional(),
   required: z.boolean().optional(),
   // Any JSON-compatible value (#2637): a boolean/number/array default keeps its
-  // logical type through the input contract instead of arriving as text.
+  // logical type through the input contract instead of arriving as text. Except a number
+  // default of an input that is also a pack setting: `parseInputs` makes it its written text.
   default: jsonValueSchema.optional(),
   description: z.string().optional(),
   /**

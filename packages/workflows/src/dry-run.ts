@@ -2,7 +2,7 @@
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
-import { validateStructuredOutput } from './structured-output';
+import { validateNodeOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -127,7 +127,7 @@ function resolveDryRunOutcome(
   const structured = selectedOutput.structuredOutput;
   if (
     selectedNode?.output_format === undefined ||
-    !validateStructuredOutput(structured, selectedNode.output_format).valid
+    !validateNodeOutput(selectedNode, structured).valid
   ) {
     return null;
   }

@@ -146,6 +146,24 @@ function publishTriggerHostFile(
 }
 
 /**
+ * The host already chosen for this install: the `ARCHON_TRIGGER_HOST` pin, else the one
+ * `trigger-host.json` keeps, else null. Writes nothing. Throws when the file does not read,
+ * under the pin too.
+ */
+function chosenTriggerHost(env: NodeJS.ProcessEnv = process.env): InstallTriggerHost | null {
+  const file = readTriggerHostFile(getTriggerHostPath());
+  const pinned = env.ARCHON_TRIGGER_HOST?.trim();
+  if (pinned)
+    return {
+      hostId: pinned,
+      adoptedHostIds: file?.adoptedHostIds ?? [],
+      fileHostIds: file?.fileHostIds ?? [],
+      from: 'ARCHON_TRIGGER_HOST',
+    };
+  return file && { ...file, fileHostIds: file.fileHostIds ?? [], from: 'trigger-host.json' };
+}
+
+/**
  * The host this install records its starts on, and the other ids it still drains. Creates
  * `trigger-host.json` on first use unless `ARCHON_TRIGGER_HOST` is set, and otherwise never
  * writes it (`rememberFileHosts` does). Throws when the file does not read: it is
@@ -156,20 +174,15 @@ export async function installTriggerHost(
   env: NodeJS.ProcessEnv = process.env,
   machineName: () => string = hostname
 ): Promise<InstallTriggerHost> {
-  const path = getTriggerHostPath();
-  const pinned = env.ARCHON_TRIGGER_HOST?.trim();
-  let file = readTriggerHostFile(path);
-  if (pinned)
-    return {
-      hostId: pinned,
-      adoptedHostIds: file?.adoptedHostIds ?? [],
-      fileHostIds: file?.fileHostIds ?? [],
-      from: 'ARCHON_TRIGGER_HOST',
-    };
-  if (!file) {
-    const named = await readTriggerFileHosts(getTriggersPath());
-    file = await createTriggerHostFile(store, path, machineName().trim(), named.hostIds);
-  }
+  const chosen = chosenTriggerHost(env);
+  if (chosen) return chosen;
+  const named = await readTriggerFileHosts(getTriggersPath());
+  const file = await createTriggerHostFile(
+    store,
+    getTriggerHostPath(),
+    machineName().trim(),
+    named.hostIds
+  );
   return { ...file, fileHostIds: file.fileHostIds ?? [], from: 'trigger-host.json' };
 }
 
@@ -261,6 +274,34 @@ export function serverDrainedHosts({
  */
 export async function drainedHosts(store: RecordedHostsStore): Promise<ReadonlySet<string>> {
   return new Set((await installHosts(store)).hostIds);
+}
+
+/** The hosts this install drains, as far as they can be known now. */
+export interface KnownDrainedHosts {
+  hostIds: ReadonlySet<string>;
+  /** False only when the triggers directory cannot be listed: its files may name other hosts. */
+  complete: boolean;
+}
+
+/**
+ * `drainedHosts` for the attention queue, which still lists everything else while the triggers
+ * directory cannot be listed. The hosts are then the ones `trigger-host.json` keeps, which this
+ * does not write, and `complete` is false: a host outside them may be one only an unlisted file
+ * names. The queue's `unread_trigger_files` item reports the directory. Any other fault throws.
+ */
+export async function knownDrainedHosts(store: RecordedHostsStore): Promise<KnownDrainedHosts> {
+  try {
+    return { hostIds: await drainedHosts(store), complete: true };
+  } catch (error) {
+    // This read throws only when the directory cannot be listed; a broken file is one of its failures.
+    const listed = await readTriggerFileHosts(getTriggersPath()).then(
+      () => true,
+      () => false
+    );
+    if (listed) throw error;
+  }
+  const chosen = chosenTriggerHost();
+  return { hostIds: new Set(chosen ? keptHosts(chosen) : []), complete: false };
 }
 
 /**

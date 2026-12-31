@@ -108,6 +108,12 @@ change's commits:
 `Ratchet-Allow: <path>` for a file's length, `Ratchet-Allow: <path>:<function>` for a function,
 using the names the failure prints.
 
+The same command holds the docs site. An operator page may not grow above 3,000 words, nor all of
+them together above 100,000 (`upgrading/`, `contributing/`, `brand/` and generated pages are
+exempt); waive either with `Ratchet-Allow: <page path>` or
+`Ratchet-Allow: packages/docs-web/src/content/docs`, and give the reason in that commit's message.
+It also fails on an internal link to a page or heading that does not exist, which no trailer waives.
+
 The SDK check reads exported types from installed provider SDK declarations and scans
 tracked and untracked TypeScript sources outside `packages/providers/`. Import SDK
 types instead of declaring copies. Independent same-name types and necessary SDK-free

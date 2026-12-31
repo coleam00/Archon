@@ -1,6 +1,6 @@
 import type { ProviderFailure, TokenUsage } from '@archon/provider-contract';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
-import { validateStructuredOutput } from '../../../structured-output';
+import { validateNodeOutput } from '../../../structured-output';
 import { canonicalValueText } from '../../../output-ref';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
@@ -378,7 +378,7 @@ function acceptStructuredOutput(
     };
   }
   let schemaCompileError: string | undefined;
-  const validation = validateStructuredOutput(payload, pc.node.output_format ?? {}, compileMsg => {
+  const validation = validateNodeOutput(pc.node, payload, compileMsg => {
     schemaCompileError = compileMsg;
   });
   if (schemaCompileError !== undefined) {

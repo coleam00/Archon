@@ -3,7 +3,7 @@ import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { validateStructuredOutput } from '../../../structured-output';
+import { validateNodeOutput } from '../../../structured-output';
 import type { ExecNode, SkipCause, WorkflowRun } from '../../../schemas';
 import {
   declaredOutputPathsFromSchema,
@@ -71,8 +71,8 @@ export interface CertifiedExecOutput {
  * Certify a `bash:`/`script:` node's stdout against the schema it declared (#2453).
  *
  * A deterministic producer that declares `output_format` owns a result contract exactly
- * like an AI producer does: its stdout must parse as ONE strict JSON document, satisfy the
- * shared ajv gate, and become the same logical-value + canonical-text + declared-fields
+ * like an AI producer does: its stdout must parse as ONE strict JSON document, pass the
+ * shared output check (`validateNodeOutput`), and become the same logical-value + canonical-text + declared-fields
  * triple `executeAgentNode` returns. There is no fence stripping, no `jsonrepair` tier and
  * no reask — those exist because a model improvises; stdout that does not match the script's
  * own declaration is a bug in the script, and retrying it would only cost time.
@@ -103,7 +103,7 @@ export function certifyExecOutput(
   const value = parsed as JsonValue;
 
   let schemaCompileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, compileMsg => {
+  const validation = validateNodeOutput(node, value, compileMsg => {
     schemaCompileError = compileMsg;
   });
   if (schemaCompileError !== undefined) {
