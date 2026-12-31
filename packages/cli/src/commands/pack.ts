@@ -71,6 +71,7 @@ import {
 } from '@archon/workflows/pack-graph';
 import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
 import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
   listInstalledPacks,
   liveSourceRoots,
   looseFilesOfPack,
@@ -452,7 +453,9 @@ async function installedVersion(
 ): Promise<string | undefined> {
   const [copy, ...others] = loaded;
   if (copy === undefined || others.length > 0 || copy.source !== 'installed') return undefined;
-  const { packs } = await listInstalledPacks(liveSourceRoots(cwd).installed);
+  const { packs } = await listInstalledPacks(
+    liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG).installed
+  );
   const record = packs.find(pack => pack.key === copy.key)?.record;
   return record && 'commit' in record ? record.commit : undefined;
 }
@@ -463,7 +466,7 @@ async function findPack(
   explicitSource: boolean
 ): Promise<DeclaredPack> {
   const discovered = await loadWorkflows(cwd, loadConfig);
-  const roots = liveSourceRoots(cwd);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const looseFiles = await looseFilesOfPack(roots, packKey);
   const workflows = packWorkflows(discovered, packKey, cwd, looseFiles);
   const copies = await packCopies(discovered, roots, packKey);

@@ -1,6 +1,6 @@
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import { listCommands, type CommandListing } from '@archon/workflows/command-resolution';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
 import type { CommandReply, Conversation } from '../../types';
 import { loadConfig } from '../../config/config-loader';
 import { workingDirectoryRefusal } from '../../utils/conversation-directory';
@@ -145,8 +145,9 @@ export async function listProjectCommands(
       workingDirectoryRefusal
     );
     if (refusal !== undefined) return { success: false, message: refusal };
-    const { commands: configured } = await loadConfig(root);
-    listing = await listCommands(liveSourceRoots(root), { commandFolder: configured.folder });
+    listing = await listCommands(
+      liveSourceRoots(root, workflowSourceConfigFrom(await loadConfig(root)))
+    );
   } catch (error) {
     const err = toError(error);
     getLog().error({ err, codebaseId: conversation.codebase_id }, 'cmd.commands_list_failed');

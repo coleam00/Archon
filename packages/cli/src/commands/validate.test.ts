@@ -26,12 +26,19 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
 }));
 
 const mockLoadConfig = mock((_cwd?: string) =>
-  Promise.resolve({
-    assistant: 'claude' as string | undefined,
+  Promise.resolve<{
+    assistant: string | undefined;
+    aliases: object;
+    tiers: object;
+    assistants: Record<string, object>;
+    commands?: { folder?: string };
+    envVars: Record<string, string> | undefined;
+  }>({
+    assistant: 'claude',
     aliases: {},
     tiers: {},
-    assistants: { claude: {} } as Record<string, object>,
-    envVars: undefined as Record<string, string> | undefined,
+    assistants: { claude: {} },
+    envVars: undefined,
   })
 );
 
@@ -1464,17 +1471,22 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('reads each config once and hands discovery the loaded value', async () => {
+  test('reads each config once and hands discovery roots carrying its settings', async () => {
     const source = await mkdtemp(join(tmpdir(), 'archon-cli-validate-source-'));
     const projectConfig = { assistant: 'claude', aliases: {}, tiers: {}, assistants: {} };
-    mockLoadConfig.mockResolvedValue({ ...projectConfig, envVars: undefined });
+    mockLoadConfig.mockResolvedValue({
+      ...projectConfig,
+      commands: { folder: 'tools/cmds' },
+      envVars: undefined,
+    });
     try {
       await validateWorkflowsCommand(validationCwd);
       expect(mockLoadConfig.mock.calls).toEqual([[validationCwd]]);
-      // Discovery gets the loaded value, not another read.
-      const discoveryLoad = mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[1];
-      expect(await discoveryLoad?.(validationCwd)).toMatchObject(projectConfig);
-      expect(mockLoadConfig).toHaveBeenCalledTimes(1);
+      // Discovery reads its settings off the roots, so it does not load the config again.
+      expect(mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[2]).toMatchObject({
+        project: validationCwd,
+        config: { command_folder: 'tools/cmds' },
+      });
 
       mockLoadConfig.mockClear();
       await validateWorkflowsCommand(

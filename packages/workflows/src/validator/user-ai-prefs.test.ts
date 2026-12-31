@@ -16,7 +16,6 @@ type TestWorkflow = Omit<Parameters<typeof makeTestWorkflow>[0], 'name'> & { mod
 
 const validate = (workflow: ResolvedWorkflow, config: ValidationConfig) =>
   validateWorkflowResources(workflow, import.meta.dir, providerRegistry, {
-    loadDefaultCommands: false,
     assistant: 'claude',
     ...config,
   });
