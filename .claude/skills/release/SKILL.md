@@ -320,15 +320,17 @@ file's own section order is what makes breaking changes appear first on the rele
 Leave the `[Unreleased]` header with nothing under it.
 
 5. **Upgrade notes** (`packages/docs-web/upgrade-notes/`), put on the page of the release they
-   ship in. A patch release with no notes needs no page. When the page does not exist, create it
-   first with the frontmatter and opening of the newest page, with its own version in the title
-   and `description`, and a `sidebar.order` one lower than that page's:
+   ship in: `<major>-<minor>.md`, or `<major>-<minor>-<patch>.md` for a patch release, because
+   `archon update` shows a page by the version in its name. A patch release with no notes needs
+   no page. When the page does not exist, create it first from the newest page: its frontmatter
+   and opening, with the new versions in the title, the `description` and the opening, and a
+   `sidebar.order` that sorts it above that page:
 
    ```bash
-   PAGE=packages/docs-web/src/content/docs/upgrading/<major>-<minor>.md
-   for note in $(ls packages/docs-web/upgrade-notes | grep -v '^README.md$' | sort -n); do
-     { printf '\n'; cat "packages/docs-web/upgrade-notes/$note"; } >> "$PAGE"
-     git rm -q "packages/docs-web/upgrade-notes/$note"
+   PAGE=packages/docs-web/src/content/docs/upgrading/<page>.md
+   test -f "$PAGE" && for note in $(ls packages/docs-web/upgrade-notes | grep -v '^README.md$' | sort -n); do
+     { printf '\n'; cat "packages/docs-web/upgrade-notes/$note"; } >> "$PAGE" &&
+       git rm -q "packages/docs-web/upgrade-notes/$note" || break
    done
    bun run check:ratchet   # checks every internal link on the page
    ```
