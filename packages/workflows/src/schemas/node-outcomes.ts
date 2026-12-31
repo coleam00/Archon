@@ -21,7 +21,8 @@ export type NodeOutcome = z.infer<typeof nodeOutcomeSchema>;
 /**
  * The on-disk observation delivered as `$NODE_OUTCOMES_FILE`. `run_id` lets a consumer
  * reject a listing handed to it out of scope; `first_failed_node` is the step path of the
- * earliest recorded failure, as in the terminal record.
+ * earliest recorded failure. Unlike the terminal record's, it can be one a join took: a node
+ * that reads the listing may want every failure.
  */
 export const nodeOutcomesListingSchema = z.object({
   run_id: terminalRecordSchema.shape.run_id,
