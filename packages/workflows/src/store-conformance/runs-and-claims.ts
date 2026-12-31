@@ -447,21 +447,21 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       ).toEqual(baseline);
       await store.updateWorkflowRun(run.id, {
         status: 'running',
-        output_root: '/first',
-        working_path: '/first',
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true },
       });
       await store.updateWorkflowRun(run.id, {
-        output_root: '/second',
-        working_path: '/second',
+        output_root: '/second/output',
+        working_path: '/second/checkout',
         metadata: { extra: true },
       });
       const updated = await store.getWorkflowRun(run.id);
       expect(updated).toMatchObject({
         status: 'running',
         completed_at: null,
-        output_root: '/first',
-        working_path: '/first',
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true, extra: true },
       });
       await store.updateWorkflowRun(run.id, {});

@@ -588,7 +588,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
-  describeSqlRunWriteFailureConformance(makeHarness);
+  describeSqlRunWriteFailureConformance(makeOwnHarness);
   describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
