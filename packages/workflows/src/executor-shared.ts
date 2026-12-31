@@ -332,7 +332,14 @@ export function formatSubprocessFailure(
   err: Partial<
     Pick<
       RawSubprocessRejection,
-      'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed' | 'outputLimit'
+      | 'message'
+      | 'stderr'
+      | 'stdout'
+      | 'code'
+      | 'signal'
+      | 'killed'
+      | 'commandFailed'
+      | 'outputLimit'
     >
   >,
   label: string,
@@ -355,7 +362,9 @@ export function formatSubprocessFailure(
       ? ` [exit ${String(err.code)}]`
       : errorCode
         ? ` [error ${errorCode}]`
-        : '';
+        : err.signal
+          ? ` [signal ${err.signal}]`
+          : '';
 
   const exitCode = typeof err.code === 'number' ? err.code : undefined;
   return {

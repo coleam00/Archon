@@ -105,6 +105,20 @@ describe('formatSubprocessFailure', () => {
     );
   });
 
+  it.each([
+    ['', 'no diagnostic output'],
+    ['step 1 done\n', 'step 1 done'],
+  ])('names the signal that ended a process which printed %j', (stdout, diagnostic) => {
+    const { userMessage } = formatSubprocessFailure(
+      { stdout, stderr: '', code: null, signal: 'SIGKILL', commandFailed: true },
+      "Script node 'n1'",
+      'bun'
+    );
+    expect(userMessage).toBe(
+      `Script node 'n1' failed [signal SIGKILL] running 'bun': ${diagnostic}`
+    );
+  });
+
   it('names the executable it ran next to its diagnostic', () => {
     const bash = 'C:\\Program Files\\Git\\bin\\bash.exe';
     const silent = formatSubprocessFailure(

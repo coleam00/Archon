@@ -548,12 +548,13 @@ export interface StoppedEntry extends EntryFacts {
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
    * The stop offers restarting its run (`restartable` on the item): it failed with a known
-   * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
+   * outcome, or a restart of it was refused, and it did not run on a pull request's head. Its
+   * text names `archon workflow restart` then.
    */
   restartable: boolean;
   /**
    * The run failed with a known outcome and can be resumed (`failed.resumeRefusal` is null on
-   * the item): its text leads with `archon workflow resume`, the restart second.
+   * the item): its text leads with `archon workflow resume`, the restart second when it has one.
    */
   resumable: boolean;
 }

@@ -260,7 +260,8 @@ export type StoppedItemStore = Pick<
  * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
  * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
  * restart (`restartable`) when the run failed with a known outcome, or a restart of it was
- * refused, which restarting it again answers. A run that failed with stop
+ * refused, which restarting it again answers, unless it starts again from its binding
+ * (`restartFrom`). A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
  * changes the item. Each surface spells the commands that read it and act on it.
@@ -280,8 +281,9 @@ export async function stoppedQueueItem(
   const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
   const failure = failed ? await failedStop(store, run, failedEvents, unknownOutcomes) : undefined;
   const restartable =
-    (failure !== undefined && failure.outcomeUnknown === undefined) ||
-    (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
+    restartFrom(run) === 'record' &&
+    ((failure !== undefined && failure.outcomeUnknown === undefined) ||
+      (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID));
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await codebaseFor({ store }, run, codebases);
   const cause = stopCause(stopped);

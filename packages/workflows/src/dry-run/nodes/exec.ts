@@ -151,8 +151,7 @@ function codeNodeFailure(
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
   const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
-  const { userMessage } = formatSubprocessFailure(err, label, command);
-  return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
+  return formatSubprocessFailure(err, label, command).userMessage;
 }
 
 /** A script node's named script, resolved as the run resolves it; undefined for inline code. */
