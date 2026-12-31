@@ -49,7 +49,7 @@ import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
 import { shownDryRunResult } from './dry-run/shown-result';
 import { runWithFailureSecrets } from './failure-text';
-import { configCredentialValues } from './subprocess';
+import { configCredentialValues } from './config-credentials';
 
 export {
   dryRunResultSchema,

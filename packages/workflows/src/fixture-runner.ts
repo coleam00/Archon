@@ -61,7 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
-import { configCredentialValues } from './subprocess';
+import { configCredentialValues } from './config-credentials';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';

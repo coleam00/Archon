@@ -60,7 +60,7 @@ import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
 import { runWithFailureSecrets } from './failure-text';
-import { configCredentialValues } from './subprocess';
+import { configCredentialValues } from './config-credentials';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';

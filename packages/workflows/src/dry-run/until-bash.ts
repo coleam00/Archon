@@ -8,8 +8,8 @@ import { executionMetadata, newNodeInvocation, startNodeExecution } from '../nod
 import { substituteTemplate, templateToken } from '../output-ref';
 import { formatHostSpawnFailure, formatSubprocessFailure } from '../executor-shared';
 import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
+import { configCredentialValues } from '../config-credentials';
 import {
-  configCredentialValues,
   hostSpawnFailure,
   execOwnedProcessGroup,
   isSubprocessTimeout,

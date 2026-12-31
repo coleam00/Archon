@@ -7,7 +7,7 @@ import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import type { WorkflowConfig } from '../deps';
 import { shellQuote } from '../dag/shell-quote';
 import type { JsonValue } from '../output-ref';
-import { configCredentialValues } from '../subprocess';
+import { configCredentialValues } from '../config-credentials';
 import type { DryRunFire } from './fires';
 import type { DryRunResult, DryRunTraceEntry } from './schemas';
 
