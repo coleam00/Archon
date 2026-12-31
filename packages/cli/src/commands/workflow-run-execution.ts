@@ -248,7 +248,6 @@ function commonRunOptions(
   return {
     codebaseId: codebase.id,
     source: admission.workflowEntry?.source,
-    parseWarnings: admission.workflowEntry?.parseWarnings,
     baseBranch: codebaseDefaultBranch,
     execContext: workspace.execContext,
     container: containerRunCtx,
