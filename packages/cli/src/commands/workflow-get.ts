@@ -17,14 +17,9 @@ import { readWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
 import { requestedBy, type RequestedBy } from '../utils/requested-by';
-import { getLog, resolveRunTranscriptPath } from './workflow-shared';
-import {
-  type MissingTarget,
-  missingRunLines,
-  missingStartFields,
-  readRunTarget,
-  type RunTarget,
-} from './run-target';
+import { refused } from '../utils/print-refusal';
+import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
+import { missingRunRefusal, missingStartField, readRunTarget, type RunTarget } from './run-target';
 import { describeWaitingStart } from './queued-start-text';
 import { capacityWaitJson } from './capacity-wait-text';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
@@ -38,23 +33,47 @@ import type { PlainExit } from '../utils/exit-codes';
 
 type WaitingStart = { kind: 'waiting' } & Awaited<ReturnType<typeof describeWaitingStart>>;
 
-/** Print an id that names no run; exits 0 for a start that waits, which exists. */
-async function printRunless(
-  target: WaitingStart | MissingTarget,
+/** The run `runId` names, or the exit code once a waiting start or a failure was printed. */
+async function findRunToShow(
+  host: CliReaders,
   runId: string,
-  json: boolean | undefined
-): Promise<PlainExit> {
+  json: boolean | undefined,
+  cwd: string | undefined
+): Promise<WorkflowRun | PlainExit> {
+  let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | WaitingStart;
+  try {
+    const read = await readRunTarget(host, runId, cwd);
+    target =
+      read.kind === 'run' || read.kind === 'missing'
+        ? read
+        : { kind: 'waiting', ...(await describeWaitingStart(host.deps.store, read)) };
+  } catch (error) {
+    const err = error as Error;
+    if (err instanceof RunIdRefusedError)
+      throw refused('workflow get', err.refusal, {
+        text: `Error: Failed to get workflow run: ${err.message}`,
+      });
+    getLog().error({ err, runId }, 'cli.workflow_get_failed');
+    // In --json mode never throw — emit one parseable {ok:false} line (same
+    // contract as the write commands) so a parsing agent always gets JSON.
+    if (json) {
+      await writeJsonLine({ ok: false, runId, error: err.message });
+      return 1;
+    }
+    throw new Error(`Failed to get workflow run: ${err.message}`);
+  }
+
   if (target.kind === 'waiting') {
     if (json) await writeJsonLine(target.json);
     else console.log(target.lines.join('\n'));
     return 0;
   }
-  // Not-found exits non-zero so `get <id> && ...` and CI checks see the
-  // failure (the JSON envelope already carries ok:false for parsers).
-  if (json)
-    await writeJsonLine({ ok: false, runId, error: 'not_found', ...missingStartFields(target) });
-  else console.log(missingRunLines(runId, target).join('\n'));
-  return 1;
+  // Nothing stands beside this refusal: it is the shape an operator operation gives.
+  if (target.kind === 'missing') {
+    const refusal = { ...missingRunRefusal(runId, target), ...missingStartField(target) };
+    throw refused('workflow get', refusal, { text: refusal.message, to: 'stdout' });
+  }
+  return target.run;
 }
 
 /**
@@ -78,27 +97,8 @@ export async function workflowGetCommand(
   rawEvents?: boolean,
   throughput?: boolean
 ): Promise<PlainExit> {
-  let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | WaitingStart;
-  try {
-    const read = await readRunTarget(host, runId, cwd);
-    target =
-      read.kind === 'run' || read.kind === 'missing'
-        ? read
-        : { kind: 'waiting', ...(await describeWaitingStart(host.deps.store, read)) };
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, runId }, 'cli.workflow_get_failed');
-    // In --json mode never throw — emit one parseable {ok:false} line (same
-    // contract as the write commands) so a parsing agent always gets JSON.
-    if (json) {
-      await writeJsonLine({ ok: false, runId, error: err.message });
-      return 1;
-    }
-    throw new Error(`Failed to get workflow run: ${err.message}`);
-  }
-
-  if (target.kind !== 'run') return printRunless(target, runId, json);
-  const { run } = target;
+  const run = await findRunToShow(host, runId, json, cwd);
+  if (typeof run === 'number') return run;
 
   const history = await readGetHistory(host, run, json, rawEvents, throughput);
   if (!history) return 1;
@@ -251,8 +251,7 @@ async function readGetHistory(
       await writeJsonLine({
         ok: false,
         runId: run.id,
-        error: 'workflow_events_unavailable',
-        message: err.message,
+        error: `Workflow run events unavailable: ${err.message}`,
       });
     } else {
       console.log(`Workflow run events unavailable: ${run.id} (see logs)`);

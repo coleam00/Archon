@@ -3,8 +3,8 @@ import { toSafeProjectConfig } from '@archon/core/config';
 import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
 import { resolveProjectClaim, unknownProjectRefusal } from '@archon/core/operations/run-target';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
-import type { CliExit } from '../utils/exit-codes';
-import { printRefusal } from '../utils/print-refusal';
+import type { PlainExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
 
 const USAGE = 'Usage: archon project config <id|name|key> [--json]';
 
@@ -20,7 +20,7 @@ export interface ProjectCommandOptions {
 export async function projectCommand(
   args: string[],
   opts: ProjectCommandOptions
-): Promise<CliExit> {
+): Promise<PlainExit> {
   const { json } = opts;
   const [operand] = args;
   if (args.length !== 1 || !operand) return await refuse(USAGE, json);
@@ -46,16 +46,16 @@ export async function projectConfigCommand(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims' | 'getCodebase'>,
   selector: string,
   opts: { json?: boolean }
-): Promise<CliExit> {
+): Promise<PlainExit> {
   let claim: Awaited<ReturnType<typeof resolveProjectClaim>>;
   try {
     claim = await resolveProjectClaim(codebases, selector);
   } catch (error) {
     return await refuse(`Error: ${(error as Error).message}`, opts.json);
   }
-  if (!claim.ok) return await printRefusal(claim.refusal, opts.json);
+  if (!claim.ok) throw refused('project config', claim.refusal);
   const codebase = await codebases.getCodebase(claim.project.id);
-  if (!codebase) return await printRefusal(unknownProjectRefusal(selector), opts.json);
+  if (!codebase) throw refused('project config', unknownProjectRefusal(selector));
   const view = {
     project: { id: codebase.id, name: codebase.name },
     ...toSafeProjectConfig(await loadConfig(codebase.default_cwd)),

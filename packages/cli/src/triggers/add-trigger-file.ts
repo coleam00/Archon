@@ -8,6 +8,7 @@ import {
   readTriggerJson,
 } from '@archon/core/workflows/trigger-files';
 import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
+import { refused } from '../utils/print-refusal';
 
 /** Files to place, by name and text, and names in the directory to remove. */
 export interface TriggerFileChange {
@@ -95,13 +96,15 @@ export async function removeTriggerFile(store: RecordedHostsStore, id: string): 
   );
   const [only, ...others] = matches;
   if (only === undefined)
-    throw new Error(
-      `No trigger file in ${directory} has binding id '${id}'. \`archon trigger check\` lists each registered file with its bindingId.`
-    );
+    throw refused('trigger remove', {
+      code: 'unknown_binding',
+      message: `No trigger file in ${directory} has binding id '${id}'. \`archon trigger check\` lists each registered file with its bindingId.`,
+    });
   if (others.length > 0)
-    throw new Error(
-      `${String(matches.length)} trigger files in ${directory} have binding id '${id}': ${matches.join(', ')}. Nothing was removed; move the one you mean out of the directory.`
-    );
+    throw refused('trigger remove', {
+      code: 'binding_ambiguous',
+      message: `${String(matches.length)} trigger files in ${directory} have binding id '${id}': ${matches.join(', ')}. Nothing was removed; move the one you mean out of the directory.`,
+    });
   await changeTriggerFiles(store, { remove: [basename(only)] });
   return only;
 }

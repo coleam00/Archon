@@ -1,6 +1,6 @@
 import { expect, setSystemTime, spyOn, test } from 'bun:test';
 import * as fsPromises from 'node:fs/promises';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -192,4 +192,20 @@ test('a history reader holds the lock until prune can remove its revisions', asy
   expect(
     (await store.listStateRevisions(input.scope, input.name)).map(row => row.revision)
   ).toEqual([2]);
+});
+
+test('a revision file that does not fit is refused by its document, without its contents', async () => {
+  const root = roots(await mkdtemp(join(tmpdir(), 'file-state-unreadable-')));
+  const store = await createFileWorkflowStore({ root });
+  const scope = { kind: 'install' } as const;
+  const writer = { kind: 'surface', via: 'cli' } as const;
+  await store.putStateDocument({ scope, name: 'ledger', writer, value: 1, ifRevision: 0 });
+  const file = join(root, 'state', (await readdir(join(root, 'state')))[0]!, '1.json');
+  const stored = JSON.parse(await readFile(file, 'utf8')) as object;
+  for (const text of [JSON.stringify({ ...stored, operation: { op: 'future' } }), '{"secret":']) {
+    await writeFile(file, text);
+    await expect(store.getStateDocument(scope, 'ledger')).rejects.toThrow(
+      new Error("State document 'ledger' cannot be read: its stored revision 1 is not valid")
+    );
+  }
 });

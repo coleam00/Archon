@@ -67,6 +67,7 @@ import {
 import { access, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PlainExit } from '../utils/exit-codes';
+import { type CommandRefused, refused } from '../utils/print-refusal';
 
 // =============================================================================
 // Output formatting
@@ -152,8 +153,7 @@ export async function validateWorkflowsCommand(
   const request: ValidateRequest = { name, source, all };
   const discovery = await discoverForValidation(cwd, request, userAiPrefs);
   const { workflowEntries, unreported } = discovery;
-  const selected = await selectReported(discovery, request, json);
-  if (selected === undefined) return 1;
+  const selected = selectReported(discovery, request);
   let results = await collectWorkflowResults(cwd, selected, forgeTrustedEnv);
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
   // use are not workflows, so the name filter does not apply to them.
@@ -213,20 +213,19 @@ const reportsNothing = ({ reported, loadErrors }: ValidationDiscovery): boolean 
   reported.length === 0 && loadErrors.length === 0;
 
 /**
- * `discovery`, reporting only the workflow the request names. Undefined when there is nothing
- * to report, a source without workflows or a name that matches none, which is printed here.
+ * `discovery`, reporting only the workflow the request names. Refuses when there is nothing to
+ * report: a source without workflows, or a name that matches none.
  */
-async function selectReported(
+function selectReported(
   discovery: ValidationDiscovery,
-  { name, source }: ValidateRequest,
-  json: boolean | undefined
-): Promise<ValidationDiscovery | undefined> {
-  if (source !== undefined && reportsNothing(discovery)) {
-    const message = `Error: no workflows found in --workflow-source ${source}`;
-    if (json) await writeStdout(`${JSON.stringify({ error: message, source })}\n`);
-    else console.error(message);
-    return undefined;
-  }
+  { name, source }: ValidateRequest
+): ValidationDiscovery {
+  if (source !== undefined && reportsNothing(discovery))
+    throw refused(
+      'validate workflows',
+      { code: 'no_workflows', message: `no workflows found in --workflow-source ${source}` },
+      { beside: { source } }
+    );
   if (!name) return discovery;
   const selected = {
     ...discovery,
@@ -234,8 +233,7 @@ async function selectReported(
     loadErrors: discovery.loadErrors.filter(error => workflowLoadErrorName(error) === name),
   };
   if (!reportsNothing(selected)) return selected;
-  await reportMissingWorkflow(name, discovery, json, source);
-  return undefined;
+  throw missingWorkflow(name, discovery, source);
 }
 
 /**
@@ -591,37 +589,33 @@ function packForgeIssues(
   ];
 }
 
-async function reportMissingWorkflow(
+function missingWorkflow(
   name: string,
   { reported, loadErrors }: ValidationDiscovery,
-  json: boolean | undefined,
   source: string | undefined
-): Promise<void> {
-  const allNames = [
+): CommandRefused {
+  const available = [
     ...loadErrors.map(workflowLoadErrorName),
     ...reported.map(({ workflow }) => workflow.name),
   ];
-  const similar = suggestWorkflowNames(
+  const suggestions = suggestWorkflowNames(
     name,
-    allNames.map(name => ({ name }))
+    available.map(name => ({ name }))
   );
-  if (json) {
-    await writeStdout(
-      `${JSON.stringify({
-        error: `Workflow '${name}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}`,
-        suggestions: similar,
-        available: allNames,
-      })}\n`
-    );
-  } else {
-    console.error(
-      `Workflow '${name}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}.`
-    );
-    if (similar.length > 0) {
-      console.error(`Did you mean: ${similar.map(s => `'${s}'`).join(', ')}?`);
+  const message = `Workflow '${name}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}.`;
+  return refused(
+    'validate workflows',
+    { code: 'unknown_workflow', message, suggestions, available },
+    {
+      text: [
+        message,
+        ...(suggestions.length > 0
+          ? [`Did you mean: ${suggestions.map(s => `'${s}'`).join(', ')}?`]
+          : []),
+        `Available workflows: ${available.join(', ')}`,
+      ].join('\n'),
     }
-    console.error(`Available workflows: ${allNames.join(', ')}`);
-  }
+  );
 }
 
 async function writeWorkflowResults(

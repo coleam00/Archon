@@ -339,12 +339,7 @@ async function prepareClaimedBinding(
     return await prepareBinding(host, start, identity, codebase, on, configuration);
   } catch (error) {
     if (engineChangedSinceLoad())
-      return await leaveForInstalledEngine(
-        host.deps.store,
-        identity,
-        preparationStageFailure(stage),
-        error
-      );
+      return await leaveForInstalledEngine(host.deps.store, identity, error);
     // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
     // Configuration and provider errors can contain secret values, so the refusal stores the
     // error's text only with them masked (`preparationRefusal`). The original cause reaches
@@ -550,7 +545,7 @@ async function refuseByFile(
   { refused }: RefusedByFile
 ): Promise<undefined> {
   if (engineChangedSinceLoad())
-    return await leaveForInstalledEngine(host.deps.store, identity, refused.detail);
+    return await leaveForInstalledEngine(host.deps.store, identity, new Error(refused.detail));
   log.info(
     { ...identity, reason: refused.reason, detail: refused.detail },
     'resource_start.binding_refused_by_file'

@@ -37,7 +37,6 @@
       "@archon/core",
       "@archon/workflows/workflow-discovery"
     ],
-    "packages/cli/src/commands/workflow-continuation-source.test.ts": ["../utils/stdout"],
     "packages/cli/src/commands/workflow-continuations.test.ts": ["../utils/stdout"],
     "packages/cli/src/test-support/workflow-harness-checkout.ts": [
       "@archon/git",

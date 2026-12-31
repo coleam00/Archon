@@ -26,8 +26,9 @@ describe('rejectInDryRun', () => {
     'workflow try',
   ])('refuses %s, which can change the install', line => {
     const refusal = rejectInDryRun(...argvOf(line));
-    expect(refusal).toContain('does not work in a dry run');
-    expect(refusal).not.toContain('WORKFLOW_ID');
+    expect(refusal?.code).toBe('dry_run');
+    expect(refusal?.message).toMatch(/^archon .* does not work in a dry run/);
+    expect(refusal?.message).not.toContain('WORKFLOW_ID');
   });
 
   it.each(['hold list', 'state get', 'state get --raw', 'trigger fire', 'workflow get'])(
@@ -45,7 +46,9 @@ describe('rejectInDryRun', () => {
       laterWrite: { ...holdSet, cli: at('write') },
     };
     expect(rejectInDryRun(['later', 'read'], {}, later)).toBeUndefined();
-    expect(rejectInDryRun(['later', 'write'], {}, later)).toContain('archon later write');
+    expect(rejectInDryRun(['later', 'write'], {}, later)?.message).toStartWith(
+      'archon later write'
+    );
   });
 
   it('lists only command modes that exist', () => {

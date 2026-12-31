@@ -16,6 +16,7 @@ import {
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
+import { answered } from './answered';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 
@@ -113,8 +114,8 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
  * home and caller environment in `env`, with the context `routeContext` builds; its directory
  * is the process's working directory for the call. The CLI's dispatch picks the route from
  * the command; the test names it. Process startup, env files, the error-to-exit-code mapping
- * and the exit drain are not run: a test of those spawns the CLI. A thrown error exits 1 with
- * its message on stderr.
+ * and the exit drain are not run: a test of those spawns the CLI. A refusal is printed as the
+ * CLI prints it (`answered`); any other thrown error exits 1 with its message on stderr.
  */
 export async function runRoute(
   env: NodeJS.ProcessEnv,
@@ -131,7 +132,7 @@ export async function runRoute(
   process.chdir(ctx.cwd);
   const { value, stdout, stderr } = await captureStreams(() =>
     captureCommand({ ARCHON_CLI_COMMAND: cliCommand.ARCHON_CLI_COMMAND, ...env }, async () => {
-      exitCode = await route(ctx);
+      exitCode = await answered(route(ctx), ctx.json === true);
     })
   ).finally(() => process.chdir(previous));
   return {

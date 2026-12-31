@@ -20,7 +20,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import * as projectDelete from '@archon/core/operations/project-delete';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
 import { captureCli } from '../test-support/command';
-import { refusalExit } from '../utils/exit-codes';
+import { answered } from '../test-support/answered';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
@@ -242,7 +242,7 @@ describe('projectConfigCommand', () => {
 
   it("refuses a name that is another project's key, and an unknown project, with exit 2", async () => {
     rows.push(codebase({ id: 'cb-other', name: 'shop', kind: 'repo', storage_key: 'acme/widget' }));
-    expect(await projectConfigCommand(store(), 'acme/widget', { json: true })).toBe(refusalExit());
+    expect(await answered(projectConfigCommand(store(), 'acme/widget', { json: true }))).toBe(2);
     expect(JSON.parse(stdout.join(''))).toEqual({
       ok: false,
       refusal: {
@@ -256,7 +256,7 @@ describe('projectConfigCommand', () => {
     });
 
     stdout = [];
-    expect(await projectConfigCommand(store(), 'nope', { json: true })).toBe(refusalExit());
+    expect(await answered(projectConfigCommand(store(), 'nope', { json: true }))).toBe(2);
     expect(JSON.parse(stdout.join(''))).toEqual({
       ok: false,
       refusal: { code: 'unknown_project', message: expect.any(String) },

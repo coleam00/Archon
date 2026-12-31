@@ -107,8 +107,14 @@ export function describeSqlAdmissionReportConformance(
       );
       const idle = await store.getRunLimit();
       expect(idle).toEqual({ limit: 1, live: 1, waiting: [waiting.launch.run.id] });
-      // Only the run limit keeps the waiting start, so it waits for no run anyone can name.
-      expect(await store.listRunHeldStarts()).toEqual([]);
+      expect(await store.listRunHeldStarts()).toEqual([
+        {
+          requestId: waiting.launch.run.id,
+          resource: 'resource',
+          holds: 'run-limit',
+          runs: [live.launch.run.id],
+        },
+      ]);
       const slots = await store.listResourceSlots();
       const holds = await store.listHolds();
 

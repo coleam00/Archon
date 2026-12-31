@@ -17,6 +17,7 @@ import { operatorStart } from '@archon/core/workflows/operator-start';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { answered } from '../test-support/answered';
 import { captureStreams } from '../test-support/command';
 import { lastDocument, NO_BUNDLED_DEFAULTS } from '../test-support/trigger-store-fixture';
 import * as chatScope from '../workflow-scope';
@@ -101,7 +102,7 @@ async function queuedBehindARun() {
   const json = async (command: () => Promise<number | void>) => {
     let code: number | void = 0;
     const { stdout } = await captureStreams(async () => {
-      code = await command();
+      code = await answered(command());
     });
     return { code, document: lastDocument(`\n${stdout}`) };
   };
@@ -217,13 +218,18 @@ test('a start an operator withdrew reads as withdrawn, and ends its follow with 
     errors.mockRestore();
   }
   const missing = {
-    ok: false,
-    error: 'not_found',
-    message: 'The start was withdrawn before it ran.',
-    start: { status: 'withdrawn', receiptId: s.receiptId },
+    code: 'unknown_run',
+    message: `Workflow run not found: ${s.first}\nThe start was withdrawn before it ran.`,
   };
-  expect(await s.get(s.first)).toMatchObject({ code: 1, document: missing });
-  expect(await s.wait(s.first)).toMatchObject({ code: 1, document: missing });
+  const start = { status: 'withdrawn', receiptId: s.receiptId };
+  expect(await s.get(s.first)).toEqual({
+    code: 2,
+    document: { ok: false, refusal: { ...missing, start } },
+  });
+  expect(await s.wait(s.first)).toEqual({
+    code: 2,
+    document: { ok: false, runId: s.first, action: 'wait', start, refusal: missing },
+  });
   expect((await s.inspect(s.first)).document).toMatchObject({
     startId: s.first,
     start: { status: 'withdrawn' },
@@ -235,8 +241,8 @@ test('a start that was sent back is refused to another chat project like an unkn
   await s.sendBack(s.first);
   const refusalOf = async (id: string) => {
     const { code, document } = await s.get(id);
-    expect(code).toBe(1);
-    return String(document.error).replaceAll(id, '<id>');
+    expect(code).toBe(2);
+    return JSON.stringify(document).replaceAll(id, '<id>');
   };
   scopeSpy.mockReturnValue(crypto.randomUUID());
   expect(await refusalOf(s.first)).toBe(await refusalOf(crypto.randomUUID()));

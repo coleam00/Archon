@@ -188,6 +188,11 @@ function validateFixtureStubOwnership(
   return iterationStubs;
 }
 
+/** The named target has no fixture to run. */
+export class NoFixturesError extends Error {
+  override readonly name = 'NoFixturesError';
+}
+
 export interface FixtureCheckResult {
   readonly fixture: string;
   readonly workflow: string;
@@ -477,7 +482,7 @@ async function selectFixtures(
           : fixtures.length === 0
             ? ' No workflow in any discovery scope declares fixtures.'
             : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(
+      throw new NoFixturesError(
         [
           `No fixtures found for '${targetName}'.${hint}`,
           ...ignoredFixtureLines(ignoredLabels(matching)),

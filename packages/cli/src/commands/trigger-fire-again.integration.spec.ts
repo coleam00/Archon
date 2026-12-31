@@ -76,13 +76,27 @@ describe('a delivery fired again', () => {
     const [refused = ''] = receiptIds(fixture);
     const again = await fire();
     for (const { exitCode, stdout, stderr } of [first, again]) {
-      expect(exitCode).toBe(1);
+      expect(exitCode).toBe(2);
       expect(stdout).toBe('');
       expect(stderr).toContain("workflow 'orders' is not in this project");
       expect(stderr).toContain(`archon start retry --start ${startIdOf(fixture, refused)}`);
       expect(stderr).toContain("a repeat of delivery id 'order-1'");
     }
     expect(receiptIds(fixture)).toEqual([refused]);
+    const args = ['--binding', fixture.fireConfig('order', 'orders', 'orders'), '--json'];
+    const json = await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--delivery-id', 'order-1', ...args],
+    ]);
+    expect(json.exitCode).toBe(2);
+    expect(JSON.parse(json.stdout)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'refused',
+        message: expect.stringContaining('was refused, so nothing runs'),
+        startId: startIdOf(fixture, refused),
+        receiptId: refused,
+      },
+    });
 
     writeOrders(fixture);
     await follow(fixture, again, 'start retry');
@@ -174,7 +188,7 @@ describe('a delivery fired again', () => {
       ]);
     printed(await onItem('one'));
     const limited = await onItem('two');
-    expect(limited.exitCode).toBe(1);
+    expect(limited.exitCode).toBe(2);
     expect(limited.stdout).toBe('');
     const [, receipt = ''] = receiptIds(fixture);
     expect(limited.stderr).toContain(

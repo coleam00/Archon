@@ -13,6 +13,7 @@ import {
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { z } from 'zod';
 import { formatSpecLine, type HelpOperation, type HelpSection } from '../help';
+import { callerRefusalRows } from './command-refusals';
 
 /** Why a permission that names other people does not stop the reader at a terminal. */
 const CLI_CALLER =
@@ -34,7 +35,10 @@ export function operationFacts({ name, mode }: HelpOperation): HelpSection[] {
       : []),
     {
       title: `Refusals${suffix} (refusal.code):`,
-      lines: operationRefusals(operation).map(({ code, meaning }) => formatSpecLine(code, meaning)),
+      lines: [
+        ...operationRefusals(operation).map(({ code, meaning }) => formatSpecLine(code, meaning)),
+        ...callerRefusalRows(operation.readOnly ? [] : ['dry_run']),
+      ],
     },
     {
       title: `Result${suffix} (--json prints it whole, beside ok: true):`,

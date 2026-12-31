@@ -1,18 +1,27 @@
 import { join } from 'node:path';
 import { listRunArtifacts, readRunArtifact } from '@archon/paths/run-artifacts';
+import type { Refusal } from '@archon/core/operations/operation';
 import type { CliReaders } from '../utils/command-host';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { findRunArtifactsDir } from './workflow-inspect';
-import { getLog } from './workflow-shared';
+import { type CommandRefused, type RefusalCode, refused } from '../utils/print-refusal';
+import { getLog, RunIdRefusedError } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
-import { missingRunLines, readRunTarget } from './run-target';
+import { missingRunRefusal, readRunTarget, type RunTarget } from './run-target';
 import type { PlainExit } from '../utils/exit-codes';
 
 interface ArtifactsOptions {
   json?: boolean;
   cwd?: string;
 }
+
+/** A refusal about `runId`, whose text is its message alone. */
+const refuse = (
+  runId: string,
+  refusal: Refusal & { code: RefusalCode<'workflow artifacts'> }
+): CommandRefused =>
+  refused('workflow artifacts', refusal, { beside: { runId }, text: refusal.message });
 
 /** Exits 1. Under `--json` it is one `{ ok: false }` document on stdout; otherwise one stderr line. */
 async function fail(json: boolean | undefined, error: string, runId?: string): Promise<1> {
@@ -47,23 +56,30 @@ async function resolveArtifactsRun(
   runId: string,
   opts: ArtifactsOptions
 ): Promise<{ run: WorkflowRun; artifactsDir: string } | PlainExit> {
-  let run: WorkflowRun | null = null;
-  let artifactsDir: string | null;
+  let target: Extract<RunTarget, { kind: 'run' | 'missing' }> | { kind: 'waiting'; text: string };
+  let artifactsDir: string | null = null;
+  let id = runId;
   try {
-    const target = await readRunTarget(host, runId, opts.cwd);
-    if (target.kind === 'missing')
-      return fail(opts.json, missingRunLines(runId, target).join('\n'), runId);
-    if (target.kind !== 'run') {
-      const { lines } = await describeWaitingStart(host.deps.store, target);
-      return fail(opts.json, lines.join('\n'), runId);
+    const read = await readRunTarget(host, runId, opts.cwd);
+    if (read.kind === 'run') {
+      ({ id } = read.run);
+      artifactsDir = await findRunArtifactsDir(host, read.run);
     }
-    run = target.run;
-    artifactsDir = await findRunArtifactsDir(host, run);
+    target =
+      read.kind === 'run' || read.kind === 'missing'
+        ? read
+        : {
+            kind: 'waiting',
+            text: (await describeWaitingStart(host.deps.store, read)).lines.join('\n'),
+          };
   } catch (error) {
-    const id = run?.id ?? runId;
+    if (error instanceof RunIdRefusedError) throw refuse(runId, error.refusal);
     getLog().error({ err: error as Error, runId: id }, 'cli.workflow_artifacts_failed');
     return fail(opts.json, (error as Error).message, id);
   }
+  if (target.kind === 'missing') throw refuse(runId, missingRunRefusal(runId, target));
+  if (target.kind === 'waiting') throw refuse(runId, { code: 'not_started', message: target.text });
+  const { run } = target;
   // An empty list must mean the run wrote nothing, never that its location is unknown.
   if (!artifactsDir) {
     return fail(
@@ -139,19 +155,17 @@ async function readContainedFile(
   json: boolean | undefined
 ): Promise<Buffer | PlainExit> {
   const artifact = await readRunArtifact(artifactsDir, path);
+  const unknown = (message: string): CommandRefused =>
+    refuse(run.id, { code: 'unknown_artifact', message });
   switch (artifact.kind) {
     case 'file':
       return artifact.bytes;
     case 'outside':
-      return fail(json, `Artifact path is outside run ${run.id}'s artifacts: ${path}`, run.id);
+      throw unknown(`Artifact path is outside run ${run.id}'s artifacts: ${path}`);
     case 'directory':
-      return fail(
-        json,
-        `${path} is a directory; list with archon workflow artifacts ${run.id}`,
-        run.id
-      );
+      throw unknown(`${path} is a directory; list with archon workflow artifacts ${run.id}`);
     case 'missing':
-      return fail(json, `Artifact not found: ${path}`, run.id);
+      throw unknown(`Artifact not found: ${path}`);
     case 'unreadable':
       getLog().error({ err: artifact.error, runId: run.id }, 'cli.workflow_artifacts_failed');
       return fail(json, `Could not read artifact ${path}: ${artifact.error.message}`, run.id);

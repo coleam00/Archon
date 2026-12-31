@@ -142,18 +142,18 @@ test('a malformed window is a usage error', async () => {
   expect(stderr.join('')).toContain('since must be a duration');
 });
 
-for (const [options, reason] of [
-  [{ byModel: 'missing' }, 'no producing run ran an AI node "missing"'],
-  [{ byDimension: 'size' }, 'no record carries a dimension "size"'],
+for (const [options, code, message] of [
+  [{ project: 'nosuch' }, 'unknown_project', "No project matches 'nosuch'"],
+  [{ byModel: 'missing' }, 'unknown_node', 'no producing run ran an AI node "missing"'],
+  [{ byDimension: 'size' }, 'unknown_dimension', 'no record carries a dimension "size"'],
 ] as const) {
-  test(`--json keeps exit 2 when ${reason}`, async () => {
+  test(`refuses with ${code} when ${message}`, async () => {
     const { invoke, stdout, stderr } = await fixture([{ dimensions: { route: 'plan' } }]);
-    expect(await invoke({ ...options, json: true })).toBe(2);
-    expect(stderr).toEqual([]);
-    expect(JSON.parse(stdout.join(''))).toEqual({
-      ok: false,
-      error: expect.stringContaining(reason),
+    await expect(invoke(options)).rejects.toMatchObject({
+      refusal: { code, message: expect.stringMatching(new RegExp(`^${message}`)) },
+      print: {},
     });
+    expect([stdout, stderr]).toEqual([[], []]);
   });
 }
 
@@ -221,16 +221,15 @@ test('an empty --by-model is a usage error', async () => {
   expect(stderr.join('')).toContain('by-model needs a node id');
 });
 
-test('--by-model with a node no producing run ran exits 2 and lists the AI nodes they ran', async () => {
-  const { invoke, stderr, store, runIds } = await fixture([{}]);
+test('--by-model with a node no producing run ran is refused and lists the AI nodes they ran', async () => {
+  const { invoke, store, runIds } = await fixture([{}]);
   await store.persistWorkflowEvent({
     workflow_run_id: runIds[0] ?? '',
     event_type: 'node_completed',
     step_name: 'review__code',
     data: { type: 'agent', provider: 'codex', model: 'gpt-6.1-sol' },
   });
-  expect(await invoke({ byModel: 'ship__review__code' })).toBe(2);
-  expect(stderr.join('')).toContain(
+  await expect(invoke({ byModel: 'ship__review__code' })).rejects.toThrow(
     'no producing run ran an AI node "ship__review__code"; AI nodes they ran: review__code'
   );
 });
@@ -282,10 +281,9 @@ test('--by-dimension with --compare prints a line per value with its cohorts', a
   expect(text).toContain('The comparison is observational');
 });
 
-test('--by-dimension with a key no record carries exits 2 and lists the keys they carry', async () => {
-  const { invoke, stderr } = await fixture([{ dimensions: { route: 'plan' } }]);
-  expect(await invoke({ byDimension: 'size' })).toBe(2);
-  expect(stderr.join('')).toContain(
+test('--by-dimension with a key no record carries is refused and lists the keys they carry', async () => {
+  const { invoke } = await fixture([{ dimensions: { route: 'plan' } }]);
+  await expect(invoke({ byDimension: 'size' })).rejects.toThrow(
     'no record carries a dimension "size"; dimensions they carry: route'
   );
 });

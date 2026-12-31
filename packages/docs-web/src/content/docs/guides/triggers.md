@@ -249,7 +249,7 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |
 
-- A failed fire exits 1 and prints no receipt. `trigger.fire` throws `HostCommandError` with the same text.
+- A fire that fails prints no receipt. It exits 2 when its start was refused, withdrawn or replaced, and with `--json` `refusal.code` says which. It exits 1 when its run failed or was cancelled, or a fault stopped its preparation. `trigger.fire` throws `HostCommandError` with the same text and exit code.
 - A repeat never tries a refused start again by itself, so a node's `retry:` or a timer cannot turn a refusal into a loop.
 - After a retry or a restart, the same id answers for the new start, with that start's receipt. After a resume, it answers for the same run.
 - A retry starts the work as it was recorded. To start it from a rule file you have corrected, fire that file with a new delivery id. The old id keeps answering for the old start.

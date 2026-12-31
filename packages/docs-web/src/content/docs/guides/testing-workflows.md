@@ -191,7 +191,7 @@ Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":
 In code that a dry run or a fixture executes, `archon` cannot change your install:
 
 - **Commands that only read work.** They read your real install: `archon workflow get`, `archon item list`, `archon hold list`.
-- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 1 and says that it does not work in a dry run. To test the steps after it, stub the node that calls it.
+- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 2 and says that it does not work in a dry run. With `--json`, `refusal.code` is `dry_run`. To test the steps after it, stub the node that calls it.
 - **`archon forge` still reaches the forge.** A comment or a merge it makes is real.
 
 This holds for the `archon` command. A request that the code sends to a running Archon server still changes the install.

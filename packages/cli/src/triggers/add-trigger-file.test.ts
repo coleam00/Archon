@@ -143,8 +143,15 @@ describe('removeTriggerFile', () => {
     await placedByHand('a.json', file('twice'));
     await placedByHand('b.json', file('twice'));
 
-    await expect(removeTriggerFile(store, 'missing')).rejects.toThrow("binding id 'missing'");
-    await expect(removeTriggerFile(store, 'twice')).rejects.toThrow('Nothing was removed');
+    await expect(removeTriggerFile(store, 'missing')).rejects.toMatchObject({
+      refusal: { code: 'unknown_binding' },
+    });
+    await expect(removeTriggerFile(store, 'twice')).rejects.toMatchObject({
+      refusal: {
+        code: 'binding_ambiguous',
+        message: expect.stringContaining('Nothing was removed'),
+      },
+    });
     expect((await readdir(triggers)).sort()).toEqual(['a.json', 'b.json']);
   });
 

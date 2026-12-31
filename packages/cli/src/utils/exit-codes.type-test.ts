@@ -1,6 +1,13 @@
 import type { AnyOperation } from '@archon/core/operations/operation';
 import type { OperationText } from '../commands/operator-operations';
-import { commandExit, type CliExit, type CommandExit, operationExit } from './exit-codes';
+import {
+  commandExit,
+  type CliExit,
+  type CommandExit,
+  operationExit,
+  type RefusingPath,
+} from './exit-codes';
+import { type CommandRefused, refused } from './print-refusal';
 
 // A command ends only with 0, 1 or a code its declaration lists, which its help prints: each
 // other code below fails type-check, so type-check fails here if dispatch ever accepts one.
@@ -25,3 +32,17 @@ export const unlistedOperationCode: Pick<OperationText<AnyOperation, 'runAbandon
   // @ts-expect-error a result code on an operation that declares none
   exitCode: () => 3,
 };
+
+// A command refuses only with a code its declaration lists, which its help prints, and only a
+// command whose exit codes list the refusal has a declaration.
+export function commandsRefuseOnlyDeclaredCodes(message: string): CommandRefused[] {
+  return [
+    refused('workflow get', { code: 'unknown_run', message }),
+    // @ts-expect-error a code only another command declares
+    refused('workflow get', { code: 'unknown_item', message }),
+    // @ts-expect-error a command whose exit codes list no refusal
+    refused('doctor', { code: 'unknown_run', message }),
+  ];
+}
+// @ts-expect-error state answers in a shape of its own, so it declares no refusals
+export const stateRefuses: RefusingPath = 'state';

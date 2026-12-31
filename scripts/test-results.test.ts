@@ -38,6 +38,45 @@ test('an owner that never finished fails the run and keeps the failures it had r
   expect(printed[0]).toContain('✖ packages/a: its test runner ended before it finished');
 });
 
+test('a run that finishes clean keeps the failures of an earlier run of the same owner', async () => {
+  const code = await withTestResults(async results => {
+    results.start('packages/a');
+    results.addFailures('packages/a', ['✖ from the first run']);
+    results.finish('packages/a');
+    results.start('packages/a');
+    results.finish('packages/a');
+    return 7;
+  });
+  expect(code).toBe(7);
+  expect(printed[0]).toContain('✖ from the first run');
+  expect(printed[0].match(/✖/g)).toHaveLength(1);
+});
+
+test('an owner that finished once and dies in its second run is listed with the failures of both', async () => {
+  await withTestResults(async results => {
+    results.start('packages/a');
+    results.addFailures('packages/a', ['✖ from the first run']);
+    results.finish('packages/a');
+    results.start('packages/a');
+    results.addFailures('packages/a', ['✖ from the second run']);
+    return 1;
+  });
+  expect(printed[0]).toContain('✖ from the first run');
+  expect(printed[0]).toContain('✖ from the second run');
+  expect(printed[0]).toContain('✖ packages/a: its test runner ended before it finished');
+});
+
+test('an owner whose first run died is still listed after a second run finishes', async () => {
+  const code = await withTestResults(async results => {
+    results.start('packages/a');
+    results.start('packages/a');
+    results.finish('packages/a');
+    return 0;
+  });
+  expect(code).toBe(1);
+  expect(printed[0].match(/✖ packages\/a: its test runner ended/g)).toHaveLength(1);
+});
+
 test('failures recorded before the run throws are still listed', async () => {
   const run = withTestResults(async results => {
     results.start('packages/a');
@@ -53,11 +92,10 @@ test('a nested runner records in the outermost one and prints nothing itself', a
     results.start('packages/a');
     process.env[TEST_RESULTS_ENV] = results.env[TEST_RESULTS_ENV];
     const nested = await withTestResults(async inner => {
-      inner.start('packages/a');
       inner.addFailures('packages/a', ['✖ from the nested runner']);
       inner.finish('packages/a');
       return 3;
-    });
+    }, 'packages/a');
     expect(printed).toEqual([]);
     return nested;
   });

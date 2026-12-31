@@ -509,7 +509,9 @@ describe('server resource-start host', () => {
 
       await end(known);
       await host.requestDrain();
-      const reason = expect.stringContaining('for a process on the installed engine');
+      const reason = expect.stringMatching(
+        /Restart `archon serve`.* What failed: workflow 'newer' is not in this project$/
+      );
       expect((await startNamed(store, newer))?.start).toMatchObject({
         status: 'pending',
         problem: reason,

@@ -233,11 +233,10 @@ async function runGroups(results: TestResults): Promise<number> {
 
 // Not `process.exit`: on a pipe it can cut off the output written just before.
 process.exitCode = await withTestResults(async results => {
-  results.start(owner);
   const code = await runGroups(results);
   if (request?.reporterOutfile !== undefined) {
     writeCombinedReport(request.reporterOutfile, reports);
   }
   results.finish(owner);
   return code;
-});
+}, owner);

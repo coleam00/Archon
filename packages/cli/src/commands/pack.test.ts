@@ -763,12 +763,24 @@ describe('archon pack bindings', () => {
 
   it('refuses a pack that is not found or declares no bindings', async () => {
     await writePack('inputs:\n  tone: {}\n');
-    await expect(packCommand('bindings', ['absent'], options())).rejects.toThrow(
-      "No workflow pack 'absent'"
+    const refusal = (code: string, message: string) => ({
+      refusal: { code, message: expect.stringContaining(message) },
+    });
+    await expect(packCommand('bindings', ['absent'], options())).rejects.toMatchObject(
+      refusal('unknown_pack', "No workflow pack 'absent'")
     );
-    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(
-      "Pack 'fixture' declares no bindings"
+    await expect(packCommand('bindings', ['fixture'], options())).rejects.toMatchObject(
+      refusal('no_bindings', "Pack 'fixture' declares no bindings")
     );
+  });
+
+  it('refuses an --only id the pack does not declare', async () => {
+    await writePack(DECLARATION);
+    await expect(
+      packCommand('bindings', ['fixture'], options({ only: 'nope' }))
+    ).rejects.toMatchObject({
+      refusal: { code: 'unknown_binding', message: expect.stringContaining("'nope'") },
+    });
   });
 
   it('names a workflow file lying directly in the pack folder, and the path it belongs at', async () => {

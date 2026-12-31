@@ -37,6 +37,7 @@ import {
   captureWorkflowCommand,
   captureWorkflowCommandOutput,
 } from '../test-support/command';
+import { answered } from '../test-support/answered';
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunChange, recordRunMerge } from './forge-merge-record';
@@ -280,19 +281,19 @@ test.serial(
 
     // A key nothing named is refused; an item named with no run yet reads as one.
     const unknown = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-9', json: true })
+      answered(workflowRunsCommand(host, projectRoot, { item: 'item-9', json: true }))
     );
-    expect(unknown.exitCode).toBe(1);
+    expect(unknown.exitCode).toBe(2);
     expect(JSON.parse(unknown.stdout)).toEqual({
       ok: false,
-      error: 'not_found',
       item: 'item-9',
       refused: [],
+      refusal: { code: 'unknown_item', message: `No item 'item-9' in project ${PROJECT}.` },
     });
     const textUnknown = await invoke(host =>
       workflowRunsCommand(host, projectRoot, { item: 'item-9' })
     );
-    expect(textUnknown.exitCode).toBe(1);
+    expect(textUnknown.exitCode).toBe(2);
 
     // An accepted start writes its item, so the item reads while a hold keeps its first start.
     const hold = (name: 'holdSet' | 'holdWithdraw') =>
@@ -374,11 +375,11 @@ test.serial(
       });
     });
     const refusedJson = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true })
+      answered(workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true }))
     );
-    expect(refusedJson.exitCode).toBe(1);
+    expect(refusedJson.exitCode).toBe(2);
     expect(JSON.parse(refusedJson.stdout)).toMatchObject({
-      error: 'not_found',
+      refusal: { code: 'unknown_item' },
       refused: [
         { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
       ],
@@ -905,10 +906,14 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
     'do not accept an empty outcome',
   ]);
   const noItem = await invoke(host =>
-    workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
+    answered(workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true }))
   );
-  expect(noItem.exitCode).toBe(1);
-  expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
+  expect(noItem.exitCode).toBe(2);
+  expect(JSON.parse(noItem.stdout)).toMatchObject({
+    ok: false,
+    run: bare.id,
+    refusal: { code: 'no_item' },
+  });
 });
 
 test.serial('workflow items pages the items it reads, each with its merge', async () => {

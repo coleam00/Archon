@@ -21,6 +21,7 @@ import {
   startRetrierText,
   type StartRetrier,
   type StartRetrierDeps,
+  type UnpreparedStart,
 } from './start-retrier';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
@@ -52,14 +53,13 @@ function unreadBindings({ damagedBindings }: StartReceiptInspection): string | u
     : damagedBindings.map(({ error }) => error).join('; ');
 }
 
-/** The binding that waits because a fault stopped its preparation, with its host and the fault. */
-function stoppedPreparation(
-  inspected: StartReceiptInspection
-): { hostId: string; problem: string } | undefined {
+/** The binding that waits because a fault stopped its preparation. */
+function stoppedPreparation(inspected: StartReceiptInspection): UnpreparedStart | undefined {
   for (const { bindingId, hostId } of inspected.bindings) {
     const state = startStateOf(inspected, bindingId);
     if (state.status !== 'pending' || state.preparing || hostId === null) continue;
-    if (state.problem !== null) return { hostId, problem: state.problem };
+    if (state.problem !== null)
+      return { receiptId: inspected.id, bindingId, hostId, error: state.problem };
   }
   return undefined;
 }
@@ -188,8 +188,8 @@ export async function answerStart(
   written: Pick<SourceReceiptAcceptance, 'outcome'>
 ): Promise<StartAnswer> {
   const inspected = await store.getStartReceipt(receiptId);
-  const answer = await readBack(inspected, receiptId, written, hostId =>
-    startRetrier(deps, store, hostId)
+  const answer = await readBack(inspected, receiptId, written, stopped =>
+    startRetrier(deps, store, stopped)
   );
   const settled =
     inspected === null ||
@@ -209,7 +209,7 @@ async function readBack(
   inspected: StartReceiptInspection | null,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>,
-  retrierOf: (hostId: string) => Promise<StartRetrier>
+  retrierOf: (start: UnpreparedStart) => Promise<StartRetrier>
 ): Promise<StartAnswer> {
   if (inspected === null)
     return {
@@ -231,15 +231,15 @@ async function readBack(
     };
   const stopped = stoppedPreparation(inspected);
   if (stopped !== undefined) {
-    const retry = await retrierOf(stopped.hostId);
+    const retry = await retrierOf(stopped);
     return {
       notBegun: {
         code: 'start_not_prepared',
         // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `${recorded}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: ${inspectStartCommand({ startId, receiptId })}. The cause: ${stopped.problem}`,
+        message: `${recorded}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: ${inspectStartCommand({ startId, receiptId })}. The cause: ${stopped.error}`,
         startId,
         receiptId,
-        reason: stopped.problem,
+        reason: stopped.error,
         retry,
       },
     };

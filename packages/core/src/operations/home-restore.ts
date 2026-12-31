@@ -29,12 +29,11 @@ import {
   OWNER_ONLY_DIR,
   OWNER_ONLY_FILE,
   readBackupAt,
-  refuse,
   storeRefusal,
-  backupRefusals,
   type HomeBackupManifest,
 } from './home-backup';
 import type { HomeBackupDeps } from './home-backup-install';
+import { backupRefusals, refuse } from './home-backup-refusal';
 import { claimQuietHome, installHold, quietHomeRefusal, storeReader } from './home-quiet';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';

@@ -3,11 +3,16 @@ import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowRunStatus } from './schemas/run-status';
 
 export const STATE_DOCUMENT_LIMIT = 64 * 1024;
+const NAME_LIMIT = 200;
+/** What a name's parts are made of, as the inside of a regex character class. */
+const NAME_CHARACTERS = 'a-z0-9._-';
+/** What a name may contain, in the words every refusal of one uses. */
+const NAME_RULE = `expected 1 to ${String(NAME_LIMIT)} characters of [${NAME_CHARACTERS}], in parts separated by single slashes`;
 export const stateDocumentNameSchema = z
   .string()
-  .min(1)
-  .max(200)
-  .regex(/^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/);
+  .min(1, NAME_RULE)
+  .max(NAME_LIMIT, NAME_RULE)
+  .regex(new RegExp(`^[${NAME_CHARACTERS}]+(?:/[${NAME_CHARACTERS}]+)*$`), NAME_RULE);
 export type StateValue = z.infer<ReturnType<typeof z.json>>;
 function isStateValue(value: unknown, ancestors = new Set<object>()): value is StateValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
@@ -27,7 +32,13 @@ function isStateValue(value: unknown, ancestors = new Set<object>()): value is S
   return valid;
 }
 // JSON validation must preserve all own members, including __proto__.
-export const stateValueSchema = z.custom<StateValue>(value => isStateValue(value));
+export const stateValueSchema = z.custom<StateValue>(
+  value => isStateValue(value),
+  'expected a JSON value whose numbers are finite'
+);
+/** Why no write stores null: a revision without a value is a deleted document. */
+export const NULL_VALUE_REFUSAL =
+  'a state document cannot hold null; `archon state delete` removes one';
 const pointerSchema = z
   .string()
   .refine(
@@ -124,7 +135,12 @@ export function stateScopeKey(scope: StateScope): string {
   const parsed = stateScopeSchema.parse(scope);
   return parsed.kind === 'install' ? INSTALL_SCOPE_KEY : parsed.key;
 }
-export const stateNamePrefixSchema = z.string().regex(/^[a-z0-9._/-]{0,200}$/u);
+export const stateNamePrefixSchema = z
+  .string()
+  .regex(
+    new RegExp(`^[/${NAME_CHARACTERS}]{0,${String(NAME_LIMIT)}}$`, 'u'),
+    `expected at most ${String(NAME_LIMIT)} characters of [${NAME_CHARACTERS}] and slashes`
+  );
 export const stateDocumentSummarySchema = z.object({
   name: stateDocumentNameSchema,
   revision: z.number().int().positive(),
@@ -148,7 +164,7 @@ export const stateWriteScopeSchema = z.object({
 export const stateLeaseChangeSchema = z.enum(['take', 'release']);
 export type StateLeaseChange = z.infer<typeof stateLeaseChangeSchema>;
 export const statePutSchema = stateWriteScopeSchema.extend({
-  value: stateValueSchema.refine(value => value !== null, 'Use delete for a tombstone'),
+  value: stateValueSchema.refine(value => value !== null, NULL_VALUE_REFUSAL),
   ifRevision: stateRevisionNumberSchema,
   lease: stateLeaseChangeSchema.optional(),
 });
@@ -245,6 +261,17 @@ export class StateDocumentTooLargeError extends Error {
     super(`State document '${name}' is ${String(bytes)} bytes; limit is ${String(limit)}`);
   }
 }
+/**
+ * The error a store throws when a revision did not parse; any other failure stays itself.
+ * The message never quotes what is stored.
+ */
+export function stateRevisionReadError(name: string, revision: number, error: unknown): unknown {
+  if (!(error instanceof z.ZodError || error instanceof SyntaxError)) return error;
+  return new Error(
+    `State document '${name}' cannot be read: its stored revision ${String(revision)} is not valid`,
+    { cause: error }
+  );
+}
 export class StatePatchError extends Error {
   constructor(
     public readonly name: string,
@@ -316,7 +343,7 @@ export function applyStatePatch(
   for (const [opIndex, supplied] of ops.entries()) {
     try {
       result = applyPatchOp(result, statePatchOpSchema.parse(supplied));
-      if (result === null) throw new Error('Use delete for a tombstone');
+      if (result === null) throw new Error(NULL_VALUE_REFUSAL);
       validateStateValue(result, name);
     } catch (error) {
       if (error instanceof StateDocumentTooLargeError) throw error;

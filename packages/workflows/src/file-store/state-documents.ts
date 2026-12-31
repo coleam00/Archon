@@ -13,6 +13,7 @@ import {
   stateNamePrefixSchema,
   statePatchOperation,
   stateLeaseSchema,
+  stateRevisionReadError,
   stateRevisionSchema,
   stateScopeSchema,
   stateScopeKey,
@@ -70,9 +71,14 @@ export function createFileStateDocumentStore(root: string): IStateDocumentStore 
   }
   // Every read runs under the store lock (`query` or `write`), as `readSnapshot` requires.
   async function read(scope: StateScope, name: string, revision: number): Promise<StateRevision> {
-    const row: StoredRevision = storedRevisionSchema.parse(
-      await readJson(join(root, directory(scope, name), `${revision}.json`))
-    );
+    let row: StoredRevision;
+    try {
+      row = storedRevisionSchema.parse(
+        await readJson(join(root, directory(scope, name), `${revision}.json`))
+      );
+    } catch (error) {
+      throw stateRevisionReadError(name, revision, error);
+    }
     if (row.name !== name || row.revision !== revision)
       throw new Error('State revision identity differs');
     const holder = row.lease === null ? null : await readSnapshot(root, row.lease.runId);
