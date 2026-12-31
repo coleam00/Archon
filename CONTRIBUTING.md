@@ -371,8 +371,8 @@ isolation) are reached only through the operator table, `operatorOperations` in
     (`handlers/commands/`, `handlers/command-handler.ts`) may not import the SQL composition or
     the file store's host; their writes are `chatWriters` (`orchestrator/chat-writers.ts`);
 - a reader module reaches a function an operation runs through its deps, such as
-  `deleteProject`. These are the functions a module on the table imports as a type only, so
-  import such an implementation with `type`: a runtime import there drops the protection;
+  `deleteProject`. These are the functions a module on the table types a member of its deps as
+  (`deleteProject: typeof deleteProject`), for the host to fill in;
 - the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
   operator declaration generates, or spells its route or method as anything but a literal.
 

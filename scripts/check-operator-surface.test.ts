@@ -66,7 +66,7 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   write(
     RUNS,
     [
-      "import { cancelReason, type cancelRun, type Cancelled, type CancelError } from './run-cancel';",
+      "import { cancelReason, cancelRun, type Cancelled, type CancelError } from './run-cancel';",
       'export interface RunDeps { cancel: typeof cancelRun; done: Cancelled; error: CancelError }',
       'export const runOperationEntries = { runCancel: cancelReason };',
     ].join('\n')

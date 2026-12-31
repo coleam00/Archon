@@ -14,8 +14,8 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  *   runtime.
  * - Each surface's reader modules (`READER_SURFACES`) hold the store as a reader: they may not
  *   import what builds that surface's full store, nor reach a function its named writers wrap
- *   other than through them, nor one an operation runs through its deps (a handler module's
- *   type-only import of a function, such as `deleteProject`). A surface's engine-host modules,
+ *   other than through them, nor one an operation runs through its deps (a handler module
+ *   declares it as `deleteProject: typeof deleteProject`). A surface's engine-host modules,
  *   which run the engine in-process or are the table's own path, keep the full store and are
  *   exempt.
  * - The Web client may not call a non-GET API route the table does not generate.
@@ -25,7 +25,7 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  *
  * Everything is derived from the code's imports, types and declarations: the protected modules
  * from the table's own imports, the operations from its entries' types, the injected functions
- * from the handler modules' type-only imports, the table's routes from `operatorDeclarations`,
+ * from the members the handler modules type as one, the table's routes from `operatorDeclarations`,
  * each surface's writers from its writers exports' properties and the values they reference.
  */
 
@@ -361,8 +361,8 @@ export function protectedModules(root: string, table: CheckedFile): Map<string, 
 
 /**
  * The functions an operation runs through its deps, each with the handler module that names it: a
- * handler module (`operations`) imports such an implementation as a type alone, for the host to
- * fill in. Keyed `module#name`.
+ * handler module (`operations`) declares a member typed as the function itself
+ * (`deleteProject: typeof deleteProject`), for the host to fill in. Keyed `module#name`.
  */
 function injectedFunctions(
   root: string,
@@ -379,31 +379,18 @@ function injectedFunctions(
     if (!operations.has(file)) continue;
     const reached: Reached[] = [];
     const reach = reacher(root, { ...table, file, source }, reached);
-    for (const element of typeOnlyImports(source)) {
-      const symbol = checker.getSymbolAtLocation(element.name);
-      if (symbol && isFunction(checker, symbol)) reach.symbol(element.name, symbol);
-    }
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertySignature(node) && node.type && ts.isTypeQueryNode(node.type)) {
+        const { exprName } = node.type;
+        if (checker.getTypeAtLocation(node.type).getCallSignatures().length > 0)
+          reach.symbol(exprName, checker.getSymbolAtLocation(exprName));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
     for (const { module, name } of reached) injected.set(`${module}#${name}`, file);
   }
   return injected;
-}
-
-/** Each name `source` imports as a type alone: `import type { x }` or `import { type x }`. */
-function typeOnlyImports(source: ts.SourceFile): ts.ImportSpecifier[] {
-  return source.statements.filter(ts.isImportDeclaration).flatMap(({ importClause }) => {
-    const bindings = importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) return [];
-    return bindings.elements.filter(element => importClause.isTypeOnly || element.isTypeOnly);
-  });
-}
-
-/** Whether an imported name is a callable value, not a type or a class. */
-function isFunction(checker: ts.TypeChecker, imported: ts.Symbol): boolean {
-  const target = checker.getAliasedSymbol(imported);
-  return (
-    (target.flags & ts.SymbolFlags.Value) !== 0 &&
-    checker.getTypeOfSymbol(target).getCallSignatures().length > 0
-  );
 }
 
 /** The object a writers export is, or returns: its initializer, or the object its function returns. */

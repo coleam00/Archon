@@ -51,8 +51,6 @@ import {
   unknownProjectRefusal,
   unknownProjectRefusalSchema,
 } from './run-target';
-// `deleteProject` stays a type here: the operation runs it through its deps, and
-// `scripts/check-operator-surface.ts` reads that to keep every surface from calling it directly.
 import {
   projectRemovalRefusalOf,
   type deleteProject,
