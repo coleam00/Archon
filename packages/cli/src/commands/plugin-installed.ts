@@ -1,6 +1,6 @@
 /** `archon plugin remove | copy | list`: operations on plugins already installed, and copies of bundled packs. */
 import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import {
   isBinaryReceipt,
@@ -18,6 +18,7 @@ import {
 import type { CommitTarget, PluginUpdate } from '@archon/core/plugins/updates';
 import { writeJsonLine } from '../utils/stdout';
 import { filesLabel } from './plugin-pack';
+import { changeInstalledFiles } from './publish-plugin';
 import {
   brokenReceiptNote,
   pathExists,
@@ -38,16 +39,17 @@ export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Prom
   }
   const receipt = receipts.find(candidate => candidate.id === ref.id);
   if (!receipt) throw new Error(`${ref.id} is not installed`);
-  let removed: string;
-  if (isBinaryReceipt(receipt)) {
-    for (const file of receipt.files) await rm(join(env.pluginsDir, file.path), { force: true });
-    removed = receipt.files.map(file => file.path).join(', ');
-  } else {
-    removed = packTreePath(env.pluginsDir, receipt.id, packRevision(receipt));
-    await rm(removed, { recursive: true, force: true });
-  }
-  await rm(receiptPath(env.pluginsDir, ref.id));
-  console.log(`Removed ${ref.id}: ${removed}`);
+  const files = isBinaryReceipt(receipt)
+    ? receipt.files.map(file => file.path)
+    : [packTreePath(env.pluginsDir, receipt.id, packRevision(receipt))];
+  await changeInstalledFiles(env.pluginsDir, {
+    leaving: [
+      ...files.map(file => resolve(env.pluginsDir, file)),
+      receiptPath(env.pluginsDir, ref.id),
+    ],
+    staged: [],
+  });
+  console.log(`Removed ${ref.id}: ${files.join(', ')}`);
 }
 
 /** Makes an ordinary project copy of an installed pack; the copy is the project's from then on. */

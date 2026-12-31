@@ -16,6 +16,7 @@ import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { installBinaryPlugin } from './plugin-binary';
 import { parsePluginRef } from '@archon/core/plugins/source';
 import { withPluginMutationLock } from './plugin-mutation-lock';
+import { hasInterruptedChange, PluginRecoveryError } from './publish-plugin';
 
 export const IMAGE_SLACK_PLUGIN = SLACK_PLUGIN.installSource;
 
@@ -29,6 +30,11 @@ export async function provisionImageSlack(
   bundleDir: string,
   env: PluginEnvironment
 ): Promise<void> {
+  // Taking the lock undoes a change that an earlier start or command left unfinished. Without one
+  // the lock is not taken: a working Slack starts also while a plugin command runs.
+  if (await hasInterruptedChange(env.pluginsDir)) {
+    await withPluginMutationLock(env.pluginsDir, () => Promise.resolve());
+  }
   const installed = await verifiedSlack((await scanReceipts(env.pluginsDir)).receipts, env);
   if (!installed) {
     await withPluginMutationLock(env.pluginsDir, async () => {
@@ -51,7 +57,8 @@ export async function provisionImageSlack(
     return;
   }
   if (installed.id !== IMAGE_SLACK_PLUGIN) return logRetained(installed);
-  // The installed copy is verified and works, so a failed update must not stop the server.
+  // The installed copy is verified and works, so a failed update must not stop the server, unless
+  // that copy could not be put back. The next start then tries again.
   try {
     const bundle = await readBundle(bundleDir);
     if (!isOlderRelease(installed.tag, bundle.tag)) return logRetained(installed);
@@ -63,6 +70,7 @@ export async function provisionImageSlack(
       await installFromBundle(bundleDir, bundle, receipts, broken, current, env);
     });
   } catch (error) {
+    if (error instanceof PluginRecoveryError) throw error;
     console.error(
       `[archon] Slack was not updated and stays at ${installed.id}@${installed.tag}: ${(error as Error).message}`
     );

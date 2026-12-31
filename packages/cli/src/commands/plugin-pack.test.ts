@@ -1,6 +1,6 @@
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { registerFolder } from '@archon/core/handlers/clone';
-import { createPluginRepo } from '../test-support/plugin-fixture';
+import { createPluginRepo, pluginFolderEntries } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -298,12 +298,12 @@ async function listed(
 async function snapshot(dir: string): Promise<Record<string, string>> {
   let entries: string[];
   try {
-    entries = await readdir(dir, { recursive: true });
+    entries = await pluginFolderEntries(dir);
   } catch {
     return {};
   }
   const files: Record<string, string> = {};
-  for (const entry of entries.sort()) {
+  for (const entry of entries) {
     try {
       files[entry.split('\\').join('/')] = createHash('sha256')
         .update(await readFile(join(dir, entry)))
@@ -338,7 +338,11 @@ describe('archon plugin: workflow packs', () => {
     expect(receipts).toHaveLength(1);
     expect(receipts[0]).toMatchObject({ id: ID, commit: commit('head') });
     expect(receipts[0]).not.toHaveProperty('tag');
-    expect((await readdir(env.pluginsDir)).sort()).toEqual(['installed', 'packs']);
+    expect((await readdir(env.pluginsDir)).sort()).toEqual([
+      '.mutation-lock.db',
+      'installed',
+      'packs',
+    ]);
     expect((await run(env, 'list')).out).toBe(
       `${ID}  workflow-pack  -  ${commit('head').slice(0, 12)}  archon any`
     );

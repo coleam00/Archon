@@ -1,8 +1,12 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -213,7 +217,7 @@ async function command(
 
 async function snapshot(dir: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
-  for (const entry of await readdir(dir, { recursive: true })) {
+  for (const entry of await pluginFolderEntries(dir)) {
     const file = Bun.file(join(dir, entry));
     if (await file.exists())
       result[entry] = createHash('sha256')

@@ -4,11 +4,12 @@ import {
   createReleaseRepo,
   serveFixtureGit,
   fixtureGit as git,
+  pluginFolderEntries,
 } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree, trackTempRoots, testTimeout } from '@archon/paths/test-utils';
@@ -214,7 +215,7 @@ async function plugin(
 
 async function snapshot(dir: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
-  for (const entry of await readdir(dir, { recursive: true })) {
+  for (const entry of await pluginFolderEntries(dir)) {
     const file = Bun.file(join(dir, entry));
     if (await file.exists())
       result[entry] = createHash('sha256')
@@ -419,13 +420,16 @@ integration(
 );
 
 /**
- * Refuses to rename the staged executable into place. The code is not one Windows uses for a
- * held file, so the failure is immediate on every platform.
+ * Refuses once to rename the staged executable into place, so the old one can still be moved back,
+ * from a name of the same form. The code is not one Windows uses for a held file, so the failure is
+ * immediate on every platform.
  */
 function refuseStagedBinary(): () => void {
   const realRename = fs.rename;
+  let refused = false;
   const rename = spyOn(fs, 'rename').mockImplementation(async (source, target) => {
-    if (String(source).includes(`.${executable}.`)) {
+    if (!refused && String(source).includes(`.${executable}.`)) {
+      refused = true;
       throw Object.assign(new Error(`EIO: i/o error, rename '${String(source)}'`), { code: 'EIO' });
     }
     return realRename(source, target);

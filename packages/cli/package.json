@@ -55,6 +55,9 @@
       "src/commands/publish-plugin.test.ts"
     ],
     [
+      "src/commands/plugin-mutation-lock.test.ts"
+    ],
+    [
       "src/commands/version.test.ts",
       "src/commands/setup.test.ts",
       "src/commands/setup-ai.test.ts",

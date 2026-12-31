@@ -72,24 +72,33 @@ function dashboardStatuses(
   return [...new Set(Array.isArray(status) ? status : [status])];
 }
 
+/** Whether run `r` ended at or after the time in parameter `$n`. */
+function endedSince(n: number): string {
+  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
+  // that ended in the second the window opens is in it.
+  const from =
+    getDatabaseType() === 'postgresql' ? `$${String(n)}::timestamptz` : `datetime($${String(n)})`;
+  return `${runEndedAt('r')} >= ${from}`;
+}
+
 /**
  * Build WHERE clauses shared between the list and count queries.
  * Returns the clauses array and values array (mutated in place).
  */
 function buildDashboardWhereClauses(
-  options: ListDashboardRunsOptions | undefined,
+  options: ListDashboardRunsOptions,
   values: unknown[]
 ): string[] {
   const whereClauses: string[] = [];
 
-  if (options?.status) {
+  if (options.status) {
     whereClauses.push(`r.status IN (${sqlInList(values, dashboardStatuses(options.status))})`);
   }
-  if (options?.codebaseId) {
+  if (options.codebaseId) {
     values.push(options.codebaseId);
     whereClauses.push(`r.codebase_id = $${String(values.length)}`);
   }
-  if (options?.parentRunIds !== undefined) {
+  if (options.parentRunIds !== undefined) {
     values.push(JSON.stringify(options.parentRunIds));
     const parameter = `$${String(values.length)}`;
     const parents =
@@ -98,33 +107,42 @@ function buildDashboardWhereClauses(
         : `SELECT value FROM json_each(${parameter})`;
     whereClauses.push(`r.parent_run_id IN (${parents})`);
   }
-  if (options?.excludeLeafStatuses?.length) {
+  if (options.excludeLeafStatuses?.length) {
     whereClauses.push(
       `(r.status NOT IN (${sqlInList(values, options.excludeLeafStatuses)}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
     );
   }
-  if (options?.search) {
+  if (options.search) {
     values.push(options.search);
     const text = `$${String(values.length)}`;
     // A substring function, not LIKE, so `%` and `_` are literal. SQLite's lower() folds ASCII
     // only; the "C" collation makes PostgreSQL's do the same, whatever the database's locale.
-    const contains = (column: string): string =>
+    const position = (column: string): string =>
       getDatabaseType() === 'postgresql'
-        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C")) > 0`
-        : `instr(lower(${column}), lower(${text})) > 0`;
-    whereClauses.push(`(${contains('r.workflow_name')} OR ${contains('r.user_message')})`);
+        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C"))`
+        : `instr(lower(${column}), lower(${text}))`;
+    // Subqueries, not joins: the counts read this clause too, and they join nothing.
+    whereClauses.push(`(${position('r.workflow_name')} > 0
+           OR ${position('r.user_message')} > 0
+           OR ${position('CAST(r.id AS TEXT)')} = 1
+           OR r.codebase_id IN (SELECT id FROM remote_agent_codebases WHERE ${position('name')} > 0)
+           OR r.item_id IN (SELECT id FROM remote_agent_items WHERE ${position('key')} > 0 OR ${position('title')} > 0))`);
   }
-  if (options?.after) {
+  if (options.after) {
     values.push(options.after.toISOString());
     whereClauses.push(
       `${getDialect().instant('r.started_at')} >= ${getDialect().instant(`$${String(values.length)}`)}`
     );
   }
-  if (options?.before) {
+  if (options.before) {
     values.push(options.before.toISOString());
     whereClauses.push(
       `${getDialect().instant('r.started_at')} < ${getDialect().instant(`$${String(values.length)}`)}`
     );
+  }
+  if (options.endedAfter) {
+    whereClauses.push(`r.status IN (${sqlInList(values, TERMINAL_WORKFLOW_STATUSES)})`);
+    whereClauses.push(endedSince(values.push(options.endedAfter.toISOString())));
   }
 
   return whereClauses;
@@ -159,30 +177,60 @@ const joinedRunSelect = (indexed = ''): string => `SELECT r.*, CAST(r.origin AS 
          LEFT JOIN remote_agent_items i ON i.id = r.item_id`;
 
 /**
- * The dashboard's listing for one page: a codebase's runs newest first. Exported so a plan test
- * asserts the SQL that ships instead of a copy of it.
+ * The indexes the reads of `dashboardRunsSql` name. Without statistics SQLite walks the
+ * start-time index for a filtered page, past every newer run that does not match, so a filter
+ * that has an index of its own forces it (`indexedBy`).
  */
-export function dashboardRunsListSql(
-  whereClause: string,
-  limitParam: string,
-  offsetParam: string
-): string {
-  return `${joinedRunSelect()}
-         ${whereClause}
-         ORDER BY r.started_at DESC
-         LIMIT ${limitParam} OFFSET ${offsetParam}`;
+function dashboardIndexes(options: ListDashboardRunsOptions): { list: string; counts: string } {
+  if (options.endedAfter) {
+    const ended = getDialect().indexedBy('idx_workflow_runs_ended');
+    return { list: ended, counts: ended };
+  }
+  const byStatus = options.codebaseId && options.status;
+  return {
+    list: byStatus ? getDialect().indexedBy('idx_workflow_runs_codebase_status_started') : '',
+    counts: '',
+  };
 }
 
 /**
- * The per-status counts for the same filter, with the status filter dropped on purpose so the
- * filter bar can show what is not currently selected. No id in the select: grouping by status
- * names no run, so the counts read (codebase_id, status) alone.
+ * The two reads of `listDashboardRuns`. `list` is one page of the matching runs, newest first;
+ * runs that started together keep one fixed order, so no page repeats or skips one. `counts` is
+ * how many match in each status, with the status filter dropped on purpose so the filter bar can
+ * show what is not currently selected. It selects no id: grouping by status names no run, so an
+ * unfiltered count reads one index alone. Exported so a plan test asserts the SQL that ships
+ * instead of a copy of it.
  */
-export function dashboardRunsCountsSql(countWhereClause: string): string {
-  return `SELECT r.status, COUNT(*) AS cnt
-         FROM remote_agent_workflow_runs r
-         ${countWhereClause}
-         GROUP BY r.status`;
+export function dashboardRunsSql(options: ListDashboardRunsOptions = {}): {
+  list: { sql: string; params: unknown[] };
+  counts: { sql: string; params: unknown[]; whereClauses: string[] };
+} {
+  const where = (clauses: string[]): string =>
+    clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const indexed = dashboardIndexes(options);
+  const listParams: unknown[] = [];
+  const listWhere = where(buildDashboardWhereClauses(options, listParams));
+  const limit = listParams.push(options.limit ?? 50);
+  const offset = listParams.push(options.offset ?? 0);
+  const countParams: unknown[] = [];
+  const whereClauses = buildDashboardWhereClauses({ ...options, status: undefined }, countParams);
+  return {
+    list: {
+      sql: `${joinedRunSelect(indexed.list)}
+         ${listWhere}
+         ORDER BY r.started_at DESC, r.${getDialect().rowOrderTieBreaker} DESC
+         LIMIT $${String(limit)} OFFSET $${String(offset)}`,
+      params: listParams,
+    },
+    counts: {
+      sql: `SELECT r.status, COUNT(*) AS cnt
+         FROM remote_agent_workflow_runs r${indexed.counts}
+         ${where(whereClauses)}
+         GROUP BY r.status`,
+      params: countParams,
+      whereClauses,
+    },
+  };
 }
 
 /**
@@ -267,39 +315,12 @@ async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
 export async function listDashboardRuns(
   options?: ListDashboardRunsOptions
 ): Promise<DashboardRunsResult> {
-  // Build shared WHERE for both queries
-  const listValues: unknown[] = [];
-  const whereClauses = buildDashboardWhereClauses(options, listValues);
-
-  const limit = options?.limit ?? 50;
-  const offset = options?.offset ?? 0;
-  listValues.push(limit);
-  const limitParam = `$${String(listValues.length)}`;
-  listValues.push(offset);
-  const offsetParam = `$${String(listValues.length)}`;
-
-  const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
-  // Build count query with the same base filters MINUS the status filter.
-  // This lets us compute per-status counts across the full filtered set.
-  const countValues: unknown[] = [];
-  const countWhereClauses = buildDashboardWhereClauses(
-    options ? { ...options, status: undefined } : undefined,
-    countValues
-  );
-  const countWhereStr =
-    countWhereClauses.length > 0 ? `WHERE ${countWhereClauses.join(' AND ')}` : '';
+  const { list, counts: counting } = dashboardRunsSql(options);
 
   try {
     const [listResult, countResult] = await Promise.all([
-      pool.query<JoinedWorkflowRunRow>(
-        dashboardRunsListSql(whereStr, limitParam, offsetParam),
-        listValues
-      ),
-      pool.query<{ status: string; cnt: string }>(
-        dashboardRunsCountsSql(countWhereStr),
-        countValues
-      ),
+      pool.query<JoinedWorkflowRunRow>(list.sql, list.params),
+      pool.query<{ status: string; cnt: string }>(counting.sql, counting.params),
     ]);
 
     const counts = {
@@ -314,7 +335,7 @@ export async function listDashboardRuns(
       // A status this build does not know still names a run, and only then is one read.
       if (!status.success)
         throw new WorkflowStatusReadError(
-          await runIdWithUnknownStatus(countWhereClauses, countValues, row.status),
+          await runIdWithUnknownStatus(counting.whereClauses, counting.params, row.status),
           row.status
         );
       const n = Number(row.cnt);
@@ -410,11 +431,8 @@ export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuer
   named: { sql: string; params: unknown[] };
 } {
   const endedAt = runEndedAt('r');
-  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
-  // that ended in the second the window opens is in it.
-  const from = getDatabaseType() === 'postgresql' ? '$1::timestamptz' : 'datetime($1)';
   const params: unknown[] = [since.toISOString()];
-  let inWindow = `${endedAt} >= ${from}`;
+  let inWindow = endedSince(params.length);
   if (codebaseId !== undefined)
     inWindow += ` AND r.codebase_id = $${String(params.push(codebaseId))}`;
   const matching = [...params];

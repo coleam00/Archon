@@ -1,10 +1,10 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { ActiveRunCard } from './ActiveRunCard';
 import { ActiveRunRows } from './ActiveRunRows';
 import { DraftRunCard } from './DraftRunCard';
 import { RecentRunRow } from './RecentRunRow';
 import { CardResults, runCard, type KeepResult } from '../lib/action-results';
-import type { Run } from '../primitives/run';
+import { isActive, type Run } from '../primitives/run';
 
 interface SectionHeaderProps {
   label: string;
@@ -47,10 +47,11 @@ export interface RunsFeedProps {
   notice: ReactElement | null;
   /** Holds what an active run's actions did, for when it ends and its actions go. */
   keep: KeepResult;
+  /** Under the active runs: their pager, when the ended ones below have their own. */
+  afterActive?: ReactNode;
+  /** Under the last run. */
+  afterRecent?: ReactNode;
 }
-
-/** Whether the feed draws the run with its actions; an ended one is a plain row. */
-export const isActive = (run: Run): boolean => run.status === 'running' || run.status === 'paused';
 
 /**
  * Feed split into Active (running + paused) and Recent (completed / failed /
@@ -75,11 +76,11 @@ export function RunsFeed({
   expanded,
   notice,
   keep,
+  afterActive,
+  afterRecent,
 }: RunsFeedProps): ReactElement {
   const active = runs.filter(isActive);
-  const recent = runs.filter(
-    r => r.status === 'completed' || r.status === 'failed' || r.status === 'cancelled'
-  );
+  const recent = runs.filter(run => !isActive(run));
 
   const showActiveSection = active.length > 0 || draftProject !== null;
 
@@ -113,6 +114,7 @@ export function RunsFeed({
               ))
             )}
           </div>
+          {afterActive}
         </section>
       ) : null}
 
@@ -132,6 +134,7 @@ export function RunsFeed({
           </div>
         </section>
       ) : null}
+      {afterRecent}
     </div>
   );
 }
