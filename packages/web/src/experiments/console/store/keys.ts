@@ -11,6 +11,7 @@ export const scopeKey = (scope: Scope): string =>
 
 const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
 
+const ATTENTION = 'attention';
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 
@@ -18,17 +19,16 @@ export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
   workflows: (cwd: string): string => `workflows:${cwd}`,
-  runsAttention: 'runs:attention' as const,
   /**
-   * One project's attention list as the server selects it; under `runs:attention`, so whatever
+   * The install's attention list, which the rail reads on every page. Outside `runs`, so node
+   * and iteration events do not refetch it (`lib/changes.ts` says what does).
+   */
+  attention: ATTENTION,
+  /**
+   * One project's attention list as the server selects it; under `attention`, so whatever
    * refetches the install's list refetches it too.
    */
-  projectAttention: (projectId: string): string => `runs:attention:project:${projectId}`,
-  /**
-   * The install's attention list as the rail counts it, on every page; attention and run status
-   * events refetch it, node events do not.
-   */
-  railAttention: 'rail:attention' as const,
+  projectAttention: (projectId: string): string => `${ATTENTION}:project:${projectId}`,
   /**
    * Every item of a project: the board's columns, decision strip, work orders, Merged column and
    * Table and the overview's numbers all read it. Run and attention events refetch `board:*`.

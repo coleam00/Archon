@@ -1,16 +1,10 @@
-import { afterEach, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
-import { invalidate, subscribeKey } from '../store/cache';
-import { K } from '../store/keys';
 import { type Run, toAttentionRun, toListedRun } from '../primitives/run';
 import { attentionRun, listedRun } from '../primitives/run.test-fixtures';
 import { listRunsNeedingAttention } from '../skills/runs';
-
-afterEach(() => {
-  invalidate('runs');
-});
 
 const action = toAttentionRun(
   attentionRun({
@@ -31,30 +25,6 @@ const action = toAttentionRun(
     },
   })
 );
-
-test('the attention cache refetches on the same runs cue as the feed', async () => {
-  let reads = 0;
-  let changes = 0;
-  const unsubscribe = subscribeKey(
-    K.runsAttention,
-    () => {
-      changes++;
-    },
-    async () => {
-      reads++;
-      return { runs: [action], degraded: [] };
-    }
-  );
-  try {
-    await new Promise(resolve => setTimeout(resolve, 0));
-    invalidate('runs');
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(reads).toBe(2);
-    expect(changes).toBe(2);
-  } finally {
-    unsubscribe();
-  }
-});
 
 test('the console attention skill uses the unpaged endpoint and preserves its API projection', async () => {
   const originalFetch = globalThis.fetch;
