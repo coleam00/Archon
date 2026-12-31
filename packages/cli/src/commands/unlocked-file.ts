@@ -24,8 +24,9 @@ export async function renameUnlocked(
   });
 }
 
+/** Removes a file or a whole folder; a missing one is no error. */
 export async function removeUnlocked(path: string, clock?: HandleRetryClock): Promise<void> {
-  await retryWindowsHandles('remove', path, () => rm(path, { force: true }), {
+  await retryWindowsHandles('remove', path, () => rm(path, { recursive: true, force: true }), {
     deadlineMs: executableDeadlineMs,
     onExhausted,
     clock,

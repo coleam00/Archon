@@ -1,7 +1,11 @@
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
@@ -179,12 +183,12 @@ async function run(
 async function snapshot(dir: string): Promise<Record<string, string>> {
   let entries: string[];
   try {
-    entries = await readdir(dir, { recursive: true });
+    entries = await pluginFolderEntries(dir);
   } catch {
     return {};
   }
   const files: Record<string, string> = {};
-  for (const entry of entries.sort()) {
+  for (const entry of entries) {
     try {
       files[entry] = sha256(new Uint8Array(await readFile(join(dir, entry))));
     } catch (error) {
