@@ -321,6 +321,23 @@ describe('run limit', () => {
     return { b1, a1, a2 };
   };
 
+  test('a request a drain may not admit holds back no other start of its host', async () => {
+    await setRunLimit(1);
+    const holder = await bound();
+    const older = await bound('narrow');
+    const newer = await bound('wide');
+    await end(holder.id);
+    expect(
+      await store.drainResourceStarts({
+        resource: 'wide',
+        hostId: 'host',
+        only: new Set([newer.id]),
+      })
+    ).toMatchObject([{ status: 'admitted', requestId: newer.id }]);
+    await end(newer.id);
+    expect(await drainHost()).toEqual([older.id]);
+  });
+
   test('a start held by a checkout an earlier admit takes is not waiting for the limit', async () => {
     const { b1, a1, a2 } = await sharedCheckoutQueue(3, 2);
     expect((await store.getRunLimit())?.waiting).toEqual([]);

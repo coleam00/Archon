@@ -127,7 +127,7 @@ export function createServerResourceStartHost(
     log.warn(
       {
         detail:
-          'This server runs an older Archon than the installed one. A start it cannot prepare waits for a process on the installed version.',
+          'This server runs an older Archon than the installed one. A start it cannot prepare or load waits for a process on the installed version.',
         remedy: 'Restart `archon serve`.',
       },
       'resource_start.server_older_than_installed'

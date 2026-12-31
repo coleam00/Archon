@@ -51,6 +51,7 @@ import {
   drainResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import * as runSource from '@archon/workflows/run-source';
 import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
@@ -455,6 +456,67 @@ describe('server resource-start host', () => {
       logged.restore();
       changed.mockRestore();
     }
+  });
+
+  test('a replaced server leaves a queued start it cannot load in its queue, and starts one behind it', async () => {
+    const { deliver, engine, host } = await fixture(false);
+    const workflows = join(root, 'project', '.archon', 'workflows');
+    await writeFile(
+      join(workflows, 'newer.yaml'),
+      'name: newer\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n'
+    );
+    await deliver('blocker', 'queue');
+    const blockerId = await admitWithoutStarting();
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'newer',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    // Prepared by a process on the installed version, both behind the blocker.
+    await deliver('newer', 'queue', { launch });
+    await deliver('known', 'queue');
+    await host.requestDrain();
+    const newer = (await bindingOf('newer')).disposition?.requestId ?? '';
+    const known = (await bindingOf('known')).disposition?.requestId ?? '';
+    const sqlHost = createSqlWorkflowHost();
+    const statusOf = async (id: string) =>
+      (await sqlHost.deps.store.getResourceStartRequest(id))?.status;
+    expect([await statusOf(newer), await statusOf(known)]).toEqual(['queued', 'queued']);
+    const end = async (id: string): Promise<void> => {
+      await sqlHost.deps.store.claimPendingWorkflowRun(id);
+      await sqlHost.deps.store.completeWorkflowRun(id, { duration_ms: 1 });
+    };
+    await end(blockerId);
+
+    // This process's code does not read the workflow the installed version froze.
+    const realLoad = runSource.resolveContinuationWorkflow;
+    const load = spyOn(runSource, 'resolveContinuationWorkflow').mockImplementation(
+      async (deps, run, cwd) => {
+        if (run.workflow_name === 'newer') throw new Error('unknown field');
+        return realLoad(deps, run, cwd);
+      }
+    );
+    const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+    try {
+      await host.requestDrain();
+      await until(() => engine.claimed[0]);
+      await end(known);
+      await host.requestDrain();
+      await host.requestDrain();
+      expect(engine.claimed).toEqual([known]);
+      expect(await statusOf(newer)).toBe('queued');
+      expect(await getWorkflowRun(newer)).toBeNull();
+      // Loaded once, not on every pass.
+      expect(load.mock.calls.filter(([, run]) => run.id === newer)).toHaveLength(1);
+    } finally {
+      load.mockRestore();
+      changed.mockRestore();
+    }
+    // The installed version, as a restarted server or a wake pass.
+    await host.requestDrain();
+    await until(() => engine.claimed[1]);
+    expect(engine.claimed).toEqual([known, newer]);
   });
 
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {

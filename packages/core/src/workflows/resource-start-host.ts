@@ -41,19 +41,11 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
   finalizeWorkflowSource,
   preparedWorkflowSourceRecord,
-  resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
-import {
-  preparedPackSettings,
-  preparedSourceConfigRoot,
-  runProjectConfigRoot,
-} from '@archon/workflows/workflow-source';
+import { preparedPackSettings, preparedSourceConfigRoot } from '@archon/workflows/workflow-source';
 import type { JsonValue } from '@archon/workflows/output-ref';
-import {
-  readWorkflowRunConfigMetadata,
-  WORKFLOW_RUN_CONFIG_METADATA_KEY,
-} from '@archon/workflows/run-config';
+import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import {
   RESOURCE_START_METADATA_KEY,
   readResourceStartOrigin,
@@ -80,7 +72,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
-import { unsealWorkflowRunConfig } from '../config/run-config';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
@@ -98,6 +89,7 @@ import {
 } from './resource-start-drain-error';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
+import { frozenAiConfiguration, frozenWorkflow, launchableHere } from './launch-load';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { bindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
@@ -710,10 +702,15 @@ async function admitQueuedStarts(
   const failed = new Set<string>();
   const returned = await returnChangedQueuedStarts(host, pass, listed, failures, failed);
   const queued = listed.filter(request => !returned.has(request.id));
+  const only = await launchableHere(host, queued);
   const drain = async (resource: string): Promise<boolean> => {
     let decisions: Awaited<ReturnType<typeof host.deps.store.drainResourceStarts>>;
     try {
-      decisions = await host.deps.store.drainResourceStarts({ hostId: host.hostId, resource });
+      decisions = await host.deps.store.drainResourceStarts({
+        hostId: host.hostId,
+        resource,
+        only,
+      });
     } catch (error) {
       const receiptIds = new Set(
         queued
@@ -873,28 +870,16 @@ async function prepareAdmittedResourceSubmission(
   }
 ): Promise<WorkflowEngineSubmitInput> {
   const { onExecutionClaimed, onContainer, onPrepared } = hooks;
-  const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
-  if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
+  const frozen = await frozenWorkflow(host, admitted, launch.execution.cwd);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
   if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
   const delivered = await createDelivery(admitted, launch.execution.conversationId);
   const { platform, run, conversationId } = delivered;
-  const sealed = readWorkflowRunConfigMetadata(run.metadata);
-  const runConfig = sealed
-    ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
-    : {};
-  const preparedAiConfiguration = await prepareRunAiConfiguration(
-    host.deps,
+  const { runConfig, preparedAi: preparedAiConfiguration } = await frozenAiConfiguration(
+    host,
     frozen.workflow,
-    launch.execution.cwd,
-    {
-      configRoot: runProjectConfigRoot(run.metadata, launch.execution.cwd),
-      aiConfigurationRun: run,
-      inheritAiConfiguration: true,
-      userId: run.user_id ?? undefined,
-      codebaseId: codebase.id,
-      ...runConfig,
-    }
+    { metadata: run.metadata, userId: run.user_id ?? undefined, codebaseId: codebase.id },
+    launch.execution.cwd
   );
   onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
   await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });

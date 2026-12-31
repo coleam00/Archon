@@ -1,3 +1,4 @@
+import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
 export type * from './store/hand-off';
@@ -671,10 +672,9 @@ export interface IResourceStartStore
     capacity?: number;
     runId: string;
   }): Promise<boolean>;
-  drainResourceStarts(options: {
-    resource: string;
-    hostId: string;
-  }): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]>;
+  drainResourceStarts(
+    options: HostQueueDrain
+  ): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]>;
   /**
    * Whether this source already holds a receipt for the delivery. Only a gate for checks that
    * belong to a first acceptance; `acceptStartReceipt` still decides replay versus conflict.
