@@ -903,7 +903,8 @@ describe('typed chat tools', () => {
     const prepared = Promise.withResolvers<void>();
     const started: RunStarted[] = [];
     const start = launchStarts();
-    spyOn(start.deps.runStart, 'started').mockImplementation(() => prepared.promise);
+    // Assigned, since `spyOn` installs nothing on these proxied deps.
+    start.deps.runStart.started = () => prepared.promise;
     mockSendQuery.mockImplementationOnce(async function* () {
       yield { type: 'agent_message_chunk', text: 'On it.' };
       void callRunStart(launch);
