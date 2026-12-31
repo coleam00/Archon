@@ -6,9 +6,10 @@ import { getRun } from '../skills/runs';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
-import { shortRunId, formatElapsed, elapsedSince, formatCost } from '../lib/format';
+import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { runStatusLabel, statusGlyph, statusTextClass, workflowEnding } from '../lib/run-status';
+import { ReportedCost } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface RecentRunRowProps {
@@ -155,14 +156,10 @@ export function RecentRunRow({
           verb={run.finishedAt === null ? 'Started' : 'Ended'}
         />
       </span>
-      <span
+      <ReportedCost
+        cost={run.cost}
         className="text-right font-mono text-console-12 tabular-nums text-text-primary"
-        title={typeof run.costUsd === 'number' ? 'Reported agent cost; may be partial' : undefined}
-      >
-        {typeof run.costUsd === 'number'
-          ? `Reported cost ${formatCost(run.costUsd)} (may be partial)`
-          : ''}
-      </span>
+      />
     </>
   );
 

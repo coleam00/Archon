@@ -10,6 +10,25 @@ const unknownCoverage: Detail['run']['usage']['coverage']['usd'] = {
   gaps: [{ runId: 'run-1', reason: 'history_absent' }],
 };
 
+type RunUsage = Detail['run']['usage'];
+type CostCoverage = RunUsage['coverage']['usd'];
+
+/** A usage report that says this much about the run's cost, and nothing about its tokens. */
+export function costReport(
+  usd: number | null,
+  state: CostCoverage['state'],
+  gaps: readonly CostCoverage['gaps'][number][] = []
+): RunUsage {
+  return {
+    totals: { usd, inputTokens: null, outputTokens: null },
+    coverage: {
+      usd: { state, recordedNodes: 0, expectedNodes: null, gaps: [...gaps] },
+      inputTokens: unknownCoverage,
+      outputTokens: unknownCoverage,
+    },
+  };
+}
+
 export function terminalRecord(
   returns: TerminalRecord['returns'],
   outcome: TerminalRecord['outcome'] = 'failed'
