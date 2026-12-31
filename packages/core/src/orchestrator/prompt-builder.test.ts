@@ -525,6 +525,19 @@ describe('workspaces root in the prompt', () => {
   });
 });
 
+test('says which read finds a run, and names it in place of a shell command', () => {
+  const tools = buildRoutingRulesWithProject('tools', OPERATOR, 'app');
+  for (const read of ['itemList', 'runList', 'attentionFeed'])
+    expect(tools).toContain(`- \`${read}\`: `);
+  expect(tools).toContain('look it up with `runList`');
+  expect(tools).not.toContain('archon workflow runs');
+
+  // The CLI's command for it names its project itself: it takes no `--chat-project-id`.
+  expect(buildRunManagementSection('cb-1')).toContain(
+    '- `archon workflow runs --project "cb-1" [--json]`'
+  );
+});
+
 describe('buildRunManagementSection', () => {
   test('lists the run-management verbs and the --json hint', () => {
     const section = buildRunManagementSection();

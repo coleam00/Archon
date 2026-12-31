@@ -46,7 +46,6 @@ type TransactionReads = Pick<
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
   | 'listUnfinishedRuns'
-  | 'findOpenWorkRuns'
   | 'listStoppedItemRuns'
   | 'listWorkflowRuns'
   | 'listEndedRuns'
@@ -130,6 +129,26 @@ function readMetricDimensions(event: WorkflowEventRow): Pick<MetricRecordRow, 'm
     : { metricDimensions: structuredClone(structured.metric_dimensions) };
 }
 
+/** A run as the joined reads list it, with what this store does not hold as null. */
+export async function joinedRun(
+  run: WorkflowRun,
+  getCodebase: IWorkflowStore['getCodebase']
+): Promise<DashboardWorkflowRun> {
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  return {
+    ...structuredClone(run),
+    codebase_name: codebase?.name ?? null,
+    // This store holds no items, so no run in it is on one.
+    item_key: null,
+    item_title: null,
+    platform_type: null,
+    worker_platform_id: null,
+    parent_platform_id: null,
+    active_nodes: [],
+    queued_nodes: [],
+  };
+}
+
 /** The read side of a transaction view: queries over the transaction's runs and events. */
 export function createTransactionReads(
   runs: Map<string, WorkflowRun>,
@@ -138,22 +157,8 @@ export function createTransactionReads(
 ): TransactionReads {
   const listEvents = (id: string, types?: readonly string[]): WorkflowEventRow[] =>
     listRunEvents(events, id, types);
-  /** A run as the joined reads list it, with what this store does not hold as null. */
-  const dashboardRun = async (run: WorkflowRun): Promise<DashboardWorkflowRun> => {
-    const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
-    return {
-      ...structuredClone(run),
-      codebase_name: codebase?.name ?? null,
-      // This store holds no items, so no run in it is on one.
-      item_key: null,
-      item_title: null,
-      platform_type: null,
-      worker_platform_id: null,
-      parent_platform_id: null,
-      active_nodes: [],
-      queued_nodes: [],
-    };
-  };
+  const dashboardRun = (run: WorkflowRun): Promise<DashboardWorkflowRun> =>
+    joinedRun(run, getCodebase);
   return {
     // Every one: the store leaves out those kept from their slot before it takes a page.
     listDueWorkflowContinuations: async now =>
@@ -309,19 +314,6 @@ export function createTransactionReads(
             (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
           )
       ),
-    findOpenWorkRuns: async options => {
-      const candidates = newestFirst(
-        [...runs.values()].filter(
-          run =>
-            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-            run.status === 'failed' &&
-            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
-        )
-      );
-      return structuredClone(
-        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
-      );
-    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);

@@ -6,13 +6,13 @@ import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { readOpenWorkRuns } from '@archon/core/operations/open-work';
+import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
-import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
+import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
@@ -166,10 +166,7 @@ export function registerDashboardRunsRoute(
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
             ),
-            start_origin:
-              run.start_origin === null
-                ? null
-                : { ...run.start_origin, text: startOriginText(run.start_origin) },
+            start_origin: run.start_origin === null ? null : startOriginWithText(run.start_origin),
           }))
         ),
       });
@@ -211,7 +208,7 @@ export function registerWorkflowRunReadRoutes(
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
-        const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
+        const openRuns = await readOpenRuns(store, { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRunSummary) });
       }
 

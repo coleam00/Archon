@@ -37,6 +37,7 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  realpathSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1058,7 +1059,11 @@ describe('flags a command does not read (#7443)', () => {
 
   // `--status` keeps its meaning by never combining with the list of what ended since a time.
   it.each([
-    [['--failed'], '--failed does not apply to archon workflow runs. It goes with --since.'],
+    [['--failed'], '--failed does not apply to this command. It goes with --since.'],
+    [['--throughput'], '`archon workflow get <id> --throughput --json`'],
+    [['--item', 'issue-7', '--all'], '--all does not apply to archon workflow runs --item.'],
+    [['--item-of', 'run', '--open'], '--open does not apply to archon workflow runs --item-of.'],
+    [['--chat-project-id', 'a'], '--chat-project-id does not apply to this command'],
     [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
     [['--since', '7d', '--failed', '--status', 'failed'], '--status does not apply'],
     [['--since', '7d', '--failed', '--open'], '--open does not apply'],
@@ -1491,7 +1496,8 @@ describe('workflow status and runs project scope', () => {
         new Set(['project-a-work', 'project-b-work'])
       );
 
-      // Neither a git checkout nor a registered folder: only `--all` has a scope to read.
+      // Neither a git checkout nor a registered folder: `runs` lists the whole install there,
+      // and `status` reads it with `--all` only.
       for (const subcommand of ['status', 'runs']) {
         const read = ['workflow', subcommand, '--cwd', plainDirectory];
         const text = await captureCli([...read, '--all'], env);
@@ -1501,15 +1507,15 @@ describe('workflow status and runs project scope', () => {
 
         const json = await captureCli([...read, '--all', '--json'], env);
         expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
-        const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
-        expect(new Set(runs.map(run => run.workflow_name))).toEqual(
+        const name = subcommand === 'runs' ? 'workflow' : 'workflow_name';
+        const { runs } = JSON.parse(json.stdout) as { runs: Record<string, unknown>[] };
+        expect(new Set(runs.map(run => run[name]))).toEqual(
           new Set(['project-a-work', 'project-b-work'])
         );
-
-        const refused = await captureCli(read, env);
-        expect(refused.status).toBe(1);
-        expect(refused.stderr).toContain('Not in a git repository');
       }
+      const refused = await captureCli(['workflow', 'status', '--cwd', plainDirectory], env);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('Not in a git repository');
     } finally {
       await removeTempTree(scratch);
     }
@@ -2118,6 +2124,57 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
+  it('lists the runs of the project it runs in, else the whole install, and says which', async () => {
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'archon-run-list-')));
+    const home = join(outside, 'home');
+    const cli = (cwd: string, ...args: string[]) =>
+      captureCli([...args, '--cwd', cwd], { ARCHON_HOME: home, DATABASE_URL: '' });
+    try {
+      for (const dir of ['project', 'plain', 'repo']) mkdirSync(join(outside, dir));
+      expect(spawnSync('git', ['init', '-q'], { cwd: join(outside, 'repo') }).status).toBe(0);
+      const project = join(outside, 'project');
+      const added = await cli(project, 'project', 'add', '--path', project, '--folder');
+      expect(added.status, added.stdout + added.stderr).toBe(0);
+      const list = async (cwd: string, ...flags: string[]) => {
+        const { status, stdout } = await cli(cwd, 'workflow', 'runs', ...flags, '--json');
+        return { status, answer: JSON.parse(stdout) as Record<string, unknown> };
+      };
+      expect(await list(project)).toMatchObject({
+        status: 0,
+        answer: { ok: true, project: { name: 'project' }, runs: [], total: 0, next: null },
+      });
+      for (const [cwd, ...flags] of [
+        [project, '--all'],
+        [join(outside, 'plain')],
+        [join(outside, 'repo')],
+      ] as const)
+        expect(await list(cwd, ...flags)).toMatchObject({
+          status: 0,
+          answer: { ok: true, project: null },
+        });
+      const text = await cli(join(outside, 'plain'), 'workflow', 'runs');
+      expect(text.stdout).toBe(
+        '(not a registered project — showing all runs)\nNo workflow runs found.\n'
+      );
+      // A mistyped directory is not a list of the whole install.
+      expect(await list(join(outside, 'gone'))).toEqual({
+        status: 1,
+        answer: { ok: false, error: `Directory does not exist: ${join(outside, 'gone')}` },
+      });
+      for (const flags of [
+        ['--limit', '501'],
+        ['--status', 'bogus'],
+        ['--open', '--status', 'failed'],
+      ])
+        expect(await list(project, ...flags)).toMatchObject({
+          status: 2,
+          answer: { ok: false, refusal: { code: 'input_invalid' } },
+        });
+    } finally {
+      await removeTempTree(outside);
+    }
+  });
+
   // `get`, `logs`, `artifacts` and `wait <run-id>` read one run by id. A full id needs no
   // project; a short prefix resolves only in a project and is refused elsewhere.
   describe('by-id run reads', () => {
@@ -2453,16 +2510,18 @@ describe('--json on a command that prints only text', () => {
 });
 
 describe('workflow argument refusals', () => {
-  const cases: [string, string[], string][] = [
+  const cases: [string, string[], number, string][] = [
     [
       'a non-positive wait timeout',
       ['wait', 'some-run-id', '--timeout', '0'],
+      1,
       '--timeout must be a positive number',
     ],
-    ['a non-positive runs limit', ['runs', '--limit', '0'], '--limit must be a positive integer'],
+    ['a non-positive runs limit', ['runs', '--limit', '0'], 2, 'limit: Too small'],
+    ['a runs limit above a page', ['runs', '--limit', '501'], 2, 'as after'],
   ];
 
-  for (const [name, args, error] of cases) {
+  for (const [name, args, exit, error] of cases) {
     it(`refuses ${name}`, async () => {
       const { status, envelope } = await jsonError([
         'workflow',
@@ -2472,10 +2531,10 @@ describe('workflow argument refusals', () => {
         listRepo,
       ]);
 
-      expect({ status, envelope: envelope() }).toMatchObject({
-        status: 1,
-        envelope: { ok: false, error: expect.stringContaining(error) },
-      });
+      expect(status).toBe(exit);
+      const { ok, error: failure, refusal } = envelope();
+      expect(ok).toBe(false);
+      expect(failure ?? refusal?.message).toContain(error);
     });
   }
 });

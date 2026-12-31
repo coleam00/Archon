@@ -456,7 +456,7 @@ ${promptRules('`message`')}
 - If a required input is missing, ask the user for it before calling \`${start}\`. Never guess it.
 - Leave out \`conversation\` and \`pullRequest\`: they are filled in, so the run streams into this conversation, and in a pull request's thread it works on that pull request's head. Name another checkout only when the user asks for one.
 - Start one run unless the user asked for more.
-- \`${start}\` always starts a new run. Continue an earlier run only when the user asks to continue that run: call \`${resume}\` with its id as \`run\`. A paused or failed run of the same workflow is by itself no reason to resume, adopt or supersede it. When you do not have the run's id, look it up (\`archon workflow runs --json\` in the project's directory lists the project's runs), and ask the user when several match.
+- \`${start}\` always starts a new run. Continue an earlier run only when the user asks to continue that run: call \`${resume}\` with its id as \`run\`. A paused or failed run of the same workflow is by itself no reason to resume, adopt or supersede it. When you do not have the run's id, look it up with \`${operatorDeclarations.runList.name}\` and the \`project\`, and ask the user when several match.
 
 The call answers once the run is admitted, queued or refused, so tell the user what it says in this same reply:
 - \`admitted\`: the run started. Never claim it finished.
@@ -478,6 +478,12 @@ ${start}(${Object.entries(startExample)
 Example (ambiguous — answer directly):
 User: "What do you think about adding dark mode?"
 Response: "Adding dark mode would involve... [answer the question]. If you'd like me to create a plan for this, I can run one if a suitable workflow is available." Do NOT call \`${start}\`.
+
+## Finding work and runs
+
+- \`${operatorDeclarations.itemList.name}\`: the work in flight on items, with where each item stands.
+- \`${operatorDeclarations.runList.name}\`: the runs, on an item or not, with their full ids. Use it for "what is running?" (\`status\`: pending, running and paused) and to find the run an operation needs. Pass \`project\`; without it, it lists every project.
+- \`${operatorDeclarations.attentionFeed.name}\`: what needs someone, such as a question a run asks.
 
 ## Project Setup
 
@@ -595,9 +601,9 @@ export function buildRunManagementSection(codebaseId?: string, projectChoice?: s
 
 You can inspect and control this project's workflow runs directly via the \`archon\` CLI (bash) — you do NOT need to invoke a workflow for run management. Add \`--json\` to any command for a single clean, machine-readable line.
 
-${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
+${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to \`workflow get\` and \`workflow status\` so the CLI keeps them within the selected project; every other command below names the project or the run itself. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\`, and give \`--project\` only this project. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
 
-- \`archon workflow runs [--json]\` — recent runs of ALL statuses for this project
+- \`archon workflow runs${codebaseId ? ` --project ${JSON.stringify(codebaseId)}` : ''} [--json]\` — recent runs of ALL statuses for this project, with their full ids (the \`${operatorDeclarations.runList.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`)
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
 - \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project

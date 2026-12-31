@@ -85,6 +85,7 @@ export type TransactionView = Omit<
   | keyof import('../store').IWorkflowEventFeed
   | keyof import('../resource-start-store').IResourceStartStore
   | keyof import('../state-document-store').IStateDocumentStore
+  | keyof import('../run-list').IRunListStore
   | 'listWorkflowNodeSessions'
   | 'listWorkflowRunNodeSessions'
   | 'upsertWorkflowRunNodeSession'

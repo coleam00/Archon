@@ -48,6 +48,7 @@ import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './stor
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type { IEndedRunStore } from './run-ended-list';
+import type { IRunListStore } from './run-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
@@ -195,6 +196,7 @@ export interface IWorkflowStore
     IUsageHistoryStore,
     IWorkflowEventFeed,
     IEndedRunStore,
+    IRunListStore,
     IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
@@ -208,12 +210,6 @@ export interface IWorkflowStore
   }): Promise<{ deleted: number }>;
   findWorkflowRunsByIdPrefix(prefix: string, codebaseId: string): Promise<WorkflowRun[]>;
   listWorkflowRuns(options?: ListDashboardRunsOptions): Promise<DashboardRunsResult>;
-
-  /** Failed, unadopted open-work candidates, newest first. A null limit reads every candidate. */
-  findOpenWorkRuns(options?: {
-    codebaseId?: string;
-    limit?: number | null;
-  }): Promise<WorkflowRun[]>;
   findAdoptingRuns(runId: string): Promise<WorkflowRun[]>;
   /**
    * The item `itemKey` names in a project, with every run whose `item_id` is that item, in

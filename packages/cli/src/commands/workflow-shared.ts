@@ -286,8 +286,8 @@ function prefixOutsideProject(runId: string, onPrefixMiss: PrefixMiss): string {
  * Without that explicit scope, full UUIDs skip resolution entirely: exact lookup
  * is global, so full ids keep working from any directory. A caller that already resolved a project can
  * provide its id; otherwise `cwd` is the project gate's effective directory, and the
- * project is looked up exactly as `findRunsCodebase` looks it up, so a prefix listed by
- * `workflow runs` resolves to the same run.
+ * project is looked up as `workflow runs` looks it up (`runsProject`), so a prefix listed there
+ * resolves to the same run.
  *
  * `onPrefixMiss` says what happens to a prefix that does not resolve. By default an
  * omitted or unregistered cwd and an unmatched prefix pass through unchanged, so the

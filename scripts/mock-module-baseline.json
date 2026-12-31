@@ -831,7 +831,6 @@
       "failWorkflowRun",
       "findAdoptingRuns",
       "findChildRuns",
-      "findOpenWorkRuns",
       "findWorkflowRunsByIdPrefix",
       "getActiveWorkflowRun",
       "getPausedWorkflowRun",

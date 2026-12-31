@@ -10,11 +10,11 @@ import { endedRunListSchema, readEndedRuns } from '@archon/workflows/run-ended-l
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { readListedProjects } from './listed-projects';
 import { operatorDeclarations } from './operator-declarations';
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusals,
-  resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -88,7 +88,7 @@ const runListEndedInputSchema = z
 
 /** Anyone may read which runs ended, and why the failed ones did. */
 const runListEnded = operationOver<{
-  endedRuns: { store: Pick<IWorkflowStore, 'listEndedRuns' | 'listEventsForRuns'> };
+  runLists: { store: Pick<IWorkflowStore, 'listEndedRuns' | 'listEventsForRuns'> };
   runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
 }>()(operatorDeclarations.runListEnded, {
   input: runListEndedInputSchema,
@@ -105,20 +105,22 @@ const runListEnded = operationOver<{
       if (!(error instanceof MetricsQueryError)) throw error;
       return runListEndedRefusals.refuse({ code: 'input_invalid', message: error.message });
     }
-    let codebaseId: string | undefined;
-    if (input.project !== undefined) {
-      const resolved = await resolveTargetProject(deps.runTargets.codebases, input.project);
-      if (!resolved.ok) return runListEndedRefusals.refuse(resolved.refusal);
-      codebaseId = resolved.project.codebaseId;
-    }
+    const found = await readListedProjects(deps.runTargets.codebases, input.project);
+    if (!found.ok) return runListEndedRefusals.refuse(found.refusal);
+    const { projects } = found;
     return {
       ok: true,
-      result: await readEndedRuns(deps.endedRuns.store, {
-        since,
-        ...(codebaseId === undefined ? {} : { codebaseId }),
-        limit: input.limit ?? DEFAULT_LIMIT,
-        ending: 'failed' in input ? { kind: 'failed' } : { kind: 'named', outcome: input.outcome },
-      }),
+      result: await readEndedRuns(
+        deps.runLists.store,
+        {
+          since,
+          ...(projects.scope === null ? {} : { codebaseId: projects.scope.id }),
+          limit: input.limit ?? DEFAULT_LIMIT,
+          ending:
+            'failed' in input ? { kind: 'failed' } : { kind: 'named', outcome: input.outcome },
+        },
+        projects.of
+      ),
     };
   },
 });

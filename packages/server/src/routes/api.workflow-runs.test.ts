@@ -1,7 +1,7 @@
 import {
   mockGetWorkflowRun,
   mockListWorkflowRuns,
-  mockFindOpenWorkRuns,
+  mockListOpenRunCandidates,
   mockGetHoldingItemEnd,
   mockListDashboardRuns,
   mockListWorkflowEvents,
@@ -45,7 +45,7 @@ import {
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
 import { z } from '@hono/zod-openapi';
@@ -370,7 +370,24 @@ describe('workflow run API cancel node metadata', () => {
 describe('GET /api/workflows/runs', () => {
   beforeEach(() => {
     mockListWorkflowRuns.mockReset();
-    mockFindOpenWorkRuns.mockClear();
+    mockListOpenRunCandidates.mockClear();
+  });
+
+  /** Serves these runs as the open candidates, each on the item its row names. */
+  function serveOpenRuns(runs: MockWorkflowRun[], endedItem?: string): void {
+    mockListOpenRunCandidates.mockResolvedValueOnce(
+      runs.map(({ id, item_id }) => ({
+        position: { startedAt: '2026-12-01 10:00:00', id },
+        itemId: item_id,
+        parentRunId: null,
+        itemHasEnd: item_id !== null && item_id === endedItem,
+      }))
+    );
+    mockGetWorkflowRun.mockImplementation(async id => runs.find(run => run.id === id) ?? null);
+  }
+  afterEach(() => {
+    mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => null);
   });
 
   test.each([null, new Date('2026-11-12T12:00:00.123Z')])(
@@ -437,7 +454,7 @@ describe('GET /api/workflows/runs', () => {
   });
 
   test('open work lists runs without their input payloads and supplied inputs', async () => {
-    mockFindOpenWorkRuns.mockResolvedValueOnce([runWithInputPayload()]);
+    serveOpenRuns([runWithInputPayload()]);
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs?open=true');
     expect(response.status).toBe(200);
@@ -476,7 +493,7 @@ describe('GET /api/workflows/runs', () => {
     const { app } = makeApp();
     expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(400);
     expect(mockListWorkflowRuns).not.toHaveBeenCalled();
-    expect(mockFindOpenWorkRuns).not.toHaveBeenCalled();
+    expect(mockListOpenRunCandidates).not.toHaveBeenCalled();
   });
 
   test('open work excludes an ended item before applying the requested limit', async () => {
@@ -487,7 +504,7 @@ describe('GET /api/workflows/runs', () => {
       last_activity_at: NOW_DATE,
     };
     const withoutItem = { ...ended, id: 'run-without-item', item_id: null };
-    mockFindOpenWorkRuns.mockResolvedValueOnce([ended, withoutItem]);
+    serveOpenRuns([ended, withoutItem], 'item-ended');
     mockGetHoldingItemEnd.mockResolvedValueOnce({
       kind: 'ended',
       id: 'end-1',
@@ -505,7 +522,7 @@ describe('GET /api/workflows/runs', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { runs: Array<{ id: string }> };
     expect(body.runs.map(run => run.id)).toEqual(['run-without-item']);
-    expect(mockFindOpenWorkRuns).toHaveBeenCalledWith({ codebaseId: 'cb-open', limit: null });
+    expect(mockListOpenRunCandidates).toHaveBeenCalledWith({ codebaseId: 'cb-open' });
     expect(mockGetHoldingItemEnd).toHaveBeenCalledWith('item-ended');
     expect(mockListWorkflowRuns).not.toHaveBeenCalled();
   });
@@ -515,7 +532,7 @@ describe('GET /api/workflows/runs', () => {
     ['&limit=2', 2],
     ['&limit=200', 200],
   ] as const)('open work bounds eligible results for query %s', async (query, expected) => {
-    mockFindOpenWorkRuns.mockResolvedValueOnce(
+    serveOpenRuns(
       Array.from({ length: 201 }, (_, index) => ({
         ...MOCK_FAILED_RUN,
         id: `run-${index}`,

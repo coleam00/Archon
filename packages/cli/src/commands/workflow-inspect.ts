@@ -2,7 +2,6 @@ import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-sto
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
-import { printItemLine } from './workflow-run-items';
 import { existsSync } from 'node:fs';
 import * as archonPaths from '@archon/paths';
 import { listRunArtifacts, resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
@@ -85,6 +84,11 @@ function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
       `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
     );
   }
+}
+
+/** The item line of a printed run, or nothing for a run on none. */
+function printItemLine(itemKey: string | null | undefined): void {
+  if (itemKey != null) console.log(`  Item:   ${itemKey}`);
 }
 
 export async function printStatusRun(

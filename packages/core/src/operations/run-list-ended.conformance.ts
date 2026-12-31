@@ -92,7 +92,7 @@ export function runListEndedConformance(host: ConformanceHost): void {
       expect(read).toMatchObject({ total: 4, ending: { kind: 'failed' }, degraded: [] });
       expect(byId(read, failed)).toMatchObject({
         status: 'failed',
-        project: PROJECT,
+        project: { id: codebaseId, name: PROJECT, key: expect.any(String) },
         item: { key: 'issue-7', title: null },
         parentRunId: null,
         reason: ['sub-run failed'],

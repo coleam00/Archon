@@ -58,7 +58,12 @@ import {
   retireRunFiles,
   updateWorkflowRunMetadataIfPending,
 } from '../db/workflow-run-writes';
-import { listEndedRuns } from '../db/workflow-run-lists';
+import {
+  countRuns,
+  listEndedRuns,
+  listOpenRunCandidates,
+  listRuns,
+} from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
@@ -440,7 +445,9 @@ export function createWorkflowStore(): IWorkflowStore {
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     listEndedRuns,
-    findOpenWorkRuns: workflowDb.findOpenWorkRuns,
+    countRuns,
+    listOpenRunCandidates,
+    listRuns,
     getItemRuns: itemsDb.getItemRuns,
     getItem: itemsDb.getItem,
     listItemRulings: itemRulingsDb.listItemRulings,

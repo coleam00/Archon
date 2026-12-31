@@ -167,16 +167,6 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
-    spec: '--status <status>',
-    description: 'Only runs in one status (running, completed, failed, ...)',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
-    spec: '--item <key>',
-    description: "Read the item's runs, open questions and answers",
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
     spec: '--item <key>',
     description: 'The item to wait on: its live runs, and its starts still waiting to run',
     owners: [{ command: 'workflow', subcommand: 'wait' }],
@@ -195,12 +185,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--priority',
     description: "Give the start's item priority once, when the fire is accepted",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
-  },
-  {
-    spec: '--open',
-    description:
-      'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--limit <n>',

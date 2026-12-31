@@ -398,12 +398,10 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       await store.failWorkflowRun(failed.id, 'failed');
       const old = new Date(Date.now() - 4 * 86_400_000);
       await harness.backdate(failed.id, { started_at: old, completed_at: old });
-      expect(
-        (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
-      ).toEqual([failed.id]);
-      expect((await store.findOpenWorkRuns({ limit: null })).map(run => run.id)).toEqual([
-        failed.id,
-      ]);
+      const open = async (scope: { codebaseId?: string } = {}) =>
+        (await store.listOpenRunCandidates(scope)).map(({ position }) => position.id);
+      expect(await open({ codebaseId: CONFORMANCE_CODEBASE_ID })).toEqual([failed.id]);
+      expect(await open()).toEqual([failed.id]);
       const first = await create(store, { adopted_from_run_id: failed.id });
       await harness.backdate(first.id, { started_at: old });
       const second = await create(store, { adopted_from_run_id: failed.id });
@@ -411,8 +409,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         second.id,
         first.id,
       ]);
-      expect(await store.findOpenWorkRuns()).toEqual([]);
-      expect(await store.findOpenWorkRuns({ limit: null })).toEqual([]);
+      expect(await open()).toEqual([]);
       const scope = { workflow_name: 'conformance', scope_key: 'cleanup' };
       await store.upsertWorkflowNodeSession({
         ...scope,
@@ -448,25 +445,6 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
       expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
-    });
-    test('open work with a null limit returns every candidate beyond the numeric default', async () => {
-      const expected: string[] = [];
-      for (let index = 0; index < 51; index++) {
-        const run = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
-        await store.failWorkflowRun(run.id, 'failed');
-        expected.push(run.id);
-      }
-      const runs = await store.findOpenWorkRuns({
-        codebaseId: CONFORMANCE_CODEBASE_ID,
-        limit: null,
-      });
-      expect(runs.map(run => run.id).sort()).toEqual(expected.sort());
-      expect(await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).toHaveLength(
-        50
-      );
-      expect(
-        await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
-      ).toHaveLength(3);
     });
     test('ended runs are listed by when and how they ended, and counted past the limit', async () => {
       const boundary = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);

@@ -34,7 +34,6 @@ export {
   listDashboardRuns,
   listAttentionQueueRows,
   listWorkflowRuns,
-  findOpenWorkRuns,
   findAdoptingRuns,
   listNotifiedTerminalRuns,
 } from './workflow-run-lists';

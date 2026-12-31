@@ -278,6 +278,60 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runList: {
+    resource: 'run',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'runs'],
+      // Help shows one row per flag for the whole command, so `--project`, `--all` and `--limit`
+      // say what they do for `runListEnded` too.
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: "Another project than the working directory's",
+        },
+        all: { kind: 'boolean', description: 'All projects, not only the current one' },
+        status: {
+          kind: 'strings',
+          value: '<status>',
+          description:
+            'Only runs in this status: pending, running or paused (not ended), completed,\nfailed or cancelled; repeatable',
+        },
+        open: {
+          kind: 'boolean',
+          description:
+            'Only failed runs nobody took over: no run adopted or superseded them, and their\nitem was not ended; not with --status',
+        },
+        limit: {
+          kind: 'integer',
+          value: '<n>',
+          description:
+            'Max rows (default 20, at most 500); with --since it says how many more match',
+        },
+        after: {
+          kind: 'string',
+          value: '<next>',
+          description: 'The following page: next of the page before, from --json',
+        },
+      },
+      switches: {
+        throughput:
+          'Also print the effective output throughput of the listed runs; not with --json',
+      },
+      noProjectScope:
+        "this command: its scope is --project, --all, or the working directory's project.",
+    },
+    // A read despite the POST: a query string carries no number, list or boolean.
+    http: {
+      method: 'post',
+      summary:
+        'List runs, newest start first, a page at a time: every run, those in some statuses, or the failed ones nobody took over',
+      failure: 'Failed to list the runs',
+    },
+  },
   runListEnded: {
     resource: 'run',
     action: 'listEnded',
@@ -286,8 +340,8 @@ export const runDeclarations = declareOperations({
     cli: {
       command: ['workflow', 'runs'],
       selectedBy: 'since',
-      // Help shows one row per flag for the whole command, so `--all` and `--limit` describe
-      // the list without `--since` too.
+      // Help shows one row per flag for the whole command, and `runList` declares `--project`,
+      // `--all` and `--limit` too, so the two say the same.
       input: {
         since: {
           kind: 'string',
@@ -310,13 +364,14 @@ export const runDeclarations = declareOperations({
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description: "With --since: another project than the working directory's",
+          description: "Another project than the working directory's",
         },
         all: { kind: 'boolean', description: 'All projects, not only the current one' },
         limit: {
           kind: 'integer',
           value: '<n>',
-          description: 'Max rows (default 20); with --since it says how many more match',
+          description:
+            'Max rows (default 20, at most 500); with --since it says how many more match',
         },
       },
       noProjectScope:

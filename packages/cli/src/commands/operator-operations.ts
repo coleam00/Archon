@@ -78,7 +78,8 @@ import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
-import { scopedToCwd } from './cwd-project-scope';
+import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
+import { runListHost } from './run-list-text';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -112,6 +113,7 @@ export type OperationTextStore = Pick<
   | 'findChildRuns'
   | 'listQueuedStartsOffHosts'
   | 'getProjectByKey'
+  | 'listEventsForRuns'
   | QueuedStartRead
 >;
 
@@ -132,11 +134,18 @@ export type OperationTexts<T extends OperationTable> = {
   [N in keyof T]?: OperationText<T[N], N>;
 };
 
+/** The call a result answers: its input as the operation ran it, and the flags typed. */
+export interface OperationCall<Op extends AnyOperation> {
+  input: InputOf<Op>;
+  flags: OperationFlags;
+}
+
 /**
  * This host's part in one operation: `input` fills a default the host knows and core does
  * not, such as the working directory's project, into the parsed input. `settle` reads the
  * result before it is printed, and may refuse it instead, by the address's switches (a start
- * `--no-queue` withdrew); `follow` goes on after it is printed and gives the exit code, such
+ * `--no-queue` withdrew); `text` is the result as text where that depends on the call too, by its
+ * switches or its input, in place of an `OperationText`; `follow` goes on after it is printed and gives the exit code, such
  * as a start followed to its run's end.
  */
 export interface OperationHost<Op extends AnyOperation, N = never> {
@@ -145,6 +154,7 @@ export interface OperationHost<Op extends AnyOperation, N = never> {
     result: ResultOf<Op>,
     flags: OperationFlags
   ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
+  text?(result: ResultOf<Op>, store: OperationTextStore, call: OperationCall<Op>): Promise<string>;
   follow?(
     result: ResultOf<Op>,
     flags: OperationFlags,
@@ -341,13 +351,14 @@ async function finish<Op extends AnyOperation, N extends string>(
     text: OperationText<Op, N> | undefined;
     host: OperationHost<Op, N> | undefined;
     store: OperationTextStore;
-    flags: OperationFlags;
+    call: OperationCall<Op>;
   }
 ): Promise<CliExit> {
-  const { json, text, host, store, flags } = context;
-  await printResult(result, json, text, store);
+  const { json, text, host, store, call } = context;
+  if (json || host?.text === undefined) await printResult(result, json, text, store);
+  else console.log(await host.text(result, store, call));
   if (host?.follow !== undefined)
-    return operationExit(name, await host.follow(result, flags, json));
+    return operationExit(name, await host.follow(result, call.flags, json));
   return text?.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
 }
 
@@ -397,13 +408,14 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     return 1;
   }
   const actor = cliActor(string(flags.as), caller, env);
+  let input: InputOf<T[N]> | undefined;
   const invoked = await invokeOperation(
     operation,
     depsOf(table, deps, name),
     raw,
     actor,
     'cli',
-    host?.input
+    async parsed => (input = host?.input === undefined ? parsed : await host.input(parsed))
   ).catch((error: unknown) => {
     throw explainCallingRunUnknown(error);
   });
@@ -413,11 +425,18 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
     return printRefusal(refusal, json, { text: text?.refusal?.(refusal) });
   }
-  return finish(name, outcome.result, { json, text, host, store: deps.store, flags });
+  // An operation that answered ran, and it runs on the input it was handed above.
+  const call = { input: input as InputOf<T[N]>, flags };
+  return finish(name, outcome.result, { json, text, host, store: deps.store, call });
 }
 
 /** The CLI host's part in the operator operations. */
-function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
+function cliHosts(
+  host: WorkflowHost,
+  cwd: string,
+  flags: OperationFlags,
+  json: boolean | undefined
+): OperationHosts<OperatorOperations> {
   return {
     runStart: {
       settle: async (result, flags) =>
@@ -445,13 +464,22 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           host,
           cwd,
           input,
+          attentionProject,
           '--wait',
           '`archon workflow attention` without --wait lists its runs from here.'
         ),
     },
+    runList: runListHost(host, cwd, flags, json),
     runListEnded: {
       input: input =>
-        scopedToCwd(host, cwd, input, '--since', 'or name another project with --project.'),
+        scopedToCwd(
+          host,
+          cwd,
+          input,
+          runsProject,
+          '--since',
+          'or name another project with --project.'
+        ),
     },
   };
 }
@@ -587,7 +615,7 @@ export async function cliOperatorDeps(
     drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
-    endedRuns: { store: host.deps.store },
+    runLists: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     startRepairs: { store: host.deps.store },
     holds: {
@@ -720,7 +748,7 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd),
+    cliHosts(host, cwd, flags, json),
     cwd,
     caller
   );
@@ -756,7 +784,7 @@ export async function workflowTryCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd),
+    cliHosts(host, cwd, flags, json),
     cwd
   );
 }
