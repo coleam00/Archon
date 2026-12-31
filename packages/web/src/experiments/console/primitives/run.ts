@@ -247,9 +247,28 @@ type RawWorkflowRun = Pick<
     >
   >;
 
-function normalizeStatus(status: WorkflowRun['status']): RunStatus {
-  return status === 'pending' ? 'running' : status;
+/** The status the console shows for each one the server stores: a `pending` run reads as running. */
+const SHOWN_STATUS: Record<WorkflowRun['status'], RunStatus> = {
+  pending: 'running',
+  running: 'running',
+  paused: 'paused',
+  completed: 'completed',
+  failed: 'failed',
+  cancelled: 'cancelled',
+};
+
+/** The stored statuses the console shows as `shown`. */
+export function storedStatuses(shown: RunStatus): WorkflowRun['status'][] {
+  return (Object.keys(SHOWN_STATUS) as WorkflowRun['status'][]).filter(
+    stored => SHOWN_STATUS[stored] === shown
+  );
 }
+
+/** The statuses of a run that has not ended. */
+export const ACTIVE_STATUSES: readonly RunStatus[] = ['running', 'paused'];
+
+/** Whether the feed draws the run with its actions; an ended one is a plain row. */
+export const isActive = (run: Pick<Run, 'status'>): boolean => ACTIVE_STATUSES.includes(run.status);
 
 function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   if (wait.owner === 'node') {
@@ -344,7 +363,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     itemTitle: raw.item_title ?? null,
     startOrigin: raw.start_origin,
     progress: raw.progress ?? null,
-    status: normalizeStatus(raw.status),
+    status: SHOWN_STATUS[raw.status],
     waitingToStart: raw.status === 'pending',
     startWait: readStartWait(raw),
     ownerObservation: raw.owner_observation,
@@ -384,10 +403,39 @@ function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancel
 
 export interface ListRunsOptions {
   codebaseId?: QueryParams<'/api/dashboard/runs', 'get'>['codebaseId'];
-  status?: RunStatus;
+  /** As the console shows them; `listRuns` asks for the stored ones behind each. */
+  status?: readonly RunStatus[];
+  /** What the server's run search looks for; it decides which runs match. */
+  search?: string;
+  /** Runs that ended at or after this time, in milliseconds. */
+  endedAfter?: number;
   limit?: number;
   offset?: number;
 }
+
+/** One answer of the run list: a page of runs, and how many match in all and per status. */
+export interface RunList {
+  /** When the read was sent, on the clock of `performance.now()`. */
+  askedAt: number;
+  runs: Run[];
+  /** Runs per stored status that match every filter but the status. */
+  counts: components['schemas']['DashboardRunsResponse']['counts'];
+  total: number;
+}
+
+/** What one page of a runs tab asks for. */
+export interface RunsTabQuery {
+  filter: 'all' | RunStatus;
+  search: string;
+  offset: number;
+  /** The page of the runs that finished since `watchingSince`, which the Running tab lists too. */
+  finishedOffset: number;
+  /** When the page opened, in milliseconds. */
+  watchingSince: number;
+}
+
+/** A runs tab: its page of runs, and on the Running tab a page of those that just finished. */
+export type RunsTab = RunList & { finished: Pick<RunList, 'runs' | 'total'> | null };
 
 type AttentionResponse = components['schemas']['RunsNeedingAttentionResponse'];
 type AttentionQueueItem = components['schemas']['AttentionQueueItem'];

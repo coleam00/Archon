@@ -465,6 +465,8 @@ describe('GET /api/workflows/runs', () => {
 
   test.each([
     '?status=runing',
+    '?status=running,bogus',
+    '?status=',
     '?limit=1.5',
     '?limit=abc',
     '?limit=-1',
@@ -1578,8 +1580,9 @@ describe('GET /api/dashboard/runs', () => {
   });
 
   test.each([
-    ['?status=running', { status: 'running' }],
-    ['?status=paused', { status: 'paused' }],
+    ['?status=running', { status: ['running'] }],
+    ['?status=running,pending', { status: ['running', 'pending'] }],
+    ['?endedAfter=2024-01-01T10:00:00%2B02:00', { endedAfter: new Date('2024-01-01T08:00:00Z') }],
     ['?codebaseId=cb-1', { codebaseId: 'cb-1' }],
     ['?search=deploy', { search: 'deploy' }],
     [
@@ -1613,15 +1616,18 @@ describe('GET /api/dashboard/runs', () => {
     expect(mockListDashboardRuns).not.toHaveBeenCalled();
   });
 
-  test.each(['after', 'before'])('refuses a dashboard %s that is not a date', async field => {
-    const { app } = makeApp();
-    const response = await app.request(`/api/dashboard/runs?${field}=yesterday`);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: expect.stringMatching(new RegExp(`^${field}: must be an ISO date`)),
-    });
-    expect(mockListDashboardRuns).not.toHaveBeenCalled();
-  });
+  test.each(['after', 'before', 'endedAfter'])(
+    'refuses a dashboard %s that is not a date',
+    async field => {
+      const { app } = makeApp();
+      const response = await app.request(`/api/dashboard/runs?${field}=yesterday`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: expect.stringMatching(new RegExp(`^${field}: must be an ISO date`)),
+      });
+      expect(mockListDashboardRuns).not.toHaveBeenCalled();
+    }
+  );
 
   test('returns 500 when DB throws', async () => {
     mockListDashboardRuns.mockImplementationOnce(async () => {

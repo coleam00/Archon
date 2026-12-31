@@ -1815,11 +1815,13 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
   ON remote_agent_workflow_runs(status);
--- The dashboard lists one codebase's runs newest first, and counts them by status.
+-- The dashboard lists one codebase's runs newest first, all of them or those in some statuses,
+-- and counts them by status. The second index replaces the one on (codebase_id, status).
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
   ON remote_agent_workflow_runs(codebase_id, started_at);
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status
-  ON remote_agent_workflow_runs(codebase_id, status);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status_started
+  ON remote_agent_workflow_runs(codebase_id, status, started_at);
+DROP INDEX IF EXISTS idx_workflow_runs_codebase_status;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
@@ -1900,7 +1902,12 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
   WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
     AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
--- when each ended. Expression and predicates are spelled as the read spells them.
+-- when each ended. Expression and predicates are spelled as the read spells them. The first
+-- index serves the run list's `endedAfter`, which takes every ending.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    codebase_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed
   ON remote_agent_workflow_runs(
     COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),

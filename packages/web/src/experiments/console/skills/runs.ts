@@ -1,8 +1,22 @@
 import type { paths } from '@/lib/api.generated';
-import type { ListRunsOptions, RunsAttention } from '../primitives/run';
+import type {
+  ListRunsOptions,
+  RunList,
+  RunsAttention,
+  RunsTab,
+  RunsTabQuery,
+} from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
-import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
+import {
+  ACTIVE_STATUSES,
+  isItemAsk,
+  storedStatuses,
+  toAttentionEntries,
+  toStuckRuns,
+  toRun,
+  type Run,
+} from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
 import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { KnownPath } from '../lib/run-paths';
@@ -27,14 +41,15 @@ function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   };
 }
 
-export async function listRuns(
-  opts: ListRunsOptions = {}
-): Promise<{ askedAt: number; runs: Run[]; counts: RunCounts; total: number }> {
+export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
   const askedAt = performance.now();
   const res = await requestJson('/api/dashboard/runs', 'get', {
     query: {
       codebaseId: opts.codebaseId,
-      status: opts.status,
+      status: opts.status?.flatMap(storedStatuses).join(','),
+      search: opts.search,
+      endedAfter:
+        opts.endedAfter === undefined ? undefined : new Date(opts.endedAfter).toISOString(),
       limit: opts.limit,
       offset: opts.offset,
     },
@@ -45,6 +60,47 @@ export async function listRuns(
     counts: normalizeCounts(res.counts),
     total: res.total,
   };
+}
+
+/** How many runs a page of a runs tab holds. */
+export const RUNS_PAGE = 50;
+
+/**
+ * One page of a runs tab. The Running tab also reads the runs that finished since the page
+ * opened, because a short run can finish before the first read: without them, starting one
+ * leaves the tab empty and the only sign of it is a counter on another tab.
+ */
+export async function listRunsTab(
+  codebaseId: string | undefined,
+  { filter, search, offset, finishedOffset, watchingSince }: RunsTabQuery
+): Promise<RunsTab> {
+  const matching = { codebaseId, search: search === '' ? undefined : search, limit: RUNS_PAGE };
+  const [tab, finished] = await Promise.all([
+    listRuns({ ...matching, status: filter === 'all' ? undefined : [filter], offset }),
+    filter === 'running'
+      ? listRuns({ ...matching, endedAfter: watchingSince, offset: finishedOffset })
+      : null,
+  ]);
+  if (finished === null) return { ...tab, finished };
+  // A run that ended between the two reads is in both.
+  const ended = new Set(finished.runs.map(run => run.id));
+  return { ...tab, runs: tab.runs.filter(run => !ended.has(run.id)), finished };
+}
+
+/** Every run of a project, or of the install, that has not ended. */
+export async function listActiveRuns(
+  codebaseId?: string
+): Promise<Pick<RunList, 'askedAt' | 'runs'>> {
+  const askedAt = performance.now();
+  const runs = new Map<string, Run>();
+  let offset = 0;
+  let page: RunList;
+  do {
+    page = await listRuns({ codebaseId, status: ACTIVE_STATUSES, offset });
+    for (const run of page.runs) runs.set(run.id, run);
+    offset += page.runs.length;
+  } while (page.runs.length > 0 && offset < page.total);
+  return { askedAt, runs: [...runs.values()] };
 }
 
 /**
