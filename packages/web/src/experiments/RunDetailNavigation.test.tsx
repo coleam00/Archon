@@ -59,7 +59,7 @@ beforeEach(() => {
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
     knownPaths,
   });
-  set(K.artifacts('run-1'), []);
+  set(K.artifacts('run-1'), { files: [], unreadable: [] });
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/workflows/runs/run-1/provider-events?')) {

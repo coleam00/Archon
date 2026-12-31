@@ -25,10 +25,9 @@
  * see the named run, and whether the path still resolves inside that run's artifacts
  * directory once symlinks are followed, are decided when the file is read — by a future
  * in-workflow resolver, the terminal run record, or `GET /api/artifacts/:runId/<path>`.
- * Today that route does lexical containment only; real-path resolution at read time is
- * not yet implemented (#3160). Producer-time `realpath` would not be a guarantee — the
- * tree can change between the producing node and any read — so it is deliberately not
- * attempted here.
+ * That route and `archon workflow artifacts` read through `@archon/paths/run-artifacts`,
+ * which does. Producer-time `realpath` would not be a guarantee — the tree can change
+ * between the producing node and any read — so it is deliberately not attempted here.
  *
  * The value stays a run id plus a RELATIVE path everywhere — in events, in APIs, and on a
  * resumed run. The engine never expands it into an absolute path and never loads the file.

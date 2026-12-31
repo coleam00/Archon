@@ -6,6 +6,7 @@ import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
 import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { KnownPath } from '../lib/run-paths';
+import type { ArtifactContent } from '../primitives/artifact';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
@@ -215,17 +216,23 @@ export async function abandonRun(id: string): Promise<string | null> {
  */
 export type ArtifactFile = components['schemas']['ArtifactFile'];
 
-export async function listRunArtifacts(runId: string): Promise<ArtifactFile[]> {
-  const res = await requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
-  return res.files;
+/** A run's artifact files, and the paths the server could not read. */
+export type RunArtifacts = components['schemas']['ListArtifactsResponse'];
+
+export function listRunArtifacts(runId: string): Promise<RunArtifacts> {
+  return requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
 }
 
-/** Fetch a single artifact file as text (markdown or plain). */
-export async function fetchArtifact(runId: string, path: string): Promise<string> {
+/** Reads one artifact file. The server says which are not text; their bytes are not read here. */
+export async function fetchArtifact(runId: string, path: string): Promise<ArtifactContent> {
   const url = buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
     params: { runId, filename: path },
   });
   const res = await fetch(url);
   if (!res.ok) throw await failedResponse(res, url);
-  return res.text();
+  if (res.headers.get('content-type') === 'application/octet-stream') {
+    await res.body?.cancel();
+    return { kind: 'binary' };
+  }
+  return { kind: 'text', text: await res.text() };
 }

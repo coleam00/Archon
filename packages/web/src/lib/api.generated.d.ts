@@ -9999,7 +9999,7 @@ export interface paths {
     };
     /**
      * List a run's artifact files
-     * @description Walks the run's artifact directory and returns relative file paths with size + mtime. Drives the console Artifacts tab. Leaves out only the engine's own `.archon` child at the root, the same rule `archon workflow get` applies; a workflow's own dotfiles are listed. Resolves for every project kind — `owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's persisted `output_root` and re-deriving from the codebase when it is absent or no longer inside ARCHON_HOME. Returns `{ files: [] }` only when the location resolved and the run genuinely wrote nothing; returns 404 when the output location cannot be resolved at all.
+     * @description Walks the run's artifact directory and returns relative file paths with size + mtime. Drives the console Artifacts tab. Leaves out the engine's own `.archon` child at the root, the same rule `archon workflow get` applies; a workflow's own dotfiles are listed. Resolves for every project kind — `owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's persisted `output_root` and re-deriving from the codebase when it is absent or no longer inside ARCHON_HOME. A link is listed when it names a file inside the directory; one that points out, at a directory or at nothing is left out. What could not be read is named in `unreadable` and the rest is still listed, so a run wrote nothing only when both lists are empty. Returns 404 when the output location cannot be resolved at all.
      */
     get: {
       parameters: {
@@ -10065,7 +10065,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Read a workflow artifact file */
+    /**
+     * Read a workflow artifact file
+     * @description Returns the file's exact bytes. The type is `text/markdown` for a `.md` file and `text/plain` for any other text, HTML and SVG included; a file that holds a NUL byte is binary and is `application/octet-stream`. A link that points out of the artifact directory is a 404.
+     */
     get: {
       parameters: {
         query?: never;
@@ -10087,6 +10090,7 @@ export interface paths {
           content: {
             'text/plain': string;
             'text/markdown': string;
+            'application/octet-stream': string;
           };
         };
         /** @description Invalid artifact path or filename */
@@ -27935,6 +27939,8 @@ export interface components {
     };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
+      /** @description Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself. */
+      unreadable: string[];
     };
     ArtifactFile: {
       path: string;
