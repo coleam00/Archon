@@ -324,6 +324,36 @@ test('background preparation bridges the worker and releases the bridge before a
   expect(calls).toEqual(['unsubscribe', 'lock']);
 });
 
+test('the end of a turn says the reply is stored before it releases the lock', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const transport = new SSETransport();
+  const { bridge } = makeAdapter();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    bridge
+  );
+  const received: { type: string; stored: number }[] = [];
+  adapter.registerStream('conv-1', {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      received.push({ type: JSON.parse(data).type, stored: mockAddMessage.mock.calls.length });
+    },
+  });
+
+  await adapter.sendMessage('conv-1', 'the reply');
+  await adapter.emitLockEvent('conv-1', false);
+
+  expect(received).toEqual([
+    { type: 'text', stored: 0 },
+    { type: 'messages_stored', stored: 1 },
+    { type: 'conversation_lock', stored: 1 },
+  ]);
+});
+
 describe('WebAdapter.removeStream — tool tracking', () => {
   test('a stale writer disconnecting after a replacement registers keeps tool tracking', async () => {
     const transport = new SSETransport();
