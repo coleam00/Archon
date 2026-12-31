@@ -130,10 +130,10 @@ describe('redactCredentialValues', () => {
       "+ : $'[REDACTED]'",
     ],
     [
-      'a non-ASCII part of a word with a line break',
-      'pässwörd-123',
+      'a non-ASCII part of a word with a quote and a line break',
+      "pä'sswörd-123",
       // Not `String.raw`: Bun writes its non-ASCII characters as `\u` escapes.
-      "+ : $'one\\npässwörd-123'",
+      "+ : $'one\\npä\\'sswörd-123'",
       String.raw`+ : $'one\n[REDACTED]'`,
     ],
   ])('masks a value in the quotes bash prints: %s', (_name, value, printed, masked) => {
