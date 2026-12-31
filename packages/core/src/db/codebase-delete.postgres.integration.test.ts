@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { toBranchName } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { expect, mock, test } from 'bun:test';

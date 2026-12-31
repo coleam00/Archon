@@ -2,15 +2,37 @@
  * Independently enumerate expected tests so omissions in declarations or discovery fail.
  * Bun module mocks are process-global; execution and inventory share one group resolver.
  * The inventory counts the files a run without arguments splits between itself and
- * `bun run test --scheduled`: the scheduled-only files are counted here and the last describe
- * proves the scheduled run can reach each of them.
+ * `bun run test --scheduled`: the scheduled-only files are counted here and the marked set
+ * inventory proves the scheduled run can reach each of them.
  */
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { resolvePackageTestGroups } from './package-test-groups';
-import { PACKAGE_TEST_RUNNER, ROOT_TEST_PLAN, testSetFiles, testSetRuns } from './repo-tests';
+import { tmpdir } from 'node:os';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import {
+  hasTestSetDirective,
+  POSTGRES_TEST_DIRECTIVE,
+  POSTGRES_TEST_URL_ENV,
+  resolvePackageTestGroups,
+  TEST_ISOLATION_DIRECTIVE,
+} from './package-test-groups';
+import {
+  PACKAGE_TEST_RUNNER,
+  repositoryTestFiles,
+  ROOT_TEST_PLAN,
+  testSetFiles,
+  testSetRuns,
+} from './repo-tests';
 
 interface InventoryMismatch {
   packageName: string;
@@ -405,10 +427,55 @@ describe('compiler test inventory', () => {
   }
 });
 
-describe('scheduled-only test inventory', () => {
-  test('every scheduled-only file has an owner whose runner selects it', () => {
-    // Throws for a file outside every owner, or in a package whose test script cannot read
-    // `--scheduled`; a normal run skips such a file and the scheduled run would miss it.
-    expect(() => testSetRuns(testSetFiles('scheduled'), 'scheduled')).not.toThrow();
+describe('marked set inventory', () => {
+  test.each(['scheduled', 'postgres'] as const)(
+    'every file in the %s set has an owner whose runner selects it',
+    set => {
+      // Throws for a file outside every owner, or in a package whose test script cannot read
+      // `--<set>`; the set's run would miss such a file.
+      expect(() => testSetRuns(testSetFiles(set), set)).not.toThrow();
+    }
+  );
+});
+
+describe('PostgreSQL test inventory', () => {
+  const track = trackTempRoots();
+
+  /** The test files that read the PostgreSQL server's URL but are not in the set CI runs. */
+  function unmarkedPostgresTests(root: string): string[] {
+    return repositoryTestFiles(root).filter((path): boolean => {
+      const source = readFileSync(join(root, path), 'utf8');
+      return source.includes(POSTGRES_TEST_URL_ENV) && !hasTestSetDirective(source, 'postgres');
+    });
+  }
+
+  test(`every test file that reads ${POSTGRES_TEST_URL_ENV} is in the PostgreSQL set`, () => {
+    const unmarked = unmarkedPostgresTests(REPO_ROOT);
+    if (unmarked.length > 0) {
+      throw new Error(
+        [
+          `These test files read ${POSTGRES_TEST_URL_ENV}, but CI never runs them against PostgreSQL:`,
+          ...unmarked.map((path): string => `  - ${path}`),
+          `Add the line "${POSTGRES_TEST_DIRECTIVE}" at the top of each, below "${TEST_ISOLATION_DIRECTIVE}" when line 1 has it.`,
+        ].join('\n')
+      );
+    }
+  });
+
+  test('names a file without the marker, and not one with it', () => {
+    const root = track(mkdtempSync(join(tmpdir(), 'postgres-inventory-')));
+    mkdirSync(join(root, 'packages/a/src'), { recursive: true });
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, '.archon/workflows'), { recursive: true });
+    writeFileSync(join(root, 'packages/a/package.json'), '{}');
+    const reads = `const url = process.env.${POSTGRES_TEST_URL_ENV};\n`;
+    writeFileSync(join(root, 'packages/a/src/unmarked.test.ts'), reads);
+    writeFileSync(
+      join(root, 'packages/a/src/marked.test.ts'),
+      `${POSTGRES_TEST_DIRECTIVE}\n${reads}`
+    );
+    writeFileSync(join(root, 'packages/a/src/other.test.ts'), '');
+
+    expect(unmarkedPostgresTests(root)).toEqual(['packages/a/src/unmarked.test.ts']);
   });
 });

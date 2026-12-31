@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';

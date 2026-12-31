@@ -102,6 +102,13 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     explicitOnly: true,
   },
   {
+    id: 'postgres-tests',
+    label:
+      'Test files marked // @archon-test-postgres, against the scratch server ARCHON_TEST_PG_URL names',
+    commands: [['bun', 'run', 'test', '--postgres']],
+    explicitOnly: true,
+  },
+  {
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],
