@@ -70,7 +70,7 @@ export function collectMachineProperties(): Record<string, string | boolean> {
     is_ci: process.env.CI?.toLowerCase() === 'true',
     // `process.stderr.isTTY` is `undefined` at runtime when stderr is not a TTY
     // (servers, pipes, CI), so without coercion the field is silently omitted on
-    // the primary server path. Bun's types incorrectly narrows it to `boolean`, so
+    // the primary server path. Bun's types incorrectly narrow it to `boolean`, so
     // the coercion looks redundant — it is not.
     is_tty: Boolean(process.stderr.isTTY),
   };
