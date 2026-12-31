@@ -84,7 +84,7 @@ export function resolveFanOutItems(
   fanOut: Pick<FanOutConfig, 'items'>
 ): { items: JsonValue[] } | { error: string } {
   const parentRun = ctx.workflowRun;
-  let parsedItems: unknown;
+  let itemsText: string;
   try {
     const { prompt: itemsResolved } = substituteWorkflowVariables(
       fanOut.items,
@@ -97,10 +97,21 @@ export function resolveFanOutItems(
       undefined,
       { references: nodeTemplateReferences(fanOut.items, ctx) }
     );
-    parsedItems = JSON.parse(itemsResolved);
+    itemsText = itemsResolved;
   } catch (err) {
     return {
       error: `fan_out.items on '${node.id}' could not be resolved to a JSON array: ${(err as Error).message}`,
+    };
+  }
+  let parsedItems: unknown;
+  try {
+    parsedItems = JSON.parse(itemsText);
+  } catch {
+    // The parser's message quotes a part of the value, which no mask of whole values catches.
+    return {
+      error:
+        `fan_out.items on '${node.id}' resolved to text that is not a JSON array. ` +
+        `'${fanOut.items}' must reference a node output that produces a JSON array.`,
     };
   }
   if (!Array.isArray(parsedItems)) {
@@ -194,15 +205,12 @@ export type FanOutJoinResult =
       /** Slots that did not complete; each holds a failure marker in `elements`. */
       unfinished: number;
     }
-  | { status: 'failed'; error: string; notice: string; failureKind: NodeFailureKind };
+  | { status: 'failed'; error: string; failureKind: NodeFailureKind };
 
 /** The words one fan-out kind uses in the join's failure text. */
 export interface FanOutJoinLabel {
   /** Error-text subject, e.g. "fan_out node 'x'". */
   subject: string;
-  /** Notice title, e.g. 'Fan-out'. */
-  title: string;
-  nodeId: string;
   /** One slot, e.g. 'child'; the default error of an unfinished slot is `<noun> <status>`. */
   noun: string;
   /** How the text names slot `index`. */
@@ -239,9 +247,6 @@ export function joinFanOutSlots<O extends FanOutSlotOutcome>(
       return {
         status: 'failed',
         error: `${label.subject} (join: all_success): ${ref}` + (bad.error ? `: ${bad.error}` : ''),
-        notice:
-          `❌ **${label.title} failed** (node \`${label.nodeId}\`): ${ref}` +
-          (bad.error ? ` — ${bad.error}` : ''),
         failureKind: 'child_failed',
       };
     }
@@ -253,7 +258,6 @@ export function joinFanOutSlots<O extends FanOutSlotOutcome>(
     return {
       status: 'failed',
       error,
-      notice: `❌ **${label.title} failed** (node \`${label.nodeId}\`): ${error}`,
       failureKind: 'output_contract',
     };
   }
@@ -275,7 +279,7 @@ export function joinFanOutSlots<O extends FanOutSlotOutcome>(
  * passes none rather than pointing the operator at one that holds nothing.
  */
 export function unfinishedFanOutNotice(
-  label: Pick<FanOutJoinLabel, 'title' | 'nodeId'>,
+  label: { title: string; nodeId: string },
   unfinishedNoun: string,
   detail: string,
   whereToLook?: string

@@ -14,7 +14,7 @@ import {
   type NodeFailureKind,
 } from '../../../schemas/node-execution';
 import { describeUnfinishedFanOut, type FanOutOutcome } from '../../../schemas/fan-out-outcome';
-import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
+import { recordDerivedExecution, recordNodeState, recordedError } from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
 import { spellWorkflowCommand, spellRunCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
@@ -279,16 +279,21 @@ export async function executeFanOutWorkflowNode(
     await safeSendMessage(platform, conversationId, text, msgContext);
   };
 
+  /** Record the failure, then tell the chat what was recorded. */
+  const failAndNotify: typeof failResult = async (...failure) => {
+    const failed = await failResult(...failure);
+    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${recordedError(failed)}`);
+    return failed;
+  };
+
   const failConfig = async (msg: string): Promise<NodeExecutionResult> => {
-    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
-    return failResult(msg, 'config');
+    return failAndNotify(msg, 'config');
   };
 
   const failChildLookup = async (error: unknown): Promise<NodeExecutionResult> => {
     if (isWorkflowExecutionInterruption(error)) throw error;
     const msg = `Failed to look up fan-out child runs for node '${node.id}': ${(error as Error).message}`;
-    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
-    return failResult(msg, 'unknown');
+    return failAndNotify(msg, 'unknown');
   };
 
   // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
@@ -303,12 +308,15 @@ export async function executeFanOutWorkflowNode(
 
   // A child a process may still execute is not this node's to end: fail, naming it.
   const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
+    const failed = await failResult(message, 'unknown', undefined, undefined, {
+      blockedOnChildRunId: child.id,
+    });
     await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${recordedError(failed)} ` +
         `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
         `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
     );
-    return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });
+    return failed;
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
@@ -473,7 +481,7 @@ export async function executeFanOutWorkflowNode(
   return joinSettledChildren(node, ctx, fanOut.join, stepName, outcomes, {
     notify,
     fail: (error, failureKind, diagnostics) =>
-      failResult(error, failureKind, totalCostUsd, totalTokens, diagnostics),
+      failAndNotify(error, failureKind, totalCostUsd, totalTokens, diagnostics),
     complete: (elements, fanOutOutcome) =>
       writeCompleted(JSON.stringify(elements), totalCostUsd, totalTokens, elements, fanOutOutcome),
   });
@@ -482,6 +490,7 @@ export async function executeFanOutWorkflowNode(
 /** How a settled fan-out reports: the node's own writers, bound to its spend. */
 interface SettledFanOutWriters {
   notify: (text: string) => Promise<void>;
+  /** Records the failure and tells the chat. */
   fail: (
     error: string,
     failureKind: NodeFailureKind,
@@ -511,10 +520,8 @@ async function joinSettledChildren(
     // must not replace that child-attributed failure with an anonymous one.
     const joined = join === 'all_success' ? joinAllSuccess(parentRunId, node, outcomes) : undefined;
     if (joined?.status === 'failed') {
-      await writers.notify(joined.notice);
       return writers.fail(`${joined.error} (${msg})`, joined.failureKind);
     }
-    await writers.notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
     return writers.fail(msg, 'unknown');
   }
   const { outcome: fanOutOutcome } = built;
@@ -528,7 +535,6 @@ async function joinSettledChildren(
         'workflow.fan_out_slots_not_started'
       );
     }
-    await writers.notify(joined.notice);
     return writers.fail(joined.error, joined.failureKind, { fanOutOutcome });
   }
   const completed = await writers.complete(joined.elements, fanOutOutcome);
