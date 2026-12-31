@@ -73,10 +73,7 @@ async function loadsHere(
     await frozenAiConfiguration(host, workflow, { metadata: run.metadata, ...owner }, cwd);
   } catch (error) {
     loaded = false;
-    log.warn(
-      { err: error as Error, requestId: run.id },
-      'resource_start.left_queued_for_installed_engine'
-    );
+    log.warn({ err: error as Error, requestId: run.id }, 'resource_start.queued_launch_not_loaded');
   }
   loads.set(key, loaded);
   return loaded;
@@ -85,8 +82,8 @@ async function loadsHere(
 /**
  * The queued requests a drain here may admit, or undefined for all of them while the installed
  * engine is the one this process loaded. A process on a newer engine may have prepared a start
- * this code cannot load; admitted here, its run would fail for good. Left out, it keeps its place
- * in the queue for a drain by a process on the installed engine. Naming the requests that load,
+ * this code cannot load; admitted here, its run would fail for good. Left out, it stays queued
+ * while its resource is full, and then goes back to preparation (`returnUnloadedStarts`). Naming the requests that load,
  * not those that do not, also leaves out one queued since `queued` was read.
  */
 export async function launchableHere(

@@ -48,7 +48,6 @@ import type { JsonValue } from '@archon/workflows/output-ref';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import {
   RESOURCE_START_METADATA_KEY,
-  readResourceStartOrigin,
   readResourceStartReceiptId,
   admissionMetadata,
   CHECKOUT_HANDOFF_METADATA_KEY,
@@ -88,7 +87,11 @@ import {
   UnrecordedFaultError,
 } from './resource-start-drain-error';
 import { withdrawCommand } from '@archon/workflows/start-commands';
-import { releaseQueuedLaunchSource } from './queued-launch-source';
+import {
+  releaseReturned,
+  returnChangedQueuedStarts,
+  returnUnloadedStarts,
+} from './returned-queued-starts';
 import { frozenAiConfiguration, frozenWorkflow, launchableHere } from './launch-load';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { bindingSource, type StartFiles } from './trigger-files';
@@ -100,7 +103,7 @@ import {
   leftByThisProcess,
   putBackFault,
 } from './unprepared-start';
-import { queuedBinding, rebuildStart, startFile, type QueuedBinding } from './waiting-start';
+import { rebuildStart, startFile } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
   assertWorktreeStart,
@@ -573,49 +576,6 @@ async function refuseByFile(
   return undefined;
 }
 
-/**
- * Send each queued request whose trigger file was removed or no longer matches its recorded
- * revision (`queuedBinding`) back to preparation before any is admitted: the request leaves its
- * queue and its binding is pending again, in one write. The pass's own preparation then
- * rebuilds, refuses or holds it; this is never the place an intent is replaced or a start
- * refused. A request whose binding does not read goes back too: its file cannot be checked, so
- * it is never admitted, and the pass's preparation reports it. One that cannot go back is
- * reported here, and its resource is added to `failed`, which the pass does not drain. Returns
- * the requests it sent back.
- */
-async function returnChangedQueuedStarts(
-  host: ResourceStartHost,
-  pass: FollowPass,
-  queued: readonly QueuedResourceStartInspection[],
-  failures: ResourceStartDrainFailure[],
-  failed: Set<string>
-): Promise<Set<string>> {
-  const { store } = host.deps;
-  const returned = new Set<string>();
-  for (const request of queued) {
-    if ('error' in request) continue;
-    const origin = readResourceStartOrigin(request.launch.run.metadata);
-    if (!origin) continue;
-    let binding: QueuedBinding | undefined;
-    try {
-      binding = await queuedBinding(store, origin, pass.files);
-      if (binding === 'kept') continue;
-      const launch = await store.returnQueuedStartToPreparation({
-        requestId: request.id,
-        ...origin,
-      });
-      if (!launch) continue;
-      returned.add(request.id);
-      log.info({ requestId: request.id, ...origin }, 'resource_start.queued_start_returned');
-      await releaseQueuedLaunchSource(launch);
-    } catch (error) {
-      failures.push({ receiptId: origin.receiptId, error });
-      if (binding === 'damaged' && !returned.has(request.id)) failed.add(request.resource);
-    }
-  }
-  return returned;
-}
-
 async function startAdmittedRequest(
   host: ResourceStartHost,
   failures: ResourceStartDrainFailure[],
@@ -700,7 +660,7 @@ async function admitQueuedStarts(
 
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);
   const failed = new Set<string>();
-  const returned = await returnChangedQueuedStarts(host, pass, listed, failures, failed);
+  const returned = await returnChangedQueuedStarts(host, pass.files, listed, failures, failed);
   const queued = listed.filter(request => !returned.has(request.id));
   const only = await launchableHere(host, queued);
   const drain = async (resource: string): Promise<boolean> => {
@@ -728,14 +688,8 @@ async function admitQueuedStarts(
       return false;
     }
     for (const decision of decisions) {
-      if (decision.status === 'returned') {
-        log.info({ requestId: decision.requestId }, 'resource_start.queued_start_returned');
-        // Reported, not thrown: the drain already admitted the decisions after this one, and
-        // nothing else would start them.
-        await releaseQueuedLaunchSource(decision.launch).catch((error: unknown) => {
-          failures.push({ receiptId: receiptIdOfLaunch(decision.launch), error });
-        });
-      }
+      if (decision.status === 'returned')
+        await releaseReturned(decision.requestId, decision.launch, failures);
       if (decision.status === 'admitted') {
         // A queued request names its receipt in the run metadata written at preparation.
         const request = queued.find(item => item.id === decision.requestId);
@@ -754,6 +708,7 @@ async function admitQueuedStarts(
     for (const resource of resources)
       if (!failed.has(resource) && (await drain(resource))) admitted = true;
   }
+  if (only) await returnUnloadedStarts(host, queued, only, failures);
 }
 
 function queuedDrainResources(

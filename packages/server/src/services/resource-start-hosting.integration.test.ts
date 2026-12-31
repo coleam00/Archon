@@ -30,7 +30,7 @@ import { execFileAsync } from '@archon/git';
  * pending run exactly as the executor does, so the claim fence stays the real one.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -51,6 +51,8 @@ import {
   drainResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { drainFailedItems } from '@archon/workflows/drain-failed-items';
+import { startNamed } from '@archon/core/workflows/start-state';
 import * as runSource from '@archon/workflows/run-source';
 import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -458,13 +460,12 @@ describe('server resource-start host', () => {
     }
   });
 
-  test('a replaced server leaves a queued start it cannot load in its queue, and starts one behind it', async () => {
+  test('a queued start a replaced server cannot load waits for the installed version, listed with the reason once it has room', async () => {
     const { deliver, engine, host } = await fixture(false);
     const workflows = join(root, 'project', '.archon', 'workflows');
-    await writeFile(
-      join(workflows, 'newer.yaml'),
-      'name: newer\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n'
-    );
+    const newerFile = join(workflows, 'newer.yaml');
+    const newerYaml = 'name: newer\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n';
+    await writeFile(newerFile, newerYaml);
     await deliver('blocker', 'queue');
     const blockerId = await admitWithoutStarting();
     const launch = {
@@ -479,17 +480,17 @@ describe('server resource-start host', () => {
     await host.requestDrain();
     const newer = (await bindingOf('newer')).disposition?.requestId ?? '';
     const known = (await bindingOf('known')).disposition?.requestId ?? '';
-    const sqlHost = createSqlWorkflowHost();
-    const statusOf = async (id: string) =>
-      (await sqlHost.deps.store.getResourceStartRequest(id))?.status;
+    const { store } = createSqlWorkflowHost().deps;
+    const statusOf = async (id: string) => (await store.getResourceStartRequest(id))?.status;
     expect([await statusOf(newer), await statusOf(known)]).toEqual(['queued', 'queued']);
     const end = async (id: string): Promise<void> => {
-      await sqlHost.deps.store.claimPendingWorkflowRun(id);
-      await sqlHost.deps.store.completeWorkflowRun(id, { duration_ms: 1 });
+      await store.claimPendingWorkflowRun(id);
+      await store.completeWorkflowRun(id, { duration_ms: 1 });
     };
     await end(blockerId);
 
-    // This process's code does not read the workflow the installed version froze.
+    // This process's code reads the workflow neither as the installed version froze it nor anew.
+    await rm(newerFile);
     const realLoad = runSource.resolveContinuationWorkflow;
     const load = spyOn(runSource, 'resolveContinuationWorkflow').mockImplementation(
       async (deps, run, cwd) => {
@@ -501,22 +502,36 @@ describe('server resource-start host', () => {
     try {
       await host.requestDrain();
       await until(() => engine.claimed[0]);
+      // The start behind it took the room, so it waits for its resource, as any queued start.
+      await host.requestDrain();
+      expect(await statusOf(newer)).toBe('queued');
+      expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toEqual([]);
+
       await end(known);
       await host.requestDrain();
-      await host.requestDrain();
-      expect(engine.claimed).toEqual([known]);
-      expect(await statusOf(newer)).toBe('queued');
-      expect(await getWorkflowRun(newer)).toBeNull();
-      // Loaded once, not on every pass.
+      const reason = expect.stringContaining('for a process on the installed engine');
+      expect((await startNamed(store, newer))?.start).toMatchObject({
+        status: 'pending',
+        problem: reason,
+      });
+      // Later passes neither fail nor try it again.
+      expect((await host.requestDrain()).failures).toEqual([]);
+      expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toMatchObject([
+        { starts: [{ startId: newer, reason }] },
+      ]);
       expect(load.mock.calls.filter(([, run]) => run.id === newer)).toHaveLength(1);
+      expect(engine.claimed).toEqual([known]);
+      expect(await getWorkflowRun(newer)).toBeNull();
     } finally {
       load.mockRestore();
       changed.mockRestore();
     }
     // The installed version, as a restarted server or a wake pass.
+    await writeFile(newerFile, newerYaml);
     await host.requestDrain();
     await until(() => engine.claimed[1]);
     expect(engine.claimed).toEqual([known, newer]);
+    expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toEqual([]);
   });
 
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
