@@ -455,10 +455,19 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           ? await refuseQueuedStart(host, result)
           : { ok: true, result },
       // `--json` prints the start alone: a transcript after it would break the one JSON line.
-      follow: async (result, flags, json) =>
-        json || flags['no-follow'] === true
-          ? 0
-          : (await import('./workflow-run-follow')).followStartedRun(host, result, cwd),
+      // The workflow keys Archon ignores go to stderr either way.
+      follow: async (result, flags, json) => {
+        const { printStartParseWarnings } = await import('./workflow-run-preflight');
+        const sayIgnoredKeys = (runId: string): Promise<void> =>
+          printStartParseWarnings(host, runId);
+        if (json || flags['no-follow'] === true) {
+          // A start still to be prepared has no run id and no frozen definition to read.
+          if (result.runId !== null) await sayIgnoredKeys(result.runId);
+          return 0;
+        }
+        const { followStartedRun } = await import('./workflow-run-follow');
+        return followStartedRun(host, result, cwd, sayIgnoredKeys);
+      },
     },
     attentionFeed: {
       input: input =>

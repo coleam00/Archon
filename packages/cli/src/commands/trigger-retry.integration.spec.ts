@@ -130,6 +130,11 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
         .trim();
     const runBranch = inWorktree('rev-parse', '--abbrev-ref', '@{-1}');
 
+    // Another run on the item leaves its own question before the refusal.
+    const looked = await fixture.run('ask-look', '--item', 'issue-1');
+    expect(looked.exitCode, looked.stderr).toBe(0);
+    await settledRuns(fixture, 2);
+
     // The answer's start is refused at the hand-off, as in the incident.
     await answerTheAsk(fixture);
     await fixture.settle();
@@ -163,9 +168,6 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
 
     // A later decision on the item is no part of the refused hand-off: its inputs were
     // frozen when it was refused, and the retry keeps them.
-    const looked = await fixture.run('ask-look', '--item', 'issue-1');
-    expect(looked.exitCode, looked.stderr).toBe(0);
-    await settledRuns(fixture, 2);
     await answerTheAsk(fixture);
 
     // Fixed: the stage starts on the asking run's branch with the answers its binding maps,
@@ -339,22 +341,18 @@ describe('a linked start refused for a missing link, retried once the link exist
     const limitAgain = receipts(fixture).find(row => row.retries_receipt_id === atLimit?.id);
     expect(limitAgain?.refusal).toContain('start_limit');
 
-    // A run that resets the count lets the retry start it, under the same limit.
-    const reset = await fixture.run('pinned', '--item', 'order-1');
-    expect(reset.exitCode, reset.stderr).toBe(0);
+    // A later run on the item replaces the refused start, so it is not retried any more.
+    const later = await fixture.run('pinned', '--item', 'order-1');
+    expect(later.exitCode, later.stderr).toBe(0);
     await fixture.settle();
-    const afterReset = await retry(fixture, limitAgain?.id ?? '');
-    expect(afterReset.exitCode, afterReset.stderr).toBe(0);
-    await fixture.settle();
-    const landed = receipts(fixture).find(row => row.retries_receipt_id === limitAgain?.id);
-    expect(landed?.status).toBe('complete');
-    expect(requestLimits(fixture, landed?.id ?? '')).toEqual([
-      { start_limit: expect.stringContaining('land-rounds'), grants_limit: null },
-    ]);
+    const afterLater = await retry(fixture, limitAgain?.id ?? '');
+    expect(afterLater.exitCode).toBe(2);
+    expect(afterLater.stderr).toContain('later work replaced it');
+    expect(receipts(fixture).some(row => row.retries_receipt_id === limitAgain?.id)).toBe(false);
     const lands = fixture.rows<{ status: string }>(
       `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`
     );
-    expect(lands).toEqual([{ status: 'completed' }, { status: 'completed' }]);
+    expect(lands).toEqual([{ status: 'completed' }]);
   });
 });
 

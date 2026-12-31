@@ -109,7 +109,7 @@ export async function listRunFailures(
 /**
  * Run `run`'s stop as it reads now on item `itemId`: each refused start it names on that item
  * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
- * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
+ * One held by work on the item, replaced, or moved on from, leaves the stop; the rest stay, so one
  * refusal held by an unrelated run never hides another that still asks for a decision. `run`
  * is null when a completed run's stop named such refusals and none still stops the item: what
  * it recorded is what made it a stop. A cancelled or failed run is a stop by its status, so it
@@ -127,7 +127,7 @@ async function outstandingStop(
     const start = { ...refusal, itemId };
     if (!(await refusedStartsDb.refusedOnItem(query, start))) return false;
     const { state } = await refusedStartsDb.refusalStanding(query, start);
-    const isAnswered = state === 'held' || state === 'moved_on';
+    const isAnswered = state === 'held' || state === 'replaced' || state === 'moved_on';
     refused ||= !isAnswered;
     return isAnswered;
   };

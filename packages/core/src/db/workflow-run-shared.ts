@@ -154,19 +154,23 @@ export async function checkoutRefusal(
   const { rows } = await query<{
     status: string;
     parent_run_id: string | null;
+    metadata: unknown;
     released: 'gone' | 'removing' | null;
   }>(
-    `SELECT status, parent_run_id, ${checkoutRelease()} AS released
+    `SELECT status, parent_run_id, metadata, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, fallbackPath]
   );
   const row = rows[0];
   if (!row?.released) return undefined;
   return new ResumeCheckoutReleasedError(
-    id,
-    readWorkflowRunStatus(id, row.status),
-    row.released === 'gone',
-    row.parent_run_id
+    {
+      id,
+      status: readWorkflowRunStatus(id, row.status),
+      parent_run_id: row.parent_run_id,
+      metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+    },
+    row.released === 'gone'
   );
 }
 

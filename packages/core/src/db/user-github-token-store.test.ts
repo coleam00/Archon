@@ -30,7 +30,6 @@ import {
   getUserGithubTokenRecord,
   getDecryptedAccessToken,
   deleteUserGithubToken,
-  getUserGithubNoreplyEmail,
   getUserGithubAuthor,
 } from './user-github-token-store';
 import type { UserGithubTokenRow } from './user-github-token-store';
@@ -190,18 +189,6 @@ describe('user-github-token-store', () => {
     test('returns undefined for an unconnected user', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
       expect(await getUserGithubAuthor('user-x')).toBeUndefined();
-    });
-  });
-
-  describe('getUserGithubNoreplyEmail', () => {
-    test('formats <id>+<login>@users.noreply.github.com', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([tokenRow()]));
-      expect(await getUserGithubNoreplyEmail('user-1')).toBe('42+alice@users.noreply.github.com');
-    });
-
-    test('returns null when not connected', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      expect(await getUserGithubNoreplyEmail('user-x')).toBeNull();
     });
   });
 

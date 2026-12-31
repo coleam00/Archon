@@ -6,11 +6,11 @@ import { dirname, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listCommands, resolveCommand } from './command-resolution';
 import { discoverAvailableCommands } from './validator/commands';
-import { liveSourceRoots } from './workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 const root = await mkdtemp(join(tmpdir(), 'archon-command-listing-'));
 const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
-const lookup = { commandFolder: 'prompts' };
+const settings = { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, command_folder: 'prompts' };
 
 let count = 0;
 let project: string;
@@ -45,7 +45,7 @@ async function withUnreadable(folder: string, check: () => Promise<void>): Promi
 
 describe('listCommands', () => {
   test('lists every folder in search order, and the first folder holding a name wins', async () => {
-    const listing = await listCommands(liveSourceRoots(project), lookup);
+    const listing = await listCommands(liveSourceRoots(project, settings));
     expect(listing).toEqual({
       commands: [
         { name: 'nested', path: join('.archon/commands', 'group', 'nested.md') },
@@ -54,7 +54,7 @@ describe('listCommands', () => {
         { name: 'personal', path: join('~/.archon/commands', 'personal.md') },
       ],
     });
-    expect(await resolveCommand(liveSourceRoots(project), 'shared', lookup)).toMatchObject({
+    expect(await resolveCommand(liveSourceRoots(project, settings), 'shared')).toMatchObject({
       kind: 'found',
       content: 'project',
     });
@@ -64,22 +64,24 @@ describe('listCommands', () => {
     'stops at an unreadable project folder, as a lookup of a later name does',
     async () => {
       await withUnreadable(join(project, 'prompts'), async () => {
-        const listing = await listCommands(liveSourceRoots(project), lookup);
+        const listing = await listCommands(liveSourceRoots(project, settings));
         expect(listing.commands.map(({ name }) => name)).toEqual(['nested', 'shared']);
         expect(listing.unreadable).toMatchObject({ folder: 'prompts', scope: 'project' });
-        expect((await resolveCommand(liveSourceRoots(project), 'personal', lookup)).kind).toBe(
+        expect((await resolveCommand(liveSourceRoots(project, settings), 'personal')).kind).toBe(
           'unreadable'
         );
-        await expect(discoverAvailableCommands(project, lookup)).rejects.toThrow('EACCES');
+        await expect(discoverAvailableCommands(liveSourceRoots(project, settings))).rejects.toThrow(
+          'EACCES'
+        );
       });
     }
   );
 
   test.skipIf(!canDenyRead)('an unreadable home folder keeps the project commands', async () => {
     await withUnreadable(join(home, 'commands'), async () => {
-      const listing = await listCommands(liveSourceRoots(project), lookup);
+      const listing = await listCommands(liveSourceRoots(project, settings));
       expect(listing.unreadable).toMatchObject({ folder: '~/.archon/commands', scope: 'global' });
-      expect(await discoverAvailableCommands(project, lookup)).toEqual([
+      expect(await discoverAvailableCommands(liveSourceRoots(project, settings))).toEqual([
         'configured',
         'nested',
         'shared',

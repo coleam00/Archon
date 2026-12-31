@@ -5,10 +5,10 @@
 import { observesItem } from '@archon/workflows/schemas/item-role';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
+import { declaredInputNames } from '@archon/workflows/workflow-inputs';
 import { type BindingCheck, missingCheckout } from './binding-acceptance';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
-import { declaredInputNames } from './declared-inputs';
 import {
   bindingProjectKey,
   runEndedBindingProblems,

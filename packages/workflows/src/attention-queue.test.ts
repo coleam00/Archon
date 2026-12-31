@@ -2,6 +2,7 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
+import * as attentionItemRefs from './attention-item-refs';
 import {
   type AttentionQueueSource,
   attentionQueueItemsForRun,
@@ -162,20 +163,64 @@ describe('a ref that names no run', () => {
 
   // A store keyed by UUID, as PostgreSQL is, fails on any other run id, so the resolver
   // must not hand it one.
-  test.each([`ask:${runId}`, 'garbage', 'garbage:pause-1'])(
-    'reads %p without a run lookup',
-    async ref => {
-      const getWorkflowRun = jest.fn(async () => null);
-      const source = {
-        store: { getWorkflowRun },
-        branchOf: async () => null,
-        itemsWithoutRun: async () => [],
-      } as unknown as AttentionQueueSource;
-      const read = await readAttentionQueueItemByRef(source, ref);
-      expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
-      expect(getWorkflowRun).not.toHaveBeenCalled();
+  test.each([
+    `ask:${runId}`,
+    attentionItemRefs.undrainedStartRef(runId),
+    'garbage',
+    'garbage:pause-1',
+  ])('reads %p without a run lookup', async ref => {
+    const getWorkflowRun = jest.fn(async () => null);
+    const source = {
+      store: { getWorkflowRun },
+      branchOf: async () => null,
+      itemsWithoutRun: async () => [],
+    } as unknown as AttentionQueueSource;
+    const read = await readAttentionQueueItemByRef(source, ref);
+    expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  // Every exported builder or fixed ref in attention-item-refs.ts must be recognised by
+  // isItemWithoutRunRef and read as closed (`none`) when not open, without touching runs.
+  test('every exported item-without-run ref builder and constant is recognised as closed when not open', async () => {
+    const builtRefs: string[] = [];
+    for (const [name, value] of Object.entries(attentionItemRefs)) {
+      if (name === 'isItemWithoutRunRef' || name.endsWith('OfRef')) continue;
+      if (typeof value === 'string') {
+        builtRefs.push(value);
+        continue;
+      }
+      if (typeof value === 'function') {
+        const args = Array.from({ length: value.length }, (_, i) =>
+          i === 0 ? runId : `part-${i}`
+        );
+        const ref = (value as (...parts: string[]) => string)(...args);
+        builtRefs.push(ref);
+      }
     }
-  );
+    expect(builtRefs).toContain(attentionItemRefs.undrainedStartRef(runId));
+
+    const getWorkflowRun = jest.fn(async () => null);
+    const source = {
+      store: { getWorkflowRun },
+      branchOf: async () => null,
+      itemsWithoutRun: async () => [],
+    } as unknown as AttentionQueueSource;
+
+    for (const ref of builtRefs) {
+      expect(attentionItemRefs.isItemWithoutRunRef(ref)).toBe(true);
+      expect(runIdOfRef(ref)).toBeUndefined();
+      expect(await readAttentionQueueItemByRef(source, ref)).toEqual({ kind: 'none' });
+    }
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+
+    // Bare prefixes and unrecognised strings stay unknown.
+    for (const bad of ['undrained-start:', 'ask:', 'wait:', 'garbage', '']) {
+      expect(attentionItemRefs.isItemWithoutRunRef(bad)).toBe(false);
+      expect(await readAttentionQueueItemByRef(source, bad)).toEqual({ kind: 'unknown' });
+    }
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+  });
 });
 
 describe('a usage-limit wait', () => {

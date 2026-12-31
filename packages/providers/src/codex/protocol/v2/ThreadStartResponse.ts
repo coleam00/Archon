@@ -11,7 +11,11 @@ import type { AskForApproval } from "./AskForApproval";
 import type { SandboxPolicy } from "./SandboxPolicy";
 import type { Thread } from "./Thread";
 
-export type ThreadStartResponse = { thread: Thread, model: string, modelProvider: string, serviceTier: string | null,
+export type ThreadStartResponse = {
+/**
+ * True only when the host applied the requested dynamic-only startup policy.
+ */
+isolatedDynamicTools?: boolean, thread: Thread, model: string, modelProvider: string, serviceTier: string | null,
 /**
  * Saved list of disabled plugin IDs. Does not yet filter plugin capabilities.
  */

@@ -879,13 +879,11 @@
     ],
     "packages/core/src/db/sessions.ts": [
       "SessionNotFoundError",
-      "createSession",
       "deleteOldSessions",
       "transitionSession",
       "updateSession"
     ],
     "packages/core/src/db/user-ai-prefs-store.ts": [
-      "clearUserAiPrefs",
       "setUserAliases",
       "setUserDefault",
       "setUserTiers"
@@ -894,7 +892,6 @@
       "deleteUserGithubToken",
       "getDecryptedAccessToken",
       "getUserGithubAuthor",
-      "getUserGithubNoreplyEmail",
       "getUserGithubTokenRecord",
       "saveUserGithubToken"
     ],
@@ -1448,8 +1445,7 @@
     "packages/workflows/src/utils/tool-formatter.ts": ["formatToolInputBrief"],
     "packages/workflows/src/workflow-discovery.ts": [
       "discoverWorkflows",
-      "isValidWorkflowFolderSegment",
-      "liveSourceRoots"
+      "isValidWorkflowFolderSegment"
     ],
     "pg": [
       "Client",

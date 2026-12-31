@@ -20,6 +20,7 @@ import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resou
 import {
   OPERATOR_START_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
+  TIMER_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import * as projectDb from './codebase-project-key';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
@@ -94,6 +95,7 @@ async function claimed(
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: actor as null,
+      ...(actor === null ? { firedSource: { file: '/build.json', fix: 'fix' } } : {}),
       ...receipt,
     },
     outcome: 'matched',
@@ -327,7 +329,7 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   expect(
     await store().completeStartBindingPreparation({ ...next, launch: launch() })
   ).toMatchObject({ status: 'admitted' });
-  expect(await readers()).toEqual({ state: 'moved_on', listed: 0, onItem: 0 });
+  expect(await readers()).toEqual({ state: 'replaced', listed: 0, onItem: 0 });
 });
 
 test('an item with an open part reads resting only when attention lists no stop for it', async () => {
@@ -804,9 +806,10 @@ test('a source rejection that names its item is listed on it in its launch proje
   ]);
 });
 
-test('a start on no item is listed once per binding as its newest refusal, until a later start of the binding', async () => {
+test("a timer's start on no item is listed once per binding as its newest refusal, until a later start of the binding", async () => {
+  const TICK = { source: TIMER_SOURCE_ACTOR, id: 'build' };
   const refuse = async (receipt: { sourceInstanceId?: string; retries?: string } = {}) => {
-    const start = await claimed(intent(), null, receipt);
+    const start = await claimed(intent(), TICK, receipt);
     await store().failStartBindingPreparation({
       ...start,
       error: 'launch_preparation_failed',
@@ -816,7 +819,7 @@ test('a start on no item is listed once per binding as its newest refusal, until
     await Bun.sleep(5);
     return start;
   };
-  // A schedule refused on two ticks shows once, as the second, in its binding's project.
+  // A timer refused on two ticks shows once, as the second, in its binding's project.
   await refuse();
   const second = await refuse();
   const listed = await refused();
@@ -830,12 +833,13 @@ test('a start on no item is listed once per binding as its newest refusal, until
         itemKey: null,
         reason: 'item_missing',
         retryable: true,
+        timer: true,
       }),
     }),
   ]);
   expect(listed[0]).not.toHaveProperty('item');
   // A later start of the binding that is not refused clears it.
-  const third = await claimed(intent(), null, {});
+  const third = await claimed(intent(), TICK, {});
   await store().completeStartBindingPreparation({ ...third, launch: launch() });
   expect(await refused()).toEqual([]);
 

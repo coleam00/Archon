@@ -14,6 +14,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -768,6 +769,34 @@ describe('archon pack bindings', () => {
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(
       "Pack 'fixture' declares no bindings"
     );
+  });
+
+  it('names a workflow file lying directly in the pack folder, and the path it belongs at', async () => {
+    const rule = (workflow: string) =>
+      `bindings:\n  hello: { workflow: ${workflow}, resource: hello, overlap: skip, inputs: {} }\n`;
+    const refusal = async (pack: string): Promise<string> =>
+      packCommand('bindings', [pack], options()).then(
+        () => 'no refusal',
+        (error: Error) => error.message
+      );
+    await writePack(rule('hello'));
+    const workflows = join(cwd, '.archon', 'workflows');
+    const hello = 'name: hello\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n';
+    await mkdir(join(workflows, 'mornings', '.pack'), { recursive: true });
+    await writeFile(join(workflows, 'mornings', '.pack', 'pack.yaml'), rule('hello'));
+    await writeFile(join(workflows, 'mornings', 'hello.yaml'), hello);
+
+    const alone = await refusal('mornings');
+    expect(alone).toContain(join(workflows, 'mornings', 'hello.yaml'));
+    expect(alone).toContain(join(workflows, 'mornings', 'hello', 'hello.yaml'));
+    expect(alone).not.toContain('No workflow pack');
+
+    // Beside workflows that are the pack's, the binding's refusal says why this one is not.
+    await rm(join(workflows, 'mornings'), { recursive: true });
+    await writeFile(join(workflows, 'fixture', 'hello.yaml'), hello);
+    const beside = await refusal('fixture');
+    expect(beside).toContain("names workflow 'hello', which pack 'fixture' does not provide.");
+    expect(beside).toContain(join(workflows, 'fixture', 'hello', 'hello.yaml'));
   });
 });
 

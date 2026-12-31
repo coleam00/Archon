@@ -9,6 +9,7 @@ import { type DagNode, isExecNode, isAgentNode } from '../schemas';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { recordNodeState } from '../node-event-write';
 import { finishNodeExecution } from '../node-execution';
+import { logNotice } from '../logger';
 import { readHead, runGit, text } from '../checkout-observation';
 import type { RunLayersContext } from './run-context';
 import { getLog } from './log';
@@ -311,15 +312,28 @@ async function scratchOnly(
   }
 }
 
+/** How many changed paths a message names before it stops. */
+const MAX_LISTED_PATHS = 10;
+
+/** The one transcript line for a node's moved scratch; the event keeps the full list. */
+function scratchNotice(step: string, root: string, paths: readonly string[]): string {
+  // The node chose the names: JSON escapes a newline that would break the line in two.
+  const listed = paths.slice(0, MAX_LISTED_PATHS).map(path => JSON.stringify(path));
+  const left = paths.length - listed.length;
+  const more = left === 0 ? '' : `, and ${left} more`;
+  return `${paths.length} new untracked file(s) appeared while node \`${step}\` ran. The node declared \`mutates_checkout: false\`, so Archon moved them out of the checkout to \`${root}\`: ${listed.join(', ')}${more}`;
+}
+
 /**
  * Move a guarded node's scratch out of the checkout into
  * `<artifactsDir>/checkout-scratch/<step>/<invocation>/<path>`. Every file is copied
- * before any is removed, and the warning is recorded before the first removal, so a
- * failure never leaves a removed file unreported. Returns whether every file left the
- * checkout; on `false` the caller fails the node as for any other change.
+ * before any is removed, and the warning event and the transcript notice are recorded
+ * before the first removal, so a failure never leaves a removed file unreported. Returns
+ * whether every file left the checkout; on `false` the caller fails the node as for any
+ * other change.
  */
 async function moveScratch(
-  ctx: Pick<RunLayersContext, 'deps' | 'artifactsDir'>,
+  ctx: Pick<RunLayersContext, 'deps' | 'logDir' | 'artifactsDir'>,
   execution: NonNullable<NodeExecutionResult['execution']>,
   files: readonly ScratchFile[]
 ): Promise<boolean> {
@@ -354,6 +368,7 @@ async function moveScratch(
         ),
       },
     });
+    await logNotice(ctx.logDir, execution.runId, scratchNotice(execution.path, root, paths));
     for (const { source } of moves) await unlink(source);
   } catch (err) {
     getLog().error(
@@ -422,7 +437,7 @@ function violationError(
   const quoted = (names: readonly string[]): string => names.map(name => `\`${name}\``).join(', ');
   const what = [
     ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
-    ...(changed.length === 0 ? [] : [quoted(changed.slice(0, 10))]),
+    ...(changed.length === 0 ? [] : [quoted(changed.slice(0, MAX_LISTED_PATHS))]),
   ].join('; ');
   const authors = [
     'the node',
@@ -448,7 +463,8 @@ function violationError(
  * One exception (#6750): when the run may clean up (`guardedScratchCleanup`: it holds
  * its registered worktree alone) and no other guarded node ran in this layer, a change
  * made only of new scratch (`scratchOnly`), with HEAD unmoved, is moved out of the
- * checkout with a `workflow_cleanup_warning`, and the node stays completed.
+ * checkout with a `workflow_cleanup_warning` and a transcript notice, and the node stays
+ * completed.
  */
 export async function assertCheckoutUntouched(
   ctx: Pick<
@@ -484,7 +500,7 @@ export async function assertCheckoutUntouched(
   }
   const error = violationError(node.id, siblings, headMove, changed);
   getLog().error(
-    { nodeId: node.id, changed: changed.slice(0, 10).join(', '), head: headMove },
+    { nodeId: node.id, changed: changed.slice(0, MAX_LISTED_PATHS).join(', '), head: headMove },
     'dag_mutates_checkout_violation'
   );
   if (result.execution === undefined) {

@@ -34,8 +34,10 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { stageAskOptions } from '@archon/workflows/schemas/ask-option';
-import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { readAsksResult } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { readsRunInput } from '@archon/workflows/schemas/binding-input-source';
+import { declaredInputNames } from '@archon/workflows/workflow-inputs';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartsOnSettle } from '../db/item-asks';
 import { type BindingCheck, missingCheckout } from './binding-acceptance';
@@ -51,8 +53,8 @@ import {
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { type RebuildReads } from './rebuild-reads';
-import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
+import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
+import { undeclaredInputReads, type RunInputs } from './declared-inputs';
 import { mayBindEnd } from './trigger-files';
 import {
   selectStartedWorkflow,
@@ -65,6 +67,16 @@ import { itemAnswers, readItemAnswerRows, settledAnswer } from './item-answers';
 export interface AsksSettledStartsDependencies
   extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'readItemAnswers'> {
   getItemAsk: (id: string) => Promise<StoredItemAsk | null>;
+  /**
+   * The asking run's inputs with the names its workflow declares (`recordedRunInputs`). Read
+   * once per close, and only when a binding on its asks reads one of them.
+   */
+  runInputsOf: (runId: string) => Promise<RunInputs>;
+}
+
+/** Whether an asks-settled binding reads one of the asking run's own inputs. */
+export function readsAskingInputs({ asksSettled }: AsksSettledBinding): boolean {
+  return Object.values(asksSettled.inputs ?? {}).some(readsRunInput);
 }
 
 /** The row of the run that left the asks, as the settling transaction reads it; null when deleted. */
@@ -88,7 +100,9 @@ export type AsksSettledReceipts = (
  * Before a close: what its settlement would hand on. Every close reads its bindings, not only
  * the one that looks last from outside, because a concurrent close can make this one the
  * last and only the transaction can tell. A project that does not resolve
- * refuses only a close that settles its set, naming why; any other close goes ahead.
+ * refuses only a close that settles its set, naming why; any other close goes ahead. The
+ * asking run's declared inputs are read here too, since the transaction reads no definition;
+ * when they cannot be read, only the starts that read one of its inputs are refused.
  * A file that does not read starts nothing; one that may bind the asking workflow's set is
  * returned in `unread`, for the settling write to record on the asking run's stop.
  * Undefined when there is nothing to hand on.
@@ -116,7 +130,14 @@ export function createAsksSettledStarts(
         if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
         const candidates = await inItemProject(named, item.projectKey, dependencies);
         if (candidates.length > 0)
-          receipts = settledReceipts(candidates, item.key, dependencies.now?.() ?? new Date());
+          receipts = settledReceipts(
+            candidates,
+            item.key,
+            dependencies.now?.() ?? new Date(),
+            candidates.some(readsAskingInputs)
+              ? await askingInputs(ask.runId, dependencies.runInputsOf)
+              : undefined
+          );
       }
     } catch (error) {
       return () => {
@@ -126,6 +147,20 @@ export function createAsksSettledStarts(
     if (receipts === undefined && read.length === 0 && unread.length === 0) return undefined;
     return (rows, run, item) => ({ receipts: receipts?.(rows, run, item) ?? [], read, unread });
   };
+}
+
+/** The asking run's inputs, or why they cannot be read: thrown, that would refuse the close. */
+async function askingInputs(
+  runId: string,
+  runInputsOf: AsksSettledStartsDependencies['runInputsOf']
+): Promise<RunInputs> {
+  try {
+    return await runInputsOf(runId);
+  } catch (error) {
+    return {
+      unreadable: `the definitions run '${runId}' ran with cannot be read: ${(error as Error).message}`,
+    };
+  }
 }
 
 /** The bindings of `candidates` that launch in `projectKey`; one in another project is not about its item. */
@@ -143,18 +178,20 @@ export async function inItemProject(
 /**
  * The receipts `candidates` write for a settled set on the item `itemKey` names: the
  * evaluation behind a settlement, and behind a retry of an incomplete hand-off
- * (`retry-handoff.ts`) over the files that did not read when the run completed.
+ * (`retry-handoff.ts`) over the files that did not read when the run completed. `runInputs`
+ * are the asking run's, given when a candidate reads one (`readsAskingInputs`).
  */
 export function settledReceipts(
   candidates: readonly AsksSettledBinding[],
   itemKey: string,
-  now: Date
+  now: Date,
+  runInputs: RunInputs | undefined
 ): AsksSettledReceipts {
   return (rows, run, item) => {
     const runId = rows[0]?.runId;
     if (runId === undefined) return [];
     const settledAs = settlement(rows);
-    const from = settledSources(runId, rows, run, item);
+    const from = settledSources(runId, rows, run, item, runInputs);
     return candidates
       .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
       .map(candidate =>
@@ -200,7 +237,8 @@ function settledSources(
   runId: string,
   rows: readonly StoredItemAsk[],
   run: AskingRunRow | null,
-  item: ItemAnswerRows
+  item: ItemAnswerRows,
+  runInputs: RunInputs | undefined
 ): MappedSources {
   const answers = rows.map(settledAnswer);
   const itemAnswersRead = itemAnswers(item);
@@ -211,7 +249,7 @@ function settledSources(
         itemAnswers: itemAnswersRead,
       }
     : {
-        inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+        ...(runInputs === undefined ? {} : { runInputs }),
         result: readAsksResult(run.metadata),
         answers,
         itemAnswers: itemAnswersRead,
@@ -246,7 +284,12 @@ export async function rebuildAsksSettledStart(
       },
     };
   const run = await reads.store.getWorkflowRun(runId);
-  const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, item));
+  const runInputs =
+    run !== null && readsAskingInputs(file) ? await recordedRunInputs(run, reads) : undefined;
+  const mapped = mappedInputs(
+    file.asksSettled.inputs,
+    settledSources(runId, rows, run, item, runInputs)
+  );
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
 }
 

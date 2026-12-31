@@ -5,7 +5,8 @@ import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
+import { discoverWorkflows } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { validateWorkflowResources } from './validator';
 
 registerBuiltinProviders();
@@ -25,7 +26,10 @@ async function fixture(files: Record<string, string>) {
     await fs.mkdir(dirname(fullPath), { recursive: true });
     await fs.writeFile(fullPath, text);
   }
-  const sourceRoots = { ...liveSourceRoots(cwd), globalWorkflows: join(cwd, 'global') };
+  const sourceRoots = {
+    ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+    globalWorkflows: join(cwd, 'global'),
+  };
   const discover = () => discoverWorkflows(cwd, { loadDefaults: false, sourceRoots });
   return { cwd, pack, discover };
 }

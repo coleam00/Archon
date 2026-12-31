@@ -42,6 +42,7 @@ import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
+import { createRunFailedStarts } from './run-failed';
 import { createSqlWorkflowHost } from './sql-host';
 import { startNamed } from './start-state';
 import { drainedHosts } from './trigger-host';
@@ -984,7 +985,10 @@ async function settleAsk(
     ...runs,
     ...(handoff ? { id: handoff.runId } : {}),
     workflow_name: 'plan',
-    ...(handoff ? { metadata: asksCheckoutMetadata({ handoff, worktree: project }) } : {}),
+    metadata: {
+      inputs: { issue: 'Fix the login page' },
+      ...(handoff ? asksCheckoutMetadata({ handoff, worktree: project }) : {}),
+    },
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
@@ -1022,6 +1026,75 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   expect(status).toBe('admitted');
   expect(inputs).toMatchObject({ decision: expect.stringContaining('Keep the flag?') });
 });
+
+/** A failed run of stage-a on issue-1 given an issue, and the receipt its failure writes. */
+async function failA({ store, runs, onDeps }: Setup): Promise<string> {
+  const inputs = { issue: 'Fix the login page' };
+  const run = await store.createWorkflowRun({
+    ...runs,
+    workflow_name: 'stage-a',
+    metadata: { inputs },
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  const claimed = await store.getWorkflowRun(run.id);
+  if (!claimed) throw new Error('run missing');
+  const [receipt] = await createRunFailedStarts({
+    ...onDeps,
+    endedCheckout: () => Promise.reject(new Error('no checkout here')),
+    readItemAnswers: () => Promise.reject(new Error('no answers here')),
+  })({ run: claimed, declaredInputs: ['issue'], inputs, failure: 1 });
+  if (!receipt) throw new Error('no start matched');
+  await store.failWorkflowRun(run.id, 'boom');
+  return (await store.acceptStartReceipt(receipt)).receiptId;
+}
+
+// Each starts stage-b with an `issue` that is not the run's own input, until its file is edited.
+for (const [event, workflowName, first, cause] of [
+  ['runFailed', 'stage-a', { item: 'key' }, failA],
+  ['asksSettled', 'plan', { answers: true }, settleAsk],
+] as const) {
+  const reading = (issue: Record<string, unknown>) => ({
+    [event]: {
+      workflowName,
+      ...(event === 'asksSettled' ? { settled: 'any' } : {}),
+      inputs: { issue },
+    },
+  });
+  /** A pending start whose file is edited to read the run's input `name`, after a pass. */
+  const editedToRead = async (name: string) => {
+    const setupped = await setup();
+    await writeFile(
+      join(project, '.archon/workflows/plan.yaml'),
+      'name: plan\ndescription: Plan\ninputs:\n  issue: { required: true }\nnodes:\n  - id: a\n    bash: echo a\n'
+    );
+    await stage(['issue']);
+    await trigger(reading(first));
+    const receiptId = await cause(setupped);
+    await trigger(reading({ input: name }));
+    await setupped.pass();
+    return { setupped, receiptId };
+  };
+
+  test(`a pending ${event} start whose file now reads an undeclared input is refused`, async () => {
+    const { setupped, receiptId } = await editedToRead('isue');
+    expect(setupped.started).toEqual([]);
+    expect(setupped.refusedStarts).toMatchObject([{ receiptId, reason: 'inputs_unmapped' }]);
+    expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+      status: 'rejected',
+      error: expect.stringContaining(
+        `input 'issue' reads 'isue', which '${workflowName}' does not declare`
+      ),
+    });
+  });
+
+  test(`a pending ${event} start whose file now reads a declared input starts with it`, async () => {
+    const { setupped, receiptId } = await editedToRead('issue');
+    expect(await startedInputs(setupped, receiptId)).toEqual({
+      status: 'admitted',
+      inputs: { issue: 'Fix the login page' },
+    });
+  });
+}
 
 test('a pending start of settled asks whose file newly takes a checkout without a hand-off is refused', async () => {
   const setupped = await setup();

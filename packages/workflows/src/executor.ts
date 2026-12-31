@@ -188,11 +188,11 @@ export type ExecuteWorkflowOptions = ResumePayload &
     source?: WorkflowSource;
     /**
      * Keys the engine dropped from this workflow's YAML (#2213), as produced by
-     * discovery. Recorded on the run as a `workflow_parse_warnings` event at
-     * start, so the finding survives independently of whether the chat/console
-     * notification could be delivered — and so it exists for CLI- and REST-started
-     * runs, which have no conversation to post into. Optional: a caller that
-     * doesn't thread it through simply records nothing.
+     * discovery. Recorded on the run as a `workflow_parse_warnings` event at its
+     * fresh start. Both callers that start one pass the warnings of the definition the
+     * run froze: the admitted start (core's `startAdmittedResourceStart`) and a
+     * `workflow:` child's start. A resume may not (`RESUME_FORBIDDEN_OPTIONS`): the
+     * run's record already has them.
      */
     parseWarnings?: readonly string[];
     /**
@@ -662,7 +662,6 @@ function dagArgs(
     baseBranch,
     docsDir: dispatch.docsDir,
     config,
-    configuredCommandFolder: config.commands.folder,
     issueContext: opts.issueContext,
     priorCompletedNodes: opts.priorCompletedNodes,
     // Only a run continued after a pause has moved past its earlier failures.

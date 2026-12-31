@@ -40,6 +40,7 @@ function assertInstallAllowed(
   mode: InstallMode,
   previous: PluginReceipt | undefined,
   brokenSelf: BrokenReceipt | undefined,
+  receipts: readonly PluginReceipt[],
   broken: readonly BrokenReceipt[],
   folder?: string
 ): void {
@@ -54,6 +55,13 @@ function assertInstallAllowed(
   if (previous || brokenSelf) return;
   if (mode === 'update') {
     throw new Error(`${id} is not installed. Use: archon plugin add ${id}`);
+  }
+  // Both would be one receipt file on macOS and Windows, whatever kind the plugins are.
+  const otherCase = receipts.find(other => other.id.toLowerCase() === id.toLowerCase());
+  if (otherCase) {
+    throw new Error(
+      `${id} and ${otherCase.id} differ only in case. Remove one first: archon plugin remove ${otherCase.id}`
+    );
   }
   // A fresh install cannot know which files a broken receipt owns, so it could claim them.
   if (broken.length > 0) {
@@ -82,7 +90,7 @@ export async function addFolderPack(folder: string, env: PluginEnvironment): Pro
     const { id, manifest } = pack;
     const previous = receipts.find(receipt => receipt.id === id);
     const brokenSelf = broken.find(entry => entry.id === id);
-    assertInstallAllowed(id, 'install', previous, brokenSelf, broken, folder);
+    assertInstallAllowed(id, 'install', previous, brokenSelf, receipts, broken, folder);
     assertCompatible(id, manifest, env.archonVersion);
     await placeFolderPack(pack, folder, receipts, undefined, env);
   });
@@ -122,7 +130,7 @@ export async function installPlugin(
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const previous = receipts.find(receipt => receipt.id === ref.id);
   const brokenSelf = broken.find(entry => entry.id === ref.id);
-  assertInstallAllowed(ref.id, mode, previous, brokenSelf, broken);
+  assertInstallAllowed(ref.id, mode, previous, brokenSelf, receipts, broken);
   // The receipt decides where an update comes from: the id of a pack from a folder can also be
   // a repository on GitHub, which holds another pack.
   if (previous && isFolderPackReceipt(previous)) {

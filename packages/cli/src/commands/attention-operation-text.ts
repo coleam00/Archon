@@ -20,7 +20,12 @@ import {
   readAsksCheckout,
 } from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import { inspectStartCommand, retryLine, type StartName } from '@archon/workflows/start-commands';
+import {
+  inspectStartCommand,
+  replacedStartText,
+  retryLine,
+  type StartName,
+} from '@archon/workflows/start-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { runContinuationText } from './continuation-text';
@@ -155,7 +160,10 @@ async function describeStarts(
     start.bindings.map(binding => ({ receiptId: start.receiptId, ...binding }))
   );
   const withdrawn = bindings.filter(binding => binding.withdrawn);
-  const prepared = bindings.filter(binding => binding.status === 'complete' && !binding.withdrawn);
+  const replaced = bindings.filter(binding => binding.replacedBy !== null);
+  const prepared = bindings.filter(
+    binding => binding.status === 'complete' && !binding.withdrawn && binding.replacedBy === null
+  );
   // Claimable, with the fault that stopped its last preparation.
   const stopped = bindings.filter(
     ({ status, error }) => CLAIMABLE_START_BINDING_STATUSES.includes(status) && error !== null
@@ -212,6 +220,10 @@ async function describeStarts(
       : []),
     ...withdrawn.map(
       start => `\nA bound stage start was withdrawn before it ran (${inspectStartCommand(start)}).`
+    ),
+    ...replaced.map(
+      ({ replacedBy, ...start }) =>
+        `\nA bound stage start ${replacedStartText(String(replacedBy))} (${inspectStartCommand(start)}).`
     ),
     ...waiting.map(({ hostId, ...start }) =>
       hostId === null

@@ -20,6 +20,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -77,6 +78,8 @@ export function starts(harness: Harness) {
         receivedAt: new Date().toISOString(),
         occurredAt: null,
         sourceActor,
+        // With no actor it is a fire by hand, which stores the file it read.
+        ...(sourceActor === null ? { firedSource: { file: '/binding.json', fix: 'fix' } } : {}),
         ...(itemKey === undefined ? {} : { itemKey }),
         ...(retry === undefined ? {} : { retries: retry.refused }),
       },
@@ -288,13 +291,14 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         act: { via: 'cli', by: { declared: 'maintainer' }, byProof: 'declared', fromRun: null },
       };
 
-      // A live run of the workflow holds the grant back: the retry is refused again, and the
+      // A live run of the workflow that observes the item holds the grant back: the retry is refused again, and the
       // stop names that refusal, never none.
       const live = await store.createWorkflowRun({
         workflow_name: 'w',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'gs',
+        metadata: observesItemMetadata({ observes: true }),
       });
       const held = await start('gs', { limit }, cause, { refused: refused.receiptId, grant });
       expect(held.result?.status).toBe('refused');
@@ -677,12 +681,13 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           )
         ).rows;
 
-      // A live run of its own workflow holds the refusal: admission does not use the grant.
+      // A live run of its own workflow that observes the item holds the refusal: admission does not use the grant.
       const live = await store.createWorkflowRun({
         workflow_name: 'w',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'gr',
+        metadata: observesItemMetadata({ observes: true }),
       });
       const held = await start('gr', once, null, { refused: refusal.receiptId, grant });
       expect(held.result).toMatchObject({
