@@ -29,7 +29,7 @@
     "mdast-util-to-markdown": "^2.2.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-markdown": "^9.0.0",
+    "react-markdown": "^10.1.0",
     "react-router": "^8.5.5",
     "rehype-highlight": "^7.0.0",
     "remark-breaks": "^4.0.0",
