@@ -35,7 +35,7 @@ export interface Run {
   /**
    * Why a binding started this run, from its start receipt. Null or absent for a run no
    * binding started, and for one this client did not read from a dashboard list. Display
-   * only: never written into `userMessage`, which rerun and search keep reading.
+   * only: never written into `userMessage`, which rerun reads.
    */
   startOrigin?: components['schemas']['ListedWorkflowRun']['start_origin'];
   /**
