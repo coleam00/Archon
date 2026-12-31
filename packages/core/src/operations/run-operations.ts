@@ -784,6 +784,7 @@ const runResume = operation(operatorDeclarations.runResume, {
       'checkout_released',
       'checkout_missing',
       'source_unavailable',
+      'requirement_unmet',
       'not_continuable_here',
       'some_refused',
     ],

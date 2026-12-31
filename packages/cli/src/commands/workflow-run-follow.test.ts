@@ -17,6 +17,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { wakerStanding } from '@archon/core/workflows/wake-last-pass';
 import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -847,6 +848,23 @@ test.each<[string, Omit<StoredFollow, 'forMs' | 'onPoll'>]>([
     expect(launchedAt[1]).toBeGreaterThanOrEqual(retryAt ?? Number.POSITIVE_INFINITY);
   }
 );
+
+test('a run refused for a missing connection ends the follow with the reason, and is not woken again', async () => {
+  const waiting = pausedRun('time', -1_000);
+  const refused = {
+    ...waiting,
+    metadata: {
+      ...waiting.metadata,
+      continuation_refused: continuationRefusal(waiting.metadata, { message: 'connect first' }),
+    },
+  };
+  const { code, lines } = await onPollClock(() =>
+    follow([waiting, waiting, refused], undefined, async () => [waiting])
+  );
+  expect(code).toBe(0);
+  expect(lines.join('\n')).toContain('connect first');
+  expect(launches).toHaveLength(1);
+});
 
 test('a pass that is accepted late gets no second one while it starts', async () => {
   const waiting = pausedRun('time', 1_000);

@@ -20,6 +20,10 @@ import {
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  type ContinuationRefusal,
+} from '@archon/workflows/schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '@archon/workflows/schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
@@ -381,7 +385,8 @@ export type WorkflowContinuationCursor = WorkflowResumeCursor;
 export async function deferWorkflowContinuation(
   id: string,
   retryAt: string,
-  cursor: WorkflowContinuationCursor
+  cursor: WorkflowContinuationCursor,
+  refused?: ContinuationRefusal
 ): Promise<void> {
   const dialect = getDialect();
   const metadataText = (path: string): string => dialect.jsonText('metadata', path);
@@ -408,7 +413,10 @@ export async function deferWorkflowContinuation(
            AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,
       [
         id,
-        JSON.stringify({ [CONTINUATION_RETRY_METADATA_KEY]: retryAt }),
+        JSON.stringify({
+          [CONTINUATION_RETRY_METADATA_KEY]: retryAt,
+          [CONTINUATION_REFUSED_METADATA_KEY]: refused ?? null,
+        }),
         cursor.kind === 'wait' || cursor.kind === 'quota' ? cursor.resumeAt : null,
         cursor.kind === 'quota' ? null : cursor.nodeId,
         cursor.kind === 'quota' ? cursor.attempt : null,

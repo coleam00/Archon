@@ -245,13 +245,15 @@ type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
  * executes or recovers it, though the store says it runs, prepares or waits: the process
  * that owned it is provably gone (a run or admitted start no process runs, `owner_lost`, or
  * a binding whose preparer died, `preparation_lost`), or the continuation host gave up on a
- * paused run (`continuation_given_up`).
+ * paused run (`continuation_given_up`) or was refused one whose user has to connect an account
+ * first (`requirement_unmet`).
  */
 function nothingMovesIt(question: StandingQuestion): boolean {
   return (
     question.kind === 'owner_lost' ||
     question.kind === 'preparation_lost' ||
-    (question.kind === 'unreadable' && question.reason === 'continuation_given_up')
+    (question.kind === 'unreadable' &&
+      (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet'))
   );
 }
 

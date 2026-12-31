@@ -77,7 +77,7 @@ import {
   runInputsMetadata,
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
-import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
+import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
@@ -165,17 +165,6 @@ function selectBindingWorkflow(
   throw new BindingStartsNothingError(started.refused);
 }
 
-async function assertBindingRequirements(
-  host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
-  workflow: ResolvedWorkflow
-): Promise<void> {
-  if (!host.deps.isPerUserGitHubEnabled?.() || !workflow.requires?.length) return;
-  assertWorkflowRequirementsMet(workflow, {
-    githubConnected: Boolean(await host.deps.getUserGithubToken?.(intent.runAsUserId)),
-  });
-}
-
 function bindingRunMetadata(
   workflow: ResolvedWorkflow,
   sourceRecord: JsonValue,
@@ -232,7 +221,7 @@ async function prepareBinding(
     owner.hold(source);
     const started = startLaunchFields(intent, source.runId);
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
-    await assertBindingRequirements(host, intent, workflow);
+    await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
 

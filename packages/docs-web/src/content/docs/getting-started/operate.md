@@ -59,7 +59,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
 | `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
-| `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon |
+| `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon. If its user has no GitHub connection, that user connects; a waker or a resume then continues the run |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |

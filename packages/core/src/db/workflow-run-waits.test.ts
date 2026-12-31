@@ -212,6 +212,8 @@ describe('durable workflow waits', () => {
     expect(query).toContain("metadata->'wait'->>'nodeId' = $4");
     expect(JSON.parse(params[1] as string)).toEqual({
       continuation_retry_at: '2026-08-25T10:01:00.000Z',
+      // Clears an earlier refusal's reason.
+      continuation_refused: null,
     });
     expect(params.slice(2)).toEqual([
       wait.resumeAt,

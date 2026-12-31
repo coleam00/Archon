@@ -21,7 +21,6 @@ import { assertResumeCheckoutExists } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
-  assertCliWorkflowRequirementsMet,
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
@@ -177,32 +176,22 @@ function workflowNotFoundError(
   );
 }
 
-/**
- * Admit a resumed run to execute: it needs the run it continues, and the gates that must
- * refuse before its container restarts or any AI cost.
- */
+/** Admit a resumed run to execute: it needs the run it continues. */
 export async function admitRunExecution(
   request: OwnedRunRequest,
   selection: RunSelection
 ): Promise<OwnedRunAdmission> {
   const { host, workflowName, cwd } = request;
-  const { continuationRun, workflow } = selection;
+  const { continuationRun } = selection;
   if (continuationRun === undefined) {
     throw new Error(
       `Cannot resume workflow '${workflowName}' at path '${cwd}': the run to continue was not found.`
     );
   }
-  // A continued run runs as the user its row records, so this lookup may come back
-  // unresolved; only the requirement gate below then refuses it.
+  // A continued run runs as the user its row records, so this lookup may come back unresolved.
   const cliUser = await resolveCliUser(cliId =>
     host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
   );
-
-  // Capability gate: hard-fail before any container restart or AI cost if the workflow
-  // declares `requires: [github]` and the acting CLI user hasn't connected. No-op on solo
-  // PAT installs. Mirrors the start drain's gate (`assertBindingRequirements`), so a resume
-  // and a start enforce `requires: [github]` identically.
-  await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
   return { ...selection, continuationRun, cliUser };
 }

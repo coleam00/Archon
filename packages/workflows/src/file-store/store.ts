@@ -610,8 +610,8 @@ export async function createFileWorkflowStore(
       const kept = await keptFromSlot(due);
       return due.filter(run => !kept.has(run.id)).slice(0, limit);
     },
-    deferWorkflowContinuation: (id, retry, cursor) =>
-      write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
+    deferWorkflowContinuation: (id, retry, cursor, refused) =>
+      write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
     answerAttentionWait: (id, answered) =>
       write([id], view => view.answerAttentionWait(id, answered)),
     expireAttentionWait: (id, pauseId, now) =>

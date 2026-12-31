@@ -17,6 +17,10 @@ import {
 } from '../schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from '../schemas/pause-cause';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '../schemas/continuation-give-up';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  continuationRefusal,
+} from '../schemas/continuation-refusal';
 import { heldRunOf, listAttentionQueue } from '../attention-queue';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
@@ -491,6 +495,29 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await rejection(store.resumeWorkflowRun(run.id, cursor))).toBeInstanceOf(
         WorkflowNotResumableError
       );
+    });
+    test('a deferral records why the run was refused, and the next one or a resume clears it', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
+      const paused = await store.getWorkflowRun(run.id);
+      const cursor = { kind: 'wait' as const, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
+      const refusal = continuationRefusal(paused?.metadata ?? {}, { message: 'not connected' });
+      const recorded = async () => {
+        const row = await store.getWorkflowRun(run.id);
+        return row === null ? undefined : row.metadata[CONTINUATION_REFUSED_METADATA_KEY];
+      };
+      const defer = (at: typeof cursor, refused?: typeof refusal) =>
+        store.deferWorkflowContinuation(run.id, schedule.deadlineAt, at, refused);
+
+      await defer({ ...cursor, nodeId: 'other' }, refusal);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      expect(await recorded()).toEqual(refusal);
+      await defer(cursor);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      await store.resumeWorkflowRun(run.id, cursor);
+      expect(await recorded()).toBeUndefined();
     });
     test('a question with a deadline is due from then on, among the timed rows until it is answered', async () => {
       const due = async (now: Date): Promise<string[]> =>
