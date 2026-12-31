@@ -1,6 +1,7 @@
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { createLogger } from '@archon/paths';
-import { getDatabase, type IDatabase } from '@archon/core/db';
+import type { IDatabase } from '@archon/core/db/adapters/types';
+import { getDatabase } from '@archon/core/db/connection';
 import {
   findChildRuns,
   getWorkflowRun,
