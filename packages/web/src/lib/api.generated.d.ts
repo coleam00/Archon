@@ -11534,6 +11534,26 @@ export interface components {
             workflow: string;
           };
         };
+    /** @description One iteration of a loop started, completed or failed; the loop node goes on. */
+    WorkflowStepSseEvent: {
+      /** @enum {string} */
+      type: 'workflow_step';
+      runId: string;
+      /** @description The loop node, by the id this stream's `dag_node` messages give it. */
+      nodeId: string;
+      /** @description `iteration` minus 1. */
+      step: number;
+      /** @description The loop's iteration limit on `running`; 0, for not given, on the others. */
+      total: number;
+      name: string;
+      /** @enum {string} */
+      status: 'running' | 'completed' | 'failed';
+      duration?: number;
+      /** @description Counts from 1. */
+      iteration: number;
+      error?: string;
+      timestamp: number;
+    };
     MessagesStoredSseEvent: {
       /** @enum {string} */
       type: 'messages_stored';

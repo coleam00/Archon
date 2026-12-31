@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { terminalRecordSchema } from './schemas/terminal-record';
-import type { WorkflowEventRow } from './schemas/workflow-event';
+import { loopIterationEventDataSchema, type WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import {
   foldActiveNodeIds,
@@ -60,16 +60,11 @@ export const runRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof runRecordSchema>;
 
-const loopRowSchema = z.object({
-  iteration: z.number().int().positive(),
-  maxIterations: z.number().int().positive().optional(),
-});
-
 function loopIterations(events: readonly WorkflowEventRow[]): RunRecord['loop_iterations'] {
   const started = new Map<string, RunRecord['loop_iterations'][number]>();
   for (const row of events) {
     if (row.step_name === null) continue;
-    const parsed = loopRowSchema.safeParse(row.data);
+    const parsed = loopIterationEventDataSchema.safeParse(row.data);
     if (!parsed.success) continue;
     const key = `${row.step_name}#${String(parsed.data.iteration)}`;
     if (row.event_type === 'loop_iteration_started')
