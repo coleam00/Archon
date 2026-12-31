@@ -57,7 +57,6 @@ import {
   validEffortsForProvider,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
-import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { findUserByPlatformIdentity } from '@archon/core/db/users';
 import { requireCliUserId, resolveCliUser } from '../utils/cli-user';
@@ -705,30 +704,6 @@ export async function aiDefaultCommand(
     console.error(`✗ ${(err as Error).message}`);
     return 1;
   }
-}
-
-/**
- * List provider-attempt slot holders. A holder whose owner is on another host cannot
- * be proven dead from here, so it stays held until `archon capacity release --attempt <id>`.
- */
-export async function aiCapacityListCommand(json?: boolean): Promise<PlainExit> {
-  const holders = await listProviderAttemptHolders();
-  if (json) {
-    await writeJsonLine({ holders });
-    return 0;
-  }
-  if (holders.length === 0) {
-    console.log('No provider attempts hold capacity.');
-    return 0;
-  }
-  console.log('Provider attempts holding capacity:');
-  for (const h of holders) {
-    const owner = h.owner
-      ? `${h.owner.host} pid ${String(h.owner.pid)} (${h.ownerOnThisHost ? 'this host' : 'another host'})`
-      : h.invalidOwner;
-    console.log(`  ${h.provider.padEnd(10)} ${h.attemptId}  ${owner} since ${h.acquiredAt}`);
-  }
-  return 0;
 }
 
 async function setAndReportInstallDefault(

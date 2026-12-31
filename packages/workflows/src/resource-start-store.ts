@@ -722,7 +722,7 @@ export interface IResourceStartStore
    * Every resource slot (or those `resources` names that have one), sorted by name: the limit
    * admission applies (`admissionCapacity`), its live run holders, the paused runs waiting for a
    * slot (`capacityWaiters`) and the queued starts a drain considers (not one a hold keeps), as
-   * admission reads them, without provider slots (`ai capacity`). Takes no writer lock, releases nothing.
+   * admission reads them, without provider slots (attempts hold those). Locks and releases nothing.
    */
   listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */

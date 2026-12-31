@@ -200,14 +200,6 @@ export const installHelp: HelpGroup = {
     {
       kind: 'command',
       command: 'ai',
-      subcommand: 'capacity',
-      spec: 'ai capacity [list] [--json]',
-      description: 'Show provider attempts holding concurrency.providers capacity',
-      prints: 'each attempt, its provider, owner and since when; with --json, { holders }',
-    },
-    {
-      kind: 'command',
-      command: 'ai',
       subcommand: 'default',
       spec: 'ai default <p> [<model>] [--scope <user|install>]',
       description: `Set the default assistant (+ chat model)\n${USER_DEFAULT_COVERAGE.join('\n')}`,
