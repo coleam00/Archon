@@ -16,7 +16,7 @@
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, dirname, join } from 'path';
 import {
   ARCHON_SKILL_NAME,
   describeIssues,
@@ -82,22 +82,20 @@ export async function copyArchonSkill(targetPath: string): Promise<string[]> {
  * Returns an exit code: 0 on success, 1 on failure.
  */
 export async function skillInstallCommand(targetPath: string): Promise<PlainExit> {
-  const absoluteTarget = resolve(targetPath);
-
-  if (!existsSync(absoluteTarget)) {
-    console.error(`Error: Directory does not exist: ${absoluteTarget}`);
+  if (!existsSync(targetPath)) {
+    console.error(`Error: Directory does not exist: ${targetPath}`);
     return 1;
   }
 
   try {
     const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
-    const installTargets = projectSkillSearchRoots(absoluteTarget);
+    const installTargets = projectSkillSearchRoots(targetPath);
     console.log(
       `Adding Archon skill (${ARCHON_SKILL_NAME}, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
 
-    await copyArchonSkill(absoluteTarget);
+    await copyArchonSkill(targetPath);
     console.log('Done. Restart Claude Code or Codex to load the skills.');
     return 0;
   } catch (error) {
@@ -208,9 +206,8 @@ export async function packSkillInstallCommand(
   targetPath: string,
   pluginsDir: string
 ): Promise<PlainExit> {
-  const absoluteTarget = resolve(targetPath);
-  if (!existsSync(absoluteTarget)) {
-    console.error(`Error: Directory does not exist: ${absoluteTarget}`);
+  if (!existsSync(targetPath)) {
+    console.error(`Error: Directory does not exist: ${targetPath}`);
     return 1;
   }
 
@@ -218,7 +215,7 @@ export async function packSkillInstallCommand(
     // Held for the whole read and copy, as `archon plugin copy` does: an update or
     // removal deletes the installed tree this command copies from.
     return await withPluginMutationLock(pluginsDir, () =>
-      installPackSkill(packId, absoluteTarget, pluginsDir)
+      installPackSkill(packId, targetPath, pluginsDir)
     );
   } catch (error) {
     console.error(`Error: Failed to install skill: ${(error as Error).message}`);
@@ -259,7 +256,7 @@ async function replaceSkillFolders(
 /** The pack-skill install itself, run under the plugin mutation lock. */
 async function installPackSkill(
   packId: string,
-  absoluteTarget: string,
+  targetPath: string,
   pluginsDir: string
 ): Promise<PlainExit> {
   const { receipts, broken } = await scanReceipts(pluginsDir);
@@ -304,7 +301,7 @@ async function installPackSkill(
     return 1;
   }
 
-  const destinations = projectSkillSearchRoots(absoluteTarget).map(root => join(root, skill.name));
+  const destinations = projectSkillSearchRoots(targetPath).map(root => join(root, skill.name));
   // The receipts above know only what is installed now. A folder already in the
   // project may belong to a pack since removed, or to a skill since renamed, so the
   // folder's own marker decides; both are checked before either is replaced.

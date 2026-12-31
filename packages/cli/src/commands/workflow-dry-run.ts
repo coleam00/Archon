@@ -147,7 +147,8 @@ export async function runDryRun(
     userMessage
   );
 
-  // Relative stub paths resolve from `--cwd`, as the CLI reference states.
+  // Relative stub paths resolve from the checkout root, unlike every other path flag: the
+  // project gate has moved `cwd` there.
   const stubsPath = resolveStubPath(cwd, options.stubsPath);
   const stubsInitPath = resolveStubPath(cwd, options.stubsInitPath);
   if (stubsInitPath !== undefined) {

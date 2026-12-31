@@ -305,7 +305,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('the run list pages by the microsecond through its own indexes, and refuses a foreign place', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       const { db, store } = harness;
       const ids: string[] = [];

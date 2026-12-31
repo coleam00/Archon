@@ -8,7 +8,6 @@
  * with an input, a layer or a rebinding the operator did not mean.
  */
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { z } from 'zod';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
@@ -23,7 +22,7 @@ import { fireConfig } from '@archon/core/workflows/fire-binding';
 import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
 import type { RuleName } from '../triggers/registered-rule';
 
-/** The flags a fire reads, as the command's option bag carries them. */
+/** The flags a fire reads, as the command's option bag carries them. Its paths are absolute. */
 export interface FireFlagOptions {
   /** The binding file a fire describes (`--binding`). */
   binding?: string;
@@ -133,11 +132,10 @@ export async function fireStartOverrides(
     options.model === undefined || options.model.length === 0
       ? undefined
       : parseRunModelAssignments(options.model);
-  const configPath = layer === undefined ? undefined : resolve(layer);
-  if (configPath !== undefined) await loadWorkflowRunConfigFile(configPath);
-  if (configPath === undefined && models === undefined) return undefined;
+  if (layer !== undefined) await loadWorkflowRunConfigFile(layer);
+  if (layer === undefined && models === undefined) return undefined;
   return {
-    ...(configPath === undefined ? {} : { config: { path: configPath } }),
+    ...(layer === undefined ? {} : { config: { path: layer } }),
     ...(models === undefined ? {} : { models }),
   };
 }
@@ -169,7 +167,7 @@ async function readEventInputs(
         .parse(JSON.parse(await readFile(options.inputs, 'utf8')) as unknown);
     } catch (error) {
       throw new Error(
-        '--inputs must name a readable file containing a JSON object with non-empty input names.',
+        `--inputs must name a readable file containing a JSON object with non-empty input names, not '${options.inputs}'.`,
         { cause: error }
       );
     }
