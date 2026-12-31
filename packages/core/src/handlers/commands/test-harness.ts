@@ -399,7 +399,6 @@ export const mockIsolationDestroy = mock(
 
 const {
   generatedTaskBranch,
-  githubRemote,
   IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
@@ -417,10 +416,6 @@ mock.module('@archon/isolation', () => ({
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
   refuseUnappliedStartPoint: mock(async () => undefined),
-  githubRemote,
-  getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
-    state: 'NONE',
-  })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
   releaseRunVerificationImages: mock(async () => undefined),

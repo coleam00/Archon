@@ -38,7 +38,7 @@ archon forge resolve --data '{"remote":"git@github.com:acme/widgets.git"}'
 | Group | Operations |
 |---|---|
 | Issues | `workitem.view`, `.create`, `.close`, `.edit-body`, `.list`, `.opened`, `.search`, `.comments`, `.comment.upsert`, `.label.add`, `.label.remove`, `.labels.set`, `.assignee.add`, `.assignee.remove` |
-| Pull requests | `pr.view`, `.create`, `.edit`, `.ready`, `.draft`, `.close`, `.merge`, `.merge-state`, `.head`, `.files`, `.reviews`, `.review.submit`, `.threads`, `.thread.reply`, `.thread.resolve` |
+| Pull requests | `pr.view`, `.create`, `.edit`, `.ready`, `.draft`, `.close`, `.merge`, `.merge-state`, `.head`, `.of-commit`, `.files`, `.reviews`, `.review.submit`, `.threads`, `.thread.reply`, `.thread.resolve` |
 | Checks | `checks.state`, `checks.commit`, `checks.logs`, `checks.rerun` |
 | Repository | `repo.file`, `repo.overview`, `repo.labels.list`, `repo.label.ensure`, `actor.self`, `attachment.put` |
 

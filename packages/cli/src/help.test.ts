@@ -1279,7 +1279,7 @@ describe('CLI help output', () => {
     const expected: Record<string, unknown[]> = {
       'pr.view': [
         { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
-        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+        { selector: { kind: 'head', repo, head: '<head>' } },
       ],
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },

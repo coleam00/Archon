@@ -85,7 +85,6 @@ the root manifest, the lockfile, CI, shared config or a file it cannot place run
 local set and says why. It leaves to CI the generated files, package boundaries, format, the
 installer, Windows and macOS, and couplings the manifests do not declare. For one test file,
 `bun run test <path>` is enough. Keep package tests isolated through their runners.
-The isolation PR lookup conformance test requires `jq` on PATH to execute the production `gh --jq` projection.
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,

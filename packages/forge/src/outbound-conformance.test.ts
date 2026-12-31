@@ -9,6 +9,7 @@ import {
   runForgeMutationConformance,
   runForgeOverviewConformance,
   runForgePrHeadConformance,
+  runForgePrOfCommitConformance,
   runForgeReadConformance,
   type ForgeOverviewConformanceCase,
   type ForgePrHeadConformanceCase,
@@ -259,6 +260,53 @@ test('pr.head conformance reports another head, another pull request and a malfo
   expect(await headFailures({ pr: ref, revision: headSha, ref: 'pull/1/head' })).toEqual([
     'fork head: no valid head of the requested pull request',
   ]);
+});
+
+test('pr.of-commit conformance accepts the listed pull requests and reports a wrong answer', async () => {
+  const pr = {
+    schemaVersion: 1,
+    ...ref,
+    url: 'https://forge.example/owner/repo/pull/1',
+    head: 'feature',
+    base: 'main',
+    is_draft: false,
+    state: 'merged',
+    head_repo: null,
+    head_revision: headSha,
+    base_revision: null,
+    maintainer_can_modify: null,
+  };
+  const { repo } = ref;
+  const known = { kind: 'known', repo, commit: headSha, pull_requests: [pr] };
+  const expected = [{ ...ref, state: 'merged' as const, head_revision: headSha }];
+  const failures = (value: object, wanted: 'unknown_commit' | typeof expected = expected) =>
+    runForgePrOfCommitConformance(
+      async () =>
+        ({ operationId: 'of', ok: true, result: { op: 'pr.of-commit', value } }) as ForgeResponse,
+      overviewMetadata,
+      [
+        {
+          name: 'commit',
+          request: { operationId: 'of', op: 'pr.of-commit', repo, commit: headSha },
+          expected: wanted,
+        },
+      ]
+    );
+  const unknown = { kind: 'unknown_commit', repo, commit: headSha };
+  expect(await failures(known)).toEqual([]);
+  expect(await failures(unknown, 'unknown_commit')).toEqual([]);
+  expect(await failures({ ...known, pull_requests: [] })).toEqual([
+    'commit: listed pull requests differ',
+  ]);
+  const known_differs = ['commit: whether the commit is known differs'];
+  expect(await failures(unknown)).toEqual(known_differs);
+  expect(await failures({ ...known, pull_requests: [] }, 'unknown_commit')).toEqual(known_differs);
+  for (const invalid of [
+    { ...known, commit: 'b'.repeat(40) },
+    { kind: 'known', repo, commit: headSha },
+    { ...known, pull_requests: [{ ...pr, repo: { ...repo, host: 'other.example' } }] },
+  ])
+    expect(await failures(invalid)).toEqual(['commit: no valid answer for the requested commit']);
 });
 
 test('mutation conformance accepts a merge refused as rate-limited, with and without retryAt', async () => {
