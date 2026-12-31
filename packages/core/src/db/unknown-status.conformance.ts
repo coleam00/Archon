@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import {
+  CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
   type WorkflowStoreHarness,
 } from '@archon/workflows/store-conformance';
@@ -91,7 +92,14 @@ export function describeSqlUnknownStatusConformance(
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
-      const run = await store.createWorkflowRun({ workflow_name: 'newer', user_message: '' });
+      const origin = await store.createWorkflowRun({ workflow_name: 'older', user_message: '' });
+      const run = await store.createWorkflowRun({
+        workflow_name: 'newer',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        parent_run_id: origin.id,
+        adopted_from_run_id: origin.id,
+      });
       const child = await store.createWorkflowRun({
         workflow_name: 'newer-child',
         user_message: '',
@@ -115,6 +123,10 @@ export function describeSqlUnknownStatusConformance(
         read: () => store.getWorkflowRun(run.id),
         readSeveral: () => store.getWorkflowRunsByIds([run.id, child.id]),
         readParents: () => store.getRunAncestry(child.id),
+        readChildren: () => store.findChildRuns(origin.id),
+        readAdopters: () => store.findAdoptingRuns(origin.id),
+        readByPrefix: () =>
+          store.findWorkflowRunsByIdPrefix(run.id.slice(0, 8), CONFORMANCE_CODEBASE_ID),
         answer: () =>
           store.answerAttentionWait(run.id, {
             pauseId: 'ask',
