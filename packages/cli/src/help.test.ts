@@ -13,6 +13,7 @@ import {
   helpOptionGroups,
   renderHelp,
   renderHelpFor,
+  usageFor,
 } from './help';
 import { callerRefusals, commandFacts, commandRefusals } from './help-table/command-refusals';
 import { operationFacts, resultOutline } from './help-table/operation-facts';
@@ -30,6 +31,8 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
 import {
   ACCEPTED_FLAGS,
+  COMMAND_FLAGS,
+  hasOwnDocument,
   declaredCommand,
   declaredPaths,
   modeOf,
@@ -347,6 +350,25 @@ describe('help shows only flags the command accepts', () => {
         for (const flag of [...optionBlocks(argv, values).values()].flat())
           expect(accepted, `${argv.join(' ')} ${JSON.stringify(values)}`).toContain(flag);
       }
+    }
+  });
+
+  it('the usage of a wrong use is a line of its --help, with every flag its command declares', () => {
+    // `isolation cleanup` prints the usage of the two operations it chooses between.
+    const without = [...UNADVERTISED_PATHS, 'isolation cleanup'];
+    for (const [path, flags] of Object.entries(COMMAND_FLAGS)) {
+      const words = path.split(' ');
+      if (without.includes(path) || hasOwnDocument(words[0])) continue;
+      const usage = usageFor(words);
+      const [line = ''] = usage.split('\n');
+      const spec = line.replace('Usage: archon ', '');
+      expect(
+        helpEntries.map(entry => entry.spec),
+        path
+      ).toContain(spec);
+      expect(renderHelpFor(words), path).toContain(`\n  ${spec}`);
+      const shown = flagsIn(usage);
+      for (const flag of flags) expect(shown, path).toContain(flag);
     }
   });
 

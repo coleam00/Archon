@@ -45,6 +45,7 @@ import {
 } from './wake-job';
 import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 type Values = Record<string, unknown>;
 function errorMessage(error: unknown): string {
@@ -279,9 +280,10 @@ export async function workflowContinuationCommand(
   /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
 ): Promise<CommandExit<'workflow wake'>> {
+  if (args.length) throw new WrongUse(); // Before the try: no failed start of the watch.
   const json = values.json === true;
   try {
-    return await wake(host, args, values, json, started, await observation?.());
+    return await wake(host, values, json, started, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
     if (values.watch === true) await recordWakeStartFailure(errorMessage(error));
@@ -714,13 +716,11 @@ function handPassRecorder(
 
 async function wake(
   host: WorkflowHost,
-  args: string[],
   values: Values,
   json: boolean,
   started: StartedRun[],
   observation?: WakeObservation
 ): Promise<CommandExit<'workflow wake'>> {
-  if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const recordHandPass = handPassRecorder(job, values.watch === true);

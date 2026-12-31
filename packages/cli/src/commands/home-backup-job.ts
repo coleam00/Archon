@@ -32,11 +32,7 @@ import {
 import { writeStdout } from '../utils/stdout';
 import { cliInstallDeps } from './operator-operations';
 import type { PlainExit } from '../utils/exit-codes';
-
-export const USAGE =
-  'Usage: archon home backup-schedule install --to <absolute dir> --keep <n> [--interval <seconds>] [--inside-home] [--json]\n' +
-  '       archon home backup-schedule <remove|status> [--json]\n' +
-  '       archon home backup-schedule run --to <absolute dir> --keep <n> --schedule-id <id> [--inside-home] [--json]   (the command the schedule runs)';
+import { WrongUse } from '../utils/wrong-use';
 
 /**
  * What the job is told on every run: where it backs up to, how many backups it keeps, and the
@@ -59,13 +55,15 @@ export type Values = Record<string, unknown>;
 export function parseHomeBackupSettings(values: Values): HomeBackupSettings {
   const scheduleId = values['schedule-id'];
   if (typeof values.to !== 'string' || values.keep === undefined || typeof scheduleId !== 'string')
-    throw new Error(USAGE);
+    throw new WrongUse(
+      `Pass --to <dir> and --keep <n>.${typeof scheduleId === 'string' ? '' : ' A scheduled run also needs --schedule-id <id>.'}`
+    );
   // The id names the result record's file, so it must be one the native schedule primitive
   // accepts as a job id: no separator can reach a path outside `schedules/`.
   try {
     scheduleLabel(scheduleId);
   } catch {
-    throw new Error(`--schedule-id must be a native schedule id\n${USAGE}`);
+    throw new WrongUse('--schedule-id must be a native schedule id.');
   }
   const to = backupHomeInputSchema.shape.to.safeParse(values.to);
   if (!to.success) throw new Error('--to must be an absolute path');

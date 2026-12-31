@@ -4,6 +4,7 @@ import * as paths from '@archon/paths';
 import * as telemetry from '@archon/paths/telemetry';
 import type { PluginInstalledProperties } from '@archon/paths/telemetry-events';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
+import { WrongUse } from '../utils/wrong-use';
 const replacePlugin = mock(async (_ref: string, _env: PluginEnvironment) => ({
   kind: 'provider',
   added: true,
@@ -64,19 +65,9 @@ test('reports nothing for a provider from a replaced GitHub address', async () =
   expect(capturePluginInstalled).not.toHaveBeenCalled();
 });
 
-test('invalid ids and command arity fail before any installation', async () => {
-  for (const [command, ids] of [
-    ['add', ['codex', 'third-party']],
-    ['add', []],
-    ['remove', ['pi']],
-  ] as const) {
-    expect(await providerCommand(command, ids, env)).toBe(1);
-  }
-  expect(replacePlugin).not.toHaveBeenCalled();
-});
-test('install is refused with add usage before any installation', async () => {
-  expect(await providerCommand('install', ['codex'], env)).toBe(1);
-  expect(error.mock.calls.flat().join('\n')).toContain('Usage: archon provider add <id...>');
+test('an invalid id and a missing one fail before any installation', async () => {
+  expect(await providerCommand('add', ['codex', 'third-party'], env)).toBe(1);
+  await expect(providerCommand('add', [], env)).rejects.toBeInstanceOf(WrongUse);
   expect(replacePlugin).not.toHaveBeenCalled();
 });
 

@@ -17,8 +17,8 @@
  * A workflow pack also installs from a folder on this machine, as it is at that moment. Its id is
  * `<owner>/<name>` from its manifest, and `update` reads the folder again.
  */
-import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
-import { fail } from '../routes/context';
+import { isAttachmentVerb } from '../attachment-commands';
+import { fail, unservedCommand } from '../routes/context';
 import { targetFolder } from '../utils/plugin-target';
 import { parsePluginRef } from '@archon/core/plugins/source';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
@@ -35,8 +35,7 @@ import { searchPlugins, type SearchOptions } from './plugin-search';
 import { reportInstalled } from './plugin-telemetry';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
-
-const USAGE = attachmentUsage('plugin');
+import { WrongUse } from '../utils/wrong-use';
 
 async function install(
   action: 'add' | 'update',
@@ -57,29 +56,34 @@ async function install(
   reportInstalled({ pluginId: ref.id, kind, action, readAnonymously }, env);
 }
 
+/**
+ * Exact arity: an ignored extra argument would install something the operator did not ask for,
+ * or silently drop a second plugin.
+ */
+function takesArguments(verb: string, args: readonly string[]): boolean {
+  if (verb === 'search') return true;
+  if (verb === 'list') return args.length === 0;
+  return args.length === 1 && args[0] !== '';
+}
+
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
   env: PluginCommandEnvironment,
   options: ListOptions & SearchOptions = {}
 ): Promise<PlainExit> {
+  if (!isAttachmentVerb('plugin', subcommand))
+    return unservedCommand({ positionals: ['plugin', subcommand ?? ''] });
+  if (!takesArguments(subcommand, args)) throw new WrongUse();
+  const [target = ''] = args;
   try {
-    if (!isAttachmentVerb('plugin', subcommand)) {
-      return await fail(options.json, USAGE);
-    }
-    // Exact arity: an ignored extra argument would install something the
-    // operator did not ask for, or silently drop a second plugin.
-    if (subcommand === 'list' && args.length === 0) {
+    if (subcommand === 'list') {
       await listPlugins(env, options);
       return 0;
     }
     if (subcommand === 'search') {
       await searchPlugins(args, env, options);
       return 0;
-    }
-    const [target] = args;
-    if (!target || args.length !== 1 || subcommand === 'list') {
-      return await fail(options.json, USAGE);
     }
     if (subcommand === 'check') return await checkPlugin(target, env, options);
     // A bundled pack's name is one path segment, which no plugin id is.

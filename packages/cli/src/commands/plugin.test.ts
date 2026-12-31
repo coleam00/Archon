@@ -16,6 +16,7 @@ import { claudeDescriptor } from '@archon/providers';
 import { pluginCommand } from './plugin';
 import { stagingName, type PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { parsePluginRef } from '@archon/core/plugins/source';
+import { WrongUse } from '../utils/wrong-use';
 
 // A local stand-in for GitHub: the repository is served over git's dumb HTTP
 // protocol (so `git ls-remote` runs for real), next to the `releases/latest`
@@ -340,9 +341,8 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
 
   test('refuses malformed plugin ids and extra arguments before touching the network', async () => {
     const env = await environment();
-    for (const args of [['add', ID, 'owner/repo/other'], ['list', ID], ['add']]) {
-      expect((await run(env, args[0], ...args.slice(1))).err).toContain('Usage: archon plugin');
-    }
+    for (const [verb, ...args] of [['add', ID, 'owner/repo/other'], ['list', ID], ['add']])
+      await expect(pluginCommand(verb, args, env)).rejects.toBeInstanceOf(WrongUse);
     for (const target of ['owner', 'owner/../x', 'owner/repo/..', 'owner/repo@', '-x/repo']) {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }

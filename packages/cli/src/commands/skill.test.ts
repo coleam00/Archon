@@ -252,7 +252,7 @@ describe('skill CLI verbs', () => {
         child.exited,
       ]);
       expect(code).toBe(1);
-      expect(err.trim()).toBe('Usage: archon skill add [path] | export --out <dir>');
+      expect(err).toStartWith('Usage: archon skill add [path]\n');
       expect(out).toBe('');
       for (const destination of ['.claude', '.agents']) {
         const skillRoot = join(target, destination, 'skills', 'archon-cli');

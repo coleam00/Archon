@@ -8,10 +8,10 @@ import { resolve } from 'path';
 import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { attachmentUsage } from '../attachment-commands';
 import { type CliRouteContext, fail, pathFrom, printHelpFor, unservedCommand } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
+import { WrongUse } from '../utils/wrong-use';
 import { isPathDirectory } from '../utils/path-directory';
 import { readValidationInstall } from '../utils/validation-install';
 import type { PackBindingsOptions } from '../commands/pack-target';
@@ -193,7 +193,7 @@ export async function runHome(ctx: CliRouteContext): Promise<CliExit> {
     return await (
       await loadRoute(() => import('../commands/home-backup-schedule'), { providers: false })
     ).homeBackupScheduleCommand(positionals.slice(2), ctx.values);
-  if (positionals[2] !== undefined) return await fail(json, 'Usage: archon home status [--json]');
+  if (positionals[2] !== undefined) throw new WrongUse();
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,
   });
@@ -226,12 +226,7 @@ export async function runMetrics(ctx: CliRouteContext): Promise<CommandExit<'met
     database: await usesDatabaseStore(),
   });
   const { createCliCommandHost } = await import('../utils/command-host');
-  if (positionals[2] !== undefined) {
-    return await fail(
-      values.json === true,
-      'Usage: archon metrics [name] [--since <40m|7d|24h|2w|ISO>] [--until <ISO>] [--subject <s>] [--by-model <node> | [--compare <ISO>] [--by-dimension <key>]] [--project <id|name|key>] [--json]'
-    );
-  }
+  if (positionals[2] !== undefined) throw new WrongUse();
   const option = (key: string): string | undefined =>
     typeof values[key] === 'string' ? values[key] : undefined;
   return await metricsCommand(await createCliCommandHost(), positionals[1], {
@@ -252,7 +247,7 @@ export async function runTracker({
   forgeTrustedEnv,
 }: CliRouteContext): Promise<PlainExit> {
   // `tracker release` is an operator operation, routed from its declaration before this.
-  if (positionals[2] !== undefined) return await fail(json, 'Usage: archon tracker sync [--json]');
+  if (positionals[2] !== undefined) throw new WrongUse();
   const { trackerSyncCommand, syncConfiguredProjects } = await loadRoute(
     () => import('../commands/tracker'),
     { database: true }
@@ -397,8 +392,7 @@ export async function runChat({
   forgeTrustedEnv,
 }: CliRouteContext): Promise<CommandExit<'chat'>> {
   const chatMessage = positionals.slice(1).join(' ');
-  if (!chatMessage)
-    return await fail(false, 'Usage: archon chat [--project <id|name|key>] <message>');
+  if (!chatMessage) throw new WrongUse();
   const [{ chatCommand }, { cliChatOperatorDeps }] = await loadRoute(
     () => Promise.all([import('../commands/chat'), import('../commands/operator-operations')]),
     { database: true }
@@ -470,26 +464,15 @@ export async function runUser(ctx: CliRouteContext): Promise<PlainExit> {
   );
   switch (subcommand) {
     case 'list':
-      if (positionals.length !== 2) return await fail(false, 'Usage: archon user list');
+      if (positionals.length !== 2) throw new WrongUse();
       await userListCommand();
       return 0;
     case 'role':
-      if (positionals.length !== 4) {
-        const { userRoleSchema } = await import('@archon/core/schemas/user');
-        return await fail(
-          false,
-          `Usage: archon user role <id> <${userRoleSchema.options.join('|')}>`
-        );
-      }
+      if (positionals.length !== 4) throw new WrongUse();
       await userRoleCommand(positionals[2] ?? '', positionals[3] ?? '');
       return 0;
     case 'link':
-      if (positionals.length !== 4) {
-        return await fail(
-          false,
-          'Usage: archon user link <user-id> <platform>:<platform-user-id> [--move]'
-        );
-      }
+      if (positionals.length !== 4) throw new WrongUse();
       await userLinkCommand(positionals[2] ?? '', positionals[3] ?? '', Boolean(values.move));
       return 0;
     default:
@@ -686,14 +669,10 @@ export async function runSkill({
     await loadRoute(() => import('../commands/skill'), { providers: false });
   if (subcommand === 'export') {
     const out = pathFrom(cwd, values.out);
-    if (positionals.length > 2 || out === undefined) {
-      return await fail(false, attachmentUsage('skill'));
-    }
+    if (positionals.length > 2 || out === undefined) throw new WrongUse();
     return await attentionSkillExportCommand(out);
   }
-  if (positionals.length > 3) {
-    return await fail(false, attachmentUsage('skill'));
-  }
+  if (positionals.length > 3) throw new WrongUse();
   const targetPath = pathFrom(cwd, positionals[2]) ?? cwd;
   if (typeof values.pack === 'string') {
     // The trusted plugins directory, as `archon plugin` uses, so repo env cannot redirect it.

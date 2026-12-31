@@ -61,6 +61,7 @@ import { drainHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
+import { WrongUse } from '../utils/wrong-use';
 
 /** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's faults. */
 export function drainHost(
@@ -277,7 +278,7 @@ async function triggerDrain(
   options: TriggerOptions,
   dispatch: TriggerDispatch
 ): Promise<PlainExit | void> {
-  if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
+  if (!options.host) throw new WrongUse();
   const { holds } = await host.deps.store.listHolds();
   // A start a hold keeps is not admitted; the drain starts the rest.
   if (holds.length > 0)
@@ -315,9 +316,7 @@ async function scheduleTrigger(
   // fire's own `--config` is a run config layer, which is where the two commands differ.
   const bindingFile = options.binding ?? options.config;
   if (!bindingFile || (operation !== 'install' && operation !== 'remove' && operation !== 'status'))
-    throw new Error(
-      'Usage: archon trigger schedule <install|remove|status> --config <timer-binding.json>'
-    );
+    throw new WrongUse();
   const config = await loadFireConfig(bindingFile);
   await scheduleTimer({
     operation,
@@ -330,7 +329,7 @@ async function scheduleTrigger(
 
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
-  if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
+  if (file === undefined || rest.length > 0) throw new WrongUse();
   const added = await addTriggerFile(host.deps.store, file);
   await recordByHand(file);
   await writeJsonLine({ added, ...(await addedClock(added)) });
@@ -349,8 +348,7 @@ async function addedClock(added: string): Promise<{ clock?: { next: string; time
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0)
-    throw new Error('Usage: archon trigger remove <binding-id>');
+  if (id === undefined || rest.length > 0) throw new WrongUse();
   await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 

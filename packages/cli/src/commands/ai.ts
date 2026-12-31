@@ -53,6 +53,7 @@ import {
   buildAiProfile,
   checkPresetEntry,
   isTierName as isTierNameStrict,
+  TIER_NAMES,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
@@ -60,6 +61,7 @@ import { findUserByPlatformIdentity } from '@archon/core/db/users';
 import { requireCliUserId, resolveCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
 import type { PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -83,13 +85,10 @@ function resolveVendorArg(provider: string): string {
   return vendor;
 }
 
-/** The credential name `--name` gives, or null (with the message printed) when it is missing or not valid. */
-function credentialName(name: string | undefined, usage: string): string | null {
-  if (name === undefined) {
-    console.error(`Usage: ${usage}`);
-    console.error('Every stored credential has a name, such as --name work.');
-    return null;
-  }
+/** The credential name `--name` gives, or null (with the message printed) when it is not valid. */
+function credentialName(name: string | undefined): string | null {
+  if (name === undefined)
+    throw new WrongUse('Every stored credential has a name, such as --name work.');
   const error = credentialNameError(name);
   if (error) {
     console.error(error);
@@ -107,18 +106,13 @@ export async function aiKeySetCommand(
   provider: string | undefined,
   nameArg: string | undefined
 ): Promise<PlainExit> {
-  const usage = 'archon ai key set <vendor> --name <name>';
-  if (!provider) {
-    console.error(`Usage: ${usage}`);
-    console.error(`Vendors: ${knownProvidersList()}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse(`Vendors: ${knownProvidersList()}`);
   const vendor = resolveVendorArg(provider);
   if (!isConnectableVendor(vendor)) {
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const name = credentialName(nameArg, usage);
+  const name = credentialName(nameArg);
   if (name === null) return 1;
 
   const apiKey = await readSecret('API key', vendor);
@@ -144,11 +138,7 @@ export async function aiLogoutCommand(
   provider: string | undefined,
   nameArg: string | undefined
 ): Promise<PlainExit> {
-  const usage = 'archon ai logout <vendor> --name <name>';
-  if (!provider) {
-    console.error(`Usage: ${usage}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse();
   // Guard typos consistently with `key set` — a misspelled provider should be a
   // visible error, not a no-op.
   const vendor = resolveVendorArg(provider);
@@ -156,10 +146,7 @@ export async function aiLogoutCommand(
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  if (nameArg === undefined) {
-    console.error(`Usage: ${usage}`);
-    return 1;
-  }
+  if (nameArg === undefined) throw new WrongUse();
   try {
     if (!(await cliWriters.removeCredential(vendor, nameArg))) {
       console.error(`No ${vendor} credential is stored as '${nameArg}'.`);
@@ -210,14 +197,9 @@ export async function aiLoginCommand(
   providerArg: string | undefined,
   options: { name?: string; token?: boolean } = {}
 ): Promise<PlainExit> {
-  const usage = 'archon ai login <vendor> --name <name> [--token]';
-  if (!providerArg) {
-    console.error(`Usage: ${usage}`);
-    console.error(`Subscription providers: ${subscriptionProvidersList()}`);
-    return 1;
-  }
+  if (!providerArg) throw new WrongUse(`Subscription providers: ${subscriptionProvidersList()}`);
   const provider = resolveVendorArg(providerArg);
-  const name = credentialName(options.name, usage);
+  const name = credentialName(options.name);
   if (name === null) return 1;
   if (options.token) return await importSetupToken(provider, name);
   if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
@@ -364,12 +346,8 @@ export async function aiTierSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier) || !provider || !model) {
-    console.error(
-      'Usage: archon ai tier set <small|medium|large> <provider> <model> [--effort <effort>] [--scope user|install]'
-    );
-    return 1;
-  }
+  if (!isTierName(tier) || !provider || !model)
+    throw new WrongUse(`Pass a tier (${TIER_NAMES.join(', ')}), a provider and a model.`);
   const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, { provider, model, effort });
   if (!checked.ok) {
     console.error(checked.error);
@@ -408,10 +386,7 @@ export async function aiTierUnsetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier)) {
-    console.error('Usage: archon ai tier unset <small|medium|large> [--scope user|install]');
-    return 1;
-  }
+  if (!isTierName(tier)) throw new WrongUse(`The tier is one of: ${TIER_NAMES.join(', ')}.`);
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
     if (cliId !== undefined) {
@@ -509,12 +484,8 @@ export async function aiAliasSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!name || !provider || !model) {
-    console.error(
-      'Usage: archon ai alias set <@name> <provider> <model> [--effort <effort>] [--scope user|install]'
-    );
-    return 1;
-  }
+  if (!name || !provider || !model)
+    throw new WrongUse('Pass a name such as @fast, a provider and a model.');
   const nameError = aliasNameError(name);
   if (nameError !== null) {
     console.error(nameError);
@@ -559,10 +530,7 @@ export async function aiAliasUnsetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!name) {
-    console.error('Usage: archon ai alias unset <@name> [--scope user|install]');
-    return 1;
-  }
+  if (!name) throw new WrongUse();
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
     if (cliId !== undefined) {
@@ -650,11 +618,7 @@ export async function aiDefaultCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!provider) {
-    console.error('Usage: archon ai default <provider> [<model>] [--scope user|install]');
-    console.error(`Providers: ${registeredProvidersList()}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse(`Providers: ${registeredProvidersList()}`);
   if (!isRegisteredProvider(provider)) {
     console.error(missingProviderMessage(providerRegistry, provider));
     return 1;

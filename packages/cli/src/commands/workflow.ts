@@ -8,12 +8,6 @@ import type { CliCommandHost } from '../utils/command-host';
 import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
 import { resolveRunIdArg } from './workflow-shared';
 
-export {
-  WORKFLOW_ITEMS_USAGE,
-  WORKFLOW_NOTICE_USAGE,
-  WORKFLOW_RESULT_USAGE,
-} from './workflow-command-usage';
-
 // Each subcommand loads its own module on first call. A static re-export would make
 // every `archon workflow` invocation load every command's graph, workflow discovery
 // and the loader included; scripts/check-cli-import-boundary.ts holds that line.

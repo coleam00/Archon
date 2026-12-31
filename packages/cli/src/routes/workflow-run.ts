@@ -8,6 +8,7 @@ import { fail, pathFrom } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import { pairsValue } from '../utils/command-flags';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 /** `workflow run --internal-resume-run <run-id>`: the detached owner a resume starts (`cliContinueRun`). */
 export async function runResumeOwner(route: WorkflowCommandRoute): Promise<PlainExit> {
@@ -35,11 +36,7 @@ export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<CliEx
 export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<PlainExit> {
   const { positionals, values, json, cwd, effectiveCwd } = route;
   const workflowName = positionals[2];
-  if (workflowName === undefined || positionals[3] !== undefined)
-    return await fail(
-      json,
-      'Usage: archon workflow dry-run <name> [--message <text>] [--input <name=value>]... [--stubs <path>] [--json]'
-    );
+  if (workflowName === undefined || positionals[3] !== undefined) throw new WrongUse();
   // A start's own `--input` and `--input-file`; `effectiveCwd` is the checkout root, so a
   // file's path is read from `cwd`, as `--config` is.
   const { inputs } = operatorDeclarations.runStart.cli.input;

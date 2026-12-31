@@ -1,6 +1,7 @@
-import { expect, mock, spyOn, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runWorkflowWait, type WorkflowRoute } from './workflow';
+import { WrongUse } from '../utils/wrong-use';
 
 function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
@@ -24,15 +25,9 @@ function route(positionals: string[], values: Record<string, unknown>) {
 }
 
 test('wait refuses a run id and --item together without acting', async () => {
-  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const { context, commands } = route(['wait', 'run-1'], { item: 'issue-42' });
-    expect(await runWorkflowWait(context)).toBe(1);
-    expect(String(errorSpy.mock.calls[0]?.[0])).toContain(
-      'Pass a run id or --item <key>, not both.'
-    );
-    for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
-  } finally {
-    errorSpy.mockRestore();
-  }
+  const { context, commands } = route(['wait', 'run-1'], { item: 'issue-42' });
+  await expect(runWorkflowWait(context)).rejects.toThrow(
+    new WrongUse('Pass a run id or --item <key>, not both.')
+  );
+  for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
 });

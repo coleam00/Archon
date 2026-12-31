@@ -46,6 +46,7 @@ import { provenanceOf } from './pack-apply-plan';
 import { parseLabellers } from './pack-target';
 import type { PlainExit, RefusingPath } from '../utils/exit-codes';
 import { type CommandRefused, refused } from '../utils/print-refusal';
+import { WrongUse } from '../utils/wrong-use';
 
 /** The flags of the event commands. `config` and `from` are absolute. */
 export interface EventOptions {
@@ -67,17 +68,6 @@ export interface EventOutcome {
   result: Record<string, unknown>;
   text: string;
 }
-
-const USAGE = [
-  'Usage: archon event list [--project <id|name|key>]',
-  '       archon event add <file> [--source <id>] [--label <name>] [--labellers <login,...>]',
-  '       archon event set <binding-id> [--source <id>] [--label <name> | --no-label] [--labellers <login,...> | --no-labellers]',
-  '       archon event remove <binding-id> [--source <id>]',
-  '       archon event source add <file>',
-  '       archon event source set <id> [--every <seconds> | --no-observe] [--config <file>]',
-  '       archon event source remove <id>',
-  '       archon event move [--from <file>] [--dry-run]',
-].join('\n');
 
 const NEXT_PASS = 'A running watcher uses it on its next pass.';
 
@@ -296,9 +286,7 @@ async function setBinding(id: string, options: EventOptions): Promise<EventOutco
   const held = bindingFile('event set', files, id, options.source);
   const { labels, labellers, noLabel, noLabellers } = options;
   if (labels === undefined && labellers === undefined && !noLabel && !noLabellers)
-    throw new Error(
-      `Pass what to set: --label, --no-label, --labellers or --no-labellers.\n${USAGE}`
-    );
+    throw new WrongUse('Pass what to set: --label, --no-label, --labellers or --no-labellers.');
   const { settings: before, ...document } = isRecord(held.value) ? held.value : {};
   const settings = settingsOf(before, options);
   await writeBinding('event set', files, held.file, { ...document, ...(settings && { settings }) });
@@ -339,7 +327,7 @@ async function addSource(path: string): Promise<EventOutcome> {
 async function setSource(id: string, options: EventOptions): Promise<EventOutcome> {
   const { every, noObserve, config } = options;
   if (every === undefined && noObserve !== true && config === undefined)
-    throw new Error(`Pass what to set: --every, --no-observe or --config.\n${USAGE}`);
+    throw new WrongUse('Pass what to set: --every, --no-observe or --config.');
   if (every !== undefined && noObserve) throw new Error('Pass --every or --no-observe, not both.');
   const files = await editableFiles();
   const held = sourceFile('event source set', files, id);
@@ -416,7 +404,7 @@ async function run(words: readonly string[], options: EventOptions): Promise<Eve
     case 'source remove':
       return removeSource(argument);
     default:
-      throw new Error(USAGE);
+      throw new WrongUse();
   }
 }
 

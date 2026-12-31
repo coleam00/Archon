@@ -105,13 +105,6 @@ export const attachmentCommands = {
   },
 } as const satisfies Record<string, Record<string, AttachmentCommand>>;
 
-export function attachmentUsage(command: keyof typeof attachmentCommands): string {
-  const specs = Object.entries(attachmentCommands[command]).map(([verb, entry]) =>
-    `${verb} ${entry.args}`.trimEnd()
-  );
-  return `Usage: archon ${command} ${specs.join(' | ')}`;
-}
-
 export function isAttachmentVerb<C extends keyof typeof attachmentCommands>(
   command: C,
   verb: string | undefined

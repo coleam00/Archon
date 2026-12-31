@@ -17,6 +17,7 @@ import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { isPathInside } from '@archon/paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
+import { WrongUse } from '../utils/wrong-use';
 
 /** The flags of the `pack` commands. Every path is absolute. */
 export interface PackBindingsOptions {
@@ -61,9 +62,6 @@ export interface PackBindingsOptions {
   dryRun?: boolean;
   json?: boolean;
 }
-
-export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--source <id>] [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;
@@ -142,7 +140,7 @@ export async function targetFrom(
   packKey: string,
   options: PackBindingsOptions
 ): Promise<{ target: Target; defaulted: Defaulted }> {
-  if (!options.repo) throw new Error(USAGE);
+  if (!options.repo) throw new WrongUse();
   const repo = parseRepo(options.repo);
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
   if (options.out !== undefined) {

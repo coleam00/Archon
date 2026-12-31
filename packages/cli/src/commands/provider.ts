@@ -1,21 +1,23 @@
 import { maintainedProviderPluginId } from '@archon/plugin-manifest';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { isMaintainedProvider, MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
-import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
+import { isAttachmentVerb } from '../attachment-commands';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from './plugin-install';
 import { reportInstalled } from './plugin-telemetry';
+import { unservedCommand } from '../routes/context';
 import type { PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 export async function providerCommand(
   subcommand: string | undefined,
   ids: readonly string[],
   env: PluginEnvironment
 ): Promise<PlainExit> {
+  if (!isAttachmentVerb('provider', subcommand))
+    return unservedCommand({ positionals: ['provider', subcommand ?? ''] });
+  if (ids.length === 0) throw new WrongUse();
   try {
-    if (!isAttachmentVerb('provider', subcommand) || ids.length === 0) {
-      throw new Error(attachmentUsage('provider'));
-    }
     const maintainedIds = ids.map(id => {
       if (!isMaintainedProvider(id))
         throw new Error(

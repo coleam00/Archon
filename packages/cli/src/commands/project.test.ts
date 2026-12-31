@@ -22,6 +22,7 @@ import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal
 import { captureCli } from '../test-support/command';
 import { answered } from '../test-support/answered';
 import { projectCommand, projectConfigCommand } from './project';
+import { WrongUse } from '../utils/wrong-use';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 
@@ -101,27 +102,8 @@ describe('archon project list', () => {
   });
 
   it('refuses a config without exactly one project before opening the store', async () => {
-    const stdout: string[] = [];
-    const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
-      chunk: string,
-      callback?: () => void
-    ) => {
-      stdout.push(chunk);
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      for (const args of [[], ['a', 'b']]) {
-        stdout.length = 0;
-        expect(await projectCommand(args, { json: true })).toBe(1);
-        expect(JSON.parse(stdout.join(''))).toEqual({
-          ok: false,
-          error: 'Usage: archon project config <id|name|key> [--json]',
-        });
-      }
-    } finally {
-      stdoutSpy.mockRestore();
-    }
+    for (const args of [[], ['a', 'b']])
+      await expect(projectCommand(args, { json: true })).rejects.toBeInstanceOf(WrongUse);
   });
 });
 

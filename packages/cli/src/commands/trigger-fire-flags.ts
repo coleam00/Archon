@@ -23,6 +23,7 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import type { RuleName } from '../triggers/registered-rule';
 import { pairsOf } from '../utils/command-flags';
+import { WrongUse } from '../utils/wrong-use';
 
 /** The flags a fire reads, as the command's option bag carries them. Its paths are absolute. */
 export interface FireFlagOptions {
@@ -62,10 +63,7 @@ interface FireRequest {
 /** @throws when the flags name nothing to fire, contradict each other or do not read. */
 export async function readFire(options: FireFlagOptions): Promise<FireRequest> {
   const fired = fireTarget(options);
-  if (fired === undefined)
-    throw new Error(
-      'Usage: archon trigger fire (--rule [<pack>/]<rule> [--project <project>] | --binding <file>) [--config <run-config.yaml>] [--model <tier|@alias>=<model>]'
-    );
+  if (fired === undefined) throw new WrongUse();
   if (options.deliveryId !== undefined && options.deliveryId.length === 0)
     throw new Error('--delivery-id must not be empty.');
   const eventInputs = await readEventInputs(options);

@@ -54,9 +54,6 @@ export function isolationCleanupScheduleConfig(
 
 type Values = Record<string, unknown>;
 
-const USAGE =
-  'Usage: archon isolation cleanup schedule <install|remove|status> [--interval <seconds>] [--json]';
-
 const NOT_INSTALLED = 'No merged cleanup timer is installed.';
 
 async function install(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
@@ -110,7 +107,7 @@ export async function isolationCleanupScheduleCommand(
     args[0],
     values.json === true,
     async () => {
-      const operation = parseScheduleOperation(args, USAGE);
+      const operation = parseScheduleOperation(args);
       const interval = parseIntervalSeconds(values, ISOLATION_CLEANUP_INTERVAL_SECONDS);
       return OPERATIONS[operation](isolationCleanupScheduleConfig(interval));
     }

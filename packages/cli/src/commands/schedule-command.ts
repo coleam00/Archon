@@ -11,17 +11,18 @@ import {
 import type { PlainExit } from '../utils/exit-codes';
 import { CommandRefused, refused } from '../utils/print-refusal';
 import { writeStdout } from '../utils/stdout';
+import { WrongUse } from '../utils/wrong-use';
 
 export type ScheduleOperation = 'install' | 'remove' | 'status';
 
-/** The one operation `args` names; throws `usage` for anything else. */
-export function parseScheduleOperation(args: readonly string[], usage: string): ScheduleOperation {
+/** The one operation `args` names; anything else is a wrong use. */
+export function parseScheduleOperation(args: readonly string[]): ScheduleOperation {
   const [operation] = args;
   if (
     args.length !== 1 ||
     (operation !== 'install' && operation !== 'remove' && operation !== 'status')
   )
-    throw new Error(usage);
+    throw new WrongUse();
   return operation;
 }
 
@@ -36,16 +37,16 @@ export function errorMessage(error: unknown): string {
 }
 
 /**
- * What stopped operation `action` of the schedule command `path`: a refusal it threw, or the
- * refusal of a job that differs from the installed one, whose text is its message alone.
- * Undefined for any other failure.
+ * What stopped operation `action` of the schedule command `path`, for the CLI's error handler to
+ * print: a refusal or a wrong use it threw, or the refusal of a job that differs from the
+ * installed one, whose text is its message alone. Undefined for any other failure.
  */
 export function scheduleRefusal(
   path: 'home backup-schedule' | 'isolation cleanup schedule' | 'workflow wake',
   action: string,
   error: unknown
-): CommandRefused | undefined {
-  if (error instanceof CommandRefused) return error;
+): CommandRefused | WrongUse | undefined {
+  if (error instanceof CommandRefused || error instanceof WrongUse) return error;
   if (!(error instanceof ScheduleDiffersError)) return undefined;
   const { message } = error;
   return refused(
@@ -57,7 +58,7 @@ export function scheduleRefusal(
 
 /**
  * Run `operation` of the schedule command `path` and print its result as
- * `{ ok, action, ...result }` with `--json`, else its text. Its refusal is thrown.
+ * `{ ok, action, ...result }` with `--json`, else its text. Its refusal and a wrong use are thrown.
  */
 export async function runScheduleCommand(
   path: 'home backup-schedule' | 'isolation cleanup schedule',

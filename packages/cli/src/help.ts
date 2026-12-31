@@ -547,6 +547,30 @@ export function renderHelpFor(
 }
 
 /**
+ * The usage of the command outside the operator table that this argv runs: the line and the
+ * option rows its `--help` shows, those of the mode the flags select.
+ */
+export function usageFor(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>> = {}
+): string {
+  const { command, subcommand } = sliceOf(positionals, values);
+  const mode = modeOf(positionals, values);
+  const entries = selectEntries(command, subcommand).filter(({ kind }) => kind === 'command');
+  // Entries of one command name their own words in their lines (`ai tier set|list|unset`).
+  const entry =
+    entries.length === 1
+      ? entries[0]
+      : entries.find(({ spec }) => `${spec} `.startsWith(`${mode?.path ?? ''} `));
+  if (mode === undefined || entry === undefined)
+    throw new Error(`No help entry gives the usage of 'archon ${positionals.join(' ')}'.`);
+  const rows = flagGroupsFor(pathOf(entry), [entry], mode).flatMap(({ title, flags }) =>
+    flags.length === 0 ? [] : [title, ...flags.map(f => formatSpecLine(f.spec, f.description))]
+  );
+  return [`Usage: archon ${entry.spec}`, ...rows].join('\n');
+}
+
+/**
  * Render the help slice for `command`/`subcommand`. With no arguments the
  * output is the global index. With a (command, subcommand) tuple, only that
  * slice is shown: with a mode selected, only that mode's flags. `facts` adds the

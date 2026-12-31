@@ -196,7 +196,7 @@ describe('workflowArtifactsCommand', () => {
     expect(stdout).toHaveLength(0);
   });
 
-  it('refuses an unknown run, a missing path and a directory under --json, not a wrong use', async () => {
+  it('refuses an unknown run, a missing path and a directory under --json', async () => {
     mkdirSync(join(artifactsDir, 'review'), { recursive: true });
     writeFileSync(join(artifactsDir, 'plan.md'), 'x');
 
@@ -216,11 +216,6 @@ describe('workflowArtifactsCommand', () => {
         refusal: { code, message: expect.stringContaining(message) },
       });
     }
-
-    stdout = [];
-    const extra = [RUN_ID, 'plan.md', 'extra'];
-    expect(await workflowArtifactsCommand(hostFor(outputRoot), extra, { json: true })).toBe(1);
-    expect(stdoutJson().error).toContain('Usage: archon workflow artifacts');
   });
 
   it('says a queued start is queued rather than missing', async () => {

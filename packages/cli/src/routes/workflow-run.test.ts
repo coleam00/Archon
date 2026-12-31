@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowCommandRoute } from './workflow';
 import { runResumeOwner, runWorkflowDryRun, runWorkflowTry } from './workflow-run';
+import { WrongUse } from '../utils/wrong-use';
 
 const track = trackTempRoots();
 
@@ -96,12 +97,10 @@ describe('workflow dry-run', () => {
   });
 
   test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
-    'refuses %j with its usage',
+    'refuses %j as a wrong use',
     async positionals => {
       const { context, commands } = route(positionals, {});
-      const { code, message } = await refusal(() => runWorkflowDryRun(context));
-      expect(code).toBe(1);
-      expect(message).toStartWith('Usage: archon workflow dry-run <name>');
+      await expect(runWorkflowDryRun(context)).rejects.toBeInstanceOf(WrongUse);
       expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
     }
   );
