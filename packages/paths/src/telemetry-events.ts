@@ -18,13 +18,12 @@ import type { WORKFLOW_SOURCES } from './workflow-source';
 export const TELEMETRY_SCHEMA_VERSION = 15;
 
 /**
- * Privacy invariants attached to EVERY telemetry event by the transport, not
- * registered as super-properties, so a super-property regression can never
- * silently leak the source IP or create a person profile.
+ * Privacy invariants the transport attaches to EVERY telemetry event: no source IP, no
+ * person profile.
  */
 export const PRIVACY_INVARIANTS = {
   $process_person_profile: false,
-  // Strip source IP at ingest. `disableGeoip: true` only prevents geo
+  // Strip source IP at ingest. `$geoip_disable` only prevents geo
   // enrichment; `$ip: ''` drops the IP from the event entirely.
   $ip: '',
 } as const;
@@ -52,8 +51,7 @@ function resolveGitCommit(): string | undefined {
 }
 
 /**
- * Stable machine/runtime context registered once as PostHog super-properties
- * (attached to every event from this client). Categorical only — no
+ * Stable machine/runtime context the transport attaches to every event. Categorical only — no
  * identifiers, no paths.
  */
 export function collectMachineProperties(): Record<string, string | boolean> {
@@ -72,7 +70,7 @@ export function collectMachineProperties(): Record<string, string | boolean> {
     is_ci: process.env.CI?.toLowerCase() === 'true',
     // `process.stderr.isTTY` is `undefined` at runtime when stderr is not a TTY
     // (servers, pipes, CI), so without coercion the field is silently omitted on
-    // the primary server path. bun-types incorrectly narrows it to `boolean`, so
+    // the primary server path. Bun's types incorrectly narrows it to `boolean`, so
     // the coercion looks redundant — it is not.
     is_tty: Boolean(process.stderr.isTTY),
   };
