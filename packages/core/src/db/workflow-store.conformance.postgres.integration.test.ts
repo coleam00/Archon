@@ -59,6 +59,10 @@ import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlRunWriteFailureConformance } from './run-write-failures.conformance';
+import {
+  describeSqlRunReadConformance,
+  describeSqlRunReadFailureConformance,
+} from './workflow-run-reads.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
@@ -645,6 +649,8 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
   describeSqlRunWriteFailureConformance(makeOwnHarness);
+  describeSqlRunReadConformance(makeHarness);
+  describeSqlRunReadFailureConformance(makeOwnHarness);
   describeSqlNoItemFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);

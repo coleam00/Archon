@@ -106,11 +106,7 @@
       "@archon/paths"
     ],
     "packages/core/src/db/workflow-events.test.ts": ["./connection", "@archon/paths"],
-    "packages/core/src/db/workflow-node-sessions.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/workflow-run-active.integration.test.ts": ["./connection"],
-    "packages/core/src/db/workflow-run-lists.test.ts": ["./connection"],
-    "packages/core/src/db/workflow-run-node-sessions.test.ts": ["./connection", "@archon/paths"],
-    "packages/core/src/db/workflow-run-reads.test.ts": ["./connection"],
     "packages/core/src/db/workflow-store.conformance-harness.ts": ["./connection"],
     "packages/core/src/db/workflow-terminal-telemetry.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.adoption-timestamp.integration.test.ts": ["./connection"],

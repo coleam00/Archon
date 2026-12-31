@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
 import type { ListDashboardRunsOptions } from '../schemas/workflow-run-listing';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { CONFORMANCE_CODEBASE_ID, create } from './fixtures';
+import { CONFORMANCE_CODEBASE_ID, create, running } from './fixtures';
 
 export function describeListingFilterConformance(getHarness: () => WorkflowStoreHarness): void {
-  describe('run list time and search filters', () => {
+  describe('run list status, time and search filters', () => {
     let harness: WorkflowStoreHarness;
     let store: IWorkflowStore;
     beforeEach(() => {
@@ -22,6 +22,35 @@ export function describeListingFilterConformance(getHarness: () => WorkflowStore
       return runs.map(run => run.id).sort();
     };
 
+    test('a status filter lists and counts the same runs', async () => {
+      const inProject = { codebase_id: CONFORMANCE_CODEBASE_ID };
+      const live = await running(store, inProject);
+      const elsewhere = await running(store);
+      const pending = await create(store, inProject);
+      const failed = await create(store, inProject);
+      await store.failWorkflowRun(failed.id, 'boom');
+      for (const [status, codebaseId, expected] of [
+        [['running'], undefined, [live, elsewhere]],
+        [['failed'], undefined, [failed]],
+        [['failed', 'pending'], undefined, [failed, pending]],
+        [['running', 'failed'], undefined, [live, elsewhere, failed]],
+        [['running', 'failed'], CONFORMANCE_CODEBASE_ID, [live, failed]],
+      ] as const) {
+        const filters: ListDashboardRunsOptions['status'][] = [[...status]];
+        if (status.length === 1) filters.push(status[0]);
+        for (const filter of filters) {
+          const { runs, total, counts } = await store.listWorkflowRuns({
+            status: filter,
+            codebaseId,
+          });
+          expect(runs.map(run => run.id).sort()).toEqual(expected.map(run => run.id).sort());
+          expect(total).toBe(runs.length);
+          // The counts cover every status, so each selected one is compared with its own rows.
+          for (const selected of status)
+            expect(counts[selected]).toBe(runs.filter(run => run.status === selected).length);
+        }
+      }
+    });
     test('start-time bounds compare as times: after is inclusive, before is exclusive', async () => {
       const run = await create(store);
       await harness.backdate(run.id, { started_at: new Date('2026-01-01T12:00:00Z') });

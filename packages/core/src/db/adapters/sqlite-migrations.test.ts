@@ -329,6 +329,8 @@ describe('dashboard run list indexes', () => {
    * The console's run list is the dashboard: one codebase's runs newest first, plus the counts
    * the filter bar shows. Without them the listing is a full scan and the counts fetch a run
    * row per row to name one: 13 904 page reads per call on a 3 500-run registry instead of 729.
+   * The listing reads a run and its joined names, and no events: `listRunNodeActivity` reads
+   * those once per page, where a subquery in the list would read them once per run.
    */
   test('serve the list and its counts', async () => {
     const path = await upgradeFixturePath();
@@ -354,6 +356,8 @@ describe('dashboard run list indexes', () => {
     const reads = (options: Parameters<typeof dashboardRunsSql>[0]) => {
       const { list, counts } = dashboardRunsSql(options);
       const listPlan = plan(list.sql);
+      const read = listPlan.flatMap(row => /^(?:SEARCH|SCAN) (\S+)/.exec(row.detail)?.[1] ?? []);
+      expect(read.sort()).toEqual(['c', 'cb', 'i', 'pc', 'r']);
       return {
         list: listPlan.map(row => row.detail).find(detail => detail.includes(' r ')),
         sorts: listPlan.some(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE')),
