@@ -16,7 +16,7 @@
     "better-auth": "~1.7.32",
     "escape-string-regexp": "^5.0.0",
     "highlight.js": "^11.13.0",
-    "lucide-react": "^0.563.0",
+    "lucide-react": "^1.98.0",
     "mdast-util-find-and-replace": "^3.0.5",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.0.0",
