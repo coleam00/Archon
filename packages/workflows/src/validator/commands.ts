@@ -11,6 +11,7 @@ import {
   resolveCommand,
   type CommandResolution,
 } from '../command-resolution';
+import { retiredVariableProblem } from '../workflow-variables';
 import type { ResourceValidation } from './context';
 import type { CommandValidationResult, ValidationIssue } from './types';
 import { getLog } from './log';
@@ -33,7 +34,8 @@ export async function discoverAvailableCommands(roots: LiveWorkflowSourceRoots):
 }
 
 /**
- * The issue for a command that does not resolve to a body, or undefined when it does.
+ * The issue for a command that does not resolve to a body, or whose body names a retired
+ * variable (the loader refuses every workflow that runs it), or undefined when it is usable.
  * Resolution and wording are the loader's and the run's (`resolveCommand`); a missing
  * flat command gets the names it is close to.
  */
@@ -43,7 +45,12 @@ async function commandIssue(
   availableCommands: () => Promise<readonly string[]>
 ): Promise<(Omit<ValidationIssue, 'field'> & { kind: CommandResolution['kind'] }) | undefined> {
   const resolved = await resolveCommand(roots, commandName);
-  if (resolved.kind === 'found') return undefined;
+  if (resolved.kind === 'found') {
+    const problem = retiredVariableProblem(resolved.content);
+    return problem === undefined
+      ? undefined
+      : { kind: resolved.kind, level: 'error', message: `Command '${commandName}' ${problem}` };
+  }
   const packaged = parsePackagedResourceReference(commandName) !== null;
   if (resolved.kind === 'empty') {
     return {
@@ -143,7 +150,7 @@ export async function validateCommand(
   const issue = await commandIssue(commandName, roots, () => discoverAvailableCommands(roots));
   if (issue !== undefined) {
     const { kind, ...reported } = issue;
-    issues.push({ ...reported, field: kind === 'empty' ? 'content' : 'file' });
+    issues.push({ ...reported, field: kind === 'empty' || kind === 'found' ? 'content' : 'file' });
   }
 
   return {

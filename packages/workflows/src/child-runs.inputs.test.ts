@@ -975,6 +975,68 @@ nodes:
     expect(sendQuery.mock.calls[0]?.[3]?.outputFormat).toEqual({ type: 'json_schema', schema });
   });
 
+  // `admittedRun` stands in for the older version that still loaded this workflow (#8977).
+  it('a run that started before $CONTEXT was refused resumes with empty text', async () => {
+    const { prepareWorkflowSource, resolveContinuationWorkflow } = await import('./run-source');
+    await mkdir(join(cwd, '.archon', 'commands'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'commands', 'fix.md'), 'From a file: $CONTEXT.');
+    await writeWorkflow(
+      'names-context',
+      `
+name: names-context
+description: gated prompts that name the retired variable
+nodes:
+  - id: gate
+    wait: { attention: Continue?, form: approval }
+  - id: inline
+    prompt: "Fix this: $CONTEXT."
+    depends_on: [gate]
+  - id: file
+    command: fix
+    depends_on: [inline]
+`
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const agent = deps.getAgentProvider('claude');
+    const sendQuery = mock(agent.sendQuery.bind(agent));
+    deps.getAgentProvider = () => ({ ...agent, sendQuery });
+    const start = [deps, makePlatform(), 'conv-plat', cwd] as const;
+    const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
+    const admitted = await discoverWorkflows(cwd, {
+      sourceRoots: prepared.roots,
+      loadDefaults: false,
+      admittedRun: true,
+    });
+    await executeWorkflow(
+      ...start,
+      admitted.workflows[0].workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', preparedSource: prepared }
+    );
+    const [run] = [...store.runs.values()];
+    expect(run.status).toBe('paused');
+    run.metadata = { ...run.metadata, github_context: 'recorded by an older version' };
+
+    store.answerWait(run.id);
+    const approved = (await store.getWorkflowRun(run.id))!;
+    const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
+    const hydrated = await hydrateResumableRun(deps, approved);
+    const resumed = await executeWorkflow(
+      ...start,
+      continuation!.workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { ...hydrated!, baseBranch: 'main' }
+    );
+    expect(resumed).toMatchObject({ success: true });
+    expect(sendQuery.mock.calls.map(([prompt]) => prompt)).toEqual([
+      'Fix this: .',
+      'From a file: .',
+    ]);
+  });
+
   it('reconstitutes directly-supplied inputs on a COLD resume of a top-level run', async () => {
     // The invocation channel is gone by resume time — the CLI process exited, the HTTP
     // request completed. Only the run row can carry the values forward.

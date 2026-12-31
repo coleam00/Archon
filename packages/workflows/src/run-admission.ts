@@ -261,7 +261,7 @@ async function createWorkflowRunRow(
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch
 ): Promise<RunPhase<WorkflowRun>> {
-  const { preparedSource, codebaseId, issueContext, adoptedFromRunId, continuationMode } = opts;
+  const { preparedSource, codebaseId, adoptedFromRunId, continuationMode } = opts;
   const { prepared, runSource } = dispatch;
   try {
     const workflowRun = await deps.store.createWorkflowRun({
@@ -274,7 +274,6 @@ async function createWorkflowRunRow(
       user_message: userMessage,
       working_path: cwd,
       metadata: {
-        ...(issueContext ? { github_context: issueContext } : {}),
         // Between-run continuation (#2747): the mode stamp rides the same
         // creation write as `adopted_from_run_id` so both are write-once.
         ...(adoptedFromRunId

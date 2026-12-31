@@ -138,7 +138,6 @@ export interface RunInputs {
   logDir: string;
   baseBranch: string;
   docsDir: string;
-  issueContext?: string;
 }
 
 /** Run-level values derived exactly once at the DAG boundary, never supplied by callers. */
