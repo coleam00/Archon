@@ -307,8 +307,9 @@ function parseUrlRemote(value: string): RepoRef | null {
     );
   }
   const { url, host, pathname } = parsed;
-  if (!['http:', 'https:', 'ssh:'].includes(url.protocol)) return null;
-  if (url.password !== '' || (url.protocol !== 'ssh:' && url.username !== '')) {
+  const ssh = ['ssh:', 'git+ssh:', 'ssh+git:'].includes(url.protocol);
+  if (!ssh && !['http:', 'https:'].includes(url.protocol)) return null;
+  if (url.password !== '' || (!ssh && url.username !== '')) {
     throw new GitHubError(
       { kind: 'invalid_request', message: 'GitHub remote must not contain credentials' },
       true
@@ -325,7 +326,7 @@ function parseUrlRemote(value: string): RepoRef | null {
   }
   const decodedPath = decodeURIComponent(pathname);
   const repository =
-    (url.protocol === 'ssh:' || !decodedPath.includes('\\')) &&
+    (ssh || !decodedPath.includes('\\')) &&
     repositoryPath(decodedPath) &&
     repositoryPath(decodeURIComponent(url.pathname));
   if (!repository) return null;
@@ -339,7 +340,7 @@ export function parseRemote(remote: string | null): RepoRef | null {
   if (!remote?.trim()) return null;
   const value = remote.trim();
   if (value.includes('://')) return parseUrlRemote(value);
-  const match = /^(?:[^@/:\s]+@)?([^/:\s]+):(.+)$/.exec(value);
+  const match = /^(?:[^@/:\s]+@)?(\[[^\]/\s]+\]|[^[/:\s]+):(.+)$/.exec(value);
   if (!match) return null;
   const repository = repositoryPath(match[2]);
   if (!repository) return null;
