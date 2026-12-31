@@ -2,8 +2,8 @@
  * Archon-owned env loader — runs at every entry point AFTER stripCwdEnv().
  *
  * Loads env vars from two archon-owned locations and emits operator-facing log
- * lines naming the exact paths and key counts. Replaces the misleading
- * `[dotenv@<version>] injected env (N) from .env` preamble (see #1302).
+ * lines naming the exact paths and key counts. Replaces dotenv's misleading
+ * `injected env (N) from .env` line (see #1302).
  *
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
@@ -35,8 +35,7 @@
  *   - Silent in the common case (no archon-owned env files present).
  *   - Emits to stderr (operator signal) — Pino logger is not yet initialized
  *     at this point in boot.
- *   - Passes `{ quiet: true }` to suppress dotenv's own `[dotenv@<version>] …`
- *     output.
+ *   - Passes `{ quiet: true }` to suppress dotenv's own `injected env` line.
  */
 import { config, parse } from 'dotenv';
 import { existsSync, readFileSync, realpathSync } from 'fs';

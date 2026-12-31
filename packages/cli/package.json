@@ -21,7 +21,7 @@
     "@archon/workflows": "workspace:*",
     "@clack/prompts": "^1.9.1",
     "@archon/forge": "workspace:*",
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.10",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
     "github-slugger": "^2.0.0",
