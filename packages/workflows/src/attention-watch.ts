@@ -6,7 +6,8 @@
  * Queue items reflect the current row; lifecycle lines follow committed events so
  * transitions survive even when the row has already moved on. Out-of-process runs are
  * covered because the feed is the persisted store, not an in-process emitter.
- * The watch reads only.
+ * A watch that completes no read for a while says so once (`degraded`, `not_reading`), and says
+ * `reading` once it has caught up again. The watch reads only.
  */
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { setTimeout } from 'node:timers/promises';
@@ -42,6 +43,7 @@ import type {
   WorkflowEventDoorbell,
   WorkflowRunDelivery,
 } from './engine-port';
+import { startAttentionReadClock } from './attention-read-clock';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import { needsOwnProcess } from './run-attention-resolution';
 import { readRunItemId } from './item-of-run';
@@ -86,6 +88,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
+const DEFAULT_READ_CHECK_INTERVAL_MS = 10_000;
 const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
@@ -202,7 +205,7 @@ export async function watchAttentionQueue(
   store: AttentionWatchStore,
   host: AttentionWatchHost,
   listener: (line: AttentionStreamLine) => void | Promise<void>,
-  options: AttentionWatchOptions & { bookmarkIntervalMs?: number }
+  options: AttentionWatchOptions & { bookmarkIntervalMs?: number; readCheckIntervalMs?: number }
 ): Promise<AttentionWatch> {
   const { scope } = options;
   const labels = options.labels ?? {};
@@ -215,9 +218,6 @@ export async function watchAttentionQueue(
   const bookmarkIntervalMs = options.bookmarkIntervalMs ?? DEFAULT_BOOKMARK_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 
-  const start = options.after ?? (await store.getWorkflowEventHead());
-  if (options.after !== undefined) await store.readWorkflowEventsAfter(options.after, { limit: 1 });
-
   /** The items this stream holds open, by ref. */
   const open = new Map<string, AttentionQueueItem>();
   /** The open items the row of `runId` tells of: one for a pause, one per stalled stream. */
@@ -229,22 +229,50 @@ export async function watchAttentionQueue(
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
   let lastLineAt = Date.now();
-  const position = (): WorkflowEventCursor => follower?.cursor() ?? start;
+  let undelivered = 0;
+  /** Where the feed is read from; undefined until the head was read. */
+  let start = options.after;
+  const knownPosition = (): WorkflowEventCursor | undefined => follower?.cursor() ?? start;
+  const position = (): WorkflowEventCursor => {
+    const cursor = knownPosition();
+    if (cursor === undefined) throw new Error('The attention watch has no feed position yet');
+    return cursor;
+  };
 
   // Every line, including asynchronous liveness lines, goes through one chain so the
   // listener sees one line at a time. Feed handlers await the original delivery.
   function emit(line: AttentionStreamLine): Promise<void> {
     if (closed) return Promise.resolve();
     lastLineAt = Date.now();
+    undelivered += 1;
     const delivery = chain.then(() => listener(line));
-    chain = delivery.catch(error => {
-      getLog().warn(
-        { err: error as Error, type: line.type },
-        'workflow.attention_watch_listener_failed'
-      );
-    });
+    chain = delivery
+      .catch(error => {
+        getLog().warn(
+          { err: error as Error, type: line.type },
+          'workflow.attention_watch_listener_failed'
+        );
+      })
+      .finally(() => {
+        undelivered -= 1;
+      });
     return delivery;
   }
+
+  // Started before the first read, so it covers a start that hangs.
+  const clock = startAttentionReadClock({
+    checkIntervalMs: options.readCheckIntervalMs ?? DEFAULT_READ_CHECK_INTERVAL_MS,
+    isPaused: () => undelivered > 0,
+    onLost: withoutProgressMs => {
+      const cursor = knownPosition();
+      getLog().warn({ cursor, withoutProgressMs }, 'workflow.attention_watch_not_reading');
+      emit({
+        type: 'degraded',
+        reason: 'not_reading',
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+    },
+  });
 
   // The list's own rule (`inQuery`), so the install's own kinds show in every scope here too.
   const inWatch = (item: AttentionQueueItem): boolean => inQuery(item, { scope, labels });
@@ -334,6 +362,7 @@ export async function watchAttentionQueue(
   const close = (): Promise<void> => {
     closing ??= (async (): Promise<void> => {
       closed = true;
+      clock.stop();
       stopLiveness();
       await follower?.close();
       await chain;
@@ -341,25 +370,11 @@ export async function watchAttentionQueue(
     return closing;
   };
 
-  // 1. Refill the open set on every connect, reporting rows we cannot read.
-  const listed = await listAttentionQueue(source);
-  const read = await withElsewhere(source, host.ownerElsewhere, listed);
-  const { values, degraded } = splitAttentionRead(read);
-  const snapshot = selectAttentionQueue(values, {
-    scope,
-    labels,
-    order: { by: 'age' },
-  });
-  for (const item of snapshot) await emitOpen(item, start, true);
-  for (const report of degraded) {
-    await emit({ type: report.type, reason: report.reason, cursor: start });
-  }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
-  let unreadableAskRuns = new Set(degraded.map(report => report.runId));
+  let unreadableAskRuns = new Set<string>();
   const stoppedReads = stoppedReadSchedule();
-  await emit({ type: 'ready', cursor: start });
 
-  // 2. Arm liveness for every run in scope that waits on a process itself (`needsOwnProcess`,
+  // Arm liveness for every run in scope that waits on a process itself (`needsOwnProcess`,
   // the list's rule), at start and on every caught-up read: a claim commits no event, and an
   // owner can die before it writes its first one. A pending top-level run is left out: it
   // waits for its start, which no owner endpoint tells about.
@@ -393,7 +408,7 @@ export async function watchAttentionQueue(
     }
   };
 
-  // 3. The tail. Caches live for one page: a run is read once per page, after the page
+  // The tail. Caches live for one page: a run is read once per page, after the page
   // was read, so the row reflects at least every event in it.
   let views = new Map<string, Promise<RunView | null>>();
   let codebases: CodebaseCache = new Map();
@@ -700,7 +715,7 @@ export async function watchAttentionQueue(
     }
   };
 
-  const handle = async (delivery: WorkflowRunDelivery): Promise<void> => {
+  const handleDelivery = async (delivery: WorkflowRunDelivery): Promise<void> => {
     const { cursor, event } = delivery;
     const runId = event.workflow_run_id;
     if (closed || isolated.has(runId)) return;
@@ -716,6 +731,10 @@ export async function watchAttentionQueue(
     if (inScope) await emitLifecycle(delivery, view);
     if (view?.run.status === 'running' && inScope) arm(view.run, view.project);
   };
+  const handle = async (delivery: WorkflowRunDelivery): Promise<void> => {
+    await handleDelivery(delivery);
+    clock.progressed();
+  };
 
   /**
    * Whether the tail reaching the head reads what commits no event: first, then after the
@@ -723,7 +742,7 @@ export async function watchAttentionQueue(
    * every tick for a store with no signal. The pending runs matter because a move can be consumed by a read that ran
    * before the event that caused it committed: that read cannot see the run, and the next page
    * delivers it with no move left. The flag clears before the read, so a move during it is kept
-   * for the next.
+   * for the next; a read that throws sets it again, so the next tick repeats it.
    */
   let attentionMoved = true;
   const readsAttention = (): boolean => {
@@ -731,6 +750,30 @@ export async function watchAttentionQueue(
       return false;
     attentionMoved = false;
     return true;
+  };
+  const readWhatCommitsNoEvent = async (): Promise<void> => {
+    try {
+      await stoppedReads.read([...open.values()].flatMap(scopedRunOf), reconcileItemsWithoutRun);
+      await reconcileElsewhere(source, host.ownerElsewhere, open, inWatch, {
+        close: item => resolve(item, position(), null),
+        send: item => emitOpen(item, position(), false),
+        refresh: async runId => reconcile(runId, await projectRun(runId), position()),
+      });
+      await refreshPriorities();
+    } catch (error) {
+      attentionMoved = true;
+      throw error;
+    }
+  };
+  const readAtHead = async (): Promise<void> => {
+    // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
+    // still reaches the follower, after the scan ran.
+    try {
+      if (readsAttention()) await readWhatCommitsNoEvent();
+      await closeLostRunItems();
+    } finally {
+      await armUnfinished(true);
+    }
   };
   // A move also ticks the tail, so the read runs without waiting for the next poll.
   const doorbell = async (ring: () => void): Promise<() => void> => {
@@ -746,8 +789,23 @@ export async function watchAttentionQueue(
   };
 
   try {
+    if (options.after === undefined) start = await store.getWorkflowEventHead();
+    else await store.readWorkflowEventsAfter(options.after, { limit: 1 });
+    const from = position();
+    // Refill the open set on every connect, reporting rows we cannot read.
+    const listed = await listAttentionQueue(source);
+    const { values, degraded } = splitAttentionRead(
+      await withElsewhere(source, host.ownerElsewhere, listed)
+    );
+    clock.progressed();
+    const snapshot = selectAttentionQueue(values, { scope, labels, order: { by: 'age' } });
+    for (const item of snapshot) await emitOpen(item, from, true);
+    for (const report of degraded)
+      await emit({ type: report.type, reason: report.reason, cursor: from });
+    unreadableAskRuns = new Set(degraded.map(report => report.runId));
+    await emit({ type: 'ready', cursor: from });
     await armUnfinished();
-    follower = await followWorkflowEventFeed(store, start, handle, {
+    follower = await followWorkflowEventFeed(store, from, handle, {
       pollIntervalMs,
       doorbell,
       beginPage: page => {
@@ -760,37 +818,23 @@ export async function watchAttentionQueue(
         answers = indexAnswers(page);
       },
       onCaughtUp: async () => {
-        // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
-        // still reaches the follower, after the scan ran.
-        try {
-          if (readsAttention()) {
-            await stoppedReads.read(
-              [...open.values()].flatMap(scopedRunOf),
-              reconcileItemsWithoutRun
-            );
-            await reconcileElsewhere(source, host.ownerElsewhere, open, inWatch, {
-              close: item => resolve(item, position(), null),
-              send: item => emitOpen(item, position(), false),
-              refresh: async runId => reconcile(runId, await projectRun(runId), position()),
-            });
-            await refreshPriorities();
-          }
-          await closeLostRunItems();
-        } finally {
-          await armUnfinished(true);
-        }
+        await clock.catchUp(readAtHead, async () => {
+          getLog().info({ cursor: position() }, 'workflow.attention_watch_reading');
+          await emit({ type: 'reading', cursor: position() });
+        });
         if (Date.now() - lastLineAt >= bookmarkIntervalMs)
           emit({ type: 'bookmark', cursor: position() });
       },
       onStopped: () => {
         emit({ type: 'error', error: 'cursor_invalid' });
         closed = true;
+        clock.stop();
         stopLiveness();
       },
       logFields: { watch: 'attention' },
     });
   } catch (error) {
-    // Already past `ready`: nothing else will close what was armed.
+    // The caller got no watch to close, so the clock and what was armed stop here.
     await close();
     throw error;
   }

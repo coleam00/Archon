@@ -66,18 +66,18 @@ test('every line type has a needs, and each level shows its lines and the close 
   };
   // One stream in order: a usage-limit wait opens and closes, the close of an ask never
   // shown, then an ask opens and closes, then an unreadable item is replaced by a
-  // usage-limit wait. The third field marks a close of a shown item: nothing to do, and
-  // every level shows it.
-  const stream: [AttentionStreamLine, AttentionNeeds, 'close'?][] = [
+  // usage-limit wait. The third field marks a line that asks nothing and that every level
+  // shows: the close of a shown item, and the watch reading again.
+  const stream: [AttentionStreamLine, AttentionNeeds, 'shown'?][] = [
     [{ type: 'ready', cursor }, 'nothing'],
     [{ type: 'bookmark', cursor }, 'nothing'],
     [limited, 'look'],
-    [limitEnded, 'nothing', 'close'],
+    [limitEnded, 'nothing', 'shown'],
     [resolved, 'nothing'],
     [opened, 'answer'],
-    [resolved, 'nothing', 'close'],
+    [resolved, 'nothing', 'shown'],
     [opened, 'answer'],
-    [{ type: 'unmatched', ...closed, revision: 2 }, 'nothing', 'close'],
+    [{ type: 'unmatched', ...closed, revision: 2 }, 'nothing', 'shown'],
     [unreadable, 'look'],
     [limited, 'look'],
     [{ type: 'unmatched', ...closed, revision: 2 }, 'nothing'],
@@ -99,6 +99,8 @@ test('every line type has a needs, and each level shows its lines and the close 
     [{ ...terminal, status: 'completed', outcome: 'failed' }, 'look'],
     [{ type: 'owner_lost', ...run, observedStatus: 'running' }, 'look'],
     [{ type: 'degraded', reason: 'run_unreadable', cursor }, 'look'],
+    [{ type: 'degraded', reason: 'not_reading' }, 'look'],
+    [{ type: 'reading', cursor }, 'nothing', 'shown'],
     [{ type: 'error', error: 'cursor_invalid' }, 'look'],
   ];
   const all = stream.map(([line, needs]) => ({ ...line, needs }));
@@ -108,7 +110,7 @@ test('every line type has a needs, and each level shows its lines and the close 
   };
   expect(shown('protocol')).toEqual(all);
   expect(shown('quiet')).toEqual(
-    all.filter((line, index) => line.needs !== 'nothing' || stream[index]?.[2] === 'close')
+    all.filter((line, index) => line.needs !== 'nothing' || stream[index]?.[2] === 'shown')
   );
   expect(shown('notices')).toEqual(
     all.filter(line => line.type !== 'ready' && line.type !== 'bookmark')

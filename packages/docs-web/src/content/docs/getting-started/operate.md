@@ -36,10 +36,10 @@ It prints what is open now, then one line whenever something opens, changes, clo
 |---|---|
 | `answer` | Answer the question |
 | `look` | Read the entry and run one of its commands |
-| `nothing` | Nothing. An entry you saw is closed |
+| `nothing` | Nothing. An entry you saw is closed, or the watch reads again |
 
 - A run that succeeds prints nothing. Add `--notices` to see ends and notices too.
-- The watch has no heartbeat, so silence does not prove that it still works. A program that must know uses the [full protocol](/reference/attention-stream/).
+- While it runs, silence means that nothing needs you. When it cannot read for about 40 seconds it says so once, with `reason: "not_reading"`, and says `reading` when it has caught up. Look in the operator log for the cause; you need not restart it. If the watch itself ended, start it again.
 - It does not show `no_waker`. Read `archon workflow attention --all` once when you begin.
 - Do not pipe it through `grep`: some versions hold lines back until the stream ends. Use `--label k=v` to filter.
 - An agent that cannot keep a stream open polls instead: `archon workflow attention --wait --all --json`, then the same with `--after <cursor>`, using the cursor from the last reply.

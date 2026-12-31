@@ -163,9 +163,11 @@ export interface IWorkflowEngine {
    * Unreadable deliveries may be omitted after an independent fresh projection succeeds;
    * outages affecting all projections retain the cursor and retry. Reconnect after repair
    * for a fresh open set, or replay from before the gap for history. Later bookmarks do
-   * not restore coverage. Readable delivery is at least once and one line at a time;
-   * the listener's promise is awaited before the next line. Observes only: no run state
-   * is written. Startup resolves after the listener accepts the snapshot and `ready`;
+   * not restore coverage. A watch that completes no read for a while, whether reads fail or
+   * hang, sends one `degraded` line with reason `not_reading`, also before `ready`, and one
+   * `reading` line once it has caught up; nothing is lost in between. Readable delivery is at
+   * least once and one line at a time; the listener's promise is awaited before the next line.
+   * Observes only: no run state is written. Startup resolves after the listener accepts the snapshot and `ready`;
    * an initial listener failure rejects with its cause before background watches start. Rejects with
    * `WorkflowEventCursorError`, before any line, when `after` cannot be read; a tail that
    * later cannot read its own cursor sends an `error` line and stops.
