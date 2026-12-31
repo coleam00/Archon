@@ -34,6 +34,8 @@ import { writeStdout } from '../utils/stdout';
 import {
   describeScheduleHealth,
   errorMessage,
+  parseScheduleOperation,
+  type ScheduleOperation,
   type ScheduleOutcome,
   scheduleRefusal,
 } from './schedule-command';
@@ -125,10 +127,7 @@ function describePasses(pass: WakeLastPass): string {
 }
 
 type Values = Record<string, unknown>;
-type Operation = 'install' | 'remove' | 'status';
 
-const USAGE =
-  'Usage: archon workflow wake schedule <install|remove|status> [--interval <seconds>] [--json]';
 const NOT_INSTALLED = 'No wake watcher job is installed.';
 
 /** A job's command line without the `--sources <file>` an earlier version recorded in it. */
@@ -374,19 +373,9 @@ async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
 const install = (config: NativeScheduleConfig): Promise<ScheduleOutcome> => installWakeJob(config);
 
 const OPERATIONS = { install, remove, status } satisfies Record<
-  Operation,
+  ScheduleOperation,
   (config: NativeScheduleConfig) => Promise<ScheduleOutcome>
 >;
-
-function parseOperation(args: string[]): Operation {
-  const operation = args[1];
-  if (
-    args.length !== 2 ||
-    (operation !== 'install' && operation !== 'remove' && operation !== 'status')
-  )
-    throw new Error(USAGE);
-  return operation;
-}
 
 /** `args` starts at `schedule`. */
 export async function workflowWakeScheduleCommand(
@@ -395,7 +384,7 @@ export async function workflowWakeScheduleCommand(
 ): Promise<PlainExit> {
   const json = values.json === true;
   try {
-    const operation = parseOperation(args);
+    const operation = parseScheduleOperation(args.slice(1));
     const config = workflowWakeScheduleConfig(
       parseIntervalSeconds(values, defaultWakeIntervalSeconds())
     );

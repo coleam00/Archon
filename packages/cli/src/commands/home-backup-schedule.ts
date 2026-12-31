@@ -37,7 +37,6 @@ import {
   parseHomeBackupSettings,
   runHomeBackupSchedule,
   scheduledBackupRefusal,
-  USAGE,
   type HomeBackupSettings,
   type Values,
 } from './home-backup-job';
@@ -296,7 +295,7 @@ export async function homeBackupScheduleCommand(
 ): Promise<CliExit> {
   if (args[0] === 'run' && args.length === 1) return runHomeBackupSchedule(values);
   return runScheduleCommand('home backup-schedule', args[0], values.json === true, async () => {
-    const operation = parseScheduleOperation(args, USAGE);
+    const operation = parseScheduleOperation(args);
     if (operation === 'install') return installHomeBackupSchedule(values, scheduler);
     if (operation === 'remove') return removeHomeBackupSchedule(scheduler);
     return homeBackupScheduleStatus(scheduler);

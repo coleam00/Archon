@@ -79,3 +79,15 @@ export async function printUsageFor(
   const { renderHelpFor } = await import('../help');
   console.log(renderHelpFor(positionals, values));
 }
+
+/** Report a command that was used wrongly (`WrongUse`): what is wrong, then its usage from help. */
+export async function failWrongUse(
+  json: boolean | undefined,
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>,
+  detail?: string
+): Promise<1> {
+  const { usageFor } = await import('../help');
+  const usage = usageFor(positionals, values);
+  return await fail(json, detail === undefined ? usage : `${detail}\n${usage}`);
+}

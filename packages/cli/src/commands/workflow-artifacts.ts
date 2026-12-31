@@ -10,6 +10,7 @@ import { getLog, RunIdRefusedError } from './workflow-shared';
 import { describeWaitingStart } from './queued-start-text';
 import { missingRunRefusal, readRunTarget, type RunTarget } from './run-target';
 import type { PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 interface ArtifactsOptions {
   json?: boolean;
@@ -41,9 +42,7 @@ export async function workflowArtifactsCommand(
   opts: ArtifactsOptions
 ): Promise<PlainExit> {
   const [runId, path] = args;
-  if (!runId || args.length > 2) {
-    return fail(opts.json, 'Usage: archon workflow artifacts <run-id> [path] [--json]');
-  }
+  if (!runId || args.length > 2) throw new WrongUse();
   const resolved = await resolveArtifactsRun(host, runId, opts);
   if (typeof resolved === 'number') return resolved;
   return path === undefined

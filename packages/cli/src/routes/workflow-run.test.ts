@@ -2,6 +2,7 @@ import { describe, expect, mock, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import type { WorkflowCommandRoute } from './workflow';
 import { runResumeOwner, runWorkflowDryRun, runWorkflowTry } from './workflow-run';
+import { WrongUse } from '../utils/wrong-use';
 
 /** A `workflow <subcommand>` route invoked from `/launch`, whose gate moved it to `/repo`. */
 function route(positionals: string[], values: Record<string, unknown>) {
@@ -90,12 +91,10 @@ describe('workflow dry-run', () => {
   });
 
   test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
-    'refuses %j with its usage',
+    'refuses %j as a wrong use',
     async positionals => {
       const { context, commands } = route(positionals, {});
-      const { code, message } = await refusal(() => runWorkflowDryRun(context));
-      expect(code).toBe(1);
-      expect(message).toStartWith('Usage: archon workflow dry-run <name>');
+      await expect(runWorkflowDryRun(context)).rejects.toBeInstanceOf(WrongUse);
       expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
     }
   );

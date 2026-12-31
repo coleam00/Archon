@@ -7,6 +7,7 @@ import { resolve } from 'path';
 import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 /** `workflow run --internal-resume-run <run-id>`: the detached owner a resume starts (`cliContinueRun`). */
 export async function runResumeOwner(route: WorkflowCommandRoute): Promise<PlainExit> {
@@ -52,11 +53,7 @@ async function resolveInputFilePaths(
 export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<PlainExit> {
   const { positionals, values, json, cwd, effectiveCwd } = route;
   const workflowName = positionals[2];
-  if (workflowName === undefined || positionals[3] !== undefined)
-    return await fail(
-      json,
-      'Usage: archon workflow dry-run <name> [--message <text>] [--input <name=value>]... [--stubs <path>] [--json]'
-    );
+  if (workflowName === undefined || positionals[3] !== undefined) throw new WrongUse();
   return await route.commands.workflowDryRunCommand(
     effectiveCwd,
     workflowName,

@@ -6,6 +6,7 @@ import type { CliCommandHost } from '../utils/command-host';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 import type { CommandExit, PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
 
@@ -34,12 +35,7 @@ export async function runWorkflowTypes({
   json,
 }: CliRouteContext): Promise<PlainExit> {
   const target = positionals[2];
-  if (target === undefined || positionals[3] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow types <name|folder|path> [--out <file>] [--check] [--json]'
-    );
-  }
+  if (target === undefined || positionals[3] !== undefined) throw new WrongUse();
   const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
   return await workflowTypesCommand(cwd, target, {
     json,
@@ -68,9 +64,7 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
 
 export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> {
   const { positionals, values, json, effectiveCwd } = ctx;
-  if (positionals[3] !== undefined) {
-    return await fail(json, 'Usage: archon workflow list [name] [--full] [--json]');
-  }
+  if (positionals[3] !== undefined) throw new WrongUse();
   const list = await loadRoute(() => import('../commands/workflow-list'));
   await list.workflowListCommand(effectiveCwd, {
     json,
@@ -83,11 +77,7 @@ export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> 
 export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, json, effectiveCwd } = route;
   if (positionals[2] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow status [--all] [--lost] [--json] [--verbose] [--events]\n' +
-        'To show a single run, use: archon workflow get <run-id>'
-    );
+    throw new WrongUse('To show a single run, use: archon workflow get <run-id>');
   }
   await route.commands.workflowStatusCommand(route.host, effectiveCwd, {
     json,
@@ -102,12 +92,7 @@ export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit
 export async function runWorkflowGet(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, json, effectiveCwd } = route;
   const getRunId = positionals[2];
-  if (!getRunId || positionals[3] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow get <run-id> [--json] [--verbose] [--events] [--throughput]'
-    );
-  }
+  if (!getRunId || positionals[3] !== undefined) throw new WrongUse();
   // Propagate the command's exit code so `get <id> && ...` and CI
   // pipelines see a non-zero status when the run is missing.
   return await route.commands.workflowGetCommand(
@@ -132,12 +117,7 @@ export async function runWorkflowArtifacts(route: WorkflowRoute): Promise<PlainE
 export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, effectiveCwd } = route;
   const logsRunId = positionals[2];
-  if (!logsRunId || positionals[3] !== undefined) {
-    return await fail(
-      false,
-      'Usage: archon workflow logs <run-id> [--follow] [--format jsonl|text]'
-    );
-  }
+  if (!logsRunId || positionals[3] !== undefined) throw new WrongUse();
   const logsFormat = (values.format as string | undefined) ?? 'jsonl';
   if (logsFormat !== 'jsonl' && logsFormat !== 'text') {
     return await fail(false, `Error: --format must be 'jsonl' or 'text', got '${logsFormat}'.`);
@@ -151,28 +131,22 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> 
   );
 }
 
-/** The target of `wait`: one run id, or `--item <key>`. A usage error is returned as its message. */
-function waitTarget({ positionals, values }: WorkflowRoute):
-  | {
-      runId: string;
-    }
-  | { item: string }
-  | { usage: string } {
+/** The target of `wait`: one run id, or `--item <key>`. */
+function waitTarget({ positionals, values }: WorkflowRoute): { runId: string } | { item: string } {
   const runId = positionals[2];
   const item = values.item as string | undefined;
-  const usage =
-    'Usage: archon workflow wait <run-id> | --item <key> [--json] [--timeout <seconds>]';
-  if (positionals[3] !== undefined) return { usage };
-  if (runId !== undefined && item !== undefined)
-    return { usage: `Error: Pass a run id or --item <key>, not both.\n${usage}` };
-  if (item !== undefined) return { item };
-  return runId === undefined ? { usage } : { runId };
+  if (positionals[3] !== undefined) throw new WrongUse();
+  if (item === undefined) {
+    if (runId === undefined) throw new WrongUse();
+    return { runId };
+  }
+  if (runId !== undefined) throw new WrongUse('Pass a run id or --item <key>, not both.');
+  return { item };
 }
 
 export async function runWorkflowWait(route: WorkflowRoute): Promise<CommandExit<'workflow wait'>> {
   const { values, json, effectiveCwd } = route;
   const target = waitTarget(route);
-  if ('usage' in target) return await fail(json, target.usage);
   const rawTimeout = values.timeout as string | undefined;
   let timeoutSeconds: number | undefined;
   if (rawTimeout !== undefined) {
@@ -226,12 +200,7 @@ export async function runWorkflowAttention(
   route: WorkflowRoute
 ): Promise<CommandExit<'workflow attention'>> {
   const { positionals, values, json, effectiveCwd } = route;
-  if (positionals[3] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow attention [<run-id> | --ref <ref>] [--project <id|name|key> | --all] [--label k=v]... [--sort age|label:<key>] [--count-by project|label:<key>|answerer [--since <40m|24h|7d|2w|ISO>]] [--notices --since <40m|24h|7d|2w|ISO>] [--watch [--notices | --protocol [--after <cursor>]]] [--json]'
-    );
-  }
+  if (positionals[3] !== undefined) throw new WrongUse();
   return await route.commands.workflowAttentionCommand(route.host, effectiveCwd, positionals[2], {
     json,
     project: values.project as string | undefined,
@@ -250,8 +219,7 @@ export async function runWorkflowAttention(
 export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit> {
   const { positionals, values, json, commands } = await loadWorkflowCommands(ctx);
   const text = positionals[2];
-  if (text === undefined || positionals[3] !== undefined)
-    return await fail(json, commands.WORKFLOW_NOTICE_USAGE);
+  if (text === undefined || positionals[3] !== undefined) throw new WrongUse();
   const { createNodeCommandHost } = await import('../utils/command-host');
   return await commands.workflowNoticeCommand(
     await createNodeCommandHost(process.env),
@@ -263,7 +231,7 @@ export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit
 
 export async function runWorkflowItems(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, json, commands, effectiveCwd } = route;
-  if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);
+  if (positionals[2] !== undefined) throw new WrongUse();
   const rawLimit = values.limit as string | undefined;
   const limit = rawLimit === undefined ? undefined : Number(rawLimit);
   const since = values.since as string | undefined;
@@ -287,22 +255,16 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<PlainExit
   const runId = positionals[2];
   const projectOf = values['project-of'] as string | undefined;
   if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
-    return await fail(json, commands.WORKFLOW_RESULT_USAGE);
+    throw new WrongUse();
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
 }
-
-const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';
 
 export async function runWorkflowEvent(route: WorkflowRoute): Promise<PlainExit> {
   const { values, effectiveCwd, commands } = route;
   const runId = values['run-id'] as string | undefined;
   const eventType = values.type as string | undefined;
-  if (!runId) {
-    return await fail(false, `${EVENT_EMIT_USAGE}\nError: --run-id is required`);
-  }
-  if (!eventType) {
-    return await fail(false, `${EVENT_EMIT_USAGE}\nError: --type is required`);
-  }
+  if (!runId) throw new WrongUse('--run-id is required');
+  if (!eventType) throw new WrongUse('--type is required');
   if (!commands.isWorkflowEventType(eventType)) {
     const { WORKFLOW_EVENT_TYPES } = await import('@archon/workflows/store');
     return await fail(

@@ -7,9 +7,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { scriptApiDeclaration, scriptApiPreloadSource } from '@archon/workflows/script-api';
-import { fail } from '../routes/context';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
 import type { PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 type Status = 'written' | 'unchanged' | 'current' | 'stale';
 
@@ -54,7 +54,7 @@ export async function scriptTypesCommand(
 ): Promise<PlainExit> {
   if (options.out === undefined) {
     if (options.check || options.json) {
-      return await fail(options.json, 'Usage: archon script types --out <file> [--check] [--json]');
+      throw new WrongUse('--check and --json need --out <file>.');
     }
     await writeStdout(scriptApiDeclaration);
     return 0;
@@ -66,9 +66,7 @@ export async function scriptPreloadCommand(
   cwd: string,
   options: ScriptFileOptions
 ): Promise<PlainExit> {
-  if (options.out === undefined) {
-    return await fail(options.json, 'Usage: archon script preload --out <file> [--check] [--json]');
-  }
+  if (options.out === undefined) throw new WrongUse();
   return writeEmbeddedText('preload', scriptApiPreloadSource, cwd, options.out, options);
 }
 

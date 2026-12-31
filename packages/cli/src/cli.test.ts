@@ -1336,16 +1336,11 @@ describe('a cleanup flag with no cleanup selected', () => {
 });
 
 describe('workflow read argument refusals', () => {
-  it.each([
-    ['status with a run id', ['status', 'abc123'], 'Usage: archon workflow status'],
-    ['get with an extra positional', ['get', 'abc123', 'extra'], 'Usage: archon workflow get'],
-    ['logs without a run id', ['logs'], 'Usage: archon workflow logs'],
-    ['logs with an extra positional', ['logs', 'abc123', 'extra'], 'Usage: archon workflow logs'],
-    ['logs with an unknown --format', ['logs', 'abc123', '--format', 'yaml'], '--format must be'],
-  ])('refuses %s', async (_label, args, refusal) => {
-    const result = await captureCli(['workflow', ...args, '--cwd', repoRoot]);
+  it('refuses logs with an unknown --format', async () => {
+    const argv = ['workflow', 'logs', 'abc123', '--format', 'yaml', '--cwd', repoRoot];
+    const result = await captureCli(argv);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(refusal);
+    expect(result.stderr).toContain('--format must be');
     expect(result.stdout).toBe('');
   });
 });
@@ -1748,34 +1743,6 @@ describe('workflow list arguments', () => {
     } finally {
       await removeTempTree(repo);
     }
-  });
-
-  it('rejects extra positionals with human-readable usage', async () => {
-    const result = await captureCli(['workflow', 'list', 'first', 'second', '--cwd', listRepo], {
-      ARCHON_HOME: jsonEnvelopeHome,
-    });
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Usage: archon workflow list [name] [--full] [--json]');
-    expect(result.stdout).toBe('');
-  });
-
-  it('rejects extra positionals with one JSON error envelope', async () => {
-    const { status, envelope } = await jsonError([
-      'workflow',
-      'list',
-      'first',
-      'second',
-      '--json',
-      '--cwd',
-      listRepo,
-    ]);
-
-    expect(status).toBe(1);
-    expect(envelope()).toEqual({
-      ok: false,
-      error: 'Usage: archon workflow list [name] [--full] [--json]',
-    });
   });
 
   it('reports an unknown workflow through the JSON error envelope', async () => {
@@ -2388,9 +2355,99 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 });
 
-describe('setup and chat argument refusals', () => {
+/** One wrong call of each command outside the operator table that checks its own arguments. */
+const WRONG_USES: readonly (readonly [command: string, args: string[], says?: string])[] = [
+  ['ai alias set', [], '--effort'],
+  ['ai alias unset', []],
+  ['ai default', [], 'Providers: '],
+  ['ai key set', [], 'Vendors: '],
+  ['ai login', ['anthropic'], 'Every stored credential has a name'],
+  ['ai logout', []],
+  ['ai tier set', ['huge'], 'small, medium, large'],
+  ['ai tier unset', []],
+  ['chat', ['']],
+  ['docs', ['a', 'b']],
+  ['event add', []],
+  ['event move', ['x']],
+  ['event remove', ['a', 'b']],
+  ['event set', ['a', 'b'], '--no-labellers'],
+  ['event source add', []],
+  ['event source remove', []],
+  ['event source set', ['x'], 'Pass what to set: --every'],
+  ['home backup-schedule', ['install'], 'Pass --to <dir> and --keep <n>.'],
+  ['home status', ['x']],
+  ['isolation cleanup schedule', ['install', 'x'], '--interval'],
+  ['metrics', ['a', 'b']],
+  ['pack bindings', ['x'], '--labellers'],
+  ['pack graph', []],
+  ['plugin add', []],
+  ['plugin list', ['x']],
+  ['project config', []],
+  ['provider add', []],
+  ['script preload', []],
+  ['script types', ['--check'], 'need --out <file>'],
+  ['skill add', ['a', 'b']],
+  ['skill export', []],
+  ['start execute', ['x']],
+  ['start inspect', []],
+  ['tracker sync', ['x']],
+  ['trigger add', []],
+  ['trigger drain', []],
+  ['trigger fire', [], '--delivery-id'],
+  ['trigger remove', []],
+  ['trigger schedule', ['install'], '--binding <file>'],
+  ['user link', ['x']],
+  ['user list', ['x']],
+  ['user role', ['x']],
+  ['workflow artifacts', []],
+  ['workflow attention', ['a', 'b']],
+  ['workflow dry-run', [], '--input-file'],
+  ['workflow event emit', ['--run-id', 'x'], '--type is required'],
+  ['workflow get', []],
+  ['workflow items', ['x'], '--after'],
+  ['workflow list', ['a', 'b']],
+  ['workflow logs', []],
+  ['workflow notice', []],
+  ['workflow result', ['x']],
+  ['workflow status', ['x'], 'archon workflow get <run-id>'],
+  ['workflow types', []],
+  ['workflow wait', ['x', '--item', 'y'], 'not both'],
+  ['workflow wake', ['schedule', 'install', 'x'], '--interval'],
+];
+
+describe('a command used wrongly', () => {
+  it.each(WRONG_USES)('%s %j shows the line of its --help', async (command, args, says = '') => {
+    const words = command.split(' ');
+    const result = await captureCli([...words, ...args, '--cwd', listRepo], {
+      ARCHON_HOME: jsonEnvelopeHome,
+    });
+    expect({ status: result.status, stdout: result.stdout }).toEqual({ status: 1, stdout: '' });
+    expect(result.stderr).toContain(says);
+    const usage = result.stderr.split('\n').filter(line => line.startsWith('Usage: archon '));
+    expect(usage).toHaveLength(1);
+    // `--help` indents the line, and puts a short line's description after it.
+    const line = usage[0]?.replace('Usage: archon ', '  ') ?? '';
+    expect(
+      renderHelpFor(words)
+        .split('\n')
+        .some(help => help === line || help.startsWith(`${line} `))
+    ).toBe(true);
+  });
+
   it.each([
-    ['chat with an empty message', ['chat', ''], 'Usage: archon chat'],
+    [['workflow', 'dry-run'], '--input-file'],
+    [['workflow', 'wake', 'schedule', 'install', 'x'], 'archon workflow wake'],
+    [['isolation', 'cleanup', 'schedule', 'install', 'x'], '--interval'],
+    [['plugin', 'list', 'x'], '--updates'],
+  ])('%j --json prints one document', async (argv, says) => {
+    const { status, envelope } = await jsonError([...argv, '--json', '--cwd', listRepo]);
+    expect(status).toBe(1);
+    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining(says) });
+  });
+});
+
+describe('setup argument refusals', () => {
+  it.each([
     ['an invalid setup --scope', ['setup', '--scope', 'bogus'], 'Invalid --scope: "bogus"'],
     [
       'setup --scope project outside a git repo',

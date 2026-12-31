@@ -32,6 +32,7 @@ import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 import { inspectedRun } from './trigger-receipt';
+import { WrongUse } from '../utils/wrong-use';
 
 const log = createLogger('cli.start');
 
@@ -263,11 +264,10 @@ export async function startCommand(
   const [id] = args;
   switch (action) {
     case 'inspect':
-      if (!id) throw new Error('Usage: archon start inspect <start-or-receipt-id>');
+      if (!id) throw new WrongUse();
       return inspectStart(host, id);
     case 'execute':
-      if (!id || !options.host)
-        throw new Error('Usage: archon start execute <start-id> --host <configured-host>');
+      if (!id || !options.host) throw new WrongUse();
       return executeStart(host, id, options.host);
     default:
       return unservedCommand({ positionals: ['start', action ?? ''] });

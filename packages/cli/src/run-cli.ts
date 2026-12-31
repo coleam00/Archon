@@ -9,6 +9,7 @@ import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './disp
 import { declaredCommand, MEMBER_OPEN_READS, modeOf, openToMember } from './accepted-flags';
 import type { CallerRefusal } from './help-table/command-refusals';
 import { CommandRefused, printRefusal } from './utils/print-refusal';
+import { WrongUse } from './utils/wrong-use';
 import {
   commandExit,
   resolveCliExitCode,
@@ -26,6 +27,7 @@ import { existsSync } from 'fs';
 import {
   type CliRouteContext,
   fail,
+  failWrongUse,
   getLog,
   printHelpFor,
   printUsageFor,
@@ -305,7 +307,7 @@ async function runParsedCommand(
       caller,
     });
   } catch (error) {
-    return await reportCommandError(error as Error, json);
+    return await reportCommandError(error as Error, json, { values, positionals });
   } finally {
     if (showUpdateNotice) printUpdateNotice();
     // Before the database closes: a run this process changed may owe its item's tracker.
@@ -387,9 +389,11 @@ async function callerRefusal(
 
 async function reportCommandError(
   err: Error,
-  json: boolean | undefined
+  json: boolean | undefined,
+  { values, positionals }: ParsedCliArgs
 ): Promise<CliExit | RunFailedExit> {
   if (err instanceof CommandRefused) return await printRefusal(err.refusal, json, err.print);
+  if (err instanceof WrongUse) return await failWrongUse(json, positionals, values, err.detail);
   // A detached child reports its run's own failure with a reserved status so its
   // launcher can tell that apart from a child that died before the run started.
   const exitCode = resolveCliExitCode(err);

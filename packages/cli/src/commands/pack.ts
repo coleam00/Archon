@@ -103,13 +103,8 @@ import {
 } from './pack-apply';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { refused } from '../utils/print-refusal';
-import {
-  defaultedLines,
-  type PackBindingsOptions,
-  type Target,
-  targetFrom,
-  USAGE,
-} from './pack-target';
+import { defaultedLines, type PackBindingsOptions, type Target, targetFrom } from './pack-target';
+import { WrongUse } from '../utils/wrong-use';
 
 export type { PackBindingsOptions } from './pack-target';
 
@@ -715,9 +710,6 @@ async function packBindings(
   );
 }
 
-const GRAPH_USAGE =
-  'Usage: archon pack graph <pack> [--cwd <checkout>] [--workflow-source <dir>] [--json]';
-
 /** The graph as plain lines; `--json` prints the read itself, which is the contract. */
 function graphText(graph: PackGraph, source: string, explicitSource: boolean): string {
   const lines = [
@@ -785,8 +777,7 @@ export async function packCommand(
 ): Promise<void> {
   const [packKey] = args;
   const graph = subcommand === 'graph';
-  if ((!graph && subcommand !== 'bindings') || !packKey || args.length !== 1)
-    throw new Error(graph ? GRAPH_USAGE : USAGE);
+  if ((!graph && subcommand !== 'bindings') || !packKey || args.length !== 1) throw new WrongUse();
   try {
     if (graph) await packGraph(packKey, options);
     else await packBindings(packKey, options, schedules);

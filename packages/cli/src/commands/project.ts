@@ -5,8 +5,7 @@ import { resolveProjectClaim, unknownProjectRefusal } from '@archon/core/operati
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import type { PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
-
-const USAGE = 'Usage: archon project config <id|name|key> [--json]';
+import { WrongUse } from '../utils/wrong-use';
 
 export interface ProjectCommandOptions {
   json?: boolean;
@@ -23,7 +22,7 @@ export async function projectCommand(
 ): Promise<PlainExit> {
   const { json } = opts;
   const [operand] = args;
-  if (args.length !== 1 || !operand) return await refuse(USAGE, json);
+  if (args.length !== 1 || !operand) throw new WrongUse();
   const { createCliCommandHost } = await import('../utils/command-host');
   const host = await createCliCommandHost();
   return projectConfigCommand(host.records.codebases, operand, { json });
