@@ -78,9 +78,11 @@ You get the open entries, `ready`, and then the changes after the cursor. If the
 
 Every level tells you, also the plain `--watch`:
 
-- `degraded` with the reason `not_reading` comes 30 to 40 seconds after the last completed read, whether the reads fail or hang. It comes once. The operator log has the cause.
+- `degraded` with the reason `not_reading` comes 30 to 40 seconds after the last completed read, whether the reads fail or hang. It comes once.
 - `reading` follows when the stream has caught up. What changed in between comes before it, so nothing is lost and you need not reconnect.
 - `degraded` with the reason `run_unreadable` means there may be gaps. The operator log names the run that could not be read. Fix it, then reconnect from a cursor before the gap.
+
+The cause of either is in the server's log for the HTTP stream. The CLI writes its log to stderr, but not with `--json`: there, start the same watch without `--json` to see it.
 
 So while a watch runs, its silence means that nothing in its scope needs you, except for what the stream never shows, such as `no_waker`. A watch that ended says nothing: start it again.
 
