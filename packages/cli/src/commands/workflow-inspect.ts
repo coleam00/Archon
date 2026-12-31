@@ -55,7 +55,8 @@ import {
   endedStartLines,
   type MissingTarget,
   missingRunLines,
-  missingStartFields,
+  missingRunRefusal,
+  missingStartField,
   type WaitingStart,
 } from './run-target';
 import { describeWaitingStart, startLabel } from './queued-start-text';
@@ -195,8 +196,8 @@ export function waitOutcomePayload(
       ok: false,
       runId,
       action: 'wait',
-      error: 'not_found',
-      ...missingStartFields(result),
+      ...missingStartField(result),
+      refusal: missingRunRefusal(resolvedId, result),
     } as const;
   return {
     ok: true,

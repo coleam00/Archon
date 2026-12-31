@@ -3,7 +3,6 @@
  * mapping parsed argv onto the workflow command module.
  */
 import type { CliCommandHost } from '../utils/command-host';
-import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 import type { CommandExit, PlainExit } from '../utils/exit-codes';
@@ -73,19 +72,11 @@ export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> 
     return await fail(json, 'Usage: archon workflow list [name] [--full] [--json]');
   }
   const list = await loadRoute(() => import('../commands/workflow-list'));
-  try {
-    await list.workflowListCommand(effectiveCwd, {
-      json,
-      name: positionals[2],
-      full: values.full as boolean | undefined,
-    });
-  } catch (error) {
-    if (json && error instanceof list.WorkflowListLookupError) {
-      await writeJsonLine({ ok: false, error: error.message, errors: error.loadErrors });
-      return 1;
-    }
-    throw error;
-  }
+  await list.workflowListCommand(effectiveCwd, {
+    json,
+    name: positionals[2],
+    full: values.full as boolean | undefined,
+  });
   return 0;
 }
 

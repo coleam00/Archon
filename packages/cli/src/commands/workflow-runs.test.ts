@@ -16,6 +16,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, type Mock } from 'bun:test';
 import { workflowRunsCommand } from './workflow-query';
 import { NODE_SUMMARY_EVENT_TYPES } from './workflow-node-summaries';
+import { workflowResultCommand } from './workflow-result';
 import { getLog } from './workflow-shared';
 
 const EMPTY_COUNTS = {
@@ -1089,4 +1090,25 @@ it('shows loop exclusions on attempts, runs and model summaries without inventin
   } finally {
     output.mockRestore();
   }
+});
+
+describe('workflow result', () => {
+  it('is refused when the run --project-of names is in no project', async () => {
+    const run = { id: 'reader', codebase_id: null, output_root: null };
+    const host = { deps: { store: { getWorkflowRun: async () => run } } };
+    await expect(
+      workflowResultCommand(
+        host as unknown as Parameters<typeof workflowResultCommand>[0],
+        'read',
+        'reader',
+        true
+      )
+    ).rejects.toMatchObject({
+      refusal: {
+        code: 'no_project',
+        message: 'reader: the run --project-of names belongs to no project',
+      },
+      print: { beside: { runId: 'read' } },
+    });
+  });
 });

@@ -4,16 +4,11 @@
  * file is found here; what a fire of it may do is `fireBinding`'s to decide.
  */
 import { shellWord } from '@archon/paths/shell-word';
-import { projectRefOf } from '@archon/core/operations/attention-queue';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
 import {
   oncePerCheckout,
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
-import {
-  ambiguousProjectNameMessage,
-  unknownProjectMessage,
-} from '@archon/core/services/project-reference';
-import { FireRefusedError } from '@archon/core/workflows/fire-binding';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { bindingProjectKey, launchProjectKey } from '@archon/core/workflows/run-ended';
 import {
@@ -23,6 +18,7 @@ import {
 } from '@archon/core/workflows/trigger-files';
 import { runProject } from '@archon/workflows/attention-queue';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { refused } from '../utils/print-refusal';
 import { installedTimers } from './installed-timers';
 import type { NativeScheduleOptions } from './native-schedule';
 
@@ -42,12 +38,12 @@ type RuleHost = Pick<WorkflowHost, 'deps' | 'records'>;
 
 /**
  * The pack a rule is named in: its own, else the calling node's.
- * @throws FireRefusedError when neither names one.
+ * @throws when neither names one, which is a wrong use of `--rule`.
  */
 export function packOf({ pack, rule }: RuleName, firing: Pick<FiringRun, 'pack'> | null): string {
   const key = pack ?? firing?.pack;
   if (key !== undefined) return key;
-  throw new FireRefusedError(
+  throw new Error(
     firing === null
       ? `--rule ${rule} names no pack, and only a node of a pack may leave it out. Write <pack>/${rule}.`
       : `--rule ${rule} names no pack, and the calling node names none either: its workflow is not in a pack, or its run was started by an older Archon. Write <pack>/${rule}.`
@@ -61,29 +57,26 @@ async function projectKeyFor(
   firing: FiringRun | null
 ): Promise<string> {
   if (spec !== undefined) {
-    const found = await projectRefOf(host.records.codebases, spec);
-    if (found.kind === 'found') return found.project.key;
-    throw new FireRefusedError(
-      found.kind === 'ambiguous'
-        ? ambiguousProjectNameMessage(spec, found.candidates)
-        : unknownProjectMessage(spec)
-    );
+    const found = await resolveTargetProject(host.records.codebases, spec);
+    if (found.ok) return found.project.key;
+    throw refused('trigger fire', found.refusal);
   }
   if (firing === null)
-    throw new FireRefusedError(
+    throw new Error(
       '--rule needs --project <project> outside a run: the same pack can be registered for several projects.'
     );
   const project = await runProject({ store: host.deps.store }, firing.run);
   if (project !== null) return project.key;
-  throw new FireRefusedError(
-    `Run ${firing.run.id} is in no project, so its pack's rules cannot be found. Pass --project <project>.`
-  );
+  throw refused('trigger fire', {
+    code: 'no_project',
+    message: `Run ${firing.run.id} is in no project, so its pack's rules cannot be found. Pass --project <project>.`,
+  });
 }
 
 /**
  * The file of the one registered rule `name` names in the project. Without a pack it is the
  * calling node's, and without `project` the calling run's.
- * @throws FireRefusedError naming what was found, when that is no rule or several.
+ * @throws the refusal of `trigger fire` naming what was found, when that is no rule or several.
  */
 export async function registeredRuleFile(
   host: RuleHost,
@@ -110,22 +103,24 @@ export async function registeredRuleFile(
   const [match, ...others] = matches;
   const wanted = `rule '${rule}' of pack '${pack}' in project '${project}'`;
   if (match === undefined)
-    throw new FireRefusedError(
-      notRegistered(wanted, pack, {
+    throw refused('trigger fire', {
+      code: 'unknown_rule',
+      message: notRegistered(wanted, pack, {
         similar: rules.filter(file => file.pack.key === pack || file.pack.binding === rule),
         unread: [
           ...unread.map(({ reason }) => reason),
           ...timers.flatMap(({ job }) => ('unreadable' in job ? job.unreadable : [])),
         ],
-      })
-    );
+      }),
+    });
   if (others.length > 0)
-    throw new FireRefusedError(
-      [
+    throw refused('trigger fire', {
+      code: 'rule_ambiguous',
+      message: [
         `${String(matches.length)} registered files are ${wanted}, so which one to fire is not clear. Fire the one you mean by its path (--binding <file>, or trigger.fire('<file>') in a script):`,
         ...matches.map(({ file }) => `  ${file}`),
-      ].join('\n')
-    );
+      ].join('\n'),
+    });
   return match.file;
 }
 

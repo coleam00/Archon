@@ -22,7 +22,15 @@ import {
   operatorDeclarations,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-declarations';
-import { COMMAND_OPERATIONS, type CommandMode, modeOf } from './accepted-flags';
+import {
+  COMMAND_OPERATIONS,
+  type CommandMode,
+  commandModesOf,
+  modeOf,
+  openToDryRun,
+  openToMember,
+} from './accepted-flags';
+import type { CallerRefusal } from './help-table/command-refusals';
 import { operationFlags } from './routes/operator-operations';
 import { kebab } from '@archon/core/operations/operation-names';
 import { SHARED_FLAGS } from './args';
@@ -397,6 +405,35 @@ function operationsFor(
   return [...calls, ...runs.map(name => ({ name, mode: selectorOf(name)?.mode ?? byDefault }))];
 }
 
+/** A command whose help says how it refuses: its path, and its refusals by who calls it. */
+export interface HelpCommand {
+  path: string;
+  byCaller: CallerRefusal['code'][];
+}
+
+/**
+ * The command mode the help of one command is about, when it can refuse. None for a group of
+ * commands or the index, and none where only operator operations are shown, whose refusals the
+ * operator table gives.
+ */
+function commandFor(
+  entries: readonly HelpEntry[],
+  { command, selected }: HelpSlice
+): HelpCommand | undefined {
+  const [entry] = entries;
+  if (command === undefined || entry === undefined || !isOneCommand(entries)) return undefined;
+  const path = pathOf(entry).join(' ');
+  const modes = selected === undefined ? commandModesOf(path) : [selected];
+  if (!modes.some(({ kind }) => kind === 'command')) return undefined;
+  const byCaller: HelpCommand['byCaller'] = [
+    ...(modes.every(openToMember) ? [] : (['not_permitted'] as const)),
+    ...(modes.every(openToDryRun) ? [] : (['dry_run'] as const)),
+  ];
+  return byCaller.length > 0 || commandExits(path, command).includes(REFUSAL_EXIT)
+    ? { path, byCaller }
+    : undefined;
+}
+
 /** The exit codes `path` declares, or those its command declares. */
 function commandExits(path: string, command: string): ExitCode[] {
   const declared: Readonly<Record<string, Readonly<Record<string, ExitCode>>>> = COMMAND_EXITS;
@@ -418,13 +455,18 @@ function exitCodesFor(entries: HelpEntry[], slice: HelpSlice): ExitCode[] {
   const own = selected?.kind === 'operation' ? [] : commandExits(path, command);
   const results: Partial<Record<OperatorOperationName, Readonly<Record<string, ExitCode>>>> =
     OPERATION_EXITS;
-  const declared = [
+  const listed = [
     ...own,
     ...operationsFor(entries, slice).flatMap(({ name }) => [
       REFUSAL_EXIT,
       ...Object.values(results[name] ?? {}),
     ]),
   ];
+  // Any command can refuse by who calls it. One with a 2 of its own keeps only that row.
+  const refuses =
+    commandFor(entries, slice) !== undefined &&
+    !listed.some(({ code }) => code === REFUSAL_EXIT.code);
+  const declared = refuses ? [...listed, REFUSAL_EXIT] : listed;
   if (declared.length === 0) return [];
   const plain = PLAIN_EXITS.filter(({ code }) => !declared.some(exit => exit.code === code));
   // A command and its operations share the refusal: one row says it once.
@@ -450,6 +492,15 @@ export function helpOperations(
   return operationsFor(selectEntries(slice.command, slice.subcommand), slice);
 }
 
+/** The command `renderHelpFor` prints the refusals of (`commandFor`). */
+export function helpCommand(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>> = {}
+): HelpCommand | undefined {
+  const slice = sliceOf(positionals, values);
+  return commandFor(selectEntries(slice.command, slice.subcommand), slice);
+}
+
 /** A titled block of help. */
 export interface HelpSection {
   title: string;
@@ -457,17 +508,20 @@ export interface HelpSection {
 }
 
 /**
- * What help says of an operation from the operator table. The table loads every operation's
- * implementation, so this module only takes the function (`help-table/operation-facts`), from a
- * caller that was asked for the help of one command.
+ * What help says from modules too heavy for startup: of an operation
+ * (`help-table/operation-facts`), and of a command's refusals (`help-table/command-refusals`).
+ * This module only takes the functions, from a caller that was asked for the help of one command.
  */
-export type OperationFacts = (operation: HelpOperation) => HelpSection[];
+export interface HelpFacts {
+  operation?: (operation: HelpOperation) => HelpSection[];
+  command?: (command: HelpCommand) => HelpSection[];
+}
 
 /** Render help for CLI positionals and the flags given with them (`sliceOf`). */
 export function renderHelpFor(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>> = {},
-  facts?: OperationFacts
+  facts: HelpFacts = {}
 ): string {
   const { command, subcommand, selected } = sliceOf(positionals, values);
   return renderHelp(command, subcommand, selected, facts);
@@ -477,13 +531,13 @@ export function renderHelpFor(
  * Render the help slice for `command`/`subcommand`. With no arguments the
  * output is the global index. With a (command, subcommand) tuple, only that
  * slice is shown: with a mode selected, only that mode's flags. `facts` adds the
- * sections of each operation one command's help is about.
+ * sections of the command, and of each operation, one command's help is about.
  */
 export function renderHelp(
   command?: string,
   subcommand?: string,
   selected?: CommandMode,
-  facts?: OperationFacts
+  facts: HelpFacts = {}
 ): string {
   const entries = selectEntries(command, subcommand);
   const sections: string[] = [];
@@ -509,7 +563,9 @@ export function renderHelp(
     title: 'Exit codes:',
     lines: exits.map(({ code, means }) => formatSpecLine(String(code), means)),
   });
-  if (facts !== undefined) operationsFor(entries, slice).flatMap(facts).forEach(add);
+  const refusing = commandFor(entries, slice);
+  if (refusing !== undefined) facts.command?.(refusing).forEach(add);
+  for (const operation of operationsFor(entries, slice)) facts.operation?.(operation).forEach(add);
   // One entry's own help also states the request it reads; a group's help lists many.
   const [only] = entries;
   const request = entries.length === 1 && only?.kind === 'command' ? only.request : undefined;

@@ -14,6 +14,7 @@ import {
   renderHelp,
   renderHelpFor,
 } from './help';
+import { callerRefusals, commandFacts } from './help-table/command-refusals';
 import { operationFacts, resultOutline } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
@@ -651,6 +652,7 @@ describe('exit codes in help', () => {
       {
         0: expect.stringContaining('needs attention'),
         1: expect.stringContaining('wait failed'),
+        2: refusal,
         3: expect.stringContaining('--timeout passed first'),
       },
     ],
@@ -687,7 +689,7 @@ describe('exit codes in help', () => {
       'the watch of a command',
       ['workflow', 'wake'],
       {},
-      { ...plain, 75: expect.stringContaining('Archon changed') },
+      { ...plain, 2: refusal, 75: expect.stringContaining('Archon changed') },
     ],
     [
       'every code of a command with subcommands',
@@ -714,8 +716,8 @@ describe('exit codes in help', () => {
       {},
       {
         ...plain,
-        2: expect.stringContaining('--by-model'),
-        4: expect.stringContaining('refused'),
+        2: refusal,
+        4: expect.stringContaining('some records were refused'),
       },
     ],
     [
@@ -734,14 +736,12 @@ describe('exit codes in help', () => {
     expect(exitCodes(['workflow', 'try'])).toEqual(exitCodes(['workflow', 'run']));
   });
 
+  it('lists the refusal of a command that only refuses by who calls it', () => {
+    expect(exitCodes(['doctor'])).toEqual({ ...plain, 2: refusal });
+  });
+
   it('prints no section for a group of commands, or a command that ends only with 0 or 1', () => {
-    for (const argv of [
-      [],
-      ['workflow'],
-      ['doctor'],
-      ['validate', 'workflows'],
-      ['workflow', 'test'],
-    ])
+    for (const argv of [[], ['workflow'], ['version'], ['workflow', 'status']])
       expect(exitCodes(argv), argv.join(' ')).toBeUndefined();
   });
 
@@ -765,7 +765,7 @@ describe('what the help of an operator command says from the operator table', ()
     values: Record<string, unknown> = {}
   ): Map<string, string> =>
     new Map(
-      renderHelpFor(argv, values, operationFacts)
+      renderHelpFor(argv, values, { operation: operationFacts, command: commandFacts })
         .split('\n\n')
         .map(block => {
           const [title = '', ...body] = block.trimEnd().split('\n');
@@ -790,7 +790,10 @@ describe('what the help of an operator command says from the operator table', ()
         deletes ?? undefined
       );
       expect(found.get(`Refusals${suffix} (refusal.code)`), name).toBe(
-        operationRefusals(operation)
+        [
+          ...operationRefusals(operation),
+          ...(operation.readOnly ? [] : [{ code: 'dry_run', ...callerRefusals.dry_run }]),
+        ]
           .map(({ code, meaning }) => formatSpecLine(code, meaning))
           .join('\n')
       );
@@ -841,6 +844,8 @@ describe('what the help of an operator command says from the operator table', ()
   it('says of workflow try what it says of the start it makes', () => {
     const facts = (argv: string[]): (string | undefined)[] => {
       const found = sections(argv);
+      // Beside its own refusals, which are only those by who calls it.
+      found.delete('Refusals (exit 2, refusal.code)');
       return factTitles(found).map(title => `${title}\n${found.get(title)}`);
     };
     expect(facts(['workflow', 'try'])).toEqual(facts(['workflow', 'run']));
@@ -855,7 +860,9 @@ describe('what the help of an operator command says from the operator table', ()
       [['workflow', 'attention'], { watch: true }],
     ] as const) {
       expect(helpOperations(argv, values)).toEqual([]);
-      expect(renderHelpFor(argv, values, operationFacts)).toBe(renderHelpFor(argv, values));
+      expect(renderHelpFor(argv, values, { operation: operationFacts })).toBe(
+        renderHelpFor(argv, values)
+      );
     }
     // A usage error prints the text without the table.
     expect(renderHelpFor(['workflow', 'abandon'])).not.toContain('Refusals');
@@ -1322,7 +1329,9 @@ describe('CLI help output', () => {
       expect(viaHelp.status).toBe(0);
       expect(viaFlag.status).toBe(0);
       expect(viaHelp.stdout).toBe(viaFlag.stdout);
-      expect(viaFlag.stdout).toBe(`${renderHelpFor(argv, {}, operationFacts)}\n`);
+      expect(viaFlag.stdout).toBe(
+        `${renderHelpFor(argv, {}, { operation: operationFacts, command: commandFacts })}\n`
+      );
     }
   });
 

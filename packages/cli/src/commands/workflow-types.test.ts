@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -94,6 +95,17 @@ describe('workflow types', () => {
       const noOut = run('sorter', '--json');
       expect(noOut.status).toBe(1);
       expect(JSON.parse(noOut.stdout)).toMatchObject({ ok: false });
+
+      const twin = join(repo, '.archon', 'workflows', 'beta', 'sorter');
+      mkdirSync(twin, { recursive: true });
+      writeFileSync(join(twin, 'sorter.yaml'), workflow('low'));
+      const several = run('sorter', '--out', 'several.gen.ts', '--json');
+      expect(several.status).toBe(2);
+      expect(JSON.parse(several.stdout)).toMatchObject({
+        ok: false,
+        refusal: { code: 'workflow_ambiguous' },
+      });
+      rmSync(twin, { recursive: true });
 
       // A home workflow read past a broken project file: the file is named beside the result.
       mkdirSync(join(root, 'home', 'workflows'), { recursive: true });

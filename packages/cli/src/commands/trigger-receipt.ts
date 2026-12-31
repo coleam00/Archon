@@ -5,6 +5,7 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-drain-error';
 import { type CurrentStart, currentStart, isDeadRun } from '@archon/core/workflows/start-state';
+import type { Refusal } from '@archon/core/operations/operation';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import type {
   HeldStart,
@@ -41,6 +42,7 @@ import {
   type StartName,
 } from '@archon/workflows/start-commands';
 import { drainCommand } from '@archon/workflows/trigger-commands';
+import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 
 /** The holds that keep the receipt's waiting starts, each once. */
@@ -129,7 +131,8 @@ export function inspectedRun(run: WorkflowRun | null) {
  * What a fire answers, a first one and a repeat of its delivery alike: from where its start stands
  * now, a retry or a restart of it included (`currentStart`). A start that is under way, did its
  * work or was skipped on purpose prints its newest receipt, with the holds that keep it and its
- * run. Any other throws with what happened and what to do, so no caller takes it for started.
+ * run. Any other is refused or throws, with what happened and what to do, so no caller takes it
+ * for started.
  */
 export async function answerFire(host: WorkflowHost, receiptId: string): Promise<void> {
   const { store } = host.deps;
@@ -142,6 +145,7 @@ export async function answerFire(host: WorkflowHost, receiptId: string): Promise
   const holds = receiptHolds(await store.listHeldStarts(), start.receiptId, bindings);
   const answer = await answerOf(store, start, holds.length > 0, fired.deliveryId);
   if ('failure' in answer) throw new Error(answer.failure.join('\n  '));
+  if ('refusal' in answer) throw refused('trigger fire', answer.refusal);
   const notes = [
     ...(start.receiptId === receiptId
       ? []
@@ -162,8 +166,17 @@ export async function answerFire(host: WorkflowHost, receiptId: string): Promise
   });
 }
 
-/** A success and what to say of it, or the lines of a failure: what happened, what to do, why. */
-type FireAnswer = { note?: string } | { failure: string[] };
+/**
+ * A success and what to say of it, or the lines of a failure: what happened, what to do, why. A
+ * start Archon decided not to run is refused; one that did not go well is a failure.
+ */
+type FireAnswer = { note?: string } | { failure: string[] } | { refusal: FireRefusal };
+
+interface FireRefusal extends Refusal {
+  code: 'refused' | 'withdrawn' | 'replaced' | 'unmatched';
+  startId: string | null;
+  receiptId: string;
+}
 
 async function answerOf(
   store: WorkflowHost['deps']['store'],
@@ -175,6 +188,9 @@ async function answerOf(
   const binding = receipt?.bindings.find(candidate => candidate.bindingId === bindingId);
   const startId = binding?.startId ?? null;
   const name = startSubject({ startId, receiptId });
+  const refuse = (code: FireRefusal['code'], lines: string[]): FireAnswer => ({
+    refusal: { code, message: lines.join('\n  '), startId, receiptId },
+  });
   switch (state.status) {
     case 'pending':
       if (state.problem === null || state.preparing || held) return {};
@@ -202,37 +218,32 @@ async function answerOf(
     case 'skipped':
       return { note: 'This start was skipped, as its binding asks (overlap: skip); nothing runs.' };
     case 'refused':
-      return {
-        failure: [
-          `${name} was refused, so nothing runs.`,
-          retryOrRouteLine(
-            { startId, receiptId, bindingId },
-            state.refused.refusal,
-            binding !== undefined && refusedBindingRetryable(binding)
-          ),
-          ...repeatLines(deliveryId),
-          cause(state.refused.reason),
-        ],
-      };
+      return refuse('refused', [
+        `${name} was refused, so nothing runs.`,
+        retryOrRouteLine(
+          { startId, receiptId, bindingId },
+          state.refused.refusal,
+          binding !== undefined && refusedBindingRetryable(binding)
+        ),
+        ...repeatLines(deliveryId),
+        cause(state.refused.reason),
+      ]);
     case 'withdrawn':
-      return {
-        failure: [
-          `${name} was withdrawn, so nothing runs.`,
-          'if the work is wanted after all, fire it with a new delivery id',
-        ],
-      };
+      return refuse('withdrawn', [
+        `${name} was withdrawn, so nothing runs.`,
+        'if the work is wanted after all, fire it with a new delivery id',
+      ]);
     case 'replaced':
-      return {
-        failure: [
-          `${name} ${replacedStartText(state.by)}.`,
-          `show what replaced it: archon workflow get ${state.by}`,
-          'if the work is wanted after all, fire it with a new delivery id',
-        ],
-      };
+      return refuse('replaced', [
+        `${name} ${replacedStartText(state.by)}.`,
+        `show what replaced it: archon workflow get ${state.by}`,
+        'if the work is wanted after all, fire it with a new delivery id',
+      ]);
     case 'unmatched':
-      return {
-        failure: [`Receipt ${receiptId} is retained, but it starts nothing.`, cause(state.reason)],
-      };
+      return refuse('unmatched', [
+        `Receipt ${receiptId} is retained, but it starts nothing.`,
+        cause(state.reason),
+      ]);
     case 'unreadable':
       return {
         failure: [

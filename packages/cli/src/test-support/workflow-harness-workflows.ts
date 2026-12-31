@@ -18,6 +18,7 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 mock.module('@archon/workflows/fixture-runner', () => ({
+  NoFixturesError: realFixtureRunner.NoFixturesError,
   ignoredFixtureLines: realFixtureRunner.ignoredFixtureLines,
   runFixtures: mock(() => Promise.resolve({ results: [], passed: 0, failed: 0, ignored: [] })),
   formatFixtureReport: mock(() => 'FIXTURE REPORT'),

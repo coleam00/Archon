@@ -30,6 +30,7 @@ import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
+import { answered } from '../test-support/answered';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 import { type QueuedStart, queuedStartLines } from './queued-start-text';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
@@ -1455,19 +1456,20 @@ describe('workflowGetCommand', () => {
     }
   );
 
-  it('exits 1 for a missing run, with {ok:false, error:not_found} under --json', async () => {
+  it('refuses a missing run, on stdout, with nothing beside the refusal under --json', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null);
 
-    // Exit 1 so `get <id> && ...` and CI checks react to a missing run.
-    expect(await workflowGetCommand(createTestWorkflowHost(), 'nope')).toBe(1);
-    expect(await workflowGetCommand(createTestWorkflowHost(), 'nope', true)).toBe(1);
+    const get = (json: boolean) =>
+      answered(workflowGetCommand(createTestWorkflowHost(), 'nope', json), json);
+    expect(await get(false)).toBe(2);
+    expect(consoleSpy.mock.calls).toEqual([['Workflow run not found: nope']]);
+    expect(await get(true)).toBe(2);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
-      runId: 'nope',
-      error: 'not_found',
+      refusal: { code: 'unknown_run', message: 'Workflow run not found: nope' },
     });
   });
 
@@ -1514,15 +1516,16 @@ describe('workflowGetCommand', () => {
       });
     });
 
-    it('stays not_found for a withdrawn start, and says it was withdrawn', async () => {
+    it('refuses a withdrawn start as an unknown run, and says it was withdrawn', async () => {
       const { host } = startHost({ status: 'withdrawn' });
-      expect(await workflowGetCommand(host, id, true)).toBe(1);
+      expect(await answered(workflowGetCommand(host, id, true))).toBe(2);
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
-        runId: id,
-        error: 'not_found',
-        message: 'The start was withdrawn before it ran.',
-        start: { status: 'withdrawn', receiptId: null },
+        refusal: {
+          code: 'unknown_run',
+          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+          start: { status: 'withdrawn', receiptId: null },
+        },
       });
     });
   });
@@ -2774,8 +2777,7 @@ describe('workflowGetCommand', () => {
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       runId: 'run-v',
-      error: 'workflow_events_unavailable',
-      message: `Failed to list workflow events: ${lost}`,
+      error: `Workflow run events unavailable: Failed to list workflow events: ${lost}`,
     });
   });
 });

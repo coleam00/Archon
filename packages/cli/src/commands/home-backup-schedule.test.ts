@@ -15,7 +15,9 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
+import type { CommandRefused } from '../utils/print-refusal';
 import {
+  homeBackupScheduleCommand,
   homeBackupScheduleConfig,
   homeBackupScheduleStatus,
   homeBackupScheduleTarget,
@@ -72,29 +74,31 @@ const settings = () => ({ to, keep: '3' });
 describe('install', () => {
   test('refuses a PostgreSQL install with the backup operation reason and installs nothing', async () => {
     process.env.DATABASE_URL = 'postgresql://scratch.invalid/archon';
-    const outcome = await installHomeBackupSchedule(settings(), scheduler);
-    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'store_not_copyable' } });
-    expect(outcome.ok ? '' : outcome.refusal.message).toContain('pg_dump');
+    await expect(installHomeBackupSchedule(settings(), scheduler)).rejects.toMatchObject({
+      refusal: { code: 'store_not_copyable', message: expect.stringContaining('pg_dump') },
+      print: { beside: { action: 'home backup-schedule install' } },
+    });
     expect(existsSync(scheduler.launchAgentsDirectory ?? '')).toBe(false);
   });
 
   test('refuses a destination inside the home unless it is meant', async () => {
     const inside = { to: join(home, 'backups'), keep: '1' };
-    expect(await installHomeBackupSchedule(inside, scheduler)).toMatchObject({
-      ok: false,
+    await expect(installHomeBackupSchedule(inside, scheduler)).rejects.toMatchObject({
       refusal: { code: 'destination_inside_home' },
     });
     expect(
       await installHomeBackupSchedule({ ...inside, 'inside-home': true }, scheduler)
-    ).toMatchObject({ ok: true });
+    ).toMatchObject({ text: expect.stringContaining('Installed') });
   });
 
   test("refuses a key the job's environment would not hold, naming it but not its value", async () => {
     const value = 'inline-app-key-7566';
     process.env.GITHUB_APP_PRIVATE_KEY = value;
-    const outcome = await installHomeBackupSchedule(settings(), scheduler);
-    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'setting_outside_home_env' } });
-    const message = outcome.ok ? '' : outcome.refusal.message;
+    const { refusal } = (await installHomeBackupSchedule(settings(), scheduler).catch(
+      (error: unknown) => error
+    )) as CommandRefused;
+    expect(refusal.code).toBe('setting_outside_home_env');
+    const { message } = refusal;
     expect(message).toContain('GITHUB_APP_PRIVATE_KEY');
     expect(message).toContain(join(home, '.env'));
     expect(message).not.toContain(value);
@@ -102,7 +106,19 @@ describe('install', () => {
 
     // The same key in the home's `.env` is what the job sees too.
     await writeFile(join(home, '.env'), `GITHUB_APP_PRIVATE_KEY=${value}\n`);
-    expect(await installHomeBackupSchedule(settings(), scheduler)).toMatchObject({ ok: true });
+    expect((await installHomeBackupSchedule(settings(), scheduler)).text).toContain('Installed');
+  });
+
+  test('refuses to replace a job that differs, naming the action beside the refusal', async () => {
+    await installHomeBackupSchedule(settings(), scheduler);
+    const install = homeBackupScheduleCommand(['install'], { ...settings(), keep: '4' }, scheduler);
+    await expect(install).rejects.toMatchObject({
+      refusal: {
+        code: 'schedule_differs',
+        message: expect.stringContaining('archon home backup-schedule remove'),
+      },
+      print: { beside: { action: 'home backup-schedule install' } },
+    });
   });
 
   test('refuses a count that is not a whole number of at least one', async () => {
@@ -115,7 +131,7 @@ describe('install', () => {
 
   test("installs a keyed job whose argv holds every setting, this install's schedule id among them", async () => {
     const outcome = await installHomeBackupSchedule({ ...settings(), interval: '3600' }, scheduler);
-    expect(outcome).toMatchObject({ ok: true });
+    expect(outcome.text).toContain('Installed');
     const scheduleId = homeBackupScheduleTarget().id;
     const config = homeBackupScheduleConfig({ to, keep: 3, insideHome: false, scheduleId }, 3600);
     expect(config.programArguments.slice(scheduledCliProgramArguments().length)).toEqual([
@@ -178,10 +194,7 @@ describe('status', () => {
   test('says when the job has not run, and what its last run did or why it failed', async () => {
     await installHomeBackupSchedule(settings(), scheduler);
     const target = homeBackupScheduleTarget();
-    const text = async () => {
-      const outcome = await homeBackupScheduleStatus(scheduler);
-      return outcome.ok ? outcome.text : outcome.refusal.message;
-    };
+    const text = async () => (await homeBackupScheduleStatus(scheduler)).text;
     expect(await text()).toContain(`backing up every 86400s to ${to} and keeping its newest 3`);
     expect(await text()).toContain('It has not run yet.');
     expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
@@ -215,7 +228,6 @@ describe('status', () => {
     expect(await text()).toContain(`Its last run, at ${at}, failed: copy_failed: quick_check`);
     const json = await homeBackupScheduleStatus(scheduler);
     expect(json).toMatchObject({
-      ok: true,
       result: { installed: true, registered: true, lastResult: { ok: false } },
     });
 
@@ -229,7 +241,7 @@ describe('status', () => {
     });
     expect(await text()).toContain('It has not run yet.');
     const shown = await homeBackupScheduleStatus(scheduler);
-    expect(shown.ok && 'lastResult' in shown.result).toBe(false);
+    expect('lastResult' in shown.result).toBe(false);
 
     await writeFile(record(target), '{"at": 1}');
     expect(await text()).toContain('Its last-result record does not read');
@@ -240,7 +252,6 @@ describe('status', () => {
     const target = homeBackupScheduleTarget();
     await writeHomeBackupScheduleRecord(record(target), { key: 'k', at, ok: true, to, keep: 3 });
     expect(await removeHomeBackupSchedule(scheduler)).toMatchObject({
-      ok: true,
       result: { removed: true },
     });
     expect(await inspectInstalledSchedule(target, scheduler)).toBeUndefined();

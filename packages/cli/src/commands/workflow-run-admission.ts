@@ -26,6 +26,7 @@ import {
   emitParseWarnings,
 } from './workflow-run-preflight';
 import { cliUserIdOf, resolveCliUser, type CliUser } from '../utils/cli-user';
+import { refused } from '../utils/print-refusal';
 
 /** One attempt of `executeResumedRun`, or a dry run's selection. */
 export interface OwnedRunRequest {
@@ -150,7 +151,11 @@ async function discoverRunWorkflows(
   }
 
   if (workflowEntries.length === 0 && errors.length === 0) {
-    throw new Error('No workflows found in .archon/workflows/');
+    const message = 'No workflows found in .archon/workflows/';
+    // Only a dry run looks its workflow up by name.
+    throw options.continuationRun === undefined
+      ? refused('workflow dry-run', { code: 'unknown_workflow', message })
+      : new Error(message);
   }
   return { workflowEntries, errors };
 }
@@ -171,9 +176,11 @@ function workflowNotFoundError(
     workflowEntries.map(entry => entry.workflow)
   );
   const suggestedWorkflows = suggestions.map(name => `  - ${name}`).join('\n');
-  return new Error(
-    `Workflow '${workflowName}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`
-  );
+  // Only a dry run looks its workflow up by name.
+  return refused('workflow dry-run', {
+    code: 'unknown_workflow',
+    message: `Workflow '${workflowName}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`,
+  });
 }
 
 /** Admit a resumed run to execute: it needs the run it continues. */

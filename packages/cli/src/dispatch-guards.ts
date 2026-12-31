@@ -6,21 +6,23 @@
  * loading, provider registration, `main()` invocation) — so tests can pin
  * their messages in-process instead of paying a full interpreter startup per
  * case. Each guard returns the error message to print before exiting 1, or
- * undefined when the invocation is allowed.
+ * undefined when the invocation is allowed; `rejectInDryRun`, which refuses by
+ * who calls, returns a refusal instead.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
   DID_YOU_MEAN,
-  DRY_RUN_COMMANDS,
   NO_JSON_REASONS,
   UNADVERTISED_PATHS,
   declaredCommand,
   hasOwnDocument,
   modeOf,
+  openToDryRun,
 } from './accepted-flags';
 import type { CliFlag } from './args';
+import type { CallerRefusal } from './help-table/command-refusals';
 import { type Declarations, operationFlags, operationUsage } from './routes/operator-operations';
 
 /**
@@ -178,21 +180,20 @@ export function rejectFlags(
 
 /**
  * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
- * change the install: an operation not declared `readOnly`, or a command `DRY_RUN_COMMANDS`
- * does not list.
+ * change the install (`openToDryRun`).
  */
 export function rejectInDryRun(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
   declarations?: Declarations
-): string | undefined {
+): CallerRefusal | undefined {
   const mode = modeOf(positionals, values, declarations);
-  const allowed =
-    mode?.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode?.path ?? '');
-  if (allowed) return undefined;
-  return (
-    `Error: archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
-    'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
-    'To test the steps after it, stub the node that calls it.'
-  );
+  if (mode !== undefined && openToDryRun(mode)) return undefined;
+  return {
+    code: 'dry_run',
+    message:
+      `archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
+      'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
+      'To test the steps after it, stub the node that calls it.',
+  };
 }

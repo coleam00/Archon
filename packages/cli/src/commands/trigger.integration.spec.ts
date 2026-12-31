@@ -607,7 +607,9 @@ describe('trigger durable execution', () => {
       // The run fires into the other project with no item while that project is unregistered
       // and again once it is registered, and in between with an item named. Each refusal is
       // before a receipt.
-      await expect(fire(host, { config: otherConfig }, node)).rejects.toThrow();
+      await expect(fire(host, { config: otherConfig }, node)).rejects.toMatchObject({
+        refusal: { code: 'fire_refused' },
+      });
       const [other] = await fire(
         host,
         { config: otherConfig, deliveryId: 'delivery-1', item: 'item-1' },
@@ -615,7 +617,9 @@ describe('trigger durable execution', () => {
       );
       // A redelivery of the accepted start replays, though it names no item.
       expect(await fire(host, { config: otherConfig, deliveryId: 'delivery-1' }, node)).toEqual([]);
-      await expect(fire(host, { config: otherConfig }, node)).rejects.toThrow();
+      await expect(fire(host, { config: otherConfig }, node)).rejects.toMatchObject({
+        refusal: { code: 'fire_refused' },
+      });
       for (const requestId of [first, other])
         expect((await execute(host, fixture.hostId, String(requestId))).success).toBe(true);
     });
@@ -635,7 +639,10 @@ describe('trigger durable execution', () => {
     const fixture = await heldTriggerRun('priority');
     fixture.writeWorkflow('echo done');
     await inProcess(fixture.archonHome, async host => {
-      await expect(fixture.fire(host, { noItem: true, priority: true })).rejects.toThrow();
+      // A flag that asks for the impossible is a wrong use, not a refusal.
+      await expect(fixture.fire(host, { noItem: true, priority: true })).rejects.toMatchObject({
+        code: 'priority_without_item',
+      });
       expect(fixture.requests()).toEqual([]);
       const [requestId] = await fixture.fire(host, { item: 'urgent', priority: true });
       expect((await execute(host, fixture.hostId, String(requestId))).success).toBe(true);
