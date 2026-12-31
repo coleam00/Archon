@@ -1,5 +1,5 @@
 /**
- * Resume of workflow runs: finding a chat conversation's resumable run, the resume compare-and-swap,
+ * Resume of workflow runs: finding a chat conversation's resumable runs, the resume compare-and-swap,
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
@@ -98,42 +98,6 @@ export async function listResumableRunsForConversation(
     params
   );
   return result.rows.map(run => normalizeWorkflowRun(run));
-}
-
-/**
- * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
- * codebase). The orchestrator (all platforms) continues one only when it is the single run a
- * chat message could continue; with more than one it continues none and lists them. Codebase
- * scope prevents cross-project resume on persistent chat conversation IDs (chat_id,
- * Slack thread, etc.).
- *
- * The order (paused first, then newest within a status) only orders that listing.
- */
-export async function listResumableRunsByParentConversation(
-  workflowName: string,
-  parentConversationId: string,
-  codebaseId: string
-): Promise<WorkflowRun[]> {
-  try {
-    const params: unknown[] = [workflowName, parentConversationId, codebaseId];
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE workflow_name = $1
-         AND parent_conversation_id = $2
-         AND codebase_id = $3
-         AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
-       ORDER BY CASE WHEN status = $${String(params.push(workflowRunStatusSchema.enum.paused))} THEN 0 ELSE 1 END, started_at DESC`,
-      params
-    );
-    return result.rows.map(normalizeWorkflowRun);
-  } catch (error) {
-    throw storeFailure(
-      error,
-      'db.workflow_run_list_resumable_by_parent_failed',
-      'Failed to list resumable runs by parent conversation',
-      { workflowName, parentConversationId, codebaseId }
-    );
-  }
 }
 
 type PriorRunRow = Pick<WorkflowRunRow, 'metadata' | 'files_retired_at' | 'working_path'> & {
