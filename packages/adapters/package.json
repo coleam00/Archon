@@ -24,7 +24,6 @@
     "@archon/paths": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@hono/zod-openapi": "^1.4.0",
     "zod": "^4.4.3"
   },
   "peerDependencies": {

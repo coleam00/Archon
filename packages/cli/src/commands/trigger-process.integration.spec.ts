@@ -433,7 +433,7 @@ describe('trigger durable execution', () => {
       ingressScript,
       `
       import { createHmac } from 'node:crypto';
-      import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
+      import { OpenAPIHono } from ${JSON.stringify(Bun.resolveSync('@hono/zod-openapi', join(packagesRoot, 'server')))};
       import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
@@ -603,7 +603,7 @@ nodes:
       standardScript,
       `
       import { createHmac } from 'node:crypto';
-      import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
+      import { OpenAPIHono } from ${JSON.stringify(Bun.resolveSync('@hono/zod-openapi', join(packagesRoot, 'server')))};
       import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};

@@ -31,7 +31,6 @@
         "@archon/paths": "workspace:*",
         "@archon/providers": "workspace:*",
         "@archon/workflows": "workspace:*",
-        "@hono/zod-openapi": "^1.4.0",
         "zod": "^4.4.3",
       },
       "peerDependencies": {
@@ -77,7 +76,6 @@
         "@archon/providers": "workspace:*",
         "@archon/workflows": "workspace:*",
         "@clack/prompts": "^1.0.0",
-        "@hono/zod-openapi": "^1.4.0",
         "dotenv": "^17.2.3",
         "github-slugger": "^2.0.0",
         "yaml": "^2.9.0",
