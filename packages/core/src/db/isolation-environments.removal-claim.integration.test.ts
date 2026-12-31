@@ -270,6 +270,15 @@ describe('worktree removal claims on SQLite', () => {
     await withCheckoutRemoval(env, { force: true }, markDestroyed => markDestroyed());
     await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
     expect(await runState(runId)).toEqual({ status: 'failed', resumedEvents: 0 });
+    // On a pull request's head the refusal names what starts its work again, not a restart.
+    const onHead = await seedRun(env.working_path, 'failed', { pr_head: { pr: { number: 7 } } });
+    const refusal: unknown = await resumeWorkflowRun(onHead).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      name: 'ResumeCheckoutReleasedError',
+      restartCommand: undefined,
+      message: expect.stringContaining('start its work again with a new event its binding matches'),
+    });
+    expect(String(refusal)).not.toContain('workflow restart');
   });
 
   test('a paused run resumed while the removal claim is held is refused and stays paused', async () => {

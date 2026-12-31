@@ -40,8 +40,9 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
- *   may still clear; once it is gone the run can only be restarted from its record.
- *   `restartCommand` is the restart its message names: for a sub-run, its parent's.
+ *   may still clear; once it is gone the run's work can only be started again.
+ *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none for a
+ *   run on a pull request's head, which no restart from its record reads.
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
@@ -74,8 +75,8 @@ export type ResumeRefusal =
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'held'; message: string; holds: readonly Hold[] }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
-  | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
+  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand?: string }
+  | { kind: 'checkout_missing'; path: string; message: string; restartCommand?: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
   | { kind: 'source_unavailable'; message: string; restartCommand?: string };
 

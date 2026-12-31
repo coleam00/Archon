@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { unreadableStartRef } from '@archon/workflows/attention-item-refs';
+import { undrainedStartRef, unreadableStartRef } from '@archon/workflows/attention-item-refs';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -244,12 +244,48 @@ describe('a run end on a trigger host', () => {
     const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
     expect(text).toContain('archon trigger drain --host other-host');
 
+    const undrainedRef = undrainedStartRef(request?.id ?? '');
+    const openByRef = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+      '--json',
+    ]);
+    expect(openByRef.exitCode, openByRef.stderr).toBe(0);
+    expect(JSON.parse(openByRef.stdout)).toMatchObject({
+      ok: true,
+      item: { ref: undrainedRef, kind: 'undrained_start' },
+    });
+
     // ARCHON_TRIGGER_HOST makes other-host this install's own, so a wake pass drains it.
     const pinned = { ARCHON_TRIGGER_HOST: 'other-host' };
     await fixture.cli(route.wake, ['workflow', 'wake'], pinned);
     expect(queued()).toEqual([{ status: 'admitted' }]);
     await fixture.settle(pinned);
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\nran\n');
+
+    // Once admitted, the same ref says the item is closed rather than unknown.
+    const closedByRef = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+    ]);
+    expect(closedByRef.exitCode).not.toBe(0);
+    expect(closedByRef.stderr).toContain(`Item '${undrainedRef}' is no longer open.`);
+    const closedJson = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+      '--json',
+    ]);
+    expect(closedJson.exitCode).not.toBe(0);
+    expect(JSON.parse(closedJson.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'item_closed' },
+    });
   });
 });
 
