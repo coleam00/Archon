@@ -12,6 +12,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import { setOpenPullRequestSource } from '@archon/core/services/open-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -61,7 +62,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { cliPullRequestReader } from '../utils/command-host';
+import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
@@ -588,6 +589,9 @@ export async function cliOperatorDeps(
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
   // A CLI wakes no runs, so an answer reports whether a waker on the install does.
   const hostWaking = 'wakes_none';
+  // Set here and not in `loadRoute`: only the caller knows the environment that may name the
+  // plugins, and every CLI path to a worktree cleanup builds these deps.
+  setOpenPullRequestSource(cliOpenPullRequestReads(forgeTrustedEnv));
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
