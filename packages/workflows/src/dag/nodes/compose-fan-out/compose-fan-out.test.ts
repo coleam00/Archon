@@ -834,7 +834,7 @@ ${
       'and a codex all_done node hit the same limit',
       [
         '  - id: record',
-        "    prompt: 'record $work.output'",
+        "    prompt: 'record failure'",
         '    provider: codex',
         '    depends_on: [work]',
         '    trigger_rule: all_done',
