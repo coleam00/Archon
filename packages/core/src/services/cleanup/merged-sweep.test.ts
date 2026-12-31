@@ -28,7 +28,7 @@ import {
   mockGetPrState,
   mockGetPrsForCommit,
   mockGithubRemote,
-  mockExecFileAsync,
+  mockCommitOf,
   mockLiveRunOwner,
   mockGetById,
   mockLoadRepoConfig,
@@ -650,10 +650,9 @@ describe('commit-associated PR cleanup', () => {
     'tries the other distinct tip after %s evidence',
     async first => {
       // The worktree HEAD and the branch tip resolve to two distinct commits.
-      mockExecFileAsync.mockImplementation(async (_file, args) => ({
-        stdout: (args.includes('HEAD^{commit}') ? 'a' : 'b').repeat(40),
-        stderr: '',
-      }));
+      mockCommitOf.mockImplementation(async (_path, rev) =>
+        (rev === 'HEAD' ? 'a' : 'b').repeat(40)
+      );
       mockGetPrsForCommit
         .mockResolvedValueOnce(
           first === 'NONE'
@@ -830,16 +829,10 @@ describe('commit-associated PR cleanup', () => {
     mockLocalBranchExists.mockResolvedValue(refExists);
     if (refExists) mockWorktreeExists.mockResolvedValue(false);
     await sweepMerged('codebase-1', '/workspace/repo');
-    expect(mockExecFileAsync).toHaveBeenCalledWith(
-      'git',
-      [
-        '-C',
-        refExists ? '/workspace/repo' : '/workspace/repo/worktrees/local-feature',
-        'rev-parse',
-        '--verify',
-        refExists ? 'refs/heads/local-feature^{commit}' : 'HEAD^{commit}',
-      ],
-      expect.any(Object)
+    expect(mockCommitOf).toHaveBeenCalledTimes(1);
+    expect(mockCommitOf).toHaveBeenCalledWith(
+      refExists ? '/workspace/repo' : '/workspace/repo/worktrees/local-feature',
+      refExists ? 'refs/heads/local-feature' : 'HEAD'
     );
   });
 
@@ -908,10 +901,7 @@ describe('commit-associated PR cleanup', () => {
     async ({ unknownTip, other }) => {
       const head = 'a'.repeat(40);
       const branch = 'b'.repeat(40);
-      mockExecFileAsync.mockImplementation(async (_file, args) => ({
-        stdout: args.includes('HEAD^{commit}') ? head : branch,
-        stderr: '',
-      }));
+      mockCommitOf.mockImplementation(async (_path, rev) => (rev === 'HEAD' ? head : branch));
       mockGetPrsForCommit.mockImplementation(async sha => {
         if (sha === (unknownTip === 'head' ? head : branch)) return { state: 'UNKNOWN_COMMIT' };
         if (other === 'NONE' || other === 'UNAVAILABLE') return { state: other };
@@ -948,11 +938,26 @@ describe('commit-associated PR cleanup', () => {
     expect(mockDestroy).not.toHaveBeenCalled();
   });
 
+  // A pull request that covers the other tip must not let the worktree go.
+  test.each(['HEAD', 'refs/heads/local-feature'])(
+    'a tip that names no commit is an error, never skipped: %s',
+    async missing => {
+      mockCommitOf.mockImplementation(async (_path, rev) =>
+        rev === missing ? undefined : 'a'.repeat(40)
+      );
+      const result = await sweepMerged('codebase-1', '/workspace/repo');
+      expect(result.errors).toEqual([
+        { branchName: 'local-feature', error: expect.stringContaining(missing) },
+      ]);
+      expect(result.removed).toEqual([]);
+      expect(mockDestroy).not.toHaveBeenCalled();
+    }
+  );
+
   test.each(['resolution', 'coverage'] as const)(
     'reports failed %s without removal',
     async failure => {
-      if (failure === 'resolution')
-        mockExecFileAsync.mockRejectedValue(new Error('cannot inspect'));
+      if (failure === 'resolution') mockCommitOf.mockRejectedValue(new Error('cannot inspect'));
       else mockIsRevCoveredBy.mockRejectedValue(new Error('cannot inspect'));
       const result = await sweepMerged('codebase-1', '/workspace/repo');
       expect(result.errors).toEqual([

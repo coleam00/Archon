@@ -157,7 +157,8 @@ function workspaceCommands({
     if (shortFailure) throw shortFailure;
     return head.slice(0, 8);
   };
-  const revParse = (args: string[]): string => (args.includes(remoteRef) ? remoteSha : head);
+  const revParse = (args: string[]): string =>
+    args.includes(`${remoteRef}^{commit}`) ? remoteSha : head;
   return async (_cmd, args) => {
     if (args.includes('status')) return output(status);
     // Real git ends every line with a newline; the sync must trim it before comparing SHAs.
@@ -166,10 +167,11 @@ function workspaceCommands({
     if (args.includes('rev-parse')) return output(`${revParse(args)}\n`);
     if (args.includes('merge')) head = remoteSha;
     if (args.includes('merge-base')) {
-      expect([localSha, remoteSha]).toContain(args[4]);
-      expect(args[5]).toBe(args[4] === localSha ? remoteSha : localSha);
+      const [ancestor, descendant] = args.slice(-2);
+      expect([localSha, remoteSha]).toContain(ancestor);
+      expect(descendant).toBe(ancestor === localSha ? remoteSha : localSha);
       if (ancestryFailure) throw ancestryFailure;
-      const isAncestor = args[4] === localSha ? localAncestor : remoteAncestor;
+      const isAncestor = ancestor === localSha ? localAncestor : remoteAncestor;
       if (!isAncestor) throw Object.assign(new Error('not ancestor'), { code: 1 });
     }
     return output();
@@ -292,12 +294,7 @@ describe('git utilities', () => {
           expect(args).toContain('--untracked-files=no');
           return output();
         }
-        if (args.includes('rev-parse') && args.includes('HEAD')) {
-          return output('abc12345abcdef\n');
-        }
-        if (args.includes('rev-parse') && args.includes('origin/main')) {
-          return output('abc12345abcdef\n');
-        }
+        if (args.includes('rev-parse')) return output('abc12345abcdef\n');
         return output();
       });
 
@@ -363,27 +360,17 @@ describe('git utilities', () => {
     });
 
     test('throws unexpected merge-base failures instead of treating them as diverged', async () => {
+      const ancestryFailure = new git.GitFailure(
+        'unclassified',
+        'ancestry command failed',
+        Object.assign(new Error('fatal: bad object'), { code: 128, stderr: 'bad object' })
+      );
       execSpy.mockImplementation(
-        workspaceCommands({
-          localSha: 'local-sha',
-          remoteSha: 'remote-sha',
-          ancestryFailure: new git.GitFailure(
-            'unclassified',
-            'ancestry command failed',
-            Object.assign(new Error('fatal: bad object'), { code: 128, stderr: 'bad object' })
-          ),
-        })
+        workspaceCommands({ localSha: 'local-sha', remoteSha: 'remote-sha', ancestryFailure })
       );
 
-      await expect(git.syncWorkspace(repo('/workspace/repo'), branch('main'))).rejects.toThrow(
-        'Failed to compare git ancestry'
-      );
-      await expect(
-        git.syncWorkspace(repo('/workspace/repo'), branch('main'))
-      ).rejects.toHaveProperty('cause.kind', 'unclassified');
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ workspacePath: '/workspace/repo' }),
-        'workspace.merge_base_check_failed'
+      await expect(git.syncWorkspace(repo('/workspace/repo'), branch('main'))).rejects.toBe(
+        ancestryFailure
       );
     });
 
@@ -416,13 +403,12 @@ describe('git utilities', () => {
       expect(result.state).toBe('in_sync');
       expect(execSpy).toHaveBeenCalledWith(
         'git',
-        ['-C', '/workspace/repo', 'rev-parse', 'upstream/main'],
-        expect.any(Object)
+        expect.arrayContaining(['rev-parse', 'upstream/main^{commit}'])
       );
     });
 
     test('passes custom remote and env to getDefaultBranch when baseBranch not provided', async () => {
-      execSpy.mockResolvedValue(output());
+      execSpy.mockImplementation(workspaceCommands({ remoteRef: 'upstream/develop' }));
       getDefaultBranchSpy.mockResolvedValue(branch('develop'));
 
       const env = { GH_TOKEN: 'user-token' };

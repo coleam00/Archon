@@ -32,6 +32,7 @@ import {
   isPatchEquivalent,
   localBranchExists,
 } from './branch';
+import { commitOf, isAncestor } from './commits';
 import { GitFailure } from './errors';
 import { toBranchName, toRepoPath, toWorktreePath } from './types';
 
@@ -223,6 +224,38 @@ describe('merge signals against real git', () => {
     );
     expect(failure).toBeInstanceOf(GitFailure);
     expect(failure).toMatchObject({ kind: 'coverage_ancestry', code: 128 });
+  });
+
+  test('isRevCoveredBy does not fetch into a path git cannot read', async () => {
+    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'merge-signals-none-')));
+    await expect(
+      isRevCoveredBy(toRepoPath(root), 'HEAD', 'f'.repeat(40), 'origin')
+    ).rejects.toMatchObject({ kind: 'not_repository' });
+  });
+
+  test('commitOf tells no such commit from a git that could not answer', async () => {
+    const repo = toRepoPath(repoOnMain());
+    const head = git(repo, 'rev-parse', 'HEAD');
+    expect(await commitOf(repo, 'refs/heads/main')).toBe(head);
+    for (const rev of [
+      'missing',
+      '-missing',
+      'f'.repeat(40),
+      git(repo, 'rev-parse', 'HEAD^{tree}'),
+    ])
+      expect(await commitOf(repo, rev)).toBeUndefined();
+
+    writeFileSync(join(repo, '.git', 'config'), '[invalid');
+    await expect(commitOf(repo, 'refs/heads/main')).rejects.toBeInstanceOf(GitFailure);
+    await expect(commitOf(repo, 'missing')).rejects.toBeInstanceOf(GitFailure);
+  });
+
+  test('a revision that begins with a dash is read as a revision', async () => {
+    const repo = toRepoPath(repoOnMain());
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'update-ref', 'refs/heads/-dash', head);
+    expect(await commitOf(repo, '-dash')).toBe(head);
+    expect(await isAncestor(repo, '-dash', 'HEAD')).toBe(true);
   });
 
   test('countCommitsNotReachedBy counts only commits none of the given tips reaches', async () => {

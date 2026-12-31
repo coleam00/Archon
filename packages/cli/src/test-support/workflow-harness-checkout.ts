@@ -113,6 +113,7 @@ mock.module('@archon/git', () => ({
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => undefined),
@@ -132,5 +133,5 @@ mock.module('@archon/git', () => ({
   toBranchName: mock((branch: string) => branch),
   getDefaultBranch: mock(() => Promise.resolve('dev')),
   getDefaultRemote: mock(() => Promise.resolve('origin')),
-  isAncestorOf: mock(() => Promise.resolve(true)),
+  isAncestor: mock(() => Promise.resolve(true)),
 }));

@@ -1,3 +1,4 @@
+import { commitOf, isAncestor } from './commits';
 import {
   CheckoutNotMovedError,
   exitedUnclassified,
@@ -295,10 +296,9 @@ async function readShortSha(workspacePath: RepoPath, ref: string): Promise<strin
 }
 
 async function readSha(workspacePath: RepoPath, ref: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', workspacePath, 'rev-parse', ref], {
-    timeout: 10000,
-  });
-  return stdout.trim();
+  const commit = await commitOf(workspacePath, ref);
+  if (commit === undefined) throw new Error(`'${ref}' names no commit in ${workspacePath}`);
+  return commit;
 }
 
 /** How long after the index lock is gone git may still be moving HEAD to match the files. */
@@ -354,34 +354,6 @@ export async function readLocalWork(workspacePath: RepoPath): Promise<LocalWork>
     commits: await countCommitsOnNoRemoteBranch(workspacePath),
     uncommitted,
   };
-}
-
-async function isAncestor(
-  workspacePath: RepoPath,
-  ancestor: string,
-  descendant: string
-): Promise<boolean> {
-  try {
-    await execFileAsync(
-      'git',
-      ['-C', workspacePath, 'merge-base', '--is-ancestor', ancestor, descendant],
-      { timeout: 10000 }
-    );
-    return true;
-  } catch (error) {
-    const err = error as Error & { code?: number | string; exitCode?: number; stderr?: string };
-    const exitCode = err.exitCode ?? err.code;
-    if (exitCode === 1 || exitCode === '1') {
-      return false;
-    }
-    getLog().error(
-      { err, workspacePath, ancestor, descendant, stderr: err.stderr },
-      'workspace.merge_base_check_failed'
-    );
-    throw new Error(`Failed to compare git ancestry in ${workspacePath}: ${err.message}`, {
-      cause: error,
-    });
-  }
 }
 
 /**
