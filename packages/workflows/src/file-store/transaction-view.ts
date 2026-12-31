@@ -495,13 +495,20 @@ export function createTransactionView(
     failWorkflowRun: async (id, error, options): ReturnType<IWorkflowStore['failWorkflowRun']> => {
       // A start receipt names an item, and items are refused before a run starts.
       if ((options?.startReceipts?.length ?? 0) > 0) throw new FileStoreUnsupportedError('items');
-      const run = prepareWorkflowRunFailure(id, runs.get(id), error, options);
-      if (!run) return { failed: false };
-      terminal(run, {
-        workflow_run_id: id,
-        event_type: TERMINAL_RUN_EVENT_TYPE.failed,
-        data: failureEventData(error, options),
-      });
+      const current = runs.get(id);
+      const run = prepareWorkflowRunFailure(id, current, error, options);
+      if (!current || !run) return { failed: false };
+      const spent = runEndUsageWrite(current, options?.usage, 'failed');
+      run.metadata = mergeRunMetadata(run.metadata, spent?.metadata);
+      terminal(
+        run,
+        {
+          workflow_run_id: id,
+          event_type: TERMINAL_RUN_EVENT_TYPE.failed,
+          data: failureEventData(error, options),
+        },
+        [...(spent?.rows ?? [])]
+      );
       return { failed: true };
     },
     resumableRun: (id, cursor) => structuredClone(resumableRun(id, cursor)),

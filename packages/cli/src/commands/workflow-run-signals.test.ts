@@ -160,7 +160,12 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
       'run-dead',
       'Process terminated (SIGTERM)',
-      { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
+      {
+        exitReason: 'process_terminated',
+        signal: 'SIGTERM',
+        expectedExecutionClaim: null,
+        usage: { rows: [] },
+      }
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
@@ -195,7 +200,12 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
       'run-dead',
       'Process terminated (SIGTERM)',
-      { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
+      {
+        exitReason: 'process_terminated',
+        signal: 'SIGTERM',
+        expectedExecutionClaim: null,
+        usage: { rows: [] },
+      }
     );
     expect(shutdownOrder).toEqual(['owner-close', 'exit']);
     expect(exitSpy).toHaveBeenCalledWith(1);

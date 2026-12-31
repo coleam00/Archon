@@ -1,6 +1,7 @@
 import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold } from '@archon/workflows/schemas/hold';
-import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
+import { readRunEndUsage } from '@archon/workflows/run-end-usage';
+import { executionClaim, type IWorkflowStore, type RunEndUsage } from '@archon/workflows/store';
 import type { RunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { RunStopSignal } from '@archon/workflows/schemas/run-terminal-reason';
 import { endNodeTreesWithProcess, recordNodeProcessTrees } from '@archon/workflows/subprocess';
@@ -13,7 +14,8 @@ type TerminationSignal = RunStopSignal;
 
 export interface OwnedRunTerminationInput {
   store: Pick<IWorkflowStore, 'failWorkflowRun' | 'getWorkflowRun'> &
-    Parameters<typeof holdUnconfirmed>[0];
+    Parameters<typeof holdUnconfirmed>[0] &
+    Parameters<typeof readRunEndUsage>[0];
   /** The one run this process proved it executes. Never a conversation-wide lookup. */
   runId: string;
   /** The engine supplies this execution's claim; undefined until admission. */
@@ -153,11 +155,20 @@ async function settleOnSignal(
     return false;
   const hold = await holdUnconfirmed(store, run, await endTrees());
   if (hold) console.error(`\nWARNING: on ${signal}, set ${describeHold(hold)}`);
-  const { failed } = await store.failWorkflowRun(runId, `Process terminated (${signal})`, {
-    exitReason: 'process_terminated',
-    signal,
-    expectedExecutionClaim,
-  });
+  const fail = (usage: RunEndUsage | undefined): ReturnType<IWorkflowStore['failWorkflowRun']> =>
+    store.failWorkflowRun(runId, `Process terminated (${signal})`, {
+      exitReason: 'process_terminated',
+      signal,
+      expectedExecutionClaim,
+      usage,
+    });
+  const { failed } = await fail((await readRunEndUsage(store, [runId])).get(runId)).catch(
+    (err: unknown) => {
+      // The stop must be recorded even when its spend cannot be, which is then unknown.
+      log.error({ err, runId }, 'workflow.termination_usage_write_failed');
+      return fail({ rows: [] });
+    }
+  );
   return failed;
 }
 

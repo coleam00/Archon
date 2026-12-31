@@ -67,6 +67,6 @@ export function writeStderr(text: string | Uint8Array): Promise<void> {
  * `console.log(JSON.stringify(...))` so a piped consumer can never receive a
  * truncated document.
  */
-export function writeJsonLine(value: unknown): Promise<void> {
-  return writeStdout(`${JSON.stringify(value, null, 2)}\n`);
+export function writeJsonLine(value: unknown, stdout = writeStdout): Promise<void> {
+  return stdout(`${JSON.stringify(value, null, 2)}\n`);
 }
