@@ -85,6 +85,15 @@ describe('checkConfigFiles', () => {
       expect(result.message).toContain('globalTypoKey');
     });
 
+    it('fails with the text that says where the removed Pi cap went', async () => {
+      const project = files('assistants:\n  pi:\n    maxConcurrent: 2\n', '');
+      const result = await checkConfigFiles(project);
+      expect(result.status).toBe('fail');
+      expect(result.message).toContain(
+        'assistants.pi.maxConcurrent has been removed. Set concurrency.providers.pi in ~/.archon/config.yaml instead'
+      );
+    });
+
     it('names a streaming entry only when its platform is known to have no such setting', async () => {
       setPlatformPolicies([
         ...defaultPlatformPolicies,

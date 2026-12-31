@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -76,7 +77,12 @@ import { describeSqlGuardedStartConformance } from './guarded-starts.conformance
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeKeptMessageConformance } from './kept-messages.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
+import {
+  describeReplacedStartConformance,
+  expectOverlappingRetryStands,
+} from './replaced-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlEventSignalCandidateConformance } from './event-signal-candidates.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
 import { ADMISSION_LOCK_KEY } from './resource-slots';
@@ -586,6 +592,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlGuardedStartConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   describeRefusalStandingConformance(makeHarness);
+  describeReplacedStartConformance(makeHarness);
   describeKeptMessageConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
@@ -771,7 +778,16 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await harness.close();
     }
   });
+  test('a retry that overlaps the write that replaces its refused start stands', async () => {
+    const harness = await makeHarness();
+    try {
+      await expectOverlappingRetryStands(harness);
+    } finally {
+      await harness.close();
+    }
+  });
   describeSqlLaunchRecordConformance(makeHarness);
+  describeSqlEventSignalCandidateConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   describeSqlAdmissionOrderConformance(makeHarness);
   describeSqlAdmissionReportConformance(makeHarness);

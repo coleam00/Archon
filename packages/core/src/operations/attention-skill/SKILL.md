@@ -1,5 +1,4 @@
 ---
-
 name: archon-attention
 description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Use when you are connected to an Archon install's /mcp server.
 ---
@@ -33,6 +32,11 @@ build one yourself.
    session continues from the last cursor you kept. A wait that refuses its cursor with
    `cursor_invalid` was given one this install did not hand out: call `attention_list` again
    for the current items and a new cursor.
+
+If your client is subscribed to this server's `attention.changed` event, the event wakes you and
+you need not call `attention_wait`. Subscribe first, then call `attention_list` once, so nothing
+falls between the two. An event names an item and carries none of its text: for `opened` or
+`changed`, `attention_get` its `ref` and work it as in step 2; `closed` needs nothing from you.
 
 ## Who you are
 

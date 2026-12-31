@@ -129,7 +129,7 @@ async function commitEmptyCheckout(cwd: string): Promise<void> {
 }
 
 function isolatedSourceRoots(cwd: string): LiveWorkflowSourceRoots {
-  const roots = liveSourceRoots(cwd);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   return {
     ...roots,
     globalWorkflows: join(cwd, '.empty', 'global-workflows'),
@@ -1798,7 +1798,7 @@ Ignored, because a fixture's name ends in .stubs.yaml:
       workflows: workflowsOnDisk(cwd, ['ship-wf'], listedPack),
       cwd,
       sourceRoots: {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, '.empty', 'global-workflows'),
         bundledWorkflows: bundled,
       },

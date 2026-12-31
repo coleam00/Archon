@@ -9,15 +9,14 @@ mock.module('./defaults/bundled-defaults', () => ({
 }));
 
 import { loadCommandPrompt } from './load-command-prompt';
-import type { WorkflowDeps } from './deps';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 describe('loadCommandPrompt — bundled packaged commands', () => {
   it('reports whitespace-only embedded commands as empty files', async () => {
-    const deps = {
-      loadConfig: async () => ({ defaults: { loadDefaultCommands: true } }),
-    } as unknown as WorkflowDeps;
-
-    const result = await loadCommandPrompt(deps, '/repo', commandName);
+    const result = await loadCommandPrompt(
+      liveSourceRoots('/repo', DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      commandName
+    );
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.reason).toBe('empty_file');

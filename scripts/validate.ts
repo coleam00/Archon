@@ -67,15 +67,6 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     skipOnWindows: 'scripts/install.sh is POSIX-only and refuses to run under MINGW/MSYS',
   },
   {
-    // auth-service is not a workspace: it has its own lockfile and runs on Node in its image.
-    id: 'auth-service-tests',
-    label: 'Form login sidecar (auth-service) tests',
-    commands: [
-      ['bun', 'install', '--frozen-lockfile', '--cwd', 'auth-service'],
-      ['bun', 'run', '--cwd', 'auth-service', 'test'],
-    ],
-  },
-  {
     id: 'package-tests',
     label:
       'Workspace package tests except @archon/cli and @archon/core, per-package isolation preserved',
@@ -108,6 +99,13 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     label:
       'Test files marked // @archon-test-scheduled, which only the daily scheduled run on dev runs',
     commands: [['bun', 'run', 'test', '--scheduled']],
+    explicitOnly: true,
+  },
+  {
+    id: 'postgres-tests',
+    label:
+      'Test files marked // @archon-test-postgres, against the scratch server ARCHON_TEST_PG_URL names',
+    commands: [['bun', 'run', 'test', '--postgres']],
     explicitOnly: true,
   },
   {

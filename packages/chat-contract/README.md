@@ -17,16 +17,16 @@ shutdown of their platform connection after `serveChat` returns.
 
 ## Wire
 
-| Direction      | Method                        | Result                                                                                                 |
-| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Host to plugin | `initialize` (`{}`)           | `ChatPluginDescriptor`                                                                                 |
-| Host to plugin | `chat/start` (`{}`)           | `{}` or RPC error `-32000` with `{retryable}`                                                          |
-| Plugin to host | `chat/inbound`                | Accepted or rejected (`not_allowed`)                                                                   |
-| Plugin to host | `chat/run_action`             | Done, rejected, forbidden or refused                                                                   |
-| Host to plugin | `chat/send`                   | `{}`                                                                                                   |
-| Host to plugin | `chat/result_footer`          | `{}`; requires `resultFooter` capability                                                               |
-| Host to plugin | `chat/run_event` notification | Requires `runEvents` capability                                                                        |
-| Host to plugin | `chat/attention_notice`       | `{conversationId?}`; requires `attentionNotices` capability, and `stallNotices` for a `stalled` notice |
+| Direction | Method | Result |
+| --- | --- | --- |
+| Host to plugin | `initialize` (`{}`) | `ChatPluginDescriptor` |
+| Host to plugin | `chat/start` (`{}`) | `{}` or RPC error `-32000` with `{retryable}` |
+| Plugin to host | `chat/inbound` | Accepted or rejected (`not_allowed`) |
+| Plugin to host | `chat/run_action` | Done, rejected, forbidden or refused |
+| Host to plugin | `chat/send` | `{}` |
+| Host to plugin | `chat/result_footer` | `{}`; requires `resultFooter` capability |
+| Host to plugin | `chat/run_event` notification | Requires `runEvents` capability |
+| Host to plugin | `chat/attention_notice` | `{conversationId?}`; requires `attentionNotices` capability, and `stallNotices` for a `stalled` notice |
 
 All payloads have exported Zod schemas and inferred TypeScript types. Malformed
 request arguments get JSON-RPC `-32602`. Malformed reply payloads reject the
@@ -49,7 +49,7 @@ Plugin message persistence is always owned by core.
 A terminal event or notice of a run that completed with a declared outcome carries
 `completedOutcome`: `succeeded` or `failed` for a boolean outcome, or the value of a
 named one. `authoredOutcome` carries the boolean form only, for plugins that predate
-`completedOutcome`.
+`completedOutcome`. 
 A failed `node_state` carries `failureKind`, the kind the engine recorded for that node
 (such as `schema_unmet`, the name a `retry.on_error` policy targets). A failed run's
 terminal event carries the kind of the node it failed at. The value is a display string

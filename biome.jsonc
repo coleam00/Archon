@@ -32,7 +32,15 @@
     "indentWidth": 2,
     "lineWidth": 100,
     "lineEnding": "lf",
-    "includes": ["**", "!.archon/**", "!.worktrees/**", "!**/*.yml", "!**/*.yaml", "!**/*.html"]
+    "includes": [
+      "**",
+      "!.archon/**",
+      "!.worktrees/**",
+      "!**/*.yml",
+      "!**/*.yaml",
+      "!**/*.html",
+      "!**/*.md"
+    ]
   },
   "javascript": {
     "formatter": {

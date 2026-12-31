@@ -53,13 +53,13 @@ nodes:
     depends_on: [plan]
     loop:
       prompt: "Implement the next step of the plan."
-      until_bash: "bun run test" # your test command; code decides when it is done
+      until_bash: "bun run test"          # your test command; code decides when it is done
       max_iterations: 10
       fresh_context: true
 
   - id: approve
     depends_on: [implement]
-    wait: # the run pauses and asks you
+    wait:                                 # the run pauses and asks you
       attention: "Review the change. Approve, or reject to stop."
       form: approval
 
@@ -110,12 +110,12 @@ Workflows are not tied to code. A node can be an agent prompt, a bash command, a
 
 The core stays small: the workflow engine, isolation, durable state, the attention queue and an audit trail. Everything that talks to the outside world plugs in through a published contract, and you can build your own plugin for any of them:
 
-| Plugin kind   | What it adds                    | Maintained here                                                                                     |
-| ------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Plugin kind | What it adds | Maintained here |
+|---|---|---|
 | Workflow pack | Workflows, commands and scripts | [Software factory](https://github.com/dynamous-community/archon-software-factory), `sdlc-reference` |
-| Provider      | An agent runtime                | Claude Code, Codex, Pi                                                                              |
-| Forge         | A code host                     | GitHub                                                                                              |
-| Chat          | A conversation surface          | Slack                                                                                               |
+| Provider | An agent runtime | Claude Code, Codex, Pi |
+| Forge | A code host | GitHub |
+| Chat | A conversation surface | Slack |
 
 GitHub is the registry: publish in your own repository and install with `archon plugin add owner/repo`. See [Publish a workflow pack](https://archon.diy/guides/publishing-plugins/) and the [plugin index](https://archon.diy/plugins/).
 
@@ -149,9 +149,9 @@ Other installs (from source, Docker, servers), provider setup and the Claude Cod
 
 The CLI and web console work out of the box. Connect a chat platform or forge to start and follow runs from there:
 
-| Platform        | Guide                                               |
-| --------------- | --------------------------------------------------- |
-| Slack           | [Slack guide](https://archon.diy/adapters/slack/)   |
+| Platform | Guide |
+|---|---|
+| Slack | [Slack guide](https://archon.diy/adapters/slack/) |
 | GitHub webhooks | [GitHub guide](https://archon.diy/adapters/github/) |
 
 Other chat platforms and forges can be added as community plugins; see how to write a [chat plugin](https://archon.diy/contributing/writing-a-chat-plugin/) or a [forge plugin](https://archon.diy/contributing/writing-a-forge-plugin/).
@@ -160,17 +160,17 @@ Other chat platforms and forges can be added as community plugins; see how to wr
 
 Full documentation is at **[archon.diy/docs](https://archon.diy/docs/)**.
 
-| Topic                                                                                                        | Description                                                                                      |
-| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| [Quickstart](https://archon.diy/getting-started/quick-start/)                                                | Install and first run                                                                            |
-| [Workflow language](https://archon.diy/reference/workflow-language/)                                         | Write your own YAML workflows                                                                    |
-| [Operate runs](https://archon.diy/getting-started/operate/)                                                  | Watch runs, answer the ones that need you, read results                                          |
-| [CLI reference](https://archon.diy/reference/cli/)                                                           | Call `archon` from a script: exit codes, JSON, names. `archon <command> --help` has each command |
-| [Configuration](https://archon.diy/reference/configuration/)                                                 | Config options, model tiers and aliases, env vars                                                |
-| [Claude and Codex](https://archon.diy/getting-started/agents/), [Pi](https://archon.diy/getting-started/pi/) | Install, log in and configure an agent                                                           |
-| [Docker](https://archon.diy/deployment/docker/)                                                              | Run Archon in a container or on a server                                                         |
-| [Architecture](.archon/architecture.md)                                                                      | Packages and boundaries                                                                          |
-| [Troubleshooting](https://archon.diy/reference/troubleshooting/)                                             | Common issues and fixes                                                                          |
+| Topic | Description |
+|---|---|
+| [Quickstart](https://archon.diy/getting-started/quick-start/) | Install and first run |
+| [Workflow language](https://archon.diy/reference/workflow-language/) | Write your own YAML workflows |
+| [Operate runs](https://archon.diy/getting-started/operate/) | Watch runs, answer the ones that need you, read results |
+| [CLI reference](https://archon.diy/reference/cli/) | Call `archon` from a script: exit codes, JSON, names. `archon <command> --help` has each command |
+| [Configuration](https://archon.diy/reference/configuration/) | Config options, model tiers and aliases, env vars |
+| [Claude and Codex](https://archon.diy/getting-started/agents/), [Pi](https://archon.diy/getting-started/pi/) | Install, log in and configure an agent |
+| [Docker](https://archon.diy/deployment/docker/) | Run Archon in a container or on a server |
+| [Architecture](.archon/architecture.md) | Packages and boundaries |
+| [Troubleshooting](https://archon.diy/reference/troubleshooting/) | Common issues and fixes |
 
 **For AI tools:** point your LLM at [`/llms.txt`](https://archon.diy/llms.txt) for an index of the docs, [`/llms-full.txt`](https://archon.diy/llms-full.txt) for all of them in one file, or [`/llms-small.txt`](https://archon.diy/llms-small.txt) for a condensed version.
 
@@ -184,7 +184,7 @@ Archon sends a few anonymous events so maintainers can see which workflows get r
 
 **What's collected** (categorical, except the public plugin id):
 
-- **Workflow name**: the real name for _bundled_ (Archon-authored) workflows; `"custom"` for your own workflows, so private names never leave your machine. The discovery source (`bundled`/`global`/`project`) is sent alongside.
+- **Workflow name**: the real name for *bundled* (Archon-authored) workflows; `"custom"` for your own workflows, so private names never leave your machine. The discovery source (`bundled`/`global`/`project`) is sent alongside.
 - **Run shape & outcome**: platform (`cli`/`web`/`slack`/…), provider and model ids, node count, how many nodes of each type, graph depth and widest fan-out, how many distinct commands are referenced, the total inline prompt size as a bucket (`none`/`lt_1k`/`1k_5k`/`5k_20k`/`gte_20k` characters), which node types and features are used (loop/approval/script/bash, structured output, persisted sessions, MCP, skills, fresh-context loops), whether the run is interactive, isolated in a worktree, a resume, or a child of another run, the outcome, duration (from the run's first start to its end, including approval and wait time), a categorical exit or cancel reason, and a fixed-enum failure class recorded where the first failed node failed (`fatal`/`transient`/`unknown` for provider errors; `timeout`, `exec_failed`, `output_contract`, `max_iterations`, `child_failed`, `cancelled`, `config` for engine-detected causes; never raw error text) plus that node's type.
 - **Run reference**: `run_ref`, a one-way hash of the install UUID and the run id, so a run's start, resumes and outcome can be joined. The run id itself is never sent.
 - **Bundled ancestry**: when one of your workflows is a copy of a bundled workflow, the bundled workflow's name and whether the copy is `identical` or `modified` (`derived_from`, `derived_similarity`). Only the bundled name is sent; nothing about your copy's name, node ids or prompts.
@@ -195,13 +195,13 @@ Archon sends a few anonymous events so maintainers can see which workflows get r
 
 - **Machine context**: OS, architecture, Archon version, runtime, whether it's a binary build, the install channel (`binary`/`docker`/`source`), the short commit of the running build when known, whether stderr is a terminal, and a CI flag.
 - **Store kind**: where runs are kept, `files`, `sqlite` or `postgresql`, sent on `archon_started` by the CLI and the server.
-- **Deployment shape** (server only): which adapters are enabled (booleans), how many chat plugins it hosts (a count; plugin names are not sent), database kind (`sqlite`/`postgresql`), whether web auth and multi-user mode are on, and the GitHub auth mode. Configuration _values_ (tokens, URLs, hosts) are never sent.
+- **Deployment shape** (server only): which adapters are enabled (booleans), how many chat plugins it hosts (a count; plugin names are not sent), database kind (`sqlite`/`postgresql`), whether web auth and multi-user mode are on, and the GitHub auth mode. Configuration *values* (tokens, URLs, hosts) are never sent.
 - A random install UUID stored at `$ARCHON_HOME/telemetry-id` (`~/.archon/telemetry-id` by default, `/.archon/telemetry-id` in Docker). Nothing else.
 - A `schema_version` number on every event, bumped whenever this list changes.
 
 Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `cache_write_tokens`, and true-only `cache_partial`. An unreported axis is absent; a reported zero stays zero. When `cache_partial` is true, cache totals are floors because some contributing results did not report cache usage. When telemetry is enabled and stderr is a terminal, the updated first-run notice appears once again for existing installs to disclose that installing a plugin reports its public id. Headless installs show no notice; see [telemetry settings](https://archon.diy/reference/security/#telemetry) for capture details and opt-outs.
 
-**What's _not_ collected:** your code, prompts, messages, custom workflow names, workflow descriptions, git remotes, file paths, your username (unless you install a plugin you published, as above), tokens, AI output, error message text, your IP address, your geographic location. None of it.
+**What's *not* collected:** your code, prompts, messages, custom workflow names, workflow descriptions, git remotes, file paths, your username (unless you install a plugin you published, as above), tokens, AI output, error message text, your IP address, your geographic location. None of it.
 
 **Opt out:** set any of these in your environment or `~/.archon/.env`:
 

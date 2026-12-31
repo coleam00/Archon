@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
 import { fetchCommentHistory, hasMention, stripMention } from './webhook-intake';
-import type { GitHubApi } from './types';
+import type { GitHubApi } from './conversation-api';
 import * as log from './log';
 
 // Failure paths log at error level; keep them out of the test output.
@@ -16,12 +16,10 @@ afterAll(() => {
   getLogSpy.mockRestore();
 });
 
-type ListComments = GitHubApi['rest']['issues']['listComments'];
+type ListComments = GitHubApi['listComments'];
 
-function makeListCommentsMock(
-  data: Awaited<ReturnType<ListComments>>['data'] = []
-): Mock<ListComments> {
-  return mock(async () => ({ data }));
+function makeListCommentsMock(data: Awaited<ReturnType<ListComments>> = []): Mock<ListComments> {
+  return mock(async () => data);
 }
 
 describe('bot mention detection', () => {
@@ -37,8 +35,8 @@ describe('bot mention detection', () => {
 
 describe('fetchCommentHistory', () => {
   function fetchHistory(listComments: Mock<ListComments>): Promise<string[]> {
-    const octokit = { rest: { issues: { listComments } } } as unknown as GitHubApi;
-    return fetchCommentHistory((_owner, _repo, fn) => fn(octokit), 'owner', 'repo', 123);
+    const api = { listComments } as unknown as GitHubApi;
+    return fetchCommentHistory((_owner, _repo, call) => call(api), 'owner', 'repo', 123);
   }
 
   test('should fetch and format comment history', async () => {
@@ -55,9 +53,6 @@ describe('fetchCommentHistory', () => {
       owner: 'owner',
       repo: 'repo',
       issue_number: 123,
-      per_page: 20,
-      sort: 'created',
-      direction: 'desc',
     });
 
     // Should return in chronological order (oldest first) after reverse

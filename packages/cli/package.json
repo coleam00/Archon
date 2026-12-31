@@ -21,16 +21,12 @@
     "@archon/workflows": "workspace:*",
     "@clack/prompts": "^1.9.1",
     "@archon/forge": "workspace:*",
-    "@hono/zod-openapi": "^1.7.3",
     "dotenv": "^17.4.2",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
     "github-slugger": "^2.0.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
-  },
-  "devDependencies": {
-    "@types/node": "^22.20.8"
   },
   "testConcurrency": 3,
   "testGroups": [

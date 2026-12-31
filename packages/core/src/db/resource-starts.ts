@@ -82,7 +82,7 @@ import {
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
-import { recordRefusalRunsSeen } from './refused-starts';
+import { recordRefusalFacts } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { heldIntent } from './install-hold';
@@ -653,7 +653,7 @@ export async function completeStartBindingPreparation(
           storedBindingRefusal('start_limit', { limit: counted.limit }),
         ]
       );
-      await recordRefusalRunsSeen(query, input);
+      await recordRefusalFacts(query, input);
       return { status: 'refused', reason: counted.refused };
     }
     // Prepared again after a drain sent it back: its earlier request, withdrawn and detached, has

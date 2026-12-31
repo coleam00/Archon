@@ -61,7 +61,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { refusedMessagesSchema } from './schemas/binding-refusal';
-import { restartFrom } from './schemas/start-checkout';
+import { restartFrom } from './schemas/restart-from';
 import { isRunFailureHidden } from './run-failure-visibility';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
@@ -256,8 +256,8 @@ export type StoppedItemStore = Pick<
  * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
  * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
  * restart (`restartable`) when the run failed with a known outcome, or a restart of it was
- * refused, which restarting it again answers, unless it starts again from its binding
- * (`restartFrom`). A run that failed with stop
+ * refused, which restarting it again answers, unless it does not start again from its record
+ * (`restartFrom`, `restart`). A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
  * changes the item. Each surface spells the commands that read it and act on it.
@@ -276,8 +276,9 @@ export async function stoppedQueueItem(
   const failed = run.status === 'failed';
   const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
   const failure = failed ? await failedStop(store, run, failedEvents, unknownOutcomes) : undefined;
+  const restart = restartFrom(run);
   const restartable =
-    restartFrom(run) === 'record' &&
+    restart === 'record' &&
     ((failure !== undefined && failure.outcomeUnknown === undefined) ||
       (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID));
   const { item, priority } = await queueItemOf(store, run.item_id);
@@ -299,6 +300,7 @@ export async function stoppedQueueItem(
     ...(failure === undefined ? {} : { failed: failure }),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     ...(restartable ? { restartable: true as const } : {}),
+    restart,
   };
 }
 

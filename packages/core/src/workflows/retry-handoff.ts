@@ -25,11 +25,11 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
-import { inItemProject, readSettledSet, settledReceipts } from './asks-settled';
+import { inItemProject, readsAskingInputs, readSettledSet, settledReceipts } from './asks-settled';
 import { readItemAnswers } from './item-answers';
 import { checkoutNow, hostEndedCheckout } from './retry-start';
 import { runEndStarts, type RunEndedStartsDependencies } from './run-ended';
-import { workflowOfRun, rebuildReads } from './rebuild-reads';
+import { rebuildReads, type RebuildReads, recordedRunInputs, workflowOfRun } from './rebuild-reads';
 import {
   getTriggersPath,
   readOnBindings,
@@ -148,7 +148,7 @@ function handOffEvaluation(
         : { receipts: [], linked: [] };
     }
     if (binding !== undefined && 'asksSettled' in binding)
-      return settledStarts(host, run, binding, dependencies);
+      return settledStarts(host, run, binding, dependencies, reads);
     return { receipts: [], linked: [] };
   };
 }
@@ -188,7 +188,8 @@ async function settledStarts(
   host: Host,
   run: WorkflowRun,
   binding: AsksSettledBinding,
-  dependencies: RunEndedStartsDependencies
+  dependencies: RunEndedStartsDependencies,
+  reads: RebuildReads
 ): Promise<Evaluated> {
   const { store } = host.deps;
   const item = run.item_id === null ? null : await store.getItem(run.item_id);
@@ -201,10 +202,15 @@ async function settledStarts(
   if (rows.length === 0 || !settled || candidates.length === 0) return { receipts: [], linked: [] };
   if (binding.asksSettled.checkout !== undefined) await checkoutNow(host, binding, run.id);
   const asking = await store.getWorkflowRun(run.id);
-  const receipts = settledReceipts(candidates, item.key, dependencies.now?.() ?? new Date())(
-    rows,
-    asking === null ? null : { metadata: asking.metadata },
-    answers
-  );
+  const runInputs =
+    asking !== null && readsAskingInputs(binding)
+      ? await recordedRunInputs(asking, reads)
+      : undefined;
+  const receipts = settledReceipts(
+    candidates,
+    item.key,
+    reads.now,
+    runInputs
+  )(rows, asking === null ? null : { metadata: asking.metadata }, answers);
   return { receipts, linked: [] };
 }

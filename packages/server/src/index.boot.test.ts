@@ -238,15 +238,10 @@ const installationTokenProvider = {
   getProjectToken: mock((_project: TokenProject, requested: { owner: string; repo: string }) =>
     mockInstallationToken(requested.owner, requested.repo)
   ),
-  getOctokitForInstallation: async () => {
-    throw new Error('Unexpected Octokit');
+  withApiToken: async () => {
+    throw new Error('Unexpected GitHub call');
   },
   primeInstallationLookup: () => {},
-  resolveInstallationId: async () => {
-    throw new Error('Unexpected installation lookup');
-  },
-  invalidateToken: () => {},
-  invalidateRepo: () => {},
 } satisfies IGitHubAppAuthProvider;
 
 const mockGitHubAuth = mock((_auth: GitHubAuth): void => undefined);

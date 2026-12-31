@@ -49,6 +49,7 @@ describe('the starts a settling close reports', () => {
           refusal: null,
           disposition: null,
           withdrawn: false,
+          replacedBy: null,
         },
       ],
     });
@@ -67,6 +68,7 @@ describe('the starts a settling close reports', () => {
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({
       outcome: 'unmatched',
@@ -98,6 +100,7 @@ describe('the starts a settling close reports', () => {
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);

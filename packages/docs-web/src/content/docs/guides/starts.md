@@ -19,7 +19,7 @@ A start is one piece of work that is owed. Archon records it before anything run
 - A **resource** is a named slot. Runs that must not overlap share one.
 - A **blocker** is another run that a start waits behind. It is never the start's own run.
 
-A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or later work replaces it. **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
+A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or [later work replaces it](#what-replaces-a-refused-start). **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
 
 ## Why a start has not run
 
@@ -69,6 +69,15 @@ A start refused at its limit needs `--grant`, which allows one more.
 
 A [message that did not fit its event binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding) has no recorded start. If Archon kept the message, a retry maps it with the binding as it is now. With `--same-fault`, one retry starts every kept message of the attention entry, each once.
 
+### What replaces a refused start
+
+- A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry or [withdraw it](#withdraw-a-start).
+- Any other start on an item: a run that starts or resumes there later. A start with the same cause does not count, and neither does a run of a workflow with `observes: true`.
+- A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
+- Any other start on no item: nothing. Each start stays in attention until you retry or withdraw it.
+
+`archon start inspect <start-id>` then shows the state `replaced` and, in `by`, the id of the run or start that replaced it. `archon workflow get <id>` shows that one. A replaced start cannot be retried. If its work is still wanted, start it by hand.
+
 ### Withdraw a start
 
 ```bash
@@ -77,7 +86,9 @@ archon start withdraw --start <start-id>
 
 This drops a start that has no run yet. `workflow cancel` refuses such a start, because there is no run to cancel.
 
-It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`.
+It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`, which hides the start until work opens the item.
+
+A refused start that an event made stays after later runs on its item, for example when you started the right workflow by hand. Once there is such a run, you can withdraw the start.
 
 With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 

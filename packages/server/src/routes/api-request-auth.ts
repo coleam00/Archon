@@ -102,7 +102,7 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
  * token it was, so the answer can say how to get a working one.
  */
 type BearerKind = 'operator' | 'oauth';
-type BearerLookup =
+export type BearerLookup =
   | { kind: 'none' }
   | { kind: 'operator'; declared: string }
   | {
@@ -136,13 +136,17 @@ export function bearerOf(c: Context): Promise<BearerLookup> {
   const request = c.req.raw;
   let lookup = bearerLookups.get(request);
   if (lookup === undefined) {
-    lookup = lookUpBearer(c);
+    lookup = lookUpBearerNow(c);
     bearerLookups.set(request, lookup);
   }
   return lookup;
 }
 
-async function lookUpBearer(c: Context): Promise<BearerLookup> {
+/**
+ * What the request's token says at this moment, looked up again on every call: for a response
+ * that stays open and goes on delivering after `bearerOf` let the request in.
+ */
+export async function lookUpBearerNow(c: Context): Promise<BearerLookup> {
   const [scheme, token] = c.req.header('authorization')?.trim().split(/\s+/) ?? [];
   if (scheme?.toLowerCase() !== 'bearer' || token === undefined) return { kind: 'none' };
   // The prefix says which store holds the token, so an operator token never reaches the OAuth

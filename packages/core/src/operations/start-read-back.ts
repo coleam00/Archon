@@ -36,6 +36,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
     withdrawn: binding.withdrawn,
+    replacedBy: binding.replaced?.by ?? null,
   }));
 }
 
@@ -245,9 +246,9 @@ async function readBack(
     bindings: startBindingsOf(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
-  // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
-  const withdrawn = inspected.bindings.some(binding => binding.withdrawn);
-  if (rejected === undefined && (inspected.outcome === 'matched' || withdrawn))
+  // Refused at the hand-off and withdrawn or replaced since, its receipt still reads unmatched.
+  const ended = inspected.bindings.some(binding => binding.withdrawn || binding.replaced);
+  if (rejected === undefined && (inspected.outcome === 'matched' || ended))
     return { startId, start, inspected };
   return { startId, start, inspected, refused: refusedStart(inspected, rejected) };
 }

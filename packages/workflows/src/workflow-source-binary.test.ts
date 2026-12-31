@@ -56,10 +56,6 @@ let capture: Awaited<ReturnType<typeof captureWorkflowSource>>;
 const COMMAND = '__archon_pack__bundled:fake:flow::work';
 const COMMAND_PATH = ['bundled', 'workflows', 'fake', 'flow', 'commands', 'work.md'];
 
-const deps = {
-  loadConfig: () => Promise.resolve({} as unknown as Awaited<ReturnType<() => Promise<never>>>),
-};
-
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'archon-binary-source-'));
   const source = join(root, 'authoring');
@@ -83,15 +79,7 @@ describe('a binary freezes its embedded bundled source', () => {
     const onDisk = await readFile(join(capture.anchor.root, ...COMMAND_PATH), 'utf-8');
     expect(onDisk).toBe('Do the work the flow describes.\n');
 
-    // Resolved against the TARGET's cwd: the only way this succeeds is by reading the
-    // capture, because the target has no `.archon` of its own.
-    const result = await loadCommandPrompt(
-      deps as never,
-      target,
-      COMMAND,
-      undefined,
-      capturedSourceRoots(capture.anchor)
-    );
+    const result = await loadCommandPrompt(capturedSourceRoots(capture.anchor), COMMAND);
     expect(result.success).toBe(true);
   });
 

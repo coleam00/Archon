@@ -11,6 +11,7 @@ import type { WorkflowRun } from './schemas/workflow-run';
 import { readSubrunMetadata } from './schemas/run-metadata';
 import { outputRefText, resolveNodeOutputField, type JsonValue } from './output-ref';
 import { workflowRunOutcomeSchema } from './schemas/run-status';
+import { declaredInputNames } from './workflow-inputs';
 
 /** The two forms an outcome property may take: a boolean, or a string with an `enum`. */
 export type OutcomeForm =
@@ -111,10 +112,7 @@ export function runEndedFacts(
   if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
   return {
     run: workflowRun,
-    declaredInputs: [
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ],
+    declaredInputs: declaredInputNames(workflow),
     outcomeForm: declared.form,
     outcome,
     result,

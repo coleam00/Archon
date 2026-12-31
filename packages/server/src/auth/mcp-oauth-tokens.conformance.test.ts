@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { extractWWWAuthenticateParams } from '@modelcontextprotocol/client';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { attentionInstall, openAsk } from '../test-support/attention-install';
 
 // Taken before the mock below replaces the module.
 const realModule = await import('better-auth');
@@ -50,6 +51,7 @@ const ENV_KEYS = [
 const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
 
 let home = '';
+const install = attentionInstall();
 let app: OpenAPIHono;
 let mcp: typeof import('../test-support/operation-surface');
 let oauth: typeof import('../test-support/mcp-oauth-flow');
@@ -92,8 +94,9 @@ beforeAll(async () => {
   const auth = getAuth();
   if (!auth) throw new Error('auth was not built');
 
-  // What whoami and the admin-only operatorTokenList read; anything else throws.
+  // What whoami, the admin-only operatorTokenList and an event stream read; anything else throws.
   const deps = operatorDepsWith({
+    queue: install.queue,
     userOf: users.getUserById,
     operatorTokens,
   });
@@ -430,6 +433,18 @@ describe('RFC 7009 revocation at /oauth2/revoke', () => {
     expect((await flow.callTool(access, 'whoami')).status).toBe(200);
     expect(await flow.revoke(access)).toBe(200);
     expect((await flow.callTool(access, 'whoami')).status).toBe(401);
+  });
+
+  test('a token that expires while its event stream is open gets no event: the stream ends', async () => {
+    const { access } = await flow.tokensFor('expire-stream@example.test');
+    const stream = await mcp.mcpEventStream(app, access);
+    expect((await stream.next()).method).toBe('notifications/events/active');
+    const row = tables.remote_agent_auth_oauth_access_token.at(-1);
+    if (!row) throw new Error('the access token row was not found');
+    row.expiresAt = new Date(Date.now() - 1000);
+    install.items = [openAsk('after-expiry')];
+    install.move();
+    expect((await stream.next()).method).toBe('notifications/events/terminated');
   });
 
   test('an unknown token answers 200', async () => {

@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
@@ -49,7 +50,12 @@ describe('CommandHandler', () => {
           ],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('assist');
@@ -64,7 +70,12 @@ describe('CommandHandler', () => {
           errors: [],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow ls', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow ls',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Available Workflows');
@@ -83,7 +94,12 @@ describe('CommandHandler', () => {
           ],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('1 workflow(s) failed to load');
@@ -102,7 +118,12 @@ describe('CommandHandler', () => {
           errors,
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('15 workflow(s) failed to load');
@@ -118,7 +139,12 @@ describe('CommandHandler', () => {
           errors: [],
         });
 
-        await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(spyDiscoverWorkflows).toHaveBeenCalledWith(expect.any(String), expect.any(Function));
       });
@@ -137,7 +163,12 @@ describe('CommandHandler', () => {
           errors: [],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow list', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow list',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain("unknown key 'interactive' will be ignored");
@@ -179,7 +210,12 @@ describe('CommandHandler', () => {
           ],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow reload', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow reload',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Discovered 1 workflow(s)');
@@ -196,7 +232,12 @@ describe('CommandHandler', () => {
           errors: [],
         });
 
-        const result = await handleCommand(conversationWithCodebase, '/workflow reload', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow reload',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Discovered 1 workflow(s)');
@@ -229,7 +270,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run fix-issue',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -248,7 +290,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run Assist',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -274,7 +317,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run gated',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(startRequest(result.workflow).definition.name).toBe('gated');
@@ -296,7 +340,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run clean',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(startRequest(result.workflow).parseWarnings).toBeUndefined();
@@ -313,7 +358,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run assist',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -336,7 +382,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run smart',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -357,7 +404,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run review',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -379,7 +427,12 @@ describe('CommandHandler', () => {
       });
 
       test('should return error when no workflow name is provided', async () => {
-        const result = await handleCommand(conversationWithCodebase, '/workflow run', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow run',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Usage: /workflow run <name> [message]');
@@ -400,7 +453,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run nonexistent',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -419,7 +473,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run test-workflow',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         // A hand-off says nothing itself: the table's answer is the conversation's first word.
@@ -439,7 +494,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run fix-issue #42 add dark mode',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.workflow).toBeDefined();
@@ -458,7 +514,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run test-workflow do --force it',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(startRequest(result.workflow).force).toBe(true);
@@ -476,7 +533,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           conversationWithCodebase,
           '/workflow run test-workflow do it',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(startRequest(result.workflow).force).toBeUndefined();
@@ -541,7 +599,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           baseConversation,
           '/workflow run test-workflow',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(false);
@@ -560,7 +619,12 @@ describe('CommandHandler', () => {
       });
 
       test('should show run and list in workflow usage help', async () => {
-        const result = await handleCommand(conversationWithCodebase, '/workflow invalid', operator);
+        const result = await handleCommand(
+          conversationWithCodebase,
+          '/workflow invalid',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(false);
         expect(result.message).toContain(
@@ -574,6 +638,7 @@ describe('CommandHandler', () => {
           conversationWithCodebase,
           '/workflow',
           operator,
+          unusedOperatorDeps,
           CLI_WORKFLOW_SURFACE
         );
 
@@ -582,7 +647,12 @@ describe('CommandHandler', () => {
       });
 
       test('advertises exactly the verbs dispatch accepts', async () => {
-        const usage = await handleCommand(conversationWithCodebase, '/workflow', operator);
+        const usage = await handleCommand(
+          conversationWithCodebase,
+          '/workflow',
+          operator,
+          unusedOperatorDeps
+        );
         expect(usage.success).toBe(false);
 
         const advertised = [...replyText(usage).matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
@@ -594,7 +664,8 @@ describe('CommandHandler', () => {
           const result = await handleCommand(
             conversationWithCodebase,
             `/workflow ${verb}`,
-            operator
+            operator,
+            unusedOperatorDeps
           );
           expect(result.message).not.toBe(usage.message);
         }

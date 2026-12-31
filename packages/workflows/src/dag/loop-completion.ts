@@ -36,17 +36,6 @@ export type LoopCompletionCheck = {
   [Channel in LoopCompletionChannel]: { channel: Channel } & LoopCompletionResults[Channel];
 }[LoopCompletionChannel];
 
-export function describeLoopCompletionCheck(check: LoopCompletionCheck): string {
-  switch (check.channel) {
-    case 'until_bash':
-      return '`until_bash`';
-    case 'until_field':
-      return `\`until_field\` (\`${check.field}\`)`;
-  }
-  const unreachable: never = check;
-  return unreachable;
-}
-
 /** What one iteration offers the completion channels to read. */
 export interface CompletionProbe<F> {
   /** The iteration's structured payload, read by `until_field`. */

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import {
@@ -111,6 +111,63 @@ describe('workflowArtifactsCommand', () => {
       content: '# Report\nok\n',
     });
   });
+
+  // Windows cannot reliably create these links or lock a directory, and root reads a locked one.
+  const cannotLock = process.platform === 'win32' || process.getuid?.() === 0;
+
+  it.skipIf(cannotLock)(
+    'lists links as entries in order, names a locked folder, and says why a path was not read',
+    async () => {
+      const locked = join(artifactsDir, 'locked');
+      mkdirSync(locked, { recursive: true });
+      mkdirSync(join(artifactsDir, 'review'));
+      writeFileSync(join(locked, 'hidden.md'), 'x');
+      writeFileSync(join(artifactsDir, 'plan.md'), 'plan');
+      writeFileSync(join(artifactsDir, 'review', 'a.md'), 'x');
+      writeFileSync(join(archonHome, 'secret.txt'), 'secret');
+      symlinkSync('plan.md', join(artifactsDir, 'link.md'));
+      symlinkSync(join(archonHome, 'secret.txt'), join(artifactsDir, 'outward.txt'));
+      symlinkSync('gone.md', join(artifactsDir, 'broken.md'));
+      symlinkSync('review', join(artifactsDir, 'dir-link'));
+      chmodSync(locked, 0o000);
+      try {
+        expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID], { json: true })).toBe(
+          0
+        );
+        const files = ['broken.md', 'dir-link', 'link.md', 'outward.txt', 'plan.md', 'review/a.md'];
+        expect(stdoutJson()).toEqual({
+          runId: RUN_ID,
+          artifactsDir,
+          files,
+          internalFiles: 0,
+          unreadable: ['locked'],
+        });
+
+        stdout = [];
+        expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID], {})).toBe(0);
+        expect(stdoutText()).toBe(
+          [
+            `Artifacts for run ${RUN_ID} (${artifactsDir}):`,
+            ...files.map(file => `  - ${file}`),
+            '  Unreadable artifact directory: locked',
+            '',
+          ].join('\n')
+        );
+
+        for (const [path, error] of [
+          ['../does-not-exist', 'Artifact not found: ../does-not-exist'],
+          ['broken.md', 'Artifact not found: broken.md'],
+          ['locked/hidden.md', 'Could not read artifact locked/hidden.md: EACCES'],
+        ] as const) {
+          stderr = [];
+          expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID, path], {})).toBe(1);
+          expect(stderr.join('')).toContain(error);
+        }
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    }
+  );
 
   it('refuses a parent-relative path and a symlink out of the run directory', async () => {
     mkdirSync(artifactsDir, { recursive: true });

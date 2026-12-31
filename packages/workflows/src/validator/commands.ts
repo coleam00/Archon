@@ -4,7 +4,7 @@ import { isAgentNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
 import { parsePackagedResourceReference } from '../packaged-workflow';
-import { liveSourceRoots } from '../workflow-source';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
 import {
   commandProblem,
   listCommands,
@@ -12,20 +12,15 @@ import {
   type CommandResolution,
 } from '../command-resolution';
 import type { ResourceValidation } from './context';
-import type { CommandValidationResult, ValidationConfig, ValidationIssue } from './types';
+import type { CommandValidationResult, ValidationIssue } from './types';
 import { getLog } from './log';
 
 /**
  * Discover all available flat command names from the project and home search paths.
  * Returns deduplicated, sorted list of command names.
  */
-export async function discoverAvailableCommands(
-  cwd: string,
-  config?: ValidationConfig
-): Promise<string[]> {
-  const { commands, unreadable } = await listCommands(liveSourceRoots(cwd), {
-    commandFolder: config?.commandFolder,
-  });
+export async function discoverAvailableCommands(roots: LiveWorkflowSourceRoots): Promise<string[]> {
+  const { commands, unreadable } = await listCommands(roots);
   if (unreadable !== undefined) {
     // A broken home folder must not take down the project's own commands.
     if (unreadable.scope === 'project') throw unreadable.cause;
@@ -44,14 +39,10 @@ export async function discoverAvailableCommands(
  */
 async function commandIssue(
   commandName: string,
-  cwd: string,
-  config: ValidationConfig | undefined,
+  roots: LiveWorkflowSourceRoots,
   availableCommands: () => Promise<readonly string[]>
 ): Promise<(Omit<ValidationIssue, 'field'> & { kind: CommandResolution['kind'] }) | undefined> {
-  const resolved = await resolveCommand(liveSourceRoots(cwd), commandName, {
-    commandFolder: config?.commandFolder,
-    loadDefaultCommands: config?.loadDefaultCommands,
-  });
+  const resolved = await resolveCommand(roots, commandName);
   if (resolved.kind === 'found') return undefined;
   const packaged = parsePackagedResourceReference(commandName) !== null;
   if (resolved.kind === 'empty') {
@@ -120,8 +111,7 @@ async function validateCommandReference(
 
   const issue = await commandIssue(
     commandName,
-    validation.sourceRoot,
-    validation.config,
+    validation.sourceRoots,
     async () => validation.availableCommands
   );
   if (issue !== undefined) {
@@ -136,8 +126,7 @@ async function validateCommandReference(
  */
 export async function validateCommand(
   commandName: string,
-  cwd: string,
-  config?: ValidationConfig
+  roots: LiveWorkflowSourceRoots
 ): Promise<CommandValidationResult> {
   const issues: ValidationIssue[] = [];
 
@@ -151,9 +140,7 @@ export async function validateCommand(
     return { commandName, valid: false, issues };
   }
 
-  const issue = await commandIssue(commandName, cwd, config, () =>
-    discoverAvailableCommands(cwd, config)
-  );
+  const issue = await commandIssue(commandName, roots, () => discoverAvailableCommands(roots));
   if (issue !== undefined) {
     const { kind, ...reported } = issue;
     issues.push({ ...reported, field: kind === 'empty' ? 'content' : 'file' });

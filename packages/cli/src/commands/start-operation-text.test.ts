@@ -18,6 +18,7 @@ function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'st
     refusal: null,
     disposition: null,
     withdrawn: false,
+    replacedBy: null,
     ...fields,
   };
 }

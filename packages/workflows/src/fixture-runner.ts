@@ -293,9 +293,6 @@ async function withCapturedFixtureSource<T>(
     capture = await captureWorkflowSource({
       sourceRoot: cwd,
       captureRoot,
-      ...(sourceConfig.command_folder !== undefined
-        ? { commandFolder: sourceConfig.command_folder }
-        : {}),
       sourceConfig,
     });
   } catch (error) {
@@ -395,7 +392,7 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
  * warning, not a failure — stubs for conditionally-skipped branches are legitimate.
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
-  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
+  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd, options.sourceConfig);
   // Same scopes discovery reads; bundled only when enabled, or its fixtures fail unloaded.
   // A binary embeds its packs without fixtures, so it has no bundled folder to walk.
   const all = await discoverFixtures([

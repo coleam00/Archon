@@ -40,16 +40,16 @@ installations operate without an identity.
 
 ## Persisted view preferences
 
-| Key                               | Default | Purpose                                |
-| --------------------------------- | ------- | -------------------------------------- |
-| `archon.console.detailView`       | `log`   | Run-detail tab                         |
-| `archon.console.logFilter`        | `all`   | Log filter: `all`, `said` or `tools`   |
-| `archon.console.showFullPaths`    | `0`     | Show commands without path tokens      |
-| `archon.console.showSystem`       | `0`     | Show system events                     |
+| Key                              | Default | Purpose                                |
+| -------------------------------- | ------- | -------------------------------------- |
+| `archon.console.detailView`      | `log`   | Run-detail tab                         |
+| `archon.console.logFilter`       | `all`   | Log filter: `all`, `said` or `tools`   |
+| `archon.console.showFullPaths`   | `0`     | Show commands without path tokens      |
+| `archon.console.showSystem`      | `0`     | Show system events                     |
 | `archon.console.runNodeSelection` | empty   | Filter the run stream by node ID       |
-| `archon.console.railWidth`        | unset   | Project rail width                     |
-| `archon.console.lastWorkflow`     | unset   | Last selected workflow                 |
-| `archon.console.attentionAlerts`  | `0`     | Alert when a run needs you or finishes |
+| `archon.console.railWidth`       | unset   | Project rail width                     |
+| `archon.console.lastWorkflow`    | unset   | Last selected workflow                 |
+| `archon.console.attentionAlerts` | `0`     | Alert when a run needs you or finishes |
 
 Local storage reads are guarded and fall back to these defaults. The node selection
 uses an empty value for all nodes.

@@ -741,7 +741,7 @@ function ownMethods<Op extends AnyOperation>(
  * every surface and every entry says the same. It names the entry as its chat tool does, and
  * spells its CLI command only as a labelled aside.
  */
-export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
+function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
   return {
     code: 'not_permitted',
     message: `Only the operator or an admin can use ${declaration.name} (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`). ${ADMIN_GRANT}`,

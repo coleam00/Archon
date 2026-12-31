@@ -157,7 +157,7 @@ reads — must state:
 Solution steering is optional and belongs last, but omitting it is a decision: the run then
 chooses its own approach. State a constraint you actually hold — reuse this primitive, no new
 dependency, migrate rather than rewrite — because an unstated preference cannot be honoured.
-Naming an implementation _before_ the problem is settled narrows the run to your first guess.
+Naming an implementation *before* the problem is settled narrows the run to your first guess.
 
 Do not launch a run against an input missing any of the six. Fix the input first, and say
 what you changed — a thin brief is cheaper to correct before a run than after one.
