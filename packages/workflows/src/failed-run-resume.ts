@@ -4,9 +4,8 @@
  * would fail at again. Also the limits its `workflow:` children used up (`failed.childLimits`),
  * which a resume gets past once they are raised.
  */
-import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
-import { composeFanOutScopeSegment } from './fan-out-identity';
+import { failuresNoJoinTook } from './fan-out-failures';
 import { readNodeRow } from './node-record-reader';
 import {
   readRunDispatchMetadata,
@@ -36,36 +35,18 @@ export type FailedResumeStore = Pick<
 export const FAILED_RUN_EVENT_TYPES = ['workflow_failed', 'node_failed'] as const;
 
 /**
- * The node failures of `run` that a resume meets again. One inside a composed fan-out counts only
- * when each fan-out around it failed of its items too: the resume then runs the failed items
- * again. A fan-out whose join took the failure completed, and a resume does not run it again.
+ * The node failures of `run` that a resume meets again: when a fan-out failed of its items the
+ * resume runs the failed ones again, and one whose join took the failure completed.
  */
 function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
   const failures = events.flatMap(event => {
     if (event.event_type !== 'node_failed') return [];
     const read = readNodeRow(run.id, event);
     return read.readable && read.record?.metadata !== undefined
-      ? [{ step: event.step_name, data: read.record.data, execution: read.record.metadata }]
+      ? [{ ...read.record, metadata: read.record.metadata }]
       : [];
   });
-  const failedFanOuts = failures.flatMap(({ data, execution: { node, invocation } }) =>
-    node.kind === 'compose_fan_out' && data.failure_kind === 'child_failed'
-      ? [
-          {
-            segment: composeFanOutScopeSegment(node.id, invocation.loopPath),
-            around: invocation.fanOutPath ?? [],
-          },
-        ]
-      : []
-  );
-  return failures.filter(({ execution }) =>
-    (execution.invocation.fanOutPath ?? []).every((frame, depth, path) =>
-      failedFanOuts.some(
-        ({ segment, around }) =>
-          frame.scope.endsWith(segment) && isDeepStrictEqual(around, path.slice(0, depth))
-      )
-    )
-  );
+  return failuresNoJoinTook(failures);
 }
 
 /**
@@ -81,19 +62,19 @@ function usedUpLimit(
 ): ChildLimit['limit'] | undefined {
   if (readRunStopReason(run.metadata)?.reason === 'budget_refused') return 'budget_refused';
   const outOfRounds = nodeFailures(run, events).some(
-    ({ data, execution }) =>
-      execution.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
+    ({ data, metadata }) =>
+      metadata.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
   );
   return outOfRounds ? 'max_iterations' : undefined;
 }
 
 /** The child runs whose failure failed `run`, as its nodes last recorded them. */
 function failedChildIds(run: WorkflowRun, events: readonly WorkflowEventRow[]): string[] {
-  const byNode = new Map<string | null, string[]>();
-  for (const { step, data } of nodeFailures(run, events)) {
+  const byNode = new Map<string, string[]>();
+  for (const { path, data } of nodeFailures(run, events)) {
     if (data.failure_kind !== 'child_failed') continue;
     // A child refused before it had a run is recorded with an empty id.
-    byNode.set(step, (data.child_usage ?? []).map(usage => usage.childRunId).filter(Boolean));
+    byNode.set(path, (data.child_usage ?? []).map(usage => usage.childRunId).filter(Boolean));
   }
   return [...byNode.values()].flat();
 }

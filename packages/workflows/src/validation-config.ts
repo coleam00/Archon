@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { rawAliasesConfigSchema, rawTiersConfigSchema } from './schemas/model-binding';
 import type { ValidationConfig } from './validator';
+import type { LiveWorkflowSourceRoots } from './workflow-source';
 
 export const validationSourceConfigSchema = z.object({
   assistant: z.string().optional(),
@@ -20,13 +21,12 @@ export const validationSourceConfigSchema = z.object({
 
 export function workflowValidationConfig(
   config: z.infer<typeof validationSourceConfigSchema>,
-  caller: Pick<ValidationConfig, 'loadDefaultCommands' | 'commandFolder' | 'userAiPrefs'> = {
-    loadDefaultCommands: config.defaults?.loadDefaultCommands,
-    commandFolder: config.commands?.folder,
-  }
+  sourceRoots: LiveWorkflowSourceRoots,
+  userAiPrefs?: ValidationConfig['userAiPrefs']
 ): ValidationConfig {
   return {
-    ...caller,
+    sourceRoots,
+    userAiPrefs,
     assistant: config.assistant,
     aliases: config.aliases,
     tiers: config.tiers,

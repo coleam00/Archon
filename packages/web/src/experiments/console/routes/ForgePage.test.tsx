@@ -21,6 +21,8 @@ const PROJECT: Project = {
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks: [],
+  duplicateOf: null,
+  problem: null,
 };
 const WEB = 'https://forge.example/acme/archon';
 

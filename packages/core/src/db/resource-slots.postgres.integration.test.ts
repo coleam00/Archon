@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 /**
  * Integration test: resource slots and the admission lock against a REAL Postgres server.
  *

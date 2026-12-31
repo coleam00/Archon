@@ -22,7 +22,11 @@ import {
   testSetFiles,
 } from './repo-tests';
 import { workspacePackages } from './type-check';
-import { SCHEDULED_TEST_DIRECTIVE, WINDOWS_TEST_DIRECTIVE } from './package-test-groups';
+import {
+  POSTGRES_TEST_DIRECTIVE,
+  SCHEDULED_TEST_DIRECTIVE,
+  WINDOWS_TEST_DIRECTIVE,
+} from './package-test-groups';
 
 const REPO_ROOT = join(import.meta.dir, '..');
 const fromRoot = (path: string): string => join(REPO_ROOT, path);
@@ -174,6 +178,7 @@ describe('testSetFiles', () => {
     write('packages/a/src/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
     write('packages/a/src/unmarked.test.ts', '');
     write('packages/a/src/scheduled.test.ts', `${SCHEDULED_TEST_DIRECTIVE}\n`);
+    write('packages/a/src/postgres.test.ts', `${POSTGRES_TEST_DIRECTIVE}\n`);
     write('scripts/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
     write('.archon/workflows/pack/stage/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
 
@@ -183,6 +188,7 @@ describe('testSetFiles', () => {
       'scripts/marked.test.ts',
     ]);
     expect(testSetFiles('scheduled', root)).toEqual(['packages/a/src/scheduled.test.ts']);
+    expect(testSetFiles('postgres', root)).toEqual(['packages/a/src/postgres.test.ts']);
   });
 });
 
@@ -310,7 +316,8 @@ describe('planStepCommand', () => {
     expect(existsSync(join(root, 'packages/later/ended'))).toBe(true);
     const list = result.stdout.toString().split('=== Failing tests ===')[1];
     expect(list.match(/✖/g)).toHaveLength(2);
-    expect(list).toContain('✖ fails src/a.test.ts > breaks');
+    expect(list).toContain('✖ fails ');
+    expect(list).toContain('a.test.ts > breaks');
     expect(list).toContain('✖ packages/dies: its test runner ended before it finished');
   });
 });

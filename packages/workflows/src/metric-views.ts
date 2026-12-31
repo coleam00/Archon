@@ -22,7 +22,7 @@ import {
   type MetricViewsListing,
 } from './schemas/metric-view';
 import type { WorkflowSource } from './schemas';
-import { liveSourceRoots } from './workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 
 interface Located {
@@ -53,7 +53,7 @@ const ITEM_METRICS = {
 
 /** Every pack's metric views under `roots`, as `discoverPackDeclarations` finds them. */
 export async function discoverMetricViews(
-  roots: LiveWorkflowSourceRoots = liveSourceRoots(null)
+  roots: LiveWorkflowSourceRoots = liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG)
 ): Promise<MetricViewsListing> {
   const { packs, errors } = await discoverPackDeclarations(METRIC_VIEWS, roots);
   return {
@@ -89,7 +89,7 @@ export interface ItemMetricsListing {
 
 /** Every pack's item metric definitions under `roots`, as `discoverPackDeclarations` finds them. */
 export async function discoverItemMetrics(
-  roots: LiveWorkflowSourceRoots = liveSourceRoots(null)
+  roots: LiveWorkflowSourceRoots = liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG)
 ): Promise<ItemMetricsListing> {
   const { packs, errors } = await discoverPackDeclarations(ITEM_METRICS, roots);
   return {

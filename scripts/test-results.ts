@@ -5,7 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 
 /**
  * The one record of how a test run ended, shared by the runners a run nests
- * (`check-changed.ts`, `repo-tests.ts`, `package-tests.ts`).
+ * (`validate.ts`, `check-changed.ts`, `repo-tests.ts`, `package-tests.ts`).
  *
  * A package's runner is a process of its own, often under Bun's parallel run, which returns one
  * exit code for all of them. So each runner records its failing tests in a directory the outermost

@@ -43,7 +43,11 @@ import type {
 } from '@archon/workflows/schemas/workflow';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots, looseFilesOfPack } from '@archon/workflows/workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  looseFilesOfPack,
+} from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
 import { missingCheckout } from './binding-acceptance';
 import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
@@ -257,7 +261,7 @@ export async function readPackGraph(
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
     discoverWorkflowsWithConfig(source, deps.loadConfig));
-  const roots = liveSourceRoots(source);
+  const roots = liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const looseFiles = await looseFilesOfPack(roots, packKey);
   const workflows = packWorkflows(discovered, packKey, source, looseFiles);
   const stages = workflows.map(entry => entry.workflow);

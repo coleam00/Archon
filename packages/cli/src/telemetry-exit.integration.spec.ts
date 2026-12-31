@@ -57,11 +57,7 @@ describe('telemetry exit transport', () => {
       port: 0,
       hostname: '127.0.0.1',
       async fetch(request) {
-        const bytes = new Uint8Array(await request.arrayBuffer());
-        const text = new TextDecoder().decode(
-          request.headers.get('content-encoding') === 'gzip' ? Bun.gunzipSync(bytes) : bytes
-        );
-        const payload = JSON.parse(text) as { batch: typeof events };
+        const payload = (await request.json()) as { batch: typeof events };
         events.push(...payload.batch);
         return Response.json({ status: 'ok' });
       },
@@ -142,9 +138,8 @@ mock.module(path, () => ({ ...transport, shutdownTelemetry: () => real(${FLUSH_B
         const signal = await called.promise;
         console.log(JSON.stringify({ aborted: signal?.aborted ?? null }));`;
       const result = await runChild(['-e', source], childEnv(server.url.href));
-      // The SDK's deadline only races its flush and leaves the fetch, its 10 s
-      // timer and its socket alive. The transport must abort that fetch by the
-      // time shutdownTelemetry returns, so the child, which never calls
+      // A fetch left running keeps its socket alive. The transport must abort it by
+      // the time shutdownTelemetry returns, so the child, which never calls
       // process.exit, ends on its own.
       expect(JSON.parse(result.stdout)).toEqual({ aborted: true });
       expect(result.code).toBe(0);

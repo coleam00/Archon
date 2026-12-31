@@ -61,15 +61,8 @@ mock.module('@archon/paths', () => ({
 }));
 
 import { loadCommandPrompt } from './load-command-prompt';
-import type { WorkflowDeps } from './deps';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { formatPackagedResourceReference } from './packaged-workflow';
-
-// Minimal deps stub — loadCommandPrompt only calls loadConfig.
-function makeDeps(loadDefaultCommands = true): WorkflowDeps {
-  return {
-    loadConfig: async () => ({ defaults: { loadDefaultCommands } }),
-  } as unknown as WorkflowDeps;
-}
 
 describe('loadCommandPrompt — home-scope resolution', () => {
   let archonHome: string;
@@ -96,7 +89,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
   it('resolves a command from ~/.archon/commands/ when repo has none', async () => {
     writeFileSync(join(archonHome, 'commands', 'personal-helper.md'), 'Personal helper body');
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'personal-helper');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'personal-helper'
+    );
 
     expect(result.success).toBe(true);
     if (result.success) expect(result.content).toBe('Personal helper body');
@@ -108,7 +104,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
       writeFileSync(join(sourceDir, 'linked.md'), 'Linked body');
       await fsSymlink(join(sourceDir, 'linked.md'), join(archonHome, 'commands', 'linked.md'));
 
-      const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'linked');
+      const result = await loadCommandPrompt(
+        liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+        'linked'
+      );
 
       expect(result.success).toBe(true);
       if (result.success) expect(result.content).toBe('Linked body');
@@ -121,7 +120,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
     writeFileSync(join(archonHome, 'commands', 'shared.md'), 'HOME version');
     writeFileSync(join(repoRoot, '.archon', 'commands', 'shared.md'), 'REPO version');
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'shared');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'shared'
+    );
 
     expect(result.success).toBe(true);
     if (result.success) expect(result.content).toBe('REPO version');
@@ -131,7 +133,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
     mkdirSync(join(archonHome, 'commands', 'triage'), { recursive: true });
     writeFileSync(join(archonHome, 'commands', 'triage', 'review.md'), 'Review body');
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'review');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'review'
+    );
 
     expect(result.success).toBe(true);
     if (result.success) expect(result.content).toBe('Review body');
@@ -144,7 +149,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
       writeFileSync(join(dir, 'review.md'), folder);
     }
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'review');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'review'
+    );
 
     expect(result).toEqual({ success: true, content: 'alpha' });
   });
@@ -153,14 +161,20 @@ describe('loadCommandPrompt — home-scope resolution', () => {
     mkdirSync(join(archonHome, 'commands', 'a', 'b'), { recursive: true });
     writeFileSync(join(archonHome, 'commands', 'a', 'b', 'too-deep.md'), 'too deep');
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'too-deep');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'too-deep'
+    );
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.reason).toBe('not_found');
   });
 
-  it('returns not_found when neither repo nor home has the command (defaults off)', async () => {
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'missing');
+  it('returns not_found when neither repo nor home has the command', async () => {
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'missing'
+    );
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.reason).toBe('not_found');
@@ -169,7 +183,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
   it('surfaces empty_file for a zero-byte home command', async () => {
     writeFileSync(join(archonHome, 'commands', 'blank.md'), '');
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, 'blank');
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      'blank'
+    );
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.reason).toBe('empty_file');
@@ -198,8 +215,14 @@ describe('loadCommandPrompt — home-scope resolution', () => {
       { source: 'global', pack: 'personal-pack', workflow: 'daily' },
       'shared'
     );
-    const repoResult = await loadCommandPrompt(makeDeps(false), repoRoot, repoName);
-    const homeResult = await loadCommandPrompt(makeDeps(false), repoRoot, homeName);
+    const repoResult = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      repoName
+    );
+    const homeResult = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      homeName
+    );
 
     expect(repoResult.success && repoResult.content).toBe('REPO PACKAGED');
     expect(homeResult.success && homeResult.content).toBe('HOME PACKAGED');
@@ -214,7 +237,10 @@ describe('loadCommandPrompt — home-scope resolution', () => {
       'shared'
     );
 
-    const result = await loadCommandPrompt(makeDeps(false), repoRoot, projectName);
+    const result = await loadCommandPrompt(
+      liveSourceRoots(repoRoot, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      projectName
+    );
     expect(result.success).toBe(false);
     if (!result.success) expect(result.reason).toBe('not_found');
   });
