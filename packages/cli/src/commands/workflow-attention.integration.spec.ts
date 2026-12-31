@@ -219,10 +219,10 @@ test('the queue scopes by project the way archon state names it, across a rename
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(scratchKey, { byKey: true }),
+      error: unknownProjectMessage(scratchKey),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(scratchKey, { byKey: true }),
+        message: unknownProjectMessage(scratchKey),
       },
     },
   });
@@ -725,10 +725,10 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(betaKey, { byKey: true }),
+      error: unknownProjectMessage(betaKey),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(betaKey, { byKey: true }),
+        message: unknownProjectMessage(betaKey),
       },
     },
   });

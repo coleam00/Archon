@@ -204,6 +204,26 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
         },
       ]);
     });
+    test('a drain passes over a request it may not admit, which keeps its place', async () => {
+      const [holder, first, second] = [start(), start(), start()];
+      for (const intent of [holder, first, second]) await store.admitResourceStart(intent);
+      const id = (intent: ResourceStartIntent) => intent.launch.run.id;
+      const end = async (intent: ResourceStartIntent): Promise<void> => {
+        await store.claimPendingWorkflowRun(id(intent));
+        await store.completeWorkflowRun(id(intent), { duration_ms: 1 });
+      };
+      await end(holder);
+      const slot = { resource: 'resource', hostId: 'host' };
+      expect(await store.drainResourceStarts({ ...slot, only: new Set() })).toEqual([]);
+      expect(
+        await store.drainResourceStarts({ ...slot, only: new Set([id(second)]) })
+      ).toMatchObject([{ status: 'admitted', requestId: id(second) }]);
+      expect((await store.getResourceStartRequest(id(first)))?.status).toBe('queued');
+      await end(second);
+      expect(await store.drainResourceStarts(slot)).toMatchObject([
+        { status: 'admitted', requestId: id(first) },
+      ]);
+    });
     test('lowering the install capacity below its holders admits nothing and ends nothing', async () => {
       await harness.setResourceCapacity('resource', 3);
       const holders = [start(), start(), start()];

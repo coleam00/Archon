@@ -1,37 +1,44 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
 import {
-  assertWorkflowRequirementsMet,
+  assertStartRequirements,
+  unmetRequirement,
   WorkflowRequirementError,
   resolveTopLevelInputs,
   WorkflowMissingInputsError,
 } from './workflow-requirements';
 import { missingInputsText, WorkflowInputContractError } from '../workflow-inputs';
 
-describe('assertWorkflowRequirementsMet', () => {
-  test('passes when there are no requirements', () => {
-    expect(() => assertWorkflowRequirementsMet({}, { githubConnected: false })).not.toThrow();
-    expect(() =>
-      assertWorkflowRequirementsMet({ requires: [] }, { githubConnected: false })
-    ).not.toThrow();
+describe('unmetRequirement', () => {
+  const github = { requires: ['github' as const] };
+  const host = (token?: string) => ({
+    isPerUserGitHubEnabled: () => true,
+    getUserGithubToken: mock(async (_userId: string) => token),
   });
 
-  test('passes when github is required and the user is connected', () => {
-    expect(() =>
-      assertWorkflowRequirementsMet({ requires: ['github'] }, { githubConnected: true })
-    ).not.toThrow();
+  test('is met by a usable connection of the user it is asked for, and by nothing else', async () => {
+    const connected = host('token');
+    expect(await unmetRequirement(connected, github, 'user-a')).toBeUndefined();
+    expect(connected.getUserGithubToken.mock.calls).toEqual([['user-a']]);
+    // The host answers undefined both for no connection and for one it cannot read.
+    expect(await unmetRequirement(host(), github, 'user-a')).toBe('github');
   });
 
-  test('throws WorkflowRequirementError when github is required but not connected', () => {
-    let thrown: unknown;
-    try {
-      assertWorkflowRequirementsMet({ requires: ['github'] }, { githubConnected: false });
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeInstanceOf(WorkflowRequirementError);
-    expect((thrown as WorkflowRequirementError).requirement).toBe('github');
-    // user-facing message names a connect path
-    expect((thrown as WorkflowRequirementError).message).toContain('archon auth github');
+  test('refuses a start with the step that connects', async () => {
+    const refused = assertStartRequirements(host(), github, 'user-a');
+    await expect(refused).rejects.toBeInstanceOf(WorkflowRequirementError);
+    await expect(refused).rejects.toThrow('archon auth github');
+    await assertStartRequirements(host('token'), github, 'user-a');
+  });
+
+  test('reads no connection where there is nothing to check', async () => {
+    const deps = host();
+    expect(await unmetRequirement(deps, {}, 'user-a')).toBeUndefined();
+    expect(await unmetRequirement(deps, { requires: [] }, 'user-a')).toBeUndefined();
+    // A run with no user spends the server's credentials.
+    expect(await unmetRequirement(deps, github, null)).toBeUndefined();
+    const solo = { ...deps, isPerUserGitHubEnabled: () => false };
+    expect(await unmetRequirement(solo, github, 'user-a')).toBeUndefined();
+    expect(deps.getUserGithubToken).not.toHaveBeenCalled();
   });
 });
 

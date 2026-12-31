@@ -317,7 +317,7 @@ describe('GET /api/runs/attention/stream', () => {
         `/api/runs/attention/stream?project=${encodeURIComponent(project)}`
       );
       expect(refused.status).toBe(404);
-      const refusal = unknownProjectRefusal(project, { byKey: true });
+      const refusal = unknownProjectRefusal(project);
       expect(await refused.json()).toEqual({ error: refusal.message, refusal });
     }
     expect(await open('?label=ci%3Dred&label=ci%3Dgreen')).toBe(400);

@@ -5,13 +5,12 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { archonCliInvocation } from '@archon/paths/cli-command';
+import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
   resolveInstallKind,
   type InstallKindInput,
 } from '@archon/paths/install-kind';
-import { stableExecutable } from '../utils/cli-program-arguments';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
 import { releaseLookup } from './update-pages';

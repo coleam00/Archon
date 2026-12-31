@@ -77,6 +77,14 @@ async function runResult(
   ]);
   return { status, stdout, stderr: stderrText };
 }
+const LIST_HEADING = '=== Failing tests ===';
+function failureLines(text: string): string[] {
+  return text.split('\n').filter(line => line.startsWith('✖'));
+}
+/** The lines of the list that ends a failed run. */
+function listedFailures(stdout: string): string[] {
+  return failureLines(stdout.split(LIST_HEADING)[1] ?? '');
+}
 async function run(root: string, args: string[] = []): Promise<number> {
   return (await runResult(root, args)).status;
 }
@@ -134,7 +142,9 @@ test('a failed group names its failing tests on the runner stdout, without Bun c
     'ignore'
   );
   expect(status).not.toBe(0);
-  const failures = stdout.split('\n').filter(line => line.startsWith('✖'));
+  const failures = listedFailures(stdout);
+  // The same lines follow their group, for a run that a step timeout cuts off before its end.
+  expect(failureLines(stdout.split(LIST_HEADING)[0])).toEqual(failures);
   const failureFor = (file: string) => failures.filter(line => line.includes(file));
   expect(failureFor('fails.test.ts')).toHaveLength(1);
   expect(failureFor('fails.test.ts')[0]).toContain('outer > inner > compares <a> & b');
@@ -192,25 +202,30 @@ test(
   testTimeout(5000)
 );
 
-test(
-  'requested failures run later groups while full runs stop early',
-  async () => {
-    const root = fixture();
-    testFile(
-      root,
-      'a-failure',
-      `test('fails', () => { throw new Error('expected failure'); });`,
-      true
+for (const testConcurrency of [1, 2]) {
+  for (const args of [[], ['src/']]) {
+    test(
+      `groups after a failed one still run: concurrency=${testConcurrency}, arguments=[${args.join()}]`,
+      async () => {
+        const root = fixture({ testConcurrency });
+        // Two failures: with two groups at once, the last group starts only after one of them.
+        for (const name of ['a', 'b']) {
+          testFile(root, name, `test('fails', () => { throw new Error('expected'); });`, true);
+        }
+        testFile(root, 'z', `test('later', () => appendFileSync('later', 'ran'));`, true);
+        const { status, stdout } = await runResult(root, args);
+        expect(status).toBe(1);
+        expect(readFileSync(join(root, 'later'), 'utf8')).toBe('ran');
+        const failures = listedFailures(stdout);
+        expect(failures).toHaveLength(2);
+        // No directory: Bun's report writes the path with backslashes on Windows.
+        expect(failures.join()).toContain('a.test.ts > fails');
+        expect(failures.join()).toContain('b.test.ts > fails');
+      },
+      testTimeout(5000)
     );
-    testFile(root, 'z-later', `test('later', () => appendFileSync('later', 'ran'));`);
-    expect(await run(root, ['src/a-failure.test.ts', 'src/z-later.test.ts'])).not.toBe(0);
-    expect(readFileSync(join(root, 'later'), 'utf8')).toBe('ran');
-    unlinkSync(join(root, 'later'));
-    expect(await run(root)).not.toBe(0);
-    expect(existsSync(join(root, 'later'))).toBe(false);
-  },
-  testTimeout(5000)
-);
+  }
+}
 
 test(
   'testConcurrency runs that many groups at once, each in its own process',

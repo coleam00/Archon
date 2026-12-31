@@ -4,7 +4,7 @@ import {
   WAKE_SCHEDULE_INSTALL_COMMAND,
   WAKE_WATCH_ARGS,
 } from '@archon/workflows/wake-schedule-commands';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
 import type { FollowedWakeJob, WakeWatchStop } from './wake-job';
 

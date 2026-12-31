@@ -113,6 +113,26 @@ export function withoutTestFiles(
   });
 }
 
+/**
+ * The groups a normal run of a package has, without its scheduled-only files, and those files.
+ * Each group's first selector is its key in `test-weights.json`.
+ */
+export function normalTestGroups(
+  packageDirectory: string,
+  manifest: unknown
+): { groups: string[][]; scheduled: string[] } {
+  const files = discoverPackageTestFiles(packageDirectory);
+  const scheduled = selectTestSetFiles(packageDirectory, files, 'scheduled');
+  return {
+    groups: withoutTestFiles(
+      resolvePackageTestGroups(packageDirectory, manifest),
+      files,
+      scheduled
+    ),
+    scheduled,
+  };
+}
+
 function readTestSource(packageDirectory: string, file: string): string {
   try {
     return readFileSync(join(packageDirectory, file), 'utf8').replace(/^\uFEFF/, '');
@@ -254,7 +274,8 @@ export function parseTestPart(value: string | undefined): TestPart | undefined {
  * Splits groups into `count` parts of about equal measured time, each part's groups slowest
  * first. Every group lands in exactly one part, so the parts together run the whole suite
  * whatever the weights say; stale or missing weights cost only balance. A group is weighed by
- * its first selector, and a group with no recorded weight counts as one second.
+ * its first selector. A group with no recorded weight is a fast one (`recordedWeights`) or one
+ * added since the last refresh, and counts as one second.
  *
  * Slowest first also shortens a single part run with `testConcurrency` above 1: a long group
  * started last would otherwise finish alone after every other worker is idle.
@@ -275,4 +296,23 @@ export function partitionTestGroups(
     lightest.total += weightOf(group);
   }
   return parts.map(part => part.groups);
+}
+
+/** The shortest group time `test-weights.json` records; a faster group barely moves the split. */
+const RECORDED_WEIGHT_SECONDS = 5;
+
+/**
+ * The entries of `measured` (first selector to seconds) worth recording: at least
+ * `RECORDED_WEIGHT_SECONDS`, for a group that `groups` still has.
+ */
+export function recordedWeights(
+  measured: Readonly<Record<string, number>>,
+  groups: readonly string[][]
+): Record<string, number> {
+  const keys = new Set(groups.map(group => group[0]));
+  return Object.fromEntries(
+    Object.entries(measured).filter(
+      ([selector, seconds]) => seconds >= RECORDED_WEIGHT_SECONDS && keys.has(selector)
+    )
+  );
 }

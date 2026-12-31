@@ -13,12 +13,15 @@ import {
   planRequestedRuns,
   planShard,
   planStepCommand,
+  planStepPackages,
   ROOT_TEST_PLAN,
   type RootTestStep,
   PACKAGE_TEST_RUNNER,
+  rootStepSelectors,
   testSetRuns,
   testSetFiles,
 } from './repo-tests';
+import { workspacePackages } from './type-check';
 import {
   POSTGRES_TEST_DIRECTIVE,
   SCHEDULED_TEST_DIRECTIVE,
@@ -246,23 +249,19 @@ describe('planShard', () => {
 });
 
 describe('planStepCommand', () => {
-  test('the workspaces step leaves out exactly the packages that run alone', () => {
+  test('the workspace steps together run every tested package exactly once', () => {
     const steps: readonly RootTestStep[] = ROOT_TEST_PLAN;
-    const solo = steps.flatMap(step => (step.kind === 'workspace' ? [step.package] : []));
-    expect(solo.length).toBeGreaterThan(0);
-    for (const step of steps) {
-      if (step.kind === 'workspace') {
-        expect(planStepCommand(step)).toEqual(['bun', '--filter', step.package, 'test']);
-      }
-      if (step.kind === 'workspaces') {
-        expect(planStepCommand(step)).toEqual([
-          'bun',
-          ...solo.flatMap(name => ['--filter', `!${name}`]),
-          '--parallel',
-          'test',
-        ]);
-      }
-    }
+    const planned = steps.flatMap(step =>
+      step.kind === 'root' ? [] : planStepPackages(step).map(({ name }) => name)
+    );
+    const tested = workspacePackages().filter(({ scripts }) => scripts?.test !== undefined);
+    expect(planned.sort()).toEqual(tested.map(({ name }) => name).sort());
+  });
+
+  test('a step that names a missing package is refused, not run as a bare `bun test`', () => {
+    expect(() =>
+      planStepCommand({ kind: 'workspace', shard: 'cli', package: '@archon/renamed' })
+    ).toThrow('matches no package');
   });
 
   const track = trackTempRoots();
@@ -272,10 +271,54 @@ describe('planStepCommand', () => {
     mkdirSync(join(root, 'scripts'));
     writeFileSync(join(root, 'scripts/a.test.ts'), '');
     const step = { kind: 'root', shard: 'scripts', selectors: ['./scripts/'] } as const;
-    expect(planStepCommand(step, root).slice(-1)).toEqual(['./scripts/']);
+    expect(rootStepSelectors(step, root)).toEqual(['./scripts/']);
 
     writeFileSync(join(root, 'scripts/slow.test.ts'), `${SCHEDULED_TEST_DIRECTIVE}\n`);
-    expect(planStepCommand(step, root).slice(-1)).toEqual(['./scripts/a.test.ts']);
+    expect(rootStepSelectors(step, root)).toEqual(['./scripts/a.test.ts']);
+  });
+
+  test('a failed package and a killed runner leave the others running, and both are listed', () => {
+    const root = track(mkdtempSync(join(tmpdir(), 'plan-step-')));
+    const write = (path: string, source: string): void => {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), source);
+    };
+    const runner = `bun run ${JSON.stringify(fromRoot('scripts/package-tests.ts').replaceAll('\\', '/'))}`;
+    const pack = (name: string, script: string): void =>
+      write(`packages/${name}/package.json`, JSON.stringify({ name, scripts: { test: script } }));
+    write('package.json', JSON.stringify({ name: 'root', workspaces: ['packages/*'] }));
+    pack('fails', runner);
+    write(
+      'packages/fails/src/a.test.ts',
+      `import { test } from 'bun:test';\ntest('breaks', () => { throw new Error('expected'); });`
+    );
+    pack('dies', 'bun die.ts');
+    write('packages/dies/die.ts', `process.kill(process.pid, 'SIGKILL');`);
+    pack('later', runner);
+    write(
+      'packages/later/src/a.test.ts',
+      `import { test } from 'bun:test';\nimport { writeFileSync } from 'node:fs';\ntest('ends', async () => { await Bun.sleep(1500); writeFileSync('ended', ''); });`
+    );
+    write(
+      'run.ts',
+      `import { runPlanStep } from ${JSON.stringify(fromRoot('scripts/repo-tests.ts'))};
+       import { withTestResults } from ${JSON.stringify(fromRoot('scripts/test-results.ts'))};
+       const step = { kind: 'workspaces', shard: 'packages' };
+       process.exitCode = await withTestResults(results => runPlanStep(step, results, ${JSON.stringify(root)}));`
+    );
+
+    const result = Bun.spawnSync([process.execPath, join(root, 'run.ts')], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(join(root, 'packages/later/ended'))).toBe(true);
+    const list = result.stdout.toString().split('=== Failing tests ===')[1];
+    expect(list.match(/✖/g)).toHaveLength(2);
+    expect(list).toContain('✖ fails ');
+    expect(list).toContain('a.test.ts > breaks');
+    expect(list).toContain('✖ packages/dies: its test runner ended before it finished');
   });
 });
 
@@ -285,7 +328,7 @@ describe('planStepCommand', () => {
  *
  * Each assertion fails on a one-line regression: returning 0 from the zero-owner branch
  * answers a mistyped path with success, which is the defect this runner exists to remove,
- * and dropping the `code !== 0` check turns a failing suite into a green run.
+ * and dropping the first failure's code turns a failing suite into a green run.
  *
  * `runPlan`'s loop shares that propagation shape, but exercising it would run every suite
  * in the repository. It stays uncovered here by choice, not by oversight.
@@ -478,7 +521,7 @@ for (const second of ['package', 'root']) {
   });
 }
 
-test('root JUnit includes a failing owner and stops before unstarted owners', () => {
+test('a root request runs the owners after a failing one, and its JUnit report holds them all', () => {
   const root = track(mkdtempSync(join(tmpdir(), 'root-junit-')));
   const report = join(root, 'failure.xml');
   const result = Bun.spawnSync(
@@ -498,7 +541,9 @@ test('root JUnit includes a failing owner and stops before unstarted owners', ()
   expect(xml).toContain('<testcase name="returns empty paths and missing for undefined input"');
   expect(xml).toContain('no-matching-file.test.ts');
   expect(xml).toContain('<error');
-  expect(xml).not.toContain('bun-test-command.test.ts');
+  expect(xml).toContain('sets the default per-test budget');
+  const list = result.stdout.toString().split('=== Failing tests ===')[1];
+  expect(list).toContain('no-matching-file.test.ts');
 });
 
 for (const secondFile of [

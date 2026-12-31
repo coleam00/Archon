@@ -7,11 +7,12 @@
  * (`Authorization: Bearer archon_op_…`), or the person who signed in and granted the client an
  * OAuth access token (`Bearer archon_at_…`), with that person's user id and role. The API gate
  * (`api-gate.ts`) answers every request without a live token, and a failed lookup, before this
- * route. Nothing is kept between requests: each one gets a fresh server, and the
- * attention cursor is the client's resume. An open event stream (`./mcp-events`) is one long
- * request, so what it holds ends with it. `/mcp/skills/archon-attention.tar.gz` serves the same
- * skill as files, for a client that loads skills from a folder, behind the same gate.
+ * route. Each request gets a fresh server, and the attention cursor is the client's resume. Only
+ * the events (`./mcp-events`) are shared by all requests, because a webhook subscription outlives
+ * the request that made it. `/mcp/skills/archon-attention.tar.gz` serves the same skill as
+ * files, for a client that loads skills from a folder, behind the same gate.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import {
   createMcpHandler,
@@ -19,20 +20,19 @@ import {
   type AuthInfo,
   type RequestId,
   type ScopeChallengeHandler,
+  type ServerCapabilities,
+  type ServerExtension,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server';
+import type { WebhookSender } from '@modelcontextprotocol/server/ext/events';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { OperationToolReply } from '@archon/core/orchestrator/operation-tools';
 import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
 import { appVersion } from '../app-version';
 import { getLog } from '../server-log';
-import {
-  type BearerLookup,
-  bearerOf,
-  lookUpBearerNow,
-  resolveRunActor,
-} from '../routes/api-request-auth';
+import { bearerOf, bearerTokenOf, resolveRunActor } from '../routes/api-request-auth';
+import { sendOutgoingWebhook } from '../services/outgoing-webhook';
 import {
   MCP_OAUTH_SCOPES,
   type McpOAuthScope,
@@ -49,6 +49,7 @@ import {
 } from './mcp-tools';
 import { ATTENTION_EVENT, mcpEvents } from './mcp-events';
 import { mcpSkill } from './mcp-skill';
+import { MCP_WEBHOOKS_OFF_HINTS, resolveMcpWebhooks, type EventsCaller } from './mcp-webhooks';
 
 type ToolInput = Record<string, unknown>;
 
@@ -133,22 +134,33 @@ function registerTool(
   );
 }
 
-/** Who a request acts as, and what its token says when asked again later in the request. */
-interface McpCaller {
+/** Who a request acts as, and with which token. */
+interface McpCaller extends EventsCaller {
   actor: RunActor;
-  bearerNow: () => Promise<BearerLookup>;
 }
 
-/** The server one request gets: the tool set, the skill and the events, acting for `caller`. */
+/**
+ * Where the draft of the Events SEP put the capability, and where ChatGPT looks for it. Remove
+ * this once ChatGPT reads the standard entry, which the extension advertises.
+ */
+const DRAFT_EVENTS_CAPABILITY: ServerCapabilities & { events: object } = { events: {} };
+
+/** The server one request gets: the tool set, the skill and the events, acting for `actor`. */
 async function mcpServer(
   deps: OperatorDeps,
-  { actor, bearerNow }: McpCaller,
+  actor: RunActor,
+  events: ServerExtension,
+  draftEvents: boolean,
   stepUps: StepUps
 ): Promise<McpServer> {
   const server = new McpServer(
     { name: 'archon', version: appVersion },
-    // Skill resources, events and tools/list are reads, which every honoured token covers.
-    { instructions: MCP_INSTRUCTIONS, extensions: [await mcpSkill(), mcpEvents(deps, bearerNow)] }
+    {
+      instructions: MCP_INSTRUCTIONS,
+      // Skill resources, events and tools/list are reads, which every honoured token covers.
+      extensions: [await mcpSkill(), events],
+      ...(draftEvents && { capabilities: DRAFT_EVENTS_CAPABILITY }),
+    }
   );
   for (const [name, tool] of Object.entries(MCP_OPERATION_TOOLS))
     registerTool(server, name, mcpToolDefinition(tool), stepUps, input =>
@@ -187,20 +199,47 @@ function stepUpResponse(sdk: Response, stepUp: { id: RequestId; description: str
   return new Response(JSON.stringify(body), { status: 403, headers });
 }
 
-/** Mount `/mcp` on `app`, after the API gate, over the operator `deps`. */
-export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
-  // Who each request acts as, and the call it was refused for scope, keyed by the auth info the
-  // route hands the SDK, which passes it to the factory and the scope check untouched. Nothing
-  // outlives the request.
-  const callers = new WeakMap<AuthInfo, McpCaller>();
+/**
+ * Mount `/mcp` on `app`, after the API gate, over the operator `deps`. `webhookSender` is a
+ * test's to replace, to receive on this machine what the real one sends only to public addresses.
+ */
+export function registerMcpRoute(
+  app: OpenAPIHono,
+  deps: OperatorDeps,
+  webhookSender: WebhookSender = sendOutgoingWebhook
+): void {
+  // Who the request in progress is from, for as long as the SDK works on it: the server factory
+  // and the events' callbacks, which the SDK gives no request, read it here.
+  const requests = new AsyncLocalStorage<McpCaller>();
+  const callerNow = (): McpCaller => {
+    const caller = requests.getStore();
+    if (caller === undefined) throw new Error('An MCP request was served without a caller.');
+    return caller;
+  };
+  const webhooks = resolveMcpWebhooks();
+  if (webhooks.kind === 'on') getLog().info('mcp_webhooks.enabled');
+  else if (webhooks.reason !== 'not_turned_on')
+    getLog().warn(
+      {
+        reason: webhooks.reason,
+        value: process.env.ARCHON_MCP_WEBHOOKS,
+        hint: MCP_WEBHOOKS_OFF_HINTS[webhooks.reason],
+      },
+      'mcp_webhooks.unavailable'
+    );
+  const events = mcpEvents(deps, callerNow, webhooks, webhookSender);
+  // The call a request was refused for scope, keyed by the auth info the route hands the SDK,
+  // which passes it to the scope check untouched.
   const stepUps: StepUps = new WeakMap();
   const handler = createMcpHandler(
-    ({ authInfo }) => {
-      const caller = authInfo === undefined ? undefined : callers.get(authInfo);
-      if (caller === undefined)
-        throw new Error('An MCP request reached its server without a caller.');
-      return mcpServer(deps, caller, stepUps);
-    },
+    ({ era }) =>
+      mcpServer(
+        deps,
+        callerNow().actor,
+        events,
+        webhooks.kind === 'on' && era === 'modern',
+        stepUps
+      ),
     {
       legacy: 'stateless',
       onerror: err => {
@@ -218,30 +257,34 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
   });
   app.all('/mcp', async c => {
     const bearer = await bearerOf(c);
+    const token = bearerTokenOf(c);
+    if (token === undefined || (bearer.kind !== 'operator' && bearer.kind !== 'oauth'))
+      throw new Error('/mcp was reached without a live bearer token; the API gate answers that.');
+    const actor = await resolveRunActor(c);
     // Never the token itself: the SDK and its logs see only who the token names.
     let authInfo: AuthInfo;
-    switch (bearer.kind) {
-      case 'operator':
-        // An operator token holds every scope, so the same per-tool check never refuses it.
-        authInfo = { token: '', clientId: bearer.declared, scopes: [...MCP_OAUTH_SCOPES] };
-        break;
-      case 'oauth':
-        authInfo = {
-          token: '',
-          clientId: bearer.clientId,
-          scopes: [...bearer.scopes],
-          // The SDK's step-up challenge names this resource's RFC 9728 metadata, as the 401 does.
-          resource: new URL(bearer.resource),
-        };
-        break;
-      default:
-        throw new Error('/mcp was reached without a live bearer token; the API gate answers that.');
+    let caller: McpCaller;
+    if (bearer.kind === 'operator') {
+      // An operator token holds every scope, so the same per-tool check never refuses it.
+      authInfo = { token: '', clientId: bearer.declared, scopes: [...MCP_OAUTH_SCOPES] };
+      // By its hash: two operator tokens may share a name.
+      caller = { actor, token, principal: `operator:${token.hash}` };
+    } else {
+      authInfo = {
+        token: '',
+        clientId: bearer.clientId,
+        scopes: [...bearer.scopes],
+        // The SDK's step-up challenge names this resource's RFC 9728 metadata, as the 401 does.
+        resource: new URL(bearer.resource),
+      };
+      caller = {
+        actor,
+        token,
+        principal: `oauth:${bearer.userId}:${bearer.clientId}`,
+        tokenExpiresAt: bearer.expiresAt,
+      };
     }
-    callers.set(authInfo, {
-      actor: await resolveRunActor(c),
-      bearerNow: () => lookUpBearerNow(c),
-    });
-    const response = await handler.fetch(c.req.raw, { authInfo });
+    const response = await requests.run(caller, () => handler.fetch(c.req.raw, { authInfo }));
     const stepUp = stepUps.get(authInfo);
     return stepUp === undefined ? response : stepUpResponse(response, stepUp);
   });

@@ -71,7 +71,7 @@ const mockFindOrCreateUser = mock<typeof findOrCreateUserByPlatformIdentity>(
   })
 );
 
-// --- Operator tokens: each live token by the name it stands for ---
+// --- Operator tokens: each live token, its own hash here, by the name it stands for ---
 const operatorTokens = new Map<string, string>();
 mock.module('@archon/core/db/operator-tokens', () => ({
   OPERATOR_TOKEN_PREFIX: 'archon_op_',
@@ -80,7 +80,8 @@ mock.module('@archon/core/db/operator-tokens', () => ({
   }),
   listOperatorTokens: mock(async () => []),
   revokeOperatorToken: mock(async () => false),
-  operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+  operatorTokenHash: (token: string) => token,
+  operatorTokenName: async (hash: string) => operatorTokens.get(hash) ?? null,
   TURN_CREDENTIAL_PREFIX: 'archon_turn_',
   mintTurnCredential: mock(async () => {
     throw new Error('not used here');

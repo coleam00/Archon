@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { connectUpdateDeps } from './update-deps';
 
 const KEYS = ['ARCHON_HOME', 'DATABASE_URL', 'ARCHON_USER_ID'];

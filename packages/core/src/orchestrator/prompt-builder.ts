@@ -302,7 +302,7 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
       : ''
   }${
     taught.projectMove
-      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its id, name or key, and \`path\`, the new directory's absolute path.
 
 `
       : ''

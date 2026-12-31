@@ -90,8 +90,7 @@ export class GitHubAdapter implements IPlatformAdapter {
   ) {
     this.auth = auth;
     this.github = resolveGitHubHost();
-    const { apiBaseUrl } = this.github;
-    this.apiFor = (token): GitHubApi => githubApi(apiBaseUrl, token);
+    this.apiFor = (token): GitHubApi => githubApi(this.github, token);
     this.webhookSecret = webhookSecret;
     this.lockManager = lockManager;
     this.operatorDeps = operatorDeps;
