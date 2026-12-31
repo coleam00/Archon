@@ -12,7 +12,6 @@
     "./providers/process-registration": "./src/providers/process-registration.ts",
     "./effort": "./src/effort.ts",
     "./types": "./src/types/index.ts",
-    "./db": "./src/db/index.ts",
     "./db/*": "./src/db/*.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/*": "./src/operations/*.ts",

@@ -8,8 +8,9 @@ import type {
   PromptRequest,
   PromptResponse,
 } from '@agentclientprotocol/sdk';
-import acp from '@agentclientprotocol/sdk/schema/schema.json';
-import { z } from 'zod';
+import acp from '@agentclientprotocol/sdk/schema/v1/schema.json';
+import Ajv2020 from 'ajv/dist/2020';
+import type { z } from 'zod';
 import {
   cancelNotificationSchema,
   initializeRequestSchema,
@@ -41,13 +42,11 @@ const wireSchemas = {
   CancelNotification: cancelNotificationSchema,
 } satisfies { [K in keyof AcpLifecycle]: z.ZodType<AcpLifecycle[K]> };
 
+// The schema's formats (`uint16` and the like) and extra keywords only annotate it.
+const acpValidator = new Ajv2020({ strict: false, validateFormats: false }).addSchema(acp, 'acp');
+
 export function checkAcp(name: keyof typeof wireSchemas, value: unknown): void {
   expect(wireSchemas[name].safeParse(value).success).toBe(true);
-  // The upstream JSON includes nullable type arrays supported at runtime but absent
-  // from zod's JSONSchema input type. Keep the SDK schema unchanged.
-  const schema = z.fromJSONSchema({
-    $ref: `#/$defs/${name}`,
-    $defs: acp.$defs,
-  } as unknown as Parameters<typeof z.fromJSONSchema>[0]);
-  expect(schema.safeParse(value).success).toBe(true);
+  acpValidator.validate(`acp#/$defs/${name}`, value);
+  expect(acpValidator.errors).toBeNull();
 }

@@ -54,6 +54,10 @@ type TransactionReads = Pick<
   | 'listProviderEvents'
 >;
 
+/** Not `toLowerCase()`: it folds letters SQLite's `lower()` leaves, and the stores would differ. */
+const foldAsciiCase = (text: string): string =>
+  text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+
 /** A run's events, only `types` when given; filtered before the clone, so an unread row costs no copy. */
 export const listRunEvents = (
   events: WorkflowEventRow[],
@@ -331,10 +335,10 @@ export function createTransactionReads(
             (run.parent_run_id !== null && parents.has(run.parent_run_id))) &&
           (!excludedLeafStatuses.has(run.status) || nonLeaves.has(run.id)) &&
           (!options?.search ||
-            run.workflow_name.includes(options.search) ||
-            run.user_message.includes(options.search)) &&
-          (!options?.after || run.started_at >= new Date(options.after)) &&
-          (!options?.before || run.started_at < new Date(options.before))
+            foldAsciiCase(run.workflow_name).includes(foldAsciiCase(options.search)) ||
+            foldAsciiCase(run.user_message).includes(foldAsciiCase(options.search))) &&
+          (!options?.after || run.started_at >= options.after) &&
+          (!options?.before || run.started_at < options.before)
       );
       const counts = {
         all: scoped.length,

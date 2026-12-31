@@ -513,7 +513,6 @@ mock.module('../db/user-ai-prefs-store', () => ({
   setUserTiers: mock(() => Promise.resolve()),
   setUserAliases: mock(() => Promise.resolve()),
   setUserDefault: mock(() => Promise.resolve()),
-  clearUserAiPrefs: mock(() => Promise.resolve()),
 }));
 // Reset the shared filesystem predicate across all suites, including project
 // commands, so a dispatch test cannot leak its filesystem assumptions.

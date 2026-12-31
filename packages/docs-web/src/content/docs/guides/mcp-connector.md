@@ -26,7 +26,7 @@ sidebar:
 
 The server also serves a skill, `archon-attention`, that teaches the order of work and lists the input of every operation. Clients that support skills over MCP load it by themselves.
 
-The order is: list, work each entry (get, claim, answer or release), then wait with the cursor from the list. `attention_wait` lasts 30 seconds at most. When nothing changed, call it again with the cursor it returned; nothing is missed in between.
+The order is: list, work each entry (get, claim, answer or release), then wait with the cursor from the list. `attention_wait` lasts 30 seconds at most. When nothing changed, call it again with the cursor it returned; nothing is missed in between. A client that takes events [can be woken instead](#be-woken-by-events).
 
 ## Who the agent acts as
 
@@ -76,6 +76,30 @@ Without OAuth, let the connector send the header `Authorization` with the value 
 ### ChatGPT
 
 ChatGPT needs OAuth. Turn on developer mode, create a connector with the URL `https://<your-host>/mcp`, and choose OAuth.
+
+## Be woken by events
+
+A client that takes MCP events by push does not have to call `attention_wait`. The server sends it an `attention.changed` event when something opens, changes or closes, and the agent spends nothing while it is idle. This needs no public address and no setting in Archon.
+
+| Client | How it learns of a change |
+|---|---|
+| Claude Code | Events by push, once you turn them on |
+| A client that takes events by webhook only, such as ChatGPT | `attention_wait`. Archon does not send webhooks to MCP clients |
+| Every other client | `attention_wait` |
+
+In Claude Code, events are a beta. They need version 2.1.345 or later and a server you added as [above](#claude-code). Start it with this variable set:
+
+```bash
+CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude
+```
+
+Then ask it to subscribe to `attention.changed`, and to call `attention_list` after that for what is already open. Anthropic's page lists the [plans, sessions and permission modes](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server) that can subscribe.
+
+A subscription covers the whole install, or one `project` and the `label` values you name. An event says what happened (`change`), the `ref`, and for an open entry its `kind`, `project`, `item` and `priority`. It never carries the text of the question; the agent reads that with `attention_get`.
+
+- A stream opened without a cursor starts from now. With the cursor from `attention_list`, `attention_wait` or an earlier event, it starts with what changed since. After a dropped connection the client goes on from its last cursor.
+- After you revoke a token, its open stream gets no more events. It ends at the next change.
+- The cursor grows with the number of open entries. At roughly 900 the stream is refused; subscribe to one project or label, or use `attention_wait`.
 
 ## Give the skill to a client that reads folders
 

@@ -15,7 +15,14 @@ import type { ThreadSource } from "./ThreadSource";
 import type { ThreadStartSource } from "./ThreadStartSource";
 import type { TurnEnvironmentParams } from "./TurnEnvironmentParams";
 
-export type ThreadStartParams = { model?: string | null, modelProvider?: string | null,
+export type ThreadStartParams = {
+/**
+ * Select MCP with true or native web search with false.
+ * If Apps is unavailable or managed settings require standalone search,
+ * Core uses native routing, including its existing hosted fallback.
+ * Omit to use existing routing.
+ */
+useSearchMcp?: boolean | null, model?: string | null, modelProvider?: string | null,
 /**
  * Allow a provider with an authoritative static model catalog to replace an unavailable
  * requested model with its default.
@@ -62,8 +69,7 @@ projectId?: string | null,
  */
 daybreakEnabled?: boolean | null,
 /**
- * False opts this new root out of Daybreak propagation unless managed policy
- * requires it. Omitted, null, or true uses the configured enrollment rule.
+ * Ignored for compatibility with older clients. The configured propagation setting applies.
  */
 daybreakProgramPropagationEnrolled?: boolean | null,
 /**
@@ -73,7 +79,11 @@ daybreakProgramPropagationEnrolled?: boolean | null,
  * enabled. Empty disables environment access for turns that do not
  * provide a turn override. Only a sole selection is the default.
  */
-environments?: Array<TurnEnvironmentParams> | null, dynamicTools?: Array<DynamicToolSpec> | null,
+environments?: Array<TurnEnvironmentParams> | null,
+/**
+ * Start a fresh ephemeral thread without inherited instructions, MCP or built-in tools.
+ */
+isolatedDynamicTools?: boolean, dynamicTools?: Array<DynamicToolSpec> | null,
 /**
  * Capability roots selected for this thread by the hosting platform.
  */

@@ -63,8 +63,7 @@ export async function withPackStaging(
 
 /**
  * `owner/plugin:entrypoint` is the public identity, so one owner cannot have two installed
- * packs with the same name. GitHub owners are case-insensitive. Two ids that differ only in
- * case would share one receipt file on macOS and Windows, whatever the plugins are.
+ * packs with the same name. GitHub owners are case-insensitive.
  */
 function assertNoClash(
   id: string,
@@ -81,10 +80,6 @@ function assertNoClash(
     )
       throw new Error(
         `${id} and ${other.id} are both workflow packs named ${owner}/${name}. Remove one first: archon plugin remove ${other.id}`
-      );
-    if (other.id.toLowerCase() === id.toLowerCase())
-      throw new Error(
-        `${id} and ${other.id} differ only in case. Remove one first: archon plugin remove ${other.id}`
       );
   }
 }

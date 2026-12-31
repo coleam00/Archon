@@ -64,6 +64,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     const oauthGrants = await import('@archon/core/db/oauth-grants');
     const oauth = await import('../test-support/mcp-oauth-flow');
     const { operatorDepsWith } = await import('@archon/core/test/operator-deps');
+    const { attentionInstall } = await import('../test-support/attention-install');
     const { registerApiGate } = await import('../routes/api-gate');
     const { registerMcpRoute } = await import('../mcp/mcp-route');
     const { registerOperationRoutes } = await import('../routes/api.operator-operations');
@@ -75,6 +76,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     if (!auth) throw new Error('auth was not built');
 
     const deps = operatorDepsWith({
+      queue: attentionInstall().queue,
       userOf: users.getUserById,
       operatorTokens,
       oauthGrants,
