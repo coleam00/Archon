@@ -4,6 +4,7 @@ import type {
   ReadBranchPullRequests,
 } from '@archon/workflows/pull-request-read';
 import {
+  commitOf,
   execFileAsync,
   GitFailure,
   getDefaultBranch,
@@ -291,18 +292,16 @@ async function resolveTips(
   input: Pick<BranchPrEvidenceInput, 'repoPath' | 'branchName' | 'worktreePath'>,
   tips: LocalTips
 ): Promise<Set<string>> {
-  const revisions: { path: string; rev: string }[] = [];
+  const revisions: { path: RepoPath | WorktreePath; rev: string }[] = [];
   if (tips.hasWorktree) revisions.push({ path: input.worktreePath, rev: 'HEAD' });
   if (tips.refExists)
     revisions.push({ path: input.repoPath, rev: `refs/heads/${input.branchName}` });
   const shas = await Promise.all(
     revisions.map(async ({ path, rev }) => {
-      const { stdout } = await execFileAsync(
-        'git',
-        ['-C', path, 'rev-parse', '--verify', `${rev}^{commit}`],
-        { timeout: 10000 }
-      );
-      return stdout.trim();
+      const commit = await commitOf(path, rev);
+      if (commit === undefined)
+        throw new Error(`${rev} of branch '${input.branchName}' names no commit in ${path}`);
+      return commit;
     })
   );
   return new Set(shas);

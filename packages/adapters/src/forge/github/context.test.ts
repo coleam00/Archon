@@ -92,6 +92,8 @@ mock.module('@archon/git', () => ({
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
   cloneRepository: mockCloneRepository,

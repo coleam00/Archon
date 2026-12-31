@@ -200,6 +200,7 @@ export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockChooseRemote = mock<typeof Git.chooseRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
+export const mockCommitOf = mock<typeof Git.commitOf>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
@@ -212,6 +213,8 @@ mock.module('@archon/git', () => ({
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mockCommitOf,
+  isAncestor: mock(async () => false),
   fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
@@ -454,6 +457,7 @@ export function resetCleanupMocks(): void {
   mockIsWorktreeRegistered.mockReset().mockResolvedValue(true);
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
+  mockCommitOf.mockReset().mockResolvedValue('a'.repeat(40));
   mockLocalBranchExists.mockReset().mockResolvedValue(true);
   mockGetLastCommitDate.mockReset().mockResolvedValue(null);
   // Default: the local branch tip is the PR's head commit (or behind it).

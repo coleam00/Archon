@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
@@ -38,6 +38,33 @@ test('creating a landing branch refuses a folder project and a project with no r
   await expect(createLandingBranch(unpushed, 'feat/x', 'main')).rejects.toBeInstanceOf(
     LandingBranchCreateError
   );
+});
+
+// `start_point` tells the caller to name another start point, so git failing must not read as one.
+test('a start point that names no commit is not a repository git cannot read', async () => {
+  const remote = join(root, 'remote.git');
+  const repo = join(root, 'repo');
+  await execFileAsync('git', ['init', '-q', '--bare', remote]);
+  await execFileAsync('git', ['init', '-q', repo]);
+  await execFileAsync('git', ['-C', repo, 'remote', 'add', 'origin', remote]);
+  const project = { kind: 'repo' as const, name: 'app', default_cwd: repo };
+  await expect(createLandingBranch(project, 'feat/x', 'missing')).rejects.toMatchObject({
+    name: 'LandingBranchCreateError',
+    problem: 'start_point',
+  });
+
+  // Its object exists but is damaged, so git fails on the lookup alone.
+  const { stdout } = await execFileAsync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], {
+    input: 'x',
+  });
+  const oid = stdout.trim();
+  const object = join(repo, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+  await rm(object);
+  await writeFile(object, 'damaged');
+  await expect(createLandingBranch(project, 'feat/x', oid)).rejects.toMatchObject({
+    name: 'GitFailure',
+    code: 128,
+  });
 });
 
 // A run start reads its landing branch on a remote that may hold thousands of refs; the

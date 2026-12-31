@@ -30,6 +30,7 @@ import {
   syncWorkspaceSpy,
   unlockWorktreeSpy,
   verifyWorktreeOwnershipSpy,
+  localBranchExistsSpy,
   worktreeExistsSpy,
 } from './worktree-test-fixture';
 import { describe, test, expect, beforeEach, afterEach, spyOn, mock, type Mock } from 'bun:test';
@@ -63,7 +64,7 @@ const worktreeAdds = (): string[][] =>
 const expectNewBranch = (branch: string, startPoint: string, commit = START_COMMIT): void => {
   const inRepo = (...args: string[]): string[] => ['-C', '/workspace/repo', ...args];
   expect(gitCalls()).toContainEqual(
-    inRepo('rev-parse', '--verify', '--quiet', `${startPoint}^{commit}`)
+    inRepo('rev-parse', '--verify', '--quiet', '--end-of-options', `${startPoint}^{commit}`)
   );
   expect(gitCalls()).toContainEqual(inRepo('branch', '--no-track', branch, commit));
   expect(gitCalls()).toContainEqual([...LOCKED_ADD, branch]);
@@ -128,8 +129,24 @@ describe('a new checkout', () => {
     expect(worktreeAdds()).toEqual([]);
   });
 
+  test('a start point git cannot look up fails with its error before a branch is made', async () => {
+    const failure = new git.GitFailure(
+      'unclassified',
+      'rev-parse failed',
+      Object.assign(new Error('rev-parse'), { code: 128 })
+    );
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('rev-parse')) throw failure;
+      return gitAnswer(args);
+    });
+
+    expect(await rejection(provider.create(issueRequest))).toBe(failure);
+    expect(ranGit('branch')).toBe(false);
+    expect(worktreeAdds()).toEqual([]);
+  });
+
   test('checks out an existing issue branch as it is', async () => {
-    execSpy.mockResolvedValueOnce({ stdout: 'existing-branch-sha\n', stderr: '' });
+    localBranchExistsSpy.mockResolvedValue(true);
 
     const env = await provider.create(issueRequest);
 
@@ -290,7 +307,7 @@ describe('task branches', () => {
   const ALREADY_EXISTS = 'already exists';
 
   test('throws when branch already exists and fromBranch is specified', async () => {
-    execSpy.mockResolvedValueOnce({ stdout: 'existing-branch-sha\n', stderr: '' });
+    localBranchExistsSpy.mockResolvedValue(true);
 
     await expect(provider.create(fromAdapters)).rejects.toThrow(ALREADY_EXISTS);
   });
@@ -543,7 +560,7 @@ describe('same-repo PRs', () => {
   });
 
   test('handles existing branch for same-repo PR', async () => {
-    execSpy.mockResolvedValueOnce({ stdout: 'existing-branch-sha\n', stderr: '' });
+    localBranchExistsSpy.mockResolvedValue(true);
 
     const environment = await provider.create(prRequest(false));
 
@@ -664,10 +681,7 @@ describe('fork PRs', () => {
   });
 
   test('replaces a stale review branch when checking out a head SHA', async () => {
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => ({
-      stdout: args.includes('--quiet') ? 'existing-review-sha\n' : '',
-      stderr: '',
-    }));
+    localBranchExistsSpy.mockResolvedValue(true);
 
     await provider.create(prRequest(true));
 
@@ -1492,7 +1506,10 @@ describe('infrastructure failures during creation', () => {
         execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
           if (args.includes('merge-base')) throw cause;
           if (args.includes('rev-parse'))
-            return { stdout: args.includes('HEAD') ? 'local-sha' : 'remote-sha', stderr: '' };
+            return {
+              stdout: args.includes('HEAD^{commit}') ? 'local-sha' : 'remote-sha',
+              stderr: '',
+            };
           return { stdout: '', stderr: '' };
         });
       }
@@ -1501,7 +1518,7 @@ describe('infrastructure failures during creation', () => {
         path === 'ancestry' ? git.toRepoPath('/test/.archon/workspaces/owner/repo/source') : REPO;
       const error = await rejection(failing.create({ ...issueRequest, canonicalRepoPath }));
       if (path === 'ancestry') {
-        expect(error.cause).toMatchObject({ cause });
+        expect(error.cause).toBe(cause);
         expect(error.message).toContain('original git evidence');
       } else {
         expect(error.cause).toBe(cause);
@@ -1519,18 +1536,18 @@ describe('reusing a checkout for a task with a start point', () => {
   };
 
   test('accepts a start point already in the checkout history', async () => {
-    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(true);
+    const ancestor = spyOn(git, 'isAncestor').mockResolvedValue(true);
     execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
       await refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'main');
-      expect(ancestor).toHaveBeenCalledWith(worktree, 'f'.repeat(40));
+      expect(ancestor).toHaveBeenCalledWith(worktree, 'f'.repeat(40), 'HEAD');
     } finally {
       ancestor.mockRestore();
     }
   });
 
   test('refuses a start point outside the checkout history and names the shared base', async () => {
-    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    const ancestor = spyOn(git, 'isAncestor').mockResolvedValue(false);
     const base = spyOn(git, 'mergeBase').mockResolvedValue('b'.repeat(40));
     execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {
@@ -1546,6 +1563,7 @@ describe('reusing a checkout for a task with a start point', () => {
         REPO,
         'rev-parse',
         '--verify',
+        '--quiet',
         '--end-of-options',
         'main^{commit}',
       ]);
@@ -1556,8 +1574,20 @@ describe('reusing a checkout for a task with a start point', () => {
     }
   });
 
+  test.each([
+    [1, { kind: 'start_commit_missing' }],
+    [128, { name: 'GitFailure', code: 128 }],
+  ])('a start point lookup git exits %i on is refused as %o', async (code, refusal) => {
+    execSpy.mockRejectedValue(
+      new git.GitFailure('unclassified', 'rev-parse', Object.assign(new Error(''), { code }))
+    );
+    expect(
+      await rejection(refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'missing'))
+    ).toMatchObject(refusal);
+  });
+
   test('refuses a start point that shares no history with the checkout', async () => {
-    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    const ancestor = spyOn(git, 'isAncestor').mockResolvedValue(false);
     const base = spyOn(git, 'mergeBase').mockResolvedValue(null);
     execSpy.mockImplementation(async (_cmd, args) => answer(args));
     try {

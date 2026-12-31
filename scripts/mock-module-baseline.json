@@ -860,7 +860,6 @@
       "hasUncommittedChanges",
       "inspectRemoteBranch",
       "inspectRemoteDefaultBranch",
-      "isAncestorOf",
       "isBranchMerged",
       "isPatchEquivalent",
       "isRevCoveredBy",

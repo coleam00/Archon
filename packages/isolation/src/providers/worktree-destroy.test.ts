@@ -3,6 +3,7 @@ import {
   errno,
   execSpy,
   getCanonicalRepoPathSpy,
+  localBranchExistsSpy,
   mockAccess,
   mockLstat,
   mockReadFile,
@@ -389,9 +390,9 @@ describe('branch cleanup', () => {
       '-D',
       Object.assign(new Error('branch not found; remote ref does not exist'), {
         stderr: "couldn't find remote ref; did not match any branch",
-      }),
-      args => (args.includes('rev-parse') ? 'abc123\n' : '')
+      })
     );
+    localBranchExistsSpy.mockResolvedValue(true);
 
     const result = await destroyBranch();
 
