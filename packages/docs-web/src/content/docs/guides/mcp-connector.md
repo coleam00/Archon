@@ -99,7 +99,7 @@ A subscription covers the whole install, or one `project` and the `label` values
 
 - A stream opened without a cursor starts from now. With the cursor from `attention_list`, `attention_wait` or an earlier event, it starts with what changed since. After a dropped connection the client goes on from its last cursor.
 - After you revoke a token, its open stream gets no more events. It ends at the next change.
-- The cursor grows with the number of open entries. At roughly 900 the stream is refused; subscribe to one project or label, or use `attention_wait`.
+- The cursor grows with the number of open entries. At roughly 700 open questions of runs the stream is refused; subscribe to one project or label, or use `attention_wait`.
 
 ## Give the skill to a client that reads folders
 
