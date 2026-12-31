@@ -114,12 +114,6 @@ export interface IWorkflowPlatform {
    */
   formatWorkflowCommand?(command: string): string;
   /**
-   * Optional: how an operator types the chat command `/workflow <command>` (`list`,
-   * `run <name>`) on this surface. Absent means `/workflow <command>`, the chat grammar
-   * the core command handler parses. Slack overrides it with its `/archon-workflow`.
-   */
-  formatWorkflowChatCommand?(command: string): string;
-  /**
    * Optional: how an operator chooses the project, as whole sentences, on a surface where every
    * message opens a new conversation, so neither a reply nor `/setproject` can choose it.
    * Replies to any message and the assistant's prompt show it, so it cannot refer to "this" command.
@@ -127,13 +121,12 @@ export interface IWorkflowPlatform {
    */
   readonly projectChoice?: string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
-  emitRetract?(conversationId: string): Promise<void>;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */
 export type WorkflowCommandSurface = Pick<
   IWorkflowPlatform,
-  'formatWorkflowCommand' | 'formatWorkflowChatCommand' | 'projectChoice'
+  'formatWorkflowCommand' | 'projectChoice'
 >;
 
 /**
@@ -159,34 +152,12 @@ export function spellRunCommand(
 }
 
 /**
- * Spell the chat command `/workflow <command>` (`list`, `run <name>`) for the surface
- * rendering the message. Chat help, usage and hints about chat commands use this; a run
- * operation uses `spellWorkflowCommand`.
- */
-export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, command: string): string {
-  return surface.formatWorkflowChatCommand?.(command) ?? `/workflow ${command}`;
-}
-
-/**
- * Say how to choose the project for the chat command `/workflow <command>`, which was sent in a
- * conversation that has none.
- */
-export function spellProjectChoice(surface: WorkflowCommandSurface, command: string): string {
-  return (
-    surface.projectChoice ??
-    `Reply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowChatCommand(surface, command)}`
-  );
-}
-
-/**
  * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
  * renderers, and every other surface that prints a CLI command (the attention text the
  * server serves) share this one spelling rather than each restating it.
  */
 export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
-  // `archon chat` takes chat commands in the chat grammar.
-  formatWorkflowChatCommand: command => `/workflow ${command}`,
   projectChoice:
     'Each `archon chat` call is a new conversation, so name the project on the call that needs it: ' +
     '`archon chat --project <id|name|key> "<message>"`. ' +

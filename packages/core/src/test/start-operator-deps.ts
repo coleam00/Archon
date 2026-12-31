@@ -134,18 +134,3 @@ export function startOperatorDeps(
   });
   return { deps, written, startId: ids.requestId, runId: ids.runId };
 }
-
-/**
- * `deps` (such as `resumeOperatorDeps`') that can also start through `start`'s `runStart`, so a
- * test that resumes can prove whether a fresh start was written beside it.
- */
-export function withStartDeps(deps: OperatorDeps, start: OperatorDeps): OperatorDeps {
-  return operatorDepsWith({
-    ...deps,
-    runStart: start.runStart,
-    runTargets: depsWith<OperatorDeps['runTargets']>(
-      { ...deps.runTargets, ...start.runTargets },
-      'run target dep'
-    ),
-  });
-}

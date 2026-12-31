@@ -18,7 +18,8 @@ import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
-import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
+import { useBrowserPreference } from '../lib/browser-preference';
+import { buildRunLog, LOG_FILTERS } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
@@ -51,44 +52,11 @@ const TOGGLE_KEYS = {
   system: 'archon.console.showSystem',
   fullPaths: 'archon.console.showFullPaths',
 } as const;
+/** The stored values of a toggle: on and off. */
+const TOGGLE = ['1', '0'] as const;
 const LOG_FILTER_KEY = 'archon.console.logFilter';
 
 const NEAR_BOTTOM_PX = 120;
-
-function readToggle(key: string, defaultOn: boolean): boolean {
-  try {
-    const stored = localStorage.getItem(key);
-    if (stored === null) return defaultOn;
-    return stored === '1';
-  } catch {
-    return defaultOn;
-  }
-}
-
-function writeToggle(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
-}
-
-function readLogFilter(): LogFilter {
-  try {
-    const stored = localStorage.getItem(LOG_FILTER_KEY);
-    return LOG_FILTERS.find(f => f === stored) ?? 'all';
-  } catch {
-    return 'all';
-  }
-}
-
-function writeLogFilter(value: LogFilter): void {
-  try {
-    localStorage.setItem(LOG_FILTER_KEY, value);
-  } catch {
-    /* ignore */
-  }
-}
 
 interface RunDetailKeymap {
   goBack: () => void;
@@ -290,13 +258,11 @@ export function RunDetailPage(): ReactElement {
   const { runId } = useParams<{ projectId: string; runId: string }>();
   const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [logFilter, setLogFilter] = useState<LogFilter>(readLogFilter);
-  const [showSystem, setShowSystem] = useState<boolean>(() =>
-    readToggle(TOGGLE_KEYS.system, false)
-  );
-  const [showFullPaths, setShowFullPaths] = useState<boolean>(() =>
-    readToggle(TOGGLE_KEYS.fullPaths, false)
-  );
+  const [logFilter, setLogFilter] = useBrowserPreference(LOG_FILTER_KEY, LOG_FILTERS, 'all');
+  const [systemChoice, setSystemChoice] = useBrowserPreference(TOGGLE_KEYS.system, TOGGLE, '0');
+  const showSystem = systemChoice === '1';
+  const [pathsChoice, setPathsChoice] = useBrowserPreference(TOGGLE_KEYS.fullPaths, TOGGLE, '0');
+  const showFullPaths = pathsChoice === '1';
 
   // Hoisted above any early returns so the hook order stays stable.
   const scrollToNode = useCallback((nodeId: string): boolean => {
@@ -458,19 +424,11 @@ export function RunDetailPage(): ReactElement {
     [select, selectedNodeId]
   );
   const cycleLogFilter = useCallback((): void => {
-    setLogFilter(v => {
-      const next = LOG_FILTERS[(LOG_FILTERS.indexOf(v) + 1) % LOG_FILTERS.length];
-      writeLogFilter(next);
-      return next;
-    });
-  }, []);
+    setLogFilter(LOG_FILTERS[(LOG_FILTERS.indexOf(logFilter) + 1) % LOG_FILTERS.length]);
+  }, [logFilter, setLogFilter]);
   const toggleSystem = useCallback((): void => {
-    setShowSystem(v => {
-      const next = !v;
-      writeToggle(TOGGLE_KEYS.system, next);
-      return next;
-    });
-  }, []);
+    setSystemChoice(showSystem ? '0' : '1');
+  }, [showSystem, setSystemChoice]);
   useRunDetailKeymap({
     goBack,
     selectView,
@@ -505,19 +463,14 @@ export function RunDetailPage(): ReactElement {
       view={view}
       onChangeView={selectView}
       logFilter={logFilter}
-      onChangeLogFilter={next => {
-        setLogFilter(next);
-        writeLogFilter(next);
-      }}
+      onChangeLogFilter={setLogFilter}
       showFullPaths={showFullPaths}
       onToggleFullPaths={next => {
-        setShowFullPaths(next);
-        writeToggle(TOGGLE_KEYS.fullPaths, next);
+        setPathsChoice(next ? '1' : '0');
       }}
       showSystem={showSystem}
       onToggleSystem={next => {
-        setShowSystem(next);
-        writeToggle(TOGGLE_KEYS.system, next);
+        setSystemChoice(next ? '1' : '0');
       }}
       toolCallCount={log.toolCallCount}
       messageCount={log.messageCount}

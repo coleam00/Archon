@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import chimeUrl from '../assets/attention-chime.wav';
 import * as skill from '../skills';
 import type { Run } from '../primitives/run';
+import { readPreference, writePreference } from './browser-preference';
 import { runStatusLabel } from './run-status';
 import { watchRunAttention, type RunAttentionWatcher } from './run-attention';
 
@@ -26,20 +27,12 @@ export interface AttentionAlertsState {
   watchError: string | null;
 }
 
-function readEnabled(): boolean {
-  try {
-    return localStorage.getItem(ENABLED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 function readNotificationAccess(): NotificationAccess {
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
 let state: AttentionAlertsState = {
-  enabled: readEnabled(),
+  enabled: readPreference(ENABLED_KEY) === '1',
   saveError: null,
   notifications: readNotificationAccess(),
   soundError: null,
@@ -104,12 +97,10 @@ export function disableAttentionAlerts(): void {
 }
 
 function setEnabled(enabled: boolean): void {
-  let saveError: string | null = null;
-  try {
-    localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0');
-  } catch (e) {
-    saveError = `This browser could not save the alert setting, so it lasts only until the page reloads: ${e instanceof Error ? e.message : String(e)}`;
-  }
+  const error = writePreference(ENABLED_KEY, enabled ? '1' : '0');
+  const saveError =
+    error &&
+    `This browser could not save the alert setting, so it lasts only until the page reloads: ${error.message}`;
   update({ enabled, saveError, watchError: null });
 }
 

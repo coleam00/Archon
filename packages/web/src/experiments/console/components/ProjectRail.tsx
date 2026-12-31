@@ -6,6 +6,7 @@ import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
@@ -65,20 +66,8 @@ const RAIL_MAX = 440;
 const RAIL_DEFAULT = 280;
 
 function readRailWidth(): number {
-  try {
-    const v = parseInt(localStorage.getItem(RAIL_WIDTH_KEY) ?? '', 10);
-    return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
-  } catch {
-    return RAIL_DEFAULT;
-  }
-}
-
-function writeRailWidth(w: number): void {
-  try {
-    localStorage.setItem(RAIL_WIDTH_KEY, String(w));
-  } catch {
-    /* ignore */
-  }
+  const v = parseInt(readPreference(RAIL_WIDTH_KEY) ?? '', 10);
+  return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
 }
 
 const RAIL_NAV_LINK_CLASS =
@@ -252,7 +241,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       setResizing(false);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      writeRailWidth(latest);
+      writePreference(RAIL_WIDTH_KEY, String(latest));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

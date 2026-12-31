@@ -617,13 +617,13 @@ describe('formatPausedGateSection', () => {
   test('gives the agent the surface spelling of the explicit commands', () => {
     const section = formatPausedGateSection({
       ...pausedRun(attentionWait()),
-      surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
+      surface: { formatWorkflowCommand: command => `/runs ${command}` },
     });
 
     expect(section).toContain(
-      '`/archon-workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+      '`/runs answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
     );
-    expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+    expect(section.replaceAll('/runs ', '')).not.toContain('/workflow ');
   });
 
   test('returns nothing for an answered wait awaiting its continuation', () => {
