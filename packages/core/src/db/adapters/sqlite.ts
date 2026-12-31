@@ -1176,6 +1176,10 @@ export const sqliteDialect: SqlDialect = {
     return at.toISOString().replace('T', ' ').replace('Z', '');
   },
 
+  instant(expr: string): string {
+    return `julianday(${expr})`;
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
     // Top-level, as Postgres `||` (#5939); non-object values merge as {}.
     const base = `CASE WHEN (CASE WHEN json_valid(${column}) THEN json_type(${column}) END) = 'object' THEN ${column} ELSE '{}' END`;

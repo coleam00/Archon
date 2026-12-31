@@ -104,19 +104,27 @@ function buildDashboardWhereClauses(
     );
   }
   if (options?.search) {
-    const pattern = `%${options.search}%`;
-    values.push(pattern, pattern);
-    whereClauses.push(
-      `(r.workflow_name LIKE $${String(values.length - 1)} OR r.user_message LIKE $${String(values.length)})`
-    );
+    values.push(options.search);
+    const text = `$${String(values.length)}`;
+    // A substring function, not LIKE, so `%` and `_` are literal. SQLite's lower() folds ASCII
+    // only; the "C" collation makes PostgreSQL's do the same, whatever the database's locale.
+    const contains = (column: string): string =>
+      getDatabaseType() === 'postgresql'
+        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C")) > 0`
+        : `instr(lower(${column}), lower(${text})) > 0`;
+    whereClauses.push(`(${contains('r.workflow_name')} OR ${contains('r.user_message')})`);
   }
   if (options?.after) {
-    values.push(options.after);
-    whereClauses.push(`r.started_at >= $${String(values.length)}`);
+    values.push(options.after.toISOString());
+    whereClauses.push(
+      `${getDialect().instant('r.started_at')} >= ${getDialect().instant(`$${String(values.length)}`)}`
+    );
   }
   if (options?.before) {
-    values.push(options.before);
-    whereClauses.push(`r.started_at < $${String(values.length)}`);
+    values.push(options.before.toISOString());
+    whereClauses.push(
+      `${getDialect().instant('r.started_at')} < ${getDialect().instant(`$${String(values.length)}`)}`
+    );
   }
 
   return whereClauses;
