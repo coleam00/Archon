@@ -7,6 +7,7 @@ import {
   hasTestSetDirective,
   parseTestPart,
   partitionTestGroups,
+  recordedWeights,
   resolvePackageTestConcurrency,
   resolvePackageTestGroups,
   SCHEDULED_TEST_DIRECTIVE,
@@ -158,6 +159,11 @@ test('parts hold every group exactly once, balanced by weight and slowest first'
   // More parts than groups leaves the extra parts empty rather than dropping or repeating one.
   expect(partitionTestGroups(groups, {}, 7).flat()).toHaveLength(groups.length);
   expect(partitionTestGroups(groups, {}, 7).filter(part => part.length === 0)).toHaveLength(2);
+});
+
+test('a weight is recorded only for a group that exists and takes five seconds or more', () => {
+  const measured = { a: 5, b: 4.9, c2: 30, gone: 60 };
+  expect(recordedWeights(measured, [['a'], ['b'], ['c', 'c2']])).toEqual({ a: 5 });
 });
 
 // The coverage proof for CI's split shards: whatever the recorded weights, the parts of every

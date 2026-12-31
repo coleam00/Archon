@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
+import { isTestSource } from './source-files';
 
 /**
  * Every engine git process starts through `execFileAsync` (or `execFileBytes`) in
@@ -68,15 +69,6 @@ const SAFE_BRANCH_OPTIONS = new Set(['--no-track', '--set-upstream-to', '--show-
 
 const CHILD_PROCESS = new Set(['child_process', 'node:child_process']);
 const STARTERS = new Set(['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync']);
-
-/** Test code may start git as it likes: it sets up fixtures, not engine calls. */
-export function isTestSource(file: string): boolean {
-  return (
-    /\.(?:test|spec|conformance)\.ts$/.test(file) ||
-    /(?:^|\/)(?:test-utils|test-harness)\.ts$/.test(file) ||
-    /\/(?:test|test-support|test-fixtures|__tests__|fixtures)\//.test(file)
-  );
-}
 
 function startsGit(command: ts.Expression | undefined): boolean {
   if (command === undefined) return false;
@@ -225,6 +217,7 @@ function foundOutside(
   ];
 }
 
+/** Test code may start git as it likes: it sets up fixtures, not engine calls. */
 export function checkRepository(root = ROOT): string[] {
   const sources = new Map(
     [...new Bun.Glob('packages/*/src/**/*.ts').scanSync({ cwd: root })]
