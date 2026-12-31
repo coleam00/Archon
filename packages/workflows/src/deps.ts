@@ -127,7 +127,6 @@ export interface IWorkflowPlatform {
    */
   readonly projectChoice?: string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
-  emitRetract?(conversationId: string): Promise<void>;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */

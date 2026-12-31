@@ -181,9 +181,6 @@ export interface IPlatformAdapter extends WorkflowCommandSurface {
    */
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
 
-  /** Retract previously streamed text (used when workflow routing intercepts) */
-  emitRetract?(conversationId: string): Promise<void>;
-
   /**
    * Optional: Append a small footer summarising cost / token usage / stop reason
    * after a direct-chat assistant turn. Implemented by adapters that surface
