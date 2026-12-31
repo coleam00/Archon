@@ -95,8 +95,9 @@ export async function followWorkflowEventFeed(
   const tick = async (): Promise<void> => {
     try {
       await drainToHead();
-      consecutiveFailures = 0;
       await options.onCaughtUp?.();
+      // After `onCaughtUp`, whose failures count too.
+      consecutiveFailures = 0;
     } catch (error) {
       consecutiveFailures += 1;
       const fields = { ...options.logFields, err: error as Error, consecutiveFailures };

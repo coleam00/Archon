@@ -31,6 +31,7 @@ import { resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { claimHolderText } from '@archon/workflows/schemas/attention-claim';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import { onStdoutReaderGone } from '../utils/stdout-reader';
 import {
   describeHold,
   describeHoldScope,
@@ -132,6 +133,9 @@ export async function attentionScope(
   return { kind: 'project', project };
 }
 
+/** How long a stopped watch waits for the read in flight. */
+const WATCH_STOP_LIMIT_MS = 5000;
+
 /**
  * `workflow attention --watch`: stream the queue until a signal or a closed stdout. By
  * default it writes only the lines someone has to act on; `--notices` adds what happened
@@ -149,10 +153,18 @@ export async function workflowAttentionWatch(
   labels: AttentionQueueRequest['labels']
 ): Promise<CommandExit<'workflow attention'>> {
   const scope = await attentionScope(host, cwd, opts);
-  let stop!: () => void;
+  let exitCode: CommandExit<'workflow attention'> = 0;
+  let stopLimit: ReturnType<typeof setTimeout> | undefined;
+  let resolveStopped!: () => void;
   const stopped = new Promise<void>(resolve => {
-    stop = resolve;
+    resolveStopped = resolve;
   });
+  const stop = (): void => {
+    // A read that never returns would hold the start, the close and the database's own close.
+    // The watch only reads, so ending the process in the middle of one loses nothing.
+    stopLimit ??= setTimeout(() => process.exit(exitCode), WATCH_STOP_LIMIT_MS);
+    resolveStopped();
+  };
   const level: AttentionWatchLevel = opts.protocol
     ? 'protocol'
     : opts.notices
@@ -173,7 +185,6 @@ export async function workflowAttentionWatch(
     const text = attentionStreamText(line, scope);
     return text.length === 0 ? Promise.resolve() : writeStdout(`${text.join('\n')}\n`);
   };
-  let exitCode: CommandExit<'workflow attention'> = 0;
   const listener = async (line: AttentionStreamLine): Promise<void> => {
     if (line.type === 'error') {
       exitCode = COMMAND_EXITS['workflow attention'].unreadableCursor.code;
@@ -197,6 +208,7 @@ export async function workflowAttentionWatch(
   // A failed write also emits on the stream itself, after the write's own rejection that the
   // listener handles; unheard, that event ends the process as an uncaught error.
   process.stdout.on('error', stop);
+  const stopReaderCheck = onStdoutReaderGone(stop);
   try {
     let watch: AttentionWatch;
     try {
@@ -214,6 +226,8 @@ export async function workflowAttentionWatch(
     await watch.close();
     return exitCode;
   } finally {
+    clearTimeout(stopLimit);
+    stopReaderCheck();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     process.stdout.off('error', stop);

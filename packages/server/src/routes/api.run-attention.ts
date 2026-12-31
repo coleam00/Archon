@@ -163,8 +163,8 @@ export function attentionSseIds(): (line: AttentionStreamLine) => string | undef
     // Stamped with the position before the delivery in progress, so they say nothing
     // about which events are complete. A reconnect re-arms what they report.
     if (line.type === 'owner_lost' || line.type === 'degraded') return committed;
-    // `ready` and `bookmark` follow every line at or before their cursor.
-    if (line.type === 'ready' || line.type === 'bookmark') {
+    // These follow every line at or before their cursor.
+    if (line.type === 'ready' || line.type === 'bookmark' || line.type === 'reading') {
       committed = line.cursor;
       pending = undefined;
       return committed;

@@ -112,7 +112,10 @@ const answer = (pauseId: string) => ({
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
   store: IWorkflowStore,
-  options: Partial<AttentionWatchOptions> & { bookmarkIntervalMs?: number } = {},
+  options: Partial<AttentionWatchOptions> & {
+    bookmarkIntervalMs?: number;
+    readCheckIntervalMs?: number;
+  } = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
   lines: AttentionStreamLine[];
@@ -2027,6 +2030,131 @@ describe('watchAttentionQueue', () => {
     await stream.close();
   });
 
+  test.each(['fails', 'hangs'] as const)(
+    'every level says once that a read %s, and that it reads again after what opened meanwhile',
+    async how => {
+      const store = await makeStore();
+      const failing: IWorkflowStore = Object.create(store);
+      let down = false;
+      let reads = 0;
+      const released = Promise.withResolvers<void>();
+      failing.readWorkflowEventsAfter = async (cursor, options) => {
+        reads += 1;
+        if (down && how === 'fails') throw new Error('private store detail');
+        if (down) await released.promise;
+        return store.readWorkflowEventsAfter(cursor, options);
+      };
+      const stream = await watch(failing, { readCheckIntervalMs: 20 });
+      try {
+        down = true;
+        await stream.next(line => line.type === 'degraded');
+        const { runId } = await pausedAtAsk(store);
+        await Bun.sleep(200);
+        expect(stream.lines.map(line => line.type)).toEqual(['ready', 'degraded']);
+        down = false;
+        released.resolve();
+        await stream.next(line => line.type === 'reading');
+        // The third read from here starts only after two healthy polls finished.
+        const recoveredAt = reads;
+        while (reads < recoveredAt + 3) await Bun.sleep(5);
+        const head = await store.getWorkflowEventHead();
+        for (const level of ['quiet', 'notices', 'protocol'] as const) {
+          const read = attentionWatchReader(level);
+          const shown = stream.lines.flatMap(line => read(line) ?? []);
+          expect(shown.filter(line => line.type !== 'ready')).toEqual([
+            { type: 'degraded', reason: 'not_reading', cursor: expect.any(String), needs: 'look' },
+            expect.objectContaining({ type: 'attention', needs: 'answer' }),
+            { type: 'reading', cursor: head, needs: 'nothing' },
+          ]);
+        }
+        expect(stream.lines.some(attentionOf(runId))).toBe(true);
+      } finally {
+        await stream.close();
+      }
+    }
+  );
+
+  test('a watch whose first read hangs says so before ready', async () => {
+    const store = await makeStore();
+    const hanging: IWorkflowStore = Object.create(store);
+    const released = Promise.withResolvers<void>();
+    hanging.getWorkflowEventHead = async () => {
+      await released.promise;
+      return store.getWorkflowEventHead();
+    };
+    const lines: AttentionStreamLine[] = [];
+    const starting = watchAttentionQueue(hanging, host, line => void lines.push(line), {
+      scope: { kind: 'all' },
+      pollIntervalMs: 5,
+      readCheckIntervalMs: 5,
+    });
+    while (lines.length === 0) await Bun.sleep(5);
+    expect(lines).toEqual([{ type: 'degraded', reason: 'not_reading' }]);
+    released.resolve();
+    const stream = await starting;
+    while (lines.length < 3) await Bun.sleep(5);
+    await stream.close();
+    expect(lines.map(line => line.type)).toEqual(['degraded', 'ready', 'reading']);
+  });
+
+  test('an idle watch, a read the next one repairs and a slow reader are not reported', async () => {
+    const store = await makeStore();
+    const failing: IWorkflowStore = Object.create(store);
+    let fail = false;
+    failing.readWorkflowEventsAfter = (cursor, options) => {
+      if (!fail) return store.readWorkflowEventsAfter(cursor, options);
+      fail = false;
+      return Promise.reject(new Error('database unavailable'));
+    };
+    const lines: AttentionStreamLine[] = [];
+    const stream = await watchAttentionQueue(
+      failing,
+      host,
+      async line => {
+        if (line.type === 'attention') await Bun.sleep(400);
+        lines.push(line);
+      },
+      { scope: { kind: 'all' }, pollIntervalMs: 5, readCheckIntervalMs: 50 }
+    );
+    await Bun.sleep(300);
+    fail = true;
+    await Bun.sleep(100);
+    expect(fail).toBe(false);
+    await pausedAtAsk(store);
+    await Bun.sleep(600);
+    await stream.close();
+    expect(lines.map(line => line.type)).toEqual(['ready', 'attention']);
+  });
+
+  test('a busy watch that cannot read the items no run holds says so', async () => {
+    const store = await makeStore();
+    let failing = false;
+    const stream = await watch(
+      store,
+      { readCheckIntervalMs: 50 },
+      {
+        ...host,
+        itemsWithoutRun: async () => {
+          if (failing) throw new Error('database unavailable');
+          return [];
+        },
+      }
+    );
+    try {
+      failing = true;
+      const lost = stream.next(line => line.type === 'degraded');
+      while (!stream.lines.some(line => line.type === 'degraded')) {
+        const runId = await running(store);
+        await store.failWorkflowRun(runId, 'failed');
+        await Bun.sleep(5);
+        if (stream.lines.filter(line => line.type === 'terminal').length > 500) break;
+      }
+      expect(await lost).toMatchObject({ reason: 'not_reading' });
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('an idle stream sends a bookmark at the feed position', async () => {
     const store = await makeStore();
     await running(store);
@@ -2315,6 +2443,29 @@ describe('items runs stopped', () => {
       // The move read it at once.
       expect(Date.now() - movedAt).toBeLessThan(500);
       expect(source.scopes).toHaveLength(3);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a move whose read failed is read again without another', async () => {
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      source.stops = [];
+      source.failScoped = true;
+      move();
+      await ticks(source.scopes, 1);
+      source.failScoped = false;
+      await stream.next(about('stopped:r1', 'resolved'));
     } finally {
       await stream.close();
     }
