@@ -34,6 +34,24 @@ describe('exec composition-only output certification', () => {
   }
 });
 
+describe('exec output that is not JSON', () => {
+  it('is refused by its length and its masked start, and by no part of a secret', () => {
+    const node = dagNodeSchema.parse({ id: 'say', bash: 'print', output_format: {} });
+    if (node.kind !== 'exec') throw new Error('Expected a bash node');
+    const secret = 'synthetic-output-4353';
+    let message = '';
+    try {
+      certifyExecOutput(node, secret, [secret]);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("Bash node 'say'");
+    expect(message).toContain('21 characters');
+    expect(message).toContain('"[REDACTED]"');
+    expect(message).not.toContain('synthetic');
+  });
+});
+
 describe('exec metric record certification', () => {
   it('fails a script whose stdout carries a malformed metric record', () => {
     const node = dagNodeSchema.parse({

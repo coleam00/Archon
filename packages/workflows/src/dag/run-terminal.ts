@@ -23,6 +23,7 @@ import { measureChangeSize, measureFailedChangeSize } from '../change-size';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
 import { failRun } from './fail-run';
+import { maskFailureText } from '../failure-text';
 import { rootOutputFields, type DeclaredOutputPaths, type JsonValue } from '../output-ref';
 import { declaredOutcome, readCompletedOutcome, runEndedFacts } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
@@ -352,11 +353,13 @@ async function checkEndedBranch(ctx: RunTerminalContext, usage: WorkflowUsage): 
  */
 async function failAtCompletion(
   ctx: RunTerminalContext,
-  failMsg: string,
+  reason: string,
   runTranscriptUsage: WorkflowUsage,
   site: string,
   exitReason: RunExitReason = 'node_error'
 ): Promise<void> {
+  // No node record carries this text, and it can quote what the returns node returned.
+  const failMsg = maskFailureText(reason);
   const { deps, platform, conversationId, workflow, workflowRun, logDir } = ctx;
   await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
     (logErr: Error) => {
