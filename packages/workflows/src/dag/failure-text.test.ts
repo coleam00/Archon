@@ -77,7 +77,7 @@ async function runFailing(
     transcript: existsSync(transcript)
       ? readFileSync(transcript, 'utf8')
           .split('\n')
-          .filter(line => /"type":"(node|workflow)_error"/.test(line))
+          .filter(line => /"type":"(node|workflow)_error"|"stderr_tail"/.test(line))
           .join('\n')
       : '',
     chat: deliveredMessages(platform).join('\n'),
@@ -118,6 +118,23 @@ describe('the text of a failure', () => {
     for (const [place, text] of Object.entries(texts)) {
       expect(text, place).not.toContain(SECRET);
       if (place !== 'log' && place !== 'fanOut') expect(text, place).toContain('[REDACTED]');
+    }
+  });
+
+  it('of a command bash prints shows no secret that holds a quote', async () => {
+    const secret = `synthetic'quoted"4353`;
+    const texts = await runFailing(
+      {
+        nodes: [
+          say,
+          { ...say, id: 'use', script: 'set -x; : $say.output; exit 3', depends_on: ['say'] },
+        ],
+      },
+      { PROJECT_VALUE: secret }
+    );
+    for (const place of ['recorded', 'runError', 'transcript', 'chat', 'live'] as const) {
+      expect(texts[place], place).toContain('[REDACTED]');
+      expect(texts[place], place).not.toMatch(/synthetic|quoted|4353/);
     }
   });
 

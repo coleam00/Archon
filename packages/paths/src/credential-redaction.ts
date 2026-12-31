@@ -25,6 +25,7 @@
 
 import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 import { AFTER_ESCAPE } from './regexp';
+import { shellQuote } from './shell-word';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$/i;
 /** Holds `Name: value` lines Claude Code sends, any of which can authenticate it to a gateway. */
@@ -130,22 +131,66 @@ function knownSecrets(extra: readonly string[]): Set<string> {
   return new Set([...extra, ...registeredSecrets]);
 }
 
-/** Nonempty values, longest first, so a value that contains another is replaced whole. */
-function longestFirst(values: Iterable<string>): string[] {
-  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+/** The inside of a JSON string holding `text`. */
+const inJson = (text: string): string => JSON.stringify(text).slice(1, -1);
+
+/** The inside of the single quotes a shell command holds `text` in, as Archon and bash write it. */
+const inShellQuotes = (text: string): string => shellQuote(text).slice(1, -1);
+
+const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
+  '\\': '\\\\',
+  "'": "\\'",
+  '\x07': '\\a',
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\v': '\\v',
+  '\f': '\\f',
+  '\r': '\\r',
+  '\x1b': '\\E',
+};
+
+/** The inside of `$'...'`, in which bash 5 prints a word that holds a control character. */
+const inAnsiCQuotes = (text: string): string =>
+  text.replace(
+    /['\\\u0000-\u001f\u007f]/g,
+    char => ANSI_C_ESCAPES[char] ?? `\\${char.charCodeAt(0).toString(8).padStart(3, '0')}`
+  );
+
+/** The characters JSON or a shell writes in another way, so a value without any has one form. */
+const ESCAPED_SOMEWHERE = /['"\\\u0000-\u001f\u007f\p{Cs}]/u;
+
+/**
+ * The forms text can hold each value in: as it is or as JSON, either of them as a shell quotes
+ * it, and any of these once more in JSON. Longest first over all values, so a form that
+ * contains another is replaced whole.
+ */
+function writtenForms(values: Iterable<string>): string[] {
+  const forms = new Set<string>();
+  for (const value of values) {
+    if (!ESCAPED_SOMEWHERE.test(value)) {
+      forms.add(value);
+      continue;
+    }
+    for (const text of [value, inJson(value)])
+      for (const written of [text, inShellQuotes(text), inAnsiCQuotes(text)])
+        forms.add(written).add(inJson(written));
+  }
+  forms.delete('');
+  return [...forms].sort((a, b) => b.length - a.length);
 }
 
 /**
  * The known secrets plus this process's secret-named env values of at least `minEnvLength`
  * characters, read at call time.
  */
-function secretValues(extra: readonly string[], minEnvLength: number): string[] {
+function secretValues(extra: readonly string[], minEnvLength: number): Set<string> {
   const values = knownSecrets(extra);
   for (const [key, value] of Object.entries(process.env)) {
     if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
       for (const secret of secretsIn(key, value)) values.add(secret);
   }
-  return longestFirst(values);
+  return values;
 }
 
 /**
@@ -210,39 +255,36 @@ const PUBLISHED_CREDENTIAL = new RegExp(
   'g'
 );
 
-function replaceSecrets(text: string, values: readonly string[]): string {
+/** `text` without the secrets whose {@link writtenForms} are `forms`. */
+function replaceSecrets(text: string, forms: readonly string[]): string {
   let result = text;
-  for (const value of values) {
-    result = result.replaceAll(value, REDACTED);
-    const escaped = JSON.stringify(value).slice(1, -1);
-    if (escaped !== value) result = result.replaceAll(escaped, REDACTED);
-  }
+  for (const form of forms) result = result.replaceAll(form, REDACTED);
   return result.replace(GITHUB_INSTALLATION_TOKEN, REDACTED);
 }
 
 /**
  * `input` with every secret replaced by `[REDACTED]`: the per-call `credentialValues`, every
  * registered value, every nonempty secret-named env value of this process, and any GitHub
- * App installation token. A value is also matched in its JSON-escaped form, so text that is
- * already serialized (a JSON payload) is masked too.
+ * App installation token. A value is also matched as JSON and shell quoting write it, so a
+ * serialized payload and a quoted command are masked too.
  */
 export function redactCredentialValues(
   input: string,
   credentialValues: readonly string[] = []
 ): string {
-  return replaceSecrets(input, secretValues(credentialValues, 1));
+  return replaceSecrets(input, writtenForms(secretValues(credentialValues, 1)));
 }
 
 /**
  * `input`, which Archon is about to parse, with only the secrets it knows by provenance
  * replaced by `[REDACTED]`: the per-call `values`, every registered value, and any GitHub App
- * installation token, each also in its JSON-escaped form. Unlike `redactCredentialValues` it
+ * installation token, each also as JSON and shell quoting write it. Unlike `redactCredentialValues` it
  * does not scan this process's env: a false positive here corrupts data, and a child that
  * never received this process's env cannot hold its values, so masking them would only
  * rewrite unrelated text, such as a branch name that contains the value of `SORT_KEY=main`.
  */
 export function redactKnownSecrets(input: string, values: readonly string[] = []): string {
-  return replaceSecrets(input, longestFirst(knownSecrets(values)));
+  return replaceSecrets(input, writtenForms(knownSecrets(values)));
 }
 
 /**
@@ -281,11 +323,11 @@ export function redactAuthoredText(text: string): string {
   return redactKnownSecrets(text).replace(PUBLISHED_CREDENTIAL, REDACTED);
 }
 
-/** Characters JSON never escapes, so a run of them reads the same at every nesting level. */
-const UNESCAPED_RUN = /[^"\\\u0000-\u001f]+/g;
+/** Characters neither JSON nor a shell escapes, so a run of them reads the same at every level. */
+const UNESCAPED_RUN = /[^'"\\\u0000-\u001f\u007f]+/g;
 const unescapedRuns = new Map<string, string>();
 
-/** The longest run of `value` that JSON leaves as is; empty when every character is escaped. */
+/** The longest run of `value` that is written as is everywhere; empty when every character is escaped. */
 function unescapedRun(value: string): string {
   let run = unescapedRuns.get(value);
   if (run === undefined) {
@@ -311,18 +353,19 @@ const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 export function redactLogLine(line: string): string {
   const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
   // Most lines hold no secret. A value nested in a string, such as a JSON payload in a
-  // message, is escaped once per level, but its longest run of characters JSON never escapes
+  // message, is escaped once per level, but its longest run of characters nothing escapes
   // survives every level, so a line without any such run cannot hold the value.
   const mayHoldSecret =
     line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
-    values.some(value => line.includes(unescapedRun(value)));
+    [...values].some(value => line.includes(unescapedRun(value)));
   // JSON never escapes a remote-credential trigger, so the raw line is enough for the cheap
   // pre-check before any token is decoded.
   if (!mayHoldSecret && !mayHoldRemoteCredential(line)) return line;
+  const forms = writtenForms(values);
   return line.replace(JSON_TOKEN, token => {
-    if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
+    if (!token.startsWith('"')) return values.has(token) ? `"${REDACTED}"` : token;
     const text = JSON.parse(token) as string;
-    const masked = replaceSecrets(maskRemoteCredentialsInText(text), values);
+    const masked = replaceSecrets(maskRemoteCredentialsInText(text), forms);
     return masked === text ? token : JSON.stringify(masked);
   });
 }
