@@ -157,8 +157,14 @@ const inAnsiCQuotes = (text: string): string =>
     char => ANSI_C_ESCAPES[char] ?? `\\${char.charCodeAt(0).toString(8).padStart(3, '0')}`
   );
 
+/** The same in the C locale, in which bash prints each byte of a non-ASCII character in octal. */
+const inAnsiCOctal = (text: string): string =>
+  inAnsiCQuotes(text).replace(/[\u0080-\u{10ffff}]+/gu, run =>
+    Array.from(Buffer.from(run), byte => `\\${byte.toString(8)}`).join('')
+  );
+
 /** The characters JSON or a shell writes in another way, so a value without any has one form. */
-const ESCAPED_SOMEWHERE = /['"\\\u0000-\u001f\u007f\p{Cs}]/u;
+const ESCAPED_SOMEWHERE = /['"\\\u0000-\u001f\u007f-\uffff]/;
 
 /**
  * The forms text can hold each value in: as it is or as JSON, either of them as a shell quotes
@@ -173,7 +179,7 @@ function writtenForms(values: Iterable<string>): string[] {
       continue;
     }
     for (const text of [value, inJson(value)])
-      for (const written of [text, inShellQuotes(text), inAnsiCQuotes(text)])
+      for (const written of [text, inShellQuotes(text), inAnsiCQuotes(text), inAnsiCOctal(text)])
         forms.add(written).add(inJson(written));
   }
   forms.delete('');
@@ -324,7 +330,7 @@ export function redactAuthoredText(text: string): string {
 }
 
 /** Characters neither JSON nor a shell escapes, so a run of them reads the same at every level. */
-const UNESCAPED_RUN = /[^'"\\\u0000-\u001f\u007f]+/g;
+const UNESCAPED_RUN = /[^'"\\\u0000-\u001f\u007f-\uffff]+/g;
 const unescapedRuns = new Map<string, string>();
 
 /** The longest run of `value` that is written as is everywhere; empty when every character is escaped. */
