@@ -25,10 +25,11 @@
     "@better-auth/cimd": "~1.7.32",
     "@better-auth/mcp": "~1.7.32",
     "@better-auth/oauth-provider": "~1.7.32",
+    "@hono/bun": "^1.0.3",
     "@hono/zod-openapi": "^1.7.3",
     "@modelcontextprotocol/server": "2.6.0",
     "better-auth": "~1.7.32",
-    "hono": "^4.13.28",
+    "hono": "^5.0.7",
     "pg": "^8.23.1",
     "web-push": "^3.6.7",
     "zod": "^4.6.7"

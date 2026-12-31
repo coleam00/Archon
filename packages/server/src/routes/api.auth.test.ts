@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
 import type { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
+import { matchedRoutes } from 'hono/route';
 import { SSEStreamingApi } from 'hono/streaming';
 import { WebAdapter } from '../adapters/web';
 import { MessagePersistence } from '../adapters/web/persistence';
@@ -252,7 +253,9 @@ describe('console dashboard SSE endpoint and disconnect lifecycle', () => {
         const app = new OpenAPIHono({ defaultHook: validationErrorHook });
         app.use('*', async (c, next) => {
           await next();
-          c.header('X-Test-Route', c.req.routePath);
+          // Of the matched GET routes, the first registered answers.
+          const answered = matchedRoutes(c).find(route => route.method === 'GET');
+          c.header('X-Test-Route', answered?.path ?? '');
         });
         makeApp(adapter, app);
         for (let i = 0; i < 2; i++) {

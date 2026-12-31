@@ -17,7 +17,7 @@ import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plug
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
-import { getConnInfo } from 'hono/bun';
+import { getConnInfo } from '@hono/bun';
 import type { Context } from 'hono';
 import { withClientAddress } from './auth/client-address';
 import {
