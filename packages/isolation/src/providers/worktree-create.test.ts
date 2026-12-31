@@ -129,6 +129,22 @@ describe('a new checkout', () => {
     expect(worktreeAdds()).toEqual([]);
   });
 
+  test('a start point git cannot look up fails with its error before a branch is made', async () => {
+    const failure = new git.GitFailure(
+      'unclassified',
+      'rev-parse failed',
+      Object.assign(new Error('rev-parse'), { code: 128 })
+    );
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('rev-parse')) throw failure;
+      return gitAnswer(args);
+    });
+
+    expect(await rejection(provider.create(issueRequest))).toBe(failure);
+    expect(ranGit('branch')).toBe(false);
+    expect(worktreeAdds()).toEqual([]);
+  });
+
   test('checks out an existing issue branch as it is', async () => {
     localBranchExistsSpy.mockResolvedValue(true);
 

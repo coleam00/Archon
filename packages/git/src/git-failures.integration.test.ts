@@ -71,10 +71,10 @@ describe('git utilities', () => {
       expect(await git.getLastCommitDate(worktree(missing))).toBeNull();
       expect(await git.isBranchMerged(repo(missing), branch('topic'), branch('main'))).toBe(false);
       for (const question of [
-        git.commitOf(worktree(missing), 'main'),
-        git.isAncestor(worktree(missing), 'main', 'HEAD'),
+        () => git.commitOf(worktree(missing), 'main'),
+        () => git.isAncestor(worktree(missing), 'main', 'HEAD'),
       ])
-        await expect(question).rejects.toMatchObject({ kind: 'not_repository' });
+        await expect(question()).rejects.toMatchObject({ kind: 'not_repository' });
       expect(await git.isPatchEquivalent(worktree(missing), branch('topic'), 'main')).toBe(false);
       expect(await git.listWorktrees(repo(missing))).toEqual([]);
       expect(await git.hasUncommittedChanges(worktree(missing))).toBe(false);
