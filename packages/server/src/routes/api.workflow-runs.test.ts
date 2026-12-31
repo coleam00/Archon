@@ -465,8 +465,6 @@ describe('GET /api/workflows/runs', () => {
 
   test.each([
     '?status=runing',
-    '?status=running,bogus',
-    '?status=',
     '?limit=1.5',
     '?limit=abc',
     '?limit=-1',
@@ -1604,6 +1602,9 @@ describe('GET /api/dashboard/runs', () => {
 
   test.each([
     '?status=runing',
+    '?status=running,bogus',
+    '?status=running,',
+    '?status=',
     '?limit=1.5',
     '?limit=abc',
     '?limit=-1',
