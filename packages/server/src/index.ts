@@ -13,10 +13,14 @@ import './boot/load-env';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
-// same host command the CLI publishes for its own runs.
+// same host command the CLI publishes for its own runs. A release server takes both from `bin.ts`.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { recordLoadedEngine } from '@archon/paths/engine-fingerprint';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
-if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
+if (!BUNDLED_IS_BINARY) {
+  publishArchonCliCommand();
+  recordLoadedEngine();
+}
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';

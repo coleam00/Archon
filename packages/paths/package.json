@@ -9,6 +9,7 @@
     "./bundled-build": "./src/bundled-build.ts",
     "./canonical-path": "./src/canonical-path.ts",
     "./cli-command": "./src/cli-command.ts",
+    "./engine-fingerprint": "./src/engine-fingerprint.ts",
     "./workflow-scope": "./src/workflow-scope.ts",
     "./workflow-source": "./src/workflow-source.ts",
     "./release-asset": "./src/release-asset.ts",

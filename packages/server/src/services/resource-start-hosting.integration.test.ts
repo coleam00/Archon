@@ -51,6 +51,7 @@ import {
   drainResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
@@ -295,6 +296,7 @@ async function receiptIdOf(delivery: string): Promise<string> {
 
 async function bindingOf(delivery: string): Promise<{
   status: string;
+  error: string | null;
   disposition: { status: string; requestId: string } | null;
 }> {
   const receipt = await getStartReceipt(await receiptIdOf(delivery));
@@ -377,6 +379,82 @@ describe('server resource-start host', () => {
       refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
       failures: [],
     });
+  });
+
+  test('a replaced server starts what it can, leaves the rest once for the installed version, and says once that it is older', async () => {
+    const { deliver, engine } = await fixture(false);
+    const sqlHost = createSqlWorkflowHost();
+    let reasonsWritten = 0;
+    const host = createServerResourceStartHost(
+      [HOST_ID],
+      {
+        ...sqlHost,
+        engine,
+        deps: {
+          ...sqlHost.deps,
+          store: {
+            ...sqlHost.deps.store,
+            resetStartBindingPreparation: input => {
+              reasonsWritten += 1;
+              return sqlHost.deps.store.resetStartBindingPreparation(input);
+            },
+          },
+        },
+      },
+      new Map()
+    );
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'from-the-new-version',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    await deliver('unknown-here', 'queue', { launch, resource: 'repo:new' });
+    await deliver('known-here', 'queue');
+    const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+    const logged = captureLogLines();
+    try {
+      await host.requestDrain();
+      expect((await host.requestDrain()).failures).toEqual([]);
+      await until(() => engine.claimed[0]);
+      expect(engine.claimed).toHaveLength(1);
+      expect(await bindingOf('unknown-here')).toMatchObject({
+        status: 'pending',
+        error: expect.stringContaining('Left pending for a process on the installed engine'),
+      });
+      expect(reasonsWritten).toBe(1);
+      expect(
+        logged.lines.filter(line => line.msg === 'resource_start.server_older_than_installed')
+      ).toHaveLength(1);
+
+      // The installed version, as a restarted server or a wake pass, knows the workflow.
+      changed.mockReturnValue(false);
+      await writeFile(
+        join(root, 'project', '.archon', 'workflows', 'new.yaml'),
+        'name: from-the-new-version\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n'
+      );
+      await getDatabase().query(
+        "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+        [engine.claimed[0]]
+      );
+      const started: string[] = [];
+      await drainResourceStartHost({
+        ...sqlHost,
+        hostId: HOST_ID,
+        startAdmitted: async id => {
+          started.push(id);
+          return null;
+        },
+      });
+      expect(started).toHaveLength(1);
+      expect(await bindingOf('unknown-here')).toMatchObject({
+        error: null,
+        disposition: { status: 'admitted', requestId: started[0] },
+      });
+    } finally {
+      logged.restore();
+      changed.mockRestore();
+    }
   });
 
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {

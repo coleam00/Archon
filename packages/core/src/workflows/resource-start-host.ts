@@ -34,6 +34,7 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
@@ -104,7 +105,8 @@ import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import {
   type BindingIdentity,
   leaveForInstalledEngine,
-  putBackUnprepared,
+  leftByThisProcess,
+  putBackFault,
 } from './unprepared-start';
 import { queuedBinding, rebuildStart, startFile, type QueuedBinding } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
@@ -352,7 +354,7 @@ async function prepareClaimedBinding(
     const on = { itemKey, item: place?.item ?? null };
     return await prepareBinding(host, start, identity, codebase, on, configuration);
   } catch (error) {
-    if (host.engineChanged?.())
+    if (engineChangedSinceLoad())
       return await leaveForInstalledEngine(
         host.deps.store,
         identity,
@@ -394,12 +396,6 @@ export interface ResourceStartHost extends WorkflowHost {
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
   /** Told of each start this pass finds refused, once: no later pass prepares it again. */
   startRefused?: (start: RefusedStartFields) => void;
-  /**
-   * Whether the installed engine changed since this process loaded its code. A failed
-   * preparation is then left pending for a current process (`leaveForInstalledEngine`).
-   * Omitted by a host that cannot tell, which rejects failures as before.
-   */
-  engineChanged?: () => boolean;
 }
 
 function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string | undefined {
@@ -453,7 +449,7 @@ async function preparePendingBinding(
   binding: PendingStartBindingInspection
 ): Promise<void> {
   if ('document' in binding) return void failures.push(binding);
-  if (!binding.intent) return;
+  if (!binding.intent || leftByThisProcess(binding)) return;
   const { receiptId, bindingId } = binding;
   const start = { ...binding, intent: binding.intent };
   const identity = { receiptId, bindingId, ownerId: randomUUID() };
@@ -521,8 +517,7 @@ async function followedStart(
   try {
     fate = await followFile(host, pass, identity, binding);
   } catch (error) {
-    await putBackUnprepared(host.deps.store, identity, error);
-    throw error;
+    return await putBackFault(host.deps.store, identity, error);
   }
   return 'refused' in fate ? await refuseByFile(host, identity, fate) : fate;
 }
@@ -562,13 +557,16 @@ async function followFile(
 
 /**
  * Refuse a start its trigger file can no longer make, on the binding and as PR 6188's stop on
- * the item: what failed (`problem`), and the binding's report when the file is at fault.
+ * the item: what failed (`problem`), and the binding's report when the file is at fault. On a
+ * replaced engine it is left pending instead: this code may not read what the new one wrote.
  */
 async function refuseByFile(
   host: ResourceStartHost,
   identity: BindingIdentity,
   { refused }: RefusedByFile
 ): Promise<undefined> {
+  if (engineChangedSinceLoad())
+    return await leaveForInstalledEngine(host.deps.store, identity, refused.detail);
   log.info(
     { ...identity, reason: refused.reason, detail: refused.detail },
     'resource_start.binding_refused_by_file'

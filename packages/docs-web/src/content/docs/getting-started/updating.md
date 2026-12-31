@@ -31,6 +31,8 @@ It does this, in order:
 
 From source, run `bun run build:web` next, or the console stays old. Then **restart `archon serve`** and any `workflow wake --watch` you started by hand. The report names them. The installed wake job restarts itself.
 
+Until you restart it, the server keeps starting what it can. A start it cannot prepare stays pending, and `archon start inspect` says it waits for the installed version. The restarted server or the wake job then prepares it.
+
 Runs that failed because they lost access need `archon workflow resume --run <run-id>`. Withdraw the hold first: under a hold a failed run is not resumed.
 
 | Install | What differs |
