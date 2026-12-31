@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 // Skipped without `ARCHON_TEST_PG_URL`; CI's postgres-parity job runs it.
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'bun:test';

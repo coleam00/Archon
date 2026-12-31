@@ -11,8 +11,3 @@ export function configuredEnvNames(
 ): ReadonlySet<string> {
   return new Set([...archonPaths.getArchonEnvNames(cwd ?? process.cwd()), ...envVarNames]);
 }
-
-/** The `env:` names of a loaded config. */
-export function configEnvVarNames(cfg: { envVars?: Record<string, string> }): string[] | undefined {
-  return cfg.envVars && Object.keys(cfg.envVars);
-}

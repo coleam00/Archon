@@ -43,6 +43,9 @@ import {
   FAN_OUT_CANCEL_REASONS,
   requireOwnerlessLease,
   resumeCursorMatches,
+  signaledEventWait,
+  sitsAtConsumableWait,
+  waitSignaledEvent,
   waitAnsweredEvent,
   labeledAttentionWait,
   answeredAttentionWait,
@@ -65,9 +68,6 @@ import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isResumableRunStatus,
   isTerminalRunStatus,
-  isWorkflowWaitContext,
-  readWorkflowWaitContext,
-  workflowWaitStepName,
   workflowWaitContextSchema,
   validateWorkflowWaitMetadata,
   type WorkflowRun,
@@ -381,31 +381,10 @@ export function createTransactionView(
     },
     signalWorkflowWait: async (id, expected, payload) => {
       const run = runs.get(id);
-      if (!run) return { signaled: false };
-      const wait = readWorkflowWaitContext(run.metadata.wait);
-      if (
-        run.status !== 'paused' ||
-        !wait ||
-        wait.kind !== 'event' ||
-        wait.signaledAt ||
-        wait.event !== expected.event ||
-        wait.nodeId !== expected.nodeId ||
-        wait.resumeAt !== expected.resumeAt ||
-        wait.pauseId !== expected.pauseId ||
-        Date.parse(wait.resumeAt) <= Date.now()
-      )
-        return { signaled: false };
-      run.metadata.wait = workflowWaitContextSchema.parse({
-        ...wait,
-        signaledAt: new Date().toISOString(),
-        ...(payload === undefined ? {} : { payload: structuredClone(payload) }),
-      });
-      record({
-        workflow_run_id: id,
-        event_type: 'wait_signaled',
-        step_name: workflowWaitStepName(wait),
-        data: { event: wait.event, payload },
-      });
+      const signaled = run && signaledEventWait(run, { wait: expected, payload, now: new Date() });
+      if (!run || !signaled) return { signaled: false };
+      run.metadata.wait = workflowWaitContextSchema.parse(structuredClone(signaled));
+      record(waitSignaledEvent(id, signaled));
       return { signaled: true };
     },
     createWorkflowRun: createRun,
@@ -746,18 +725,7 @@ export function createTransactionView(
     },
     clearWorkflowWaitContext: async (id, wait, completion) => {
       const run = runs.get(id);
-      if (!run) return { cleared: false };
-      const current = run.metadata.wait;
-      if (
-        run.status !== 'running' ||
-        !isWorkflowWaitContext(current) ||
-        current.kind === 'children' ||
-        current.nodeId !== wait.nodeId ||
-        current.pauseId !== wait.pauseId ||
-        (current.kind === 'attention' ? current.waitingSince : current.resumeAt) !==
-          (wait.kind === 'attention' ? wait.waitingSince : wait.resumeAt)
-      )
-        return { cleared: false };
+      if (!run || !sitsAtConsumableWait(run, wait)) return { cleared: false };
       delete run.metadata.wait;
       const rows = waitCompletionEvents(id, completion);
       record(rows.outcome);

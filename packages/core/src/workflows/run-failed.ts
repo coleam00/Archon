@@ -15,8 +15,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
-import { readsItemAnswers } from '@archon/workflows/schemas/binding-input-source';
+import { readsItemAnswers, readsRunInput } from '@archon/workflows/schemas/binding-input-source';
 import { readItemAnswers } from './item-answers';
 import {
   bindingProjectKey,
@@ -26,7 +25,7 @@ import {
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { type RebuildReads } from './rebuild-reads';
+import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
 import { readRunFailedBindings, type RunFailedBinding } from './trigger-files';
 
 /** The delivery a failure is: the run and which of its failures, so each failure starts once. */
@@ -59,7 +58,7 @@ export function createRunFailedStarts(
       if ((await bindingProjectKey(candidate, dependencies)) !== item.projectKey) continue;
       const { inputs } = candidate.runFailed;
       const mapped = mappedInputs(inputs, {
-        inputs: failed.inputs,
+        runInputs: failed,
         result: undefined,
         itemKey: item.key,
         ...(Object.values(inputs ?? {}).some(readsItemAnswers)
@@ -113,11 +112,12 @@ export async function rebuildRunFailedStart(
       },
     };
   const { inputs } = file.runFailed;
+  const sources = Object.values(inputs ?? {});
   const mapped = mappedInputs(inputs, {
-    inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+    ...(sources.some(readsRunInput) ? { runInputs: await recordedRunInputs(run, reads) } : {}),
     result: undefined,
     itemKey: item.key,
-    ...(Object.values(inputs ?? {}).some(readsItemAnswers)
+    ...(sources.some(readsItemAnswers)
       ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });

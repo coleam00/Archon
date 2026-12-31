@@ -13,7 +13,6 @@ describe('parsePiConfig', () => {
       interactive: true,
       extensionFlags: { plan: true, profile: 'Default' },
       env: { PLANNOTATOR_REMOTE: '1' },
-      maxConcurrent: 1,
       shellTimeoutMs: 1_800_000,
       nodes: {
         implement: { interactive: false, extensionFlags: { plan: false } },
@@ -31,8 +30,6 @@ describe('parsePiConfig', () => {
     ['extensionFlags', 'plan=true'],
     ['env', ['A=1']],
     ['nodes', null],
-    ['maxConcurrent', 0],
-    ['maxConcurrent', 1.5],
     ['shellTimeoutMs', 0],
     ['shellTimeoutMs', 1.5],
     ['shellTimeoutMs', '30m'],
@@ -72,23 +69,16 @@ describe('Pi registration config parsing', () => {
     );
   });
 
-  test.each([
-    ['env', { TOKEN: 'secret' }],
-    ['maxConcurrent', 2],
-  ] as const)(
-    'accepts process-scoped %s globally and refuses it for repositories and runs',
-    (key, value) => {
-      expect(parseRegisteredPiConfig({ [key]: value }, 'install')).toEqual({ [key]: value });
-      expect(() => parseRegisteredPiConfig({ [key]: value }, 'run')).toThrow(/process/);
-      expect(() => parseRegisteredPiConfig({ [key]: value }, 'run')).toThrow(
-        '~/.archon/config.yaml'
-      );
-    }
-  );
+  test('accepts process-scoped env globally and refuses it for repositories and runs', () => {
+    const config = { env: { TOKEN: 'secret' } };
+    expect(parseRegisteredPiConfig(config, 'install')).toEqual(config);
+    expect(() => parseRegisteredPiConfig(config, 'run')).toThrow(/process/);
+    expect(() => parseRegisteredPiConfig(config, 'run')).toThrow('~/.archon/config.yaml');
+  });
 
   // Above Pi's bound every command fails before it spawns, so a deadline the SDK cannot honour
   // is refused where it is written, not at the first node that runs a shell command. It is read
-  // per turn, so unlike env and the concurrency cap a run layer may set it.
+  // per turn, so unlike env a run layer may set it.
   test('a run may set the shell deadline up to the largest Pi accepts, and no higher', () => {
     expect(parseRegisteredPiConfig({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS }, 'run')).toEqual({
       shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS,
@@ -98,16 +88,12 @@ describe('Pi registration config parsing', () => {
     ).toThrow(expect.objectContaining({ fieldPath: 'shellTimeoutMs' }));
   });
 
-  test.each([
-    ['env', { TOKEN: 1 }, 'env.TOKEN'],
-    ['maxConcurrent', 0, 'maxConcurrent'],
-    ['maxConcurrent', 1.5, 'maxConcurrent'],
-  ] as const)('rejects a malformed %s in config.yaml', (key, value, field) => {
+  test('rejects a malformed env in config.yaml', () => {
     try {
-      parseRegisteredPiConfig({ [key]: value }, 'install');
+      parseRegisteredPiConfig({ env: { TOKEN: 1 } }, 'install');
       throw new Error('expected a rejection');
     } catch (error) {
-      expect((error as InvalidProviderRunConfigError).fieldPath).toBe(field);
+      expect((error as InvalidProviderRunConfigError).fieldPath).toBe('env.TOKEN');
     }
   });
 });
@@ -283,11 +269,10 @@ describe('resolvePiExtensionSettings', () => {
   });
 });
 
-test('snapshot scope validates portable settings and excludes process environment and concurrency', () => {
+test('snapshot scope validates portable settings and excludes process environment', () => {
   const raw = {
     model: 'openai/gpt',
     env: { API_KEY: 'secret' },
-    maxConcurrent: 3,
     enableExtensions: false,
   };
   expect(parseRegisteredPiConfig(raw, 'snapshot')).toEqual({

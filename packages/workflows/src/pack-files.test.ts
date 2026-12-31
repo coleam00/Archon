@@ -28,9 +28,14 @@ afterAll(async () => {
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({ ...realPaths, getBundledWorkflowsPath: () => bundledRoot }));
 
-const { discoverWorkflows, liveSourceRoots } = await import('./workflow-discovery');
+const { discoverWorkflows } = await import('./workflow-discovery');
 type WorkflowSourceRoots = import('./workflow-source').WorkflowSourceRoots;
-const { captureWorkflowSource, capturedSourceRoots } = await import('./workflow-source');
+const {
+  captureWorkflowSource,
+  capturedSourceRoots,
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+} = await import('./workflow-source');
 const { resolvePackagedCommand } = await import('./packaged-command');
 const { entryKey } = await import('./workflow-source/manifest');
 const { formatPackagedResourceReference, parsePackagedResourceReference } = await import(
@@ -57,12 +62,14 @@ async function project(files: Record<string, string>) {
     parsePackagedResourceReference(
       formatPackagedResourceReference({ source: 'project', pack: 'pack', workflow }, name)
     )!;
-  const live = liveSourceRoots(cwd);
+  const live = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const capture = async (commandFolder?: string) => {
     const captured = await captureWorkflowSource({
       sourceRoot: cwd,
       captureRoot: join(cwd, 'capture'),
-      ...(commandFolder !== undefined ? { commandFolder } : {}),
+      ...(commandFolder !== undefined
+        ? { sourceConfig: { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, command_folder: commandFolder } }
+        : {}),
     });
     return { captured, roots: capturedSourceRoots(captured.anchor) };
   };
@@ -186,7 +193,12 @@ describe('the pack-file lookup never leaves the pack', () => {
           'check'
         )
       )!;
-      expect(await resolvePackagedCommand(liveSourceRoots(cwd), reference)).toMatchObject({
+      expect(
+        await resolvePackagedCommand(
+          liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+          reference
+        )
+      ).toMatchObject({
         kind: 'found',
         content: 'shared prompt\n',
       });
@@ -272,7 +284,12 @@ async function gitPack(files: Record<string, string>, workflow = 'flow') {
     });
     return resolvePackagedCommand(capturedSourceRoots(capture.anchor), check);
   };
-  return { dir, git, live: () => resolvePackagedCommand(liveSourceRoots(dir), check), captured };
+  return {
+    dir,
+    git,
+    live: () => resolvePackagedCommand(liveSourceRoots(dir, DEFAULT_WORKFLOW_SOURCE_CONFIG), check),
+    captured,
+  };
 }
 
 describe('a source pack in git freezes the lookup files live lookup picks', () => {

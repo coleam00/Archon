@@ -77,6 +77,7 @@ import type {
 
 export type { WorkflowNodeSession, WorkflowRunNodeSession } from './schemas';
 export * from './store/attention-writes';
+export * from './store/wait-writes';
 export * from './store/checkout-claim';
 export * from './store/continuation-cursors';
 export * from './store/errors';
@@ -633,7 +634,7 @@ export interface IWorkflowStore
    * Rows are raw: `listWorkflowNotices` decides which are read.
    */
   listWorkflowNoticeRows(): Promise<WorkflowNoticeRow[]>;
-  /** Atomically record an unexpired event signal and its audit event without changing lifecycle. */
+  /** Atomically record an event signal with its audit row (`signaledEventWait` says when), without changing lifecycle. */
   signalWorkflowWait(
     id: string,
     wait: Extract<WorkflowWaitContext, { kind: 'event' }>,
@@ -795,10 +796,9 @@ export interface IWorkflowStore
     pause: WorkflowWaitPause
   ): Promise<void>;
   /**
-   * Consume the exact wait cursor and persist its completion snapshot atomically. Both
-   * rows come from `waitCompletionEvents`, and the node's `node_completed` row is
-   * handed back so the caller derives the transcript and emitter from the row that
-   * exists rather than rebuilding it (#3255).
+   * Consume the exact wait (`sitsAtConsumableWait`) and persist its completion atomically.
+   * Both rows come from `waitCompletionEvents`; the `node_completed` one is handed back so the
+   * caller derives the transcript and emitter from it rather than rebuilding it (#3255).
    */
   clearWorkflowWaitContext(
     id: string,

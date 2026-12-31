@@ -155,10 +155,9 @@ function CardActions({
   projectId: string;
   progress: CardProgress;
 }): ReactElement | null {
-  // A run whose owner is gone, or that nothing can read or continue, waits for no answer: its
-  // page offers what moves it, and for a sub-run that is not the page the card opens. Nor does a
-  // stalled run or one being stopped, which are still running, or a sub-run whose process is on
-  // another machine: its page is linked the same way, and its entry says what to do there.
+  // Each run whose owner is gone, that nothing can read or continue, or whose process is on
+  // another machine, linked by its own id: its page or entry offers what moves it, and for a
+  // sub-run that is not the page the card opens.
   const stuckRuns = read.questions.flatMap(question =>
     question.kind === 'unreadable' || question.kind === 'owner_lost'
       ? [{ id: question.run.id, label: stuckLabel(question) }]
@@ -166,16 +165,9 @@ function CardActions({
         ? [{ id: question.run.id, label: ELSEWHERE_LABEL }]
         : []
   );
+  // Only an `ask` takes an answer; one a completed run left names no run.
   const [heldByRun] = read.questions.flatMap(question =>
-    question.kind !== 'owner_lost' &&
-    question.kind !== 'owner_elsewhere' &&
-    question.kind !== 'unreadable' &&
-    question.kind !== 'stalled' &&
-    question.kind !== 'stopping' &&
-    'run' in question &&
-    question.run !== undefined
-      ? [question.run]
-      : []
+    question.kind === 'ask' && question.run !== undefined ? [question.run] : []
   );
   const stalledRun = stalledRunId(read);
   const holder = startHolder(read)?.holderRunId;

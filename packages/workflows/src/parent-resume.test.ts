@@ -8,7 +8,7 @@ import { WorkflowExecutionHandoffError } from './engine-port';
 import { resolveWorkflow } from './graph-plan';
 import { continueBlockedRun } from './parent-resume';
 import { runAttention } from './schemas/run-attention';
-import { liveSourceRoots } from './workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 test('auto-resume propagates a published-pause error without failing the successor', async () => {
   const deps = createMockDeps();
@@ -24,7 +24,7 @@ test('auto-resume propagates a published-pause error without failing the success
   );
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
-    roots: liveSourceRoots('/project'),
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
   });
@@ -67,7 +67,7 @@ test('auto-resume notifies the operator when parent hydration fails', async () =
   });
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
-    roots: liveSourceRoots('/project'),
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
   });
@@ -123,7 +123,7 @@ test('a parent whose user lacks a required connection stays paused, with the rea
   });
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
-    roots: liveSourceRoots('/project'),
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
   });

@@ -14,7 +14,7 @@
  * run-ended binding. A `grants` names a declared binding with a `limit`.
  */
 import type { Fail } from './pack-settings';
-import { readsItemAnswers, readsLinkedEntry } from './schemas/binding-input-source';
+import { readsItemAnswers, readsLinkedEntry, readsRunInput } from './schemas/binding-input-source';
 import {
   packBindingKind,
   packBindingNameSchema,
@@ -138,7 +138,7 @@ function wakeSourceProblem(
   kind: PackBindingKind,
   input: Exclude<PackBindingInput, string>
 ): string | undefined {
-  if ('input' in input || readsItemAnswers(input)) return undefined;
+  if (readsRunInput(input) || readsItemAnswers(input)) return undefined;
   if ('result' in input)
     return "reads a result, but a wake start reads the waiting run's inputs, not its result";
   return runSourceProblem(binding, kind, input);

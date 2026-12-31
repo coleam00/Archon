@@ -25,7 +25,7 @@ Only GitHub webhooks and hosted AI clients such as claude.ai need one. If you op
   ```
 
   Every API call then needs a session. Only listed addresses can sign up. Without the list nobody can, unless you set `ARCHON_AUTH_OPEN_SIGNUP=true`.
-- **A login in your proxy.** [Docker](/deployment/docker/) shows two for Caddy.
+- **A login in your proxy.** [Docker](/deployment/docker/#caddy-basic-auth) shows one for Caddy.
 
 ## 2. Choose the way in
 
