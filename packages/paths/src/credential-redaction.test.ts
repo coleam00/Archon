@@ -117,6 +117,25 @@ describe('redactCredentialValues', () => {
       String.raw`+ : $'{\n"p":"pass\'w\\"rd-123"}'`,
       String.raw`+ : $'{\n"p":"[REDACTED]"}'`,
     ],
+    [
+      'a non-ASCII word in the C locale',
+      'pässwörd-123',
+      String.raw`bash: line 1: $'p\303\244ssw\303\266rd-123': command not found`,
+      `bash: line 1: $'[REDACTED]': command not found`,
+    ],
+    [
+      'a non-ASCII word with a quote in the C locale',
+      "pä'ss€😀-1",
+      String.raw`+ : $'p\303\244\'ss\342\202\254\360\237\230\200-1'`,
+      "+ : $'[REDACTED]'",
+    ],
+    [
+      'a non-ASCII part of a word with a line break',
+      'pässwörd-123',
+      // Not `String.raw`: Bun writes its non-ASCII characters as `\u` escapes.
+      "+ : $'one\\npässwörd-123'",
+      String.raw`+ : $'one\n[REDACTED]'`,
+    ],
   ])('masks a value in the quotes bash prints: %s', (_name, value, printed, masked) => {
     expect(redactKnownSecrets(printed, [value])).toBe(masked);
     expect(redactCredentialValues(JSON.stringify(printed), [value])).toBe(JSON.stringify(masked));
