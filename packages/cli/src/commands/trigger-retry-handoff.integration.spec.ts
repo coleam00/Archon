@@ -176,6 +176,32 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     });
   });
 
+  test('a file fixed with an input the asking workflow does not declare is handed on as a refused start', async () => {
+    const fixture = await makeFixture(track, 'handoff-asks-mistyped');
+    const file = breakFile(fixture, 'build-after-answers');
+    await fixture.cli(route.run, [
+      ...runOf('ask-plan'),
+      ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
+    ]);
+    await fixture.settle();
+    await answerAll(fixture);
+    const runId = completedRuns(fixture, 1)[0]?.id ?? '';
+    fixture.bind(
+      'build-after-answers',
+      { asksSettled: { ...ASKS_SETTLED.asksSettled, inputs: { issue: { input: 'isue' } } } },
+      { workflowName: 'repair' }
+    );
+    const reason = expect.stringContaining(
+      "input 'issue' reads 'isue', which 'ask-plan' does not declare"
+    );
+    expect(await retry(fixture, runId)).toMatchObject({
+      exitCode: 0,
+      body: { files: [{ file, status: 'handed_on', starts: [{ outcome: 'unmatched', reason }] }] },
+    });
+    await fixture.settle();
+    completedRuns(fixture, 1);
+  });
+
   test('a file fixed while the asks are open waits for their settlement, which hands the set on to it once', async () => {
     const fixture = await makeFixture(track, 'handoff-open');
     breakFile(fixture, 'build-after-answers');

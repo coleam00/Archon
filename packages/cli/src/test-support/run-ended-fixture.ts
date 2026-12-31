@@ -163,6 +163,17 @@ nodes:
     bash: echo "building"
 `;
 
+// Its `issue` is optional, so a start that lost it would run without it.
+const REPAIR = `name: repair
+description: Repair what the run left.
+mutates_checkout: false
+inputs:
+  issue: { required: false }
+nodes:
+  - id: work
+    bash: echo "repairing $INPUTS_ISSUE"
+`;
+
 // Holds a slot of resource 'pool' until the test writes \`release\`.
 const HELD = `name: held
 description: Hold the pool slot until released.
@@ -200,6 +211,7 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'quick.yaml'), QUICK);
   writeFileSync(join(workflows, 'ask-plan.yaml'), ASK_PLAN);
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
+  writeFileSync(join(workflows, 'repair.yaml'), REPAIR);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
   // A suite run inside a workflow node inherits its run identity; no command here may act

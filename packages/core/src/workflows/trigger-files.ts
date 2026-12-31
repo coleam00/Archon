@@ -352,7 +352,7 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
   return {
     exists: true,
     ...withOwnSources('on', read, binding => ({
-      on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
+      on: { kind: onKind(binding), workflowName: onForm(binding).workflowName },
     })),
   };
 }
@@ -440,9 +440,10 @@ function onKind(binding: OnBinding): OnKind {
   return 'runEnded' in binding ? 'runEnded' : 'runFailed' in binding ? 'runFailed' : 'asksSettled';
 }
 
-function onWorkflowName(binding: OnBinding): string {
-  if ('runEnded' in binding) return binding.runEnded.workflowName;
-  return 'runFailed' in binding ? binding.runFailed.workflowName : binding.asksSettled.workflowName;
+/** The `on` form a binding file holds, whichever of the three it is. */
+export function onForm(file: OnBinding): RunEndedTrigger | RunFailedTrigger | AsksSettledTrigger {
+  if ('runEnded' in file) return file.runEnded;
+  return 'runFailed' in file ? file.runFailed : file.asksSettled;
 }
 
 /** The bindings of one `on` form, and the unread files that may be of it. */

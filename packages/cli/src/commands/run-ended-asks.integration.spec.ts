@@ -307,6 +307,43 @@ nodes:
       ]);
   });
 
+  test('a rule that reads an input the asking workflow does not declare starts nothing until it is corrected, and the ask is answered', async () => {
+    const fixture = await makeFixture(track, 'asks-mistyped');
+    const bind = (input: string) =>
+      fixture.bind(
+        'repair-after-answers',
+        {
+          asksSettled: {
+            workflowName: 'ask-plan',
+            settled: 'answered',
+            inputs: { issue: { input } },
+          },
+        },
+        { workflowName: 'repair' }
+      );
+    const askAndAnswer = async () => {
+      await askPlan(fixture);
+      for (const { ref } of (await openAsks(fixture)).filter(item => item.kind === 'ask'))
+        await fixture.cli(route.answer, ['workflow', 'answer', '--ref', ref, '--recommended']);
+      await fixture.settle();
+    };
+    bind('isue');
+    await askAndAnswer();
+    expect((await openAsks(fixture)).filter(item => item.kind === 'ask')).toEqual([]);
+    expect(completedRuns(fixture, 1).map(run => run.workflow_name)).toEqual(['ask-plan']);
+    const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    expect(attention).toContain("input 'issue' reads 'isue', which 'ask-plan' does not declare");
+    expect(attention).toContain('repair-after-answers.json');
+
+    bind('issue');
+    await askAndAnswer();
+    const started = completedRuns(fixture, 3).at(-1);
+    expect(started?.workflow_name).toBe('repair');
+    expect(JSON.parse(started?.metadata ?? '{}')).toMatchObject({
+      inputs: { issue: 'Fix the login page' },
+    });
+  });
+
   test('trigger check reports a binding on a workflow with no asks, not one that starts its own', async () => {
     const fixture = await makeFixture(track, 'asks-check');
     fixture.bind('no-asks', {

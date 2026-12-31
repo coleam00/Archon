@@ -13,6 +13,7 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
+  onForm,
   type OnBinding,
   type OnBindingFile,
   type RunEndedStartsDependencies,
@@ -31,19 +32,15 @@ export interface RunEndedStop {
   unless: ('asks' | 'waits')[];
 }
 
-/** One binding as the report reads it: its project and the workflows it names. */
+/** A binding and the workflows it names: the one it starts, and with `on` the one that fires it. */
 interface NamedBinding {
-  project: string;
-  candidate: OnBindingFile;
+  candidate: OnBinding | OnBindingFile;
   named: readonly string[];
 }
 
-/** The workflows a binding names: the one it starts, and the one whose end or asks fire it. */
-function namedWorkflows(candidate: OnBinding | OnBindingFile): string[] {
-  const named = [candidate.binding.launch.workflowName];
-  if ('runEnded' in candidate) named.push(candidate.runEnded.workflowName);
-  else if ('asksSettled' in candidate) named.push(candidate.asksSettled.workflowName);
-  return named;
+/** A named binding that can start, with the project it launches in. */
+interface PlacedBinding extends NamedBinding {
+  project: string;
 }
 
 const stopKey = (project: string, workflow: string, outcome: string): string =>
@@ -78,16 +75,24 @@ function workflowStops(
  * binding check passes, as the pack graph counts it, and a `linked` file
  * starts on other items. A workflow that declares `returns.asks` or `returns.waits` stops
  * its item only when a run leaves none, which `unless` says. The workflows read are the ones
- * the bindings name, ended, asking or started, including those a binding without `on`
- * (fire-only or timer) starts. Each binding's workflows are read from its own definitions
- * (`discoverBindingWorkflows`), as its check and its start read them; what is bound is
- * project-wide. A report, not a problem: the attention queue lists the item when it stops.
+ * the bindings name: the one each starts, and for those with `on` the one that ended, failed or
+ * asked. `others` are the bindings without `on` (fire-only or timer). Each binding's workflows
+ * are read from its own definitions (`discoverBindingWorkflows`), as its check and its start
+ * read them; what is bound is project-wide. A report, not a problem: the attention queue lists the item when it stops.
  */
 export async function runEndedStops(
-  bindings: readonly (OnBinding | OnBindingFile)[],
+  on: readonly OnBinding[],
+  others: readonly OnBindingFile[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
 ): Promise<RunEndedStop[]> {
-  const { read, bound } = await readNamedBindings(bindings, deps);
+  const started = ({ binding }: OnBindingFile): string => binding.launch.workflowName;
+  const { read, bound } = await placeBindings(
+    [
+      ...on.map(file => ({ candidate: file, named: [started(file), onForm(file).workflowName] })),
+      ...others.map(file => ({ candidate: file, named: [started(file)] })),
+    ],
+    deps
+  );
   const stops = new Map<string, RunEndedStop>();
   for (const named of read)
     for (const stop of await bindingStops(named, bound, deps))
@@ -99,13 +104,13 @@ export async function runEndedStops(
  * Each binding that can start, with its project, and every outcome a usable run-ended file
  * binds to a step on the item: one that starts a workflow observing its item starts no step.
  */
-async function readNamedBindings(
-  bindings: readonly (OnBinding | OnBindingFile)[],
+async function placeBindings(
+  bindings: readonly NamedBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<{ read: NamedBinding[]; bound: Set<string> }> {
-  const read: NamedBinding[] = [];
+): Promise<{ read: PlacedBinding[]; bound: Set<string> }> {
+  const read: PlacedBinding[] = [];
   const bound = new Set<string>();
-  for (const candidate of bindings) {
+  for (const { candidate, named } of bindings) {
     // A binding whose checkout is gone never starts; `runEndedTriggerCheck` reports it.
     if (!existsSync(candidate.binding.launch.cwd)) continue;
     const project = (await bindingProjectKey(candidate, deps)) ?? candidate.binding.launch.cwd;
@@ -114,14 +119,14 @@ async function readNamedBindings(
       if (problems.length === 0 && startsStep)
         bound.add(stopKey(project, candidate.runEnded.workflowName, candidate.runEnded.outcome));
     }
-    read.push({ project, candidate, named: namedWorkflows(candidate) });
+    read.push({ project, candidate, named });
   }
   return { read, bound };
 }
 
 /** The stops of the workflows one binding names, read from its own definitions. */
 async function bindingStops(
-  { project, candidate, named }: NamedBinding,
+  { project, candidate, named }: PlacedBinding,
   bound: ReadonlySet<string>,
   deps: BindingDefinitionsDeps
 ): Promise<RunEndedStop[]> {

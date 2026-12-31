@@ -110,6 +110,11 @@ export function readsLinkedEntry(
   return 'entry' in source;
 }
 
+/** Whether an input source is `{ input: <name> }`, one of the run's own inputs. */
+export function readsRunInput(source: object): source is z.infer<typeof runOwnInputSourceSchema> {
+  return 'input' in source;
+}
+
 export type ItemAnswersSource = z.infer<typeof itemAnswersSourceSchema>;
 
 /** Whether an input source is `{ item: 'answers' }`. */
