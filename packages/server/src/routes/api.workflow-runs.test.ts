@@ -163,6 +163,35 @@ describe('workflow run API event wait ref', () => {
   });
 });
 
+describe('workflow run API displayed outcome', () => {
+  test.each([
+    // Completed by an Archon from before `completed_outcome`.
+    { status: 'completed', outcome: 'succeeded', completed_outcome: null, shown: 'succeeded' },
+    { status: 'completed', outcome: null, completed_outcome: 'built', shown: 'built' },
+    { status: 'completed', outcome: 'failed', completed_outcome: 'failed', shown: 'failed' },
+    { status: 'completed', outcome: null, completed_outcome: null, shown: null },
+    { status: 'paused', outcome: 'succeeded', completed_outcome: null, shown: null },
+    { status: 'running', outcome: 'succeeded', completed_outcome: null, shown: null },
+    { status: 'failed', outcome: 'succeeded', completed_outcome: null, shown: null },
+  ] as const)(
+    'every serializer shows $shown for a $status run with outcome $outcome and completed_outcome $completed_outcome',
+    ({ shown, ...stored }) => {
+      const run = { ...MOCK_COMPLETED_RUN, ...stored };
+      const dashboardRun = makeDashboardWorkflowRun(run);
+      for (const wire of [
+        apiWorkflowRunSchema.parse(toApiWorkflowRun(run)),
+        apiWorkflowRunSummarySchema.parse(toApiWorkflowRunSummary(run)),
+        apiDashboardWorkflowRunSchema.parse(toApiDashboardWorkflowRun(dashboardRun, null, null)),
+        apiDashboardWorkflowRunSummarySchema.parse(
+          toApiDashboardWorkflowRunSummary(dashboardRun, null, null)
+        ),
+      ]) {
+        expect(wire).toMatchObject({ ...stored, displayed_outcome: shown });
+      }
+    }
+  );
+});
+
 describe('workflow run API wait metadata', () => {
   // Each case drives the two history reads itself, so every case starts from the empty
   // history rather than from whatever the previous one left queued.

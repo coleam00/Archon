@@ -33,6 +33,7 @@ import {
   WorkflowNotResumableError,
   ResumeOutcomeUnknownError,
   WorkflowRunPauseConflictError,
+  WorkflowRunStateError,
   type IWorkflowStore,
   type WorkflowEventInput,
   type ResumeClaimCursor,
@@ -225,7 +226,7 @@ export function createTransactionView(
     newestFirst([...runs.values()].filter(run => isConversationResetTarget(run, conversationId)));
   const row = (id: string): WorkflowRun => {
     const run = runs.get(id);
-    if (!run) throw new Error(`Run missing: ${id}`);
+    if (!run) throw new WorkflowRunStateError(id, `Run missing: ${id}`);
     return run;
   };
   let eventOrder = events.reduce((max, event) => Math.max(max, event.event_order ?? 0), 0);
@@ -462,7 +463,7 @@ export function createTransactionView(
       )
         throw new FileStoreUnsupportedError('items');
       const run = structuredClone(row(id));
-      if (run.status !== 'running') throw new Error('Run not in running state');
+      if (run.status !== 'running') throw new WorkflowRunStateError(id, 'Run not in running state');
       run.status = 'completed';
       const outcome = result?.outcome;
       run.outcome = outcome?.kind === 'boolean' ? outcome.value : null;
@@ -662,7 +663,7 @@ export function createTransactionView(
           reason => reason === run.metadata[CANCELLED_REASON_METADATA_KEY]
         )
       )
-        throw new Error('Not an engine-cancelled fan-out child');
+        throw new WorkflowRunStateError(id, 'Not an engine-cancelled fan-out child');
       assertRunFilesNotRetired(run);
       for (let index = events.length - 1; index >= 0; index--) {
         const event = events[index];

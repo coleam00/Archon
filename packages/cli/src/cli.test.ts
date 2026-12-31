@@ -1496,24 +1496,37 @@ describe('workflow status and runs project scope', () => {
         new Set(['project-a-work', 'project-b-work'])
       );
 
-      // Neither a git checkout nor a registered folder: `runs` lists the whole install there,
-      // and `status` reads it with `--all` only.
-      for (const subcommand of ['status', 'runs']) {
-        const read = ['workflow', subcommand, '--cwd', plainDirectory];
-        const text = await captureCli([...read, '--all'], env);
-        expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(text.stdout).toContain('project-a-work');
-        expect(text.stdout).toContain('project-b-work');
-
-        const json = await captureCli([...read, '--all', '--json'], env);
-        expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
-        const name = subcommand === 'runs' ? 'workflow' : 'workflow_name';
-        const { runs } = JSON.parse(json.stdout) as { runs: Record<string, unknown>[] };
-        expect(new Set(runs.map(run => run[name]))).toEqual(
-          new Set(['project-a-work', 'project-b-work'])
-        );
+      // `runs` lists the runs of the project, or, asked to or in no project, of the install.
+      const both = ['project-a-work', 'project-b-work'];
+      for (const { from, project, names } of [
+        { from: ['--cwd', projectA], project: { name: 'fixture/a' }, names: ['project-a-work'] },
+        { from: ['--cwd', projectA, '--all'], project: null, names: both },
+        { from: ['--cwd', unregisteredProject], project: null, names: both },
+        { from: ['--cwd', plainDirectory], project: null, names: both },
+      ]) {
+        const listed = await captureCli(['workflow', 'runs', '--json', ...from], env);
+        expect({ status: listed.status, stderr: listed.stderr }).toEqual({ status: 0, stderr: '' });
+        const answer = JSON.parse(listed.stdout) as {
+          project: unknown;
+          runs: { workflow: string }[];
+        };
+        expect(answer, from.join(' ')).toMatchObject({ project });
+        expect(answer.runs.map(run => run.workflow).sort()).toEqual(names);
       }
-      const refused = await captureCli(['workflow', 'status', '--cwd', plainDirectory], env);
+
+      // Neither a git checkout nor a registered folder: `status` has only `--all` to read there.
+      const read = ['workflow', 'status', '--cwd', plainDirectory];
+      const text = await captureCli([...read, '--all'], env);
+      expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(text.stdout).toContain('project-a-work');
+      expect(text.stdout).toContain('project-b-work');
+
+      const json = await captureCli([...read, '--all', '--json'], env);
+      expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
+      const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
+      expect(runs.map(run => run.workflow_name).sort()).toEqual(both);
+
+      const refused = await captureCli(read, env);
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain('Not in a git repository');
     } finally {

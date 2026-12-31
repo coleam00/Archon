@@ -201,6 +201,15 @@ export function runListConformance(host: ConformanceHost): void {
         await failed();
       });
       expect(open).toEqual([meanwhile, ...openRuns]);
+
+      // Several statuses, on every page: each run in one of them, in the order of the whole list.
+      const all = (await list({ limit: 500 })).runs;
+      const statuses = ['failed', 'running'];
+      const matching = ids(all.filter(run => statuses.includes(run.status)));
+      expect(matching.length).toBeLessThan(all.length);
+      for (const status of statuses)
+        expect(all.filter(run => run.status === status).length).toBeGreaterThan(2);
+      expect(await walk({ status: statuses, limit: 2 })).toEqual(matching);
     });
 
     test('open counts every open run past the page, and counts stays every run by status', async () => {

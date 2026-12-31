@@ -10,17 +10,15 @@ import { endedRunListSchema, readEndedRuns } from '@archon/workflows/run-ended-l
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
-import { readListedProjects } from './listed-projects';
+import { listScopeInput, readListedProjects } from './listed-projects';
 import { operatorDeclarations } from './operator-declarations';
+import { RUN_LIST_LIMIT } from './operator-declarations/run-list';
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusals,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 500;
 
 const runListEndedRefusals = refusalSet({
   name: 'RunListEndedRefusal',
@@ -39,20 +37,15 @@ const window = {
     .describe(
       'The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time'
     ),
-  project: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('One project, by id, name or key; without it, the whole install'),
-  all: z.literal(true).optional().describe('The whole install'),
+  ...listScopeInput,
   limit: z
     .number()
     .int()
     .min(1)
-    .max(MAX_LIMIT)
+    .max(RUN_LIST_LIMIT.max)
     .optional()
     .describe(
-      `How many runs to list, newest end first (default ${String(DEFAULT_LIMIT)}); total counts every match`
+      `How many runs to list, newest end first (default ${String(RUN_LIST_LIMIT.default)}); total counts every match`
     ),
 };
 
@@ -115,7 +108,7 @@ const runListEnded = operationOver<{
         {
           since,
           ...(projects.scope === null ? {} : { codebaseId: projects.scope.id }),
-          limit: input.limit ?? DEFAULT_LIMIT,
+          limit: input.limit ?? RUN_LIST_LIMIT.default,
           ending:
             'failed' in input ? { kind: 'failed' } : { kind: 'named', outcome: input.outcome },
         },

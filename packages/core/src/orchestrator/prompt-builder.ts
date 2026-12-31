@@ -15,7 +15,7 @@ import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import { sessionInputNames } from '@archon/workflows/workflow-inputs';
-import { runAttention } from '@archon/workflows/schemas/workflow-run';
+import { LIVE_WORKFLOW_STATUSES, runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -482,7 +482,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 ## Finding work and runs
 
 - \`${operatorDeclarations.itemList.name}\`: the work in flight on items, with where each item stands.
-- \`${operatorDeclarations.runList.name}\`: the runs, on an item or not, with their full ids. Use it for "what is running?" (\`status\`: pending, running and paused) and to find the run an operation needs. Pass \`project\`; without it, it lists every project.
+- \`${operatorDeclarations.runList.name}\`: the runs, on an item or not, with their full ids. Use it for "what is running?" (\`status\`: ${LIVE_WORKFLOW_STATUSES.join(', ')}) and to find the run an operation needs. Pass \`project\`; without it, it lists every project.
 - \`${operatorDeclarations.attentionFeed.name}\`: what needs someone, such as a question a run asks.
 
 ## Project Setup

@@ -27,19 +27,17 @@ import { runCountsSchema, type RunCounts } from '@archon/workflows/schemas/workf
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { observeRunOwner } from '../services/run-attention-watch';
-import { readListedProjects } from './listed-projects';
+import { listScopeInput, readListedProjects } from './listed-projects';
 import { openRuns, type OpenRunStore } from './open-work';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { RUN_LIST_LIMIT } from './operator-declarations/run-list';
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusals,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 500;
 
 const runListRefusals = refusalSet({
   name: 'RunListRefusal',
@@ -53,12 +51,7 @@ const runListRefusals = refusalSet({
 
 const runListInputSchema = z
   .strictObject({
-    project: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('One project, by id, name or key; without it, the whole install'),
-    all: z.literal(true).optional().describe('The whole install'),
+    ...listScopeInput,
     status: z
       .array(workflowRunStatusSchema)
       .min(1)
@@ -76,12 +69,12 @@ const runListInputSchema = z
       .number()
       .int()
       .min(1)
-      .max(MAX_LIMIT, {
-        error: `At most ${String(MAX_LIMIT)} runs a page: pass next of one page as after to read the following one`,
+      .max(RUN_LIST_LIMIT.max, {
+        error: `At most ${String(RUN_LIST_LIMIT.max)} runs a page: pass next of one page as after to read the following one`,
       })
       .optional()
       .describe(
-        `How many runs to list, newest start first (default ${String(DEFAULT_LIMIT)}, at most ${String(MAX_LIMIT)}); total counts every match`
+        `How many runs to list, newest start first (default ${String(RUN_LIST_LIMIT.default)}, at most ${String(RUN_LIST_LIMIT.max)}); total counts every match`
       ),
     after: z
       .string()
@@ -165,7 +158,7 @@ const runList = operationOver<{
     if (!found.ok) return runListRefusals.refuse(found.refusal);
     const { projects } = found;
     const scope = projects.scope === null ? {} : { codebaseId: projects.scope.id };
-    const limit = input.limit ?? DEFAULT_LIMIT;
+    const limit = input.limit ?? RUN_LIST_LIMIT.default;
     let counts: RunCounts;
     let read: { total?: number; page: ListedRunRead[] };
     try {

@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { toRun, type Run } from '../primitives/run';
-import { costReport, detailFixture } from '../primitives/run.test-fixtures';
+import { type Run, toDetailRun, toListedRun } from '../primitives/run';
+import { costReport, detailFixture, detailRun, listedRun } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunCard } from './ActiveRunCard';
@@ -44,21 +44,16 @@ afterEach(() => invalidate(K.run('run-1')));
 
 /** A run that failed after $1 and was resumed: it runs again, and its stored total is still $1. */
 const resumedRun = {
-  ...detailFixture.run,
   status: 'running' as const,
   active_phase_started_at: '2026-10-05T10:00:30Z',
-  completed_at: null,
-  outcome: null,
-  completed_outcome: null,
-  attention: null,
-  terminal_record: null,
   metadata: { total_cost_usd: 1 },
 };
 
 /** The same run once it has ended, with the total stored at its end. */
 const endedRun = {
-  ...detailFixture.run,
+  status: 'completed' as const,
   active_phase_started_at: resumedRun.active_phase_started_at,
+  completed_at: '2026-10-05T10:01:00Z',
   metadata: { total_cost_usd: 3 },
 };
 
@@ -72,7 +67,7 @@ for (const display of detailDisplays) {
     },
     { usage: costReport(null, 'unknown'), shown: undefined },
   ])(`the ${display.name} of a resumed run that ended says $shown`, ({ usage, shown }) => {
-    const html = show(display, toRun({ ...endedRun, usage }));
+    const html = show(display, toDetailRun(detailRun({ ...endedRun, usage })));
     expect(shownCost(html)).toBe(shown);
     if (shown === undefined) expect(html).not.toContain('$');
   });
@@ -80,7 +75,7 @@ for (const display of detailDisplays) {
 
 test('the page of a resumed run that still runs shows what it has cost so far, as not final', () => {
   const usage = costReport(3, 'unknown', [{ reason: 'run_not_ended' }]);
-  const run = toRun({ ...resumedRun, usage });
+  const run = toDetailRun(detailRun({ ...resumedRun, usage }));
   expect(shownCost(show(detailDisplays[0], run))).toBe('Reported cost $3.00 (not final)');
 });
 
@@ -110,15 +105,16 @@ test.each([
     shown: undefined,
   },
 ])('the $name says $shown', ({ display, run, shown }) => {
-  expect(shownCost(show(display, toRun({ ...run, usage: undefined })))).toBe(shown);
+  expect(shownCost(show(display, toListedRun(listedRun(run))))).toBe(shown);
 });
 
 test('the result card of a run ended by its own cancel node says the workflow ended it, and why', () => {
-  const run = toRun({
+  const run = toDetailRun({
     ...detailFixture.run,
     status: 'cancelled',
     outcome: null,
     completed_outcome: null,
+    displayed_outcome: null,
     metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
   });
   set(K.run(run.id), { run, nodes: [] });
@@ -140,11 +136,12 @@ test.each([...detailDisplays, recentRow])(
   'the $name of a run a signal stopped says Interrupted, never failed',
   ({ render }) => {
     const error = 'Process terminated (SIGINT)';
-    const run = toRun({
+    const run = toDetailRun({
       ...detailFixture.run,
       status: 'failed',
       outcome: null,
       completed_outcome: null,
+      displayed_outcome: null,
       metadata: { stop_reason: { reason: 'process_terminated', signal: 'SIGINT' } },
       terminal_record: {
         ...detailFixture.run.terminal_record!,
@@ -169,11 +166,12 @@ test.each([
 ] as const)(
   'the result card of an ordinary $status run says "$label"',
   ({ status, label, exitBadge }) => {
-    const run = toRun({
+    const run = toDetailRun({
       ...detailFixture.run,
       status,
       outcome: null,
       completed_outcome: null,
+      displayed_outcome: null,
     });
     set(K.run(run.id), { run, nodes: [] });
     const html = renderToStaticMarkup(
