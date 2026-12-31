@@ -2645,13 +2645,6 @@ describe('the update flags', () => {
       join(tmpdir(), 'install', '.archon-backups')
     );
   });
-
-  it('read a relative path from the directory the command works in', () => {
-    const cwd = join(tmpdir(), 'elsewhere');
-    expect(
-      parseUpdateFlags({ 'backup-dir': 'backups', 'workflow-source': 'pack' }, tmpdir(), cwd)
-    ).toMatchObject({ backupDir: join(cwd, 'backups'), workflowSources: [join(cwd, 'pack')] });
-  });
 });
 
 describe('the update backup', () => {

@@ -5,7 +5,7 @@
  * from `shell`, with a `--cwd` that is itself relative and names `named`. `runRoute` cannot
  * show this: it moves the process into `--cwd`.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import * as update from './commands/update';
 import { captureCli } from './test-support/command';
 
 const previous = process.cwd();
@@ -63,7 +64,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   process.chdir(previous);
-  for (const directory of [shell, named, join(home, 'triggers')]) await removeTempTree(directory);
+  for (const directory of [shell, named, join(home, 'triggers'), join(home, 'events')])
+    await removeTempTree(directory);
 });
 
 afterAll(async () => {
@@ -100,6 +102,13 @@ const BINDINGS = [
   ...['pack', 'bindings', 'kit', '--repo', 'git.example.com/acme/widgets'],
   ...['--host', 'host', '--run-as', 'someone'],
 ];
+/** The event source the install has, for `event source set` to change. */
+const SOURCE = {
+  version: 1,
+  sourceInstanceId: 'github',
+  module: 'archon:github',
+  config: { version: 1, host: 'github.com', webhookSecretEnv: 'HOOK' },
+};
 const BAD_CONFIG = { 'run.yaml': 'nonsense: 1\n' };
 const readsBadConfig = "Unknown run config key 'nonsense'";
 
@@ -111,6 +120,18 @@ const READS: [
   string,
   { argv: string[]; files: () => Record<string, string>; path: string; read: string },
 ][] = [
+  [
+    'workflow run --config',
+    {
+      argv: [
+        ...['workflow', 'run', '--workflow', 'none', '--project', 'none'],
+        ...['--config', 'run.yaml'],
+      ],
+      files: () => BAD_CONFIG,
+      path: 'run.yaml',
+      read: readsBadConfig,
+    },
+  ],
   [
     'trigger fire --binding',
     {
@@ -175,6 +196,24 @@ const READS: [
       files: () => ({ 'source.json': '{}' }),
       path: 'source.json',
       read: 'version: Invalid input',
+    },
+  ],
+  [
+    'event source set --config',
+    {
+      argv: ['event', 'source', 'set', 'github', '--config', 'config.json'],
+      files: () => ({ 'config.json': JSON.stringify(SOURCE.config) }),
+      path: 'config.json',
+      read: 'Set event source github',
+    },
+  ],
+  [
+    'event move --from',
+    {
+      argv: ['event', 'move', '--dry-run', '--from', 'old.json'],
+      files: () => ({ 'old.json': '{"version":1,"sources":"nonsense"}' }),
+      path: 'old.json',
+      read: 'sources: Invalid input',
     },
   ],
   [
@@ -245,6 +284,7 @@ const READS: [
 test.each(READS)('%s reads a relative path from --cwd', async (_name, row) => {
   const registered = join(root, 'registered.json');
   writeFileSync(registered, binding());
+  write(home, { 'events/sources/github.json': JSON.stringify(SOURCE) });
   const argv = row.argv.map(word => (word === '<registered>' ? registered : word));
 
   write(named, row.files());
@@ -268,6 +308,22 @@ test('pack bindings and skill export write a relative --out under --cwd', async 
   expect(skill.status, skill.output).toBe(0);
   expect(existsSync(join(named, 'skills', 'archon-attention', 'SKILL.md'))).toBe(true);
   expect(readdirSync(shell)).toEqual([]);
+});
+
+test('update reads a relative --backup-dir and --workflow-source from --cwd', async () => {
+  // Stopped where the update would start; `--dry-run` as well, so a real one could change nothing.
+  const install = spyOn(update, 'updateInstall').mockRejectedValue(new Error('stopped'));
+  try {
+    const paths = ['--backup-dir', 'backups', '--workflow-source', 'src'];
+    await cli('update', '--dry-run', ...paths, '--cwd', '../named');
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(install.mock.calls[0]?.[0]).toMatchObject({
+      backupDir: join(named, 'backups'),
+      workflowSources: [join(named, 'src')],
+    });
+  } finally {
+    install.mockRestore();
+  }
 });
 
 test('pack bindings refuses a relative --out that --cwd places where files are active', async () => {
