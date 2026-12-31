@@ -147,15 +147,23 @@ test('follows a run to its end and exits with its result', async () => {
   ).toEqual(['cancelled', 'completed', 'failed']);
 }, 90_000);
 
-/** A run of `outer` in the project's checkout, whose node starts `inner` there with `flags`. */
-async function startedFromNode(flags: string) {
+/**
+ * A run of `outer` in the project's checkout, whose node starts `inner` there with `flags`. Each
+ * needs the checkout to itself, or with `runLimit` only a place in that run limit.
+ */
+async function startedFromNode(flags: string, runLimit?: number) {
   const s = scratch();
   const workflows = join(s.repo, '.archon', 'workflows');
   const marker = join(s.repo, '..', 'inner-ran');
   const inner = `workflow run --workflow inner --project follow --no-worktree ${flags}`;
-  // No `mutates_checkout: false` and no `timeout`: each run needs the checkout to itself.
+  const shared = runLimit === undefined ? '' : 'mutates_checkout: false\n';
+  if (runLimit !== undefined) {
+    mkdirSync(s.home, { recursive: true });
+    writeFileSync(join(s.home, 'config.yaml'), `concurrency:\n  runs: ${String(runLimit)}\n`);
+  }
+  // No `timeout`: nothing but the refusal ends a start that waits for its caller.
   const node = (name: string, bash: string) =>
-    `name: ${name}\ndescription: ${name}\nnodes:\n  - id: call\n    bash: |\n      ${bash}\n`;
+    `name: ${name}\ndescription: ${name}\n${shared}nodes:\n  - id: call\n    bash: |\n      ${bash}\n`;
   writeFileSync(join(workflows, 'inner.yaml'), node('inner', `touch '${marker}'`));
   writeFileSync(
     join(workflows, 'outer.yaml'),
@@ -175,25 +183,32 @@ async function startedFromNode(flags: string) {
   return { s, outer, outerId, runs, marker };
 }
 
-test('a node that follows a start waiting for its own run gets a refusal, and the start never runs', async () => {
-  const { s, outer, outerId, runs, marker } = await startedFromNode('');
-  expect(outer.exitCode).toBe(1);
-  const transcript = await cli(s, ['workflow', 'logs', outerId]);
-  expect(transcript.stdout).toContain('The start would wait for itself');
-  expect(transcript.stdout).toContain(`from inside run ${outerId}, which holds the checkout`);
-  // Nothing is left for a later drain to start.
-  const hostId = readArchonDb(s.home, database =>
-    database
-      .query<{ host_id: string }, []>(
-        "SELECT host_id FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"
-      )
-      .get()
-  )?.host_id;
-  expect(hostId).toBeString();
-  expect((await cli(s, ['trigger', 'drain', '--host', String(hostId)])).exitCode).toBe(0);
-  expect(runs()).toEqual([{ id: outerId, name: 'outer', status: 'failed' }]);
-  expect(existsSync(marker)).toBe(false);
-}, 90_000);
+test.each([
+  ['the checkout', undefined, 'the checkout it needs'],
+  ['the only place in the run limit', 1, 'the only place in the run limit (`concurrency.runs`)'],
+])(
+  'a node that follows a start waiting for %s its own run holds gets a refusal, and the start never runs',
+  async (_what, runLimit, held) => {
+    const { s, outer, outerId, runs, marker } = await startedFromNode('', runLimit);
+    expect(outer.exitCode).toBe(1);
+    const transcript = await cli(s, ['workflow', 'logs', outerId]);
+    expect(transcript.stdout).toContain('The start would wait for itself');
+    expect(transcript.stdout).toContain(`from inside run ${outerId}, which holds ${held}`);
+    // Nothing is left for a later drain to start.
+    const hostId = readArchonDb(s.home, database =>
+      database
+        .query<{ host_id: string }, []>(
+          "SELECT host_id FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"
+        )
+        .get()
+    )?.host_id;
+    expect(hostId).toBeString();
+    expect((await cli(s, ['trigger', 'drain', '--host', String(hostId)])).exitCode).toBe(0);
+    expect(runs()).toEqual([{ id: outerId, name: 'outer', status: 'failed' }]);
+    expect(existsSync(marker)).toBe(false);
+  },
+  90_000
+);
 
 test('a node that starts with --no-follow ends at once, and the start runs after its run ended', async () => {
   const { s, outer, runs, marker } = await startedFromNode('--no-follow');
