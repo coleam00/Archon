@@ -162,22 +162,7 @@ export async function loadDryRunCommand(
   command: string
 ): Promise<string> {
   await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const result = await loadCommandPrompt(
-    {
-      // Unreachable: `loadCommandPrompt` consults `loadConfig` only when its source roots
-      // carry no `load_default_commands`, and `ctx.sourceRoots` always does — the field is
-      // a required boolean on every roots value. Throwing rather than returning a stub
-      // config keeps a future signature change from silently resolving commands against a
-      // fabricated policy.
-      loadConfig: () => {
-        throw new Error('dry-run resolves commands from its source roots, never from config');
-      },
-    },
-    ctx.cwd,
-    command,
-    undefined,
-    ctx.sourceRoots
-  );
+  const result = await loadCommandPrompt(ctx.sourceRoots, command);
   if (!result.success) throw new Error(result.message);
   return resolveIncludeOutputAliases(node, result.content);
 }

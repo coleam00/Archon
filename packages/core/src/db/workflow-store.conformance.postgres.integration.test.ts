@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -81,6 +82,7 @@ import {
   expectOverlappingRetryStands,
 } from './replaced-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlEventSignalCandidateConformance } from './event-signal-candidates.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
 import { ADMISSION_LOCK_KEY } from './resource-slots';
@@ -785,6 +787,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   describeSqlLaunchRecordConformance(makeHarness);
+  describeSqlEventSignalCandidateConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   describeSqlAdmissionOrderConformance(makeHarness);
   describeSqlAdmissionReportConformance(makeHarness);

@@ -230,7 +230,7 @@ test.each([
   }
 );
 
-test('a run ended by its own cancel node, with no project to re-run in, says the workflow ended it', () => {
+test('an ended run with no project to re-run in asks for one, and leaves its state to the header', () => {
   const run = toRun({
     id: 'ended-by-node',
     workflow_name: 'implement',
@@ -245,7 +245,5 @@ test('a run ended by its own cancel node, with no project to re-run in, says the
       <RunActionBar run={run} />
     </MemoryRouter>
   );
-  expect(document.body.textContent).toContain(
-    'This run was ended by the workflow. Choose a project to start a new run.'
-  );
+  expect(document.body.textContent).toBe('Choose a project to start a new run.');
 });

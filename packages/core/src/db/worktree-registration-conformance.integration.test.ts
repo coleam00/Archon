@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { afterAll, expect, mock, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

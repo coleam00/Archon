@@ -90,6 +90,34 @@ test('each failure of a run on an item starts the bound stage on that item, once
   );
 });
 
+test('a rule that reads an input the failed workflow does not declare starts nothing until it is corrected', async () => {
+  const fixture = await makeFixture(track, 'failed-mistyped');
+  writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-fail.yaml'), STAGE_FAIL);
+  const bind = (input: string) =>
+    fixture.bind(
+      'repair-after-failure',
+      { runFailed: { workflowName: 'stage-fail', inputs: { issue: { input } } } },
+      { workflowName: 'repair' }
+    );
+  bind('isue');
+  await fixture.cli(route.run, runOn('stage-fail', 'issue-1'));
+  await fixture.settleOutputs();
+  // The failure itself is recorded, and attention lists the refused start under it.
+  expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
+    ['stage-fail', 'failed'],
+  ]);
+  const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+  expect(attention).toContain("input 'issue' reads 'isue', which 'stage-fail' does not declare");
+  expect(attention).toContain('repair-after-failure.json');
+
+  bind('issue');
+  await fixture.cli(route.run, runOn('stage-fail', 'issue-2'));
+  await fixture.settleOutputs();
+  const started = fixture.rows<RunRow>(RUNS_SQL).at(-1);
+  expect([started?.workflow_name, started?.status]).toEqual(['repair', 'completed']);
+  expect(inputsOf(started)).toEqual({ issue: 'i1' });
+});
+
 test('a failed run on no item starts nothing', async () => {
   const fixture = await makeFixture(track, 'failed-off-item');
   writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-fail.yaml'), STAGE_FAIL);

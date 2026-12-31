@@ -118,6 +118,21 @@ describe('MessagePersistence', () => {
     });
   });
 
+  test('a flush that stores messages says so once, and one that stores nothing says nothing', async () => {
+    const emitEvent = mock(async (_conversationId: string, _event: string) => {});
+    persistence = new MessagePersistence(emitEvent);
+    await persistence.flush('conv-1');
+    expect(emitEvent).not.toHaveBeenCalled();
+
+    persistence.appendText('conv-1', 'first');
+    persistence.appendText('conv-1', 'second', { segment: 'new' });
+    await persistence.flush('conv-1');
+    expect(mockAddMessage).toHaveBeenCalledTimes(2);
+    expect(emitEvent.mock.calls.map(([id, event]) => [id, JSON.parse(event).type])).toEqual([
+      ['conv-1', 'messages_stored'],
+    ]);
+  });
+
   test.each([1, 2])(
     'stops after persistence write %s fails and warns without retrying',
     async failAt => {
@@ -134,7 +149,10 @@ describe('MessagePersistence', () => {
       expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(
         failAt === 1 ? ['first'] : ['first', 'second']
       );
-      expect(emitEvent).toHaveBeenCalledTimes(1);
+      // The first message was stored when the second write is the one that failed.
+      expect(emitEvent.mock.calls.map(([, event]) => JSON.parse(event).type)).toEqual(
+        failAt === 1 ? ['warning'] : ['warning', 'messages_stored']
+      );
       expect(emitEvent.mock.calls[0]?.[0]).toBe('conv-1');
       expect(JSON.parse(emitEvent.mock.calls[0]?.[1] ?? '{}')).toEqual({
         type: 'warning',

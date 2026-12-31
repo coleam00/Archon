@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 /**
  * The named-credential store on PostgreSQL: a rotation is saved to the credential it was
  * read from, never over one stored since, and the defaults match a null (install) project

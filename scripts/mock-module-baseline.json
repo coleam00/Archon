@@ -217,7 +217,6 @@
       "@archon/isolation",
       "@archon/paths"
     ],
-    "packages/core/src/services/cleanup/worktree.integration.test.ts": ["../../db/connection"],
     "packages/core/src/services/run-attention-watch.test.ts": ["@archon/paths"],
     "packages/core/src/services/title-generator.test.ts": [
       "../db/conversations",
@@ -1445,8 +1444,7 @@
     "packages/workflows/src/utils/tool-formatter.ts": ["formatToolInputBrief"],
     "packages/workflows/src/workflow-discovery.ts": [
       "discoverWorkflows",
-      "isValidWorkflowFolderSegment",
-      "liveSourceRoots"
+      "isValidWorkflowFolderSegment"
     ],
     "pg": [
       "Client",

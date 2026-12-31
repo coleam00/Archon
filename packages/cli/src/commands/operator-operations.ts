@@ -94,6 +94,7 @@ import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
+import { refusalInFlagWords } from './refusal-in-flag-words';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
@@ -329,28 +330,6 @@ async function readInput(
   }
 }
 
-/**
- * An `input_invalid` refusal with the input keys named whose flag spelling `raw` holds as a
- * top-level key (`"inside-home"` for `insideHome`). Flags fill their keys by name, so only
- * `--data-file` JSON can hold one; it stays refused, never read as an alias.
- */
-function namingMeantKeys<R extends Refusal>(
-  refusal: R,
-  input: Readonly<Record<string, CliInputFlag | undefined>>,
-  raw: unknown
-): R {
-  if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
-  const given = Object.keys(raw);
-  const meant = Object.entries(input).flatMap(([key, input]) => {
-    if (input === undefined) return [];
-    const flag = inputFlagName(key, input);
-    return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
-  });
-  if (meant.length === 0) return refusal;
-  const hint = `the JSON keys are the input names, not their flag spellings: ${meant.join(', ')}`;
-  return { ...refusal, message: `${refusal.message}; ${hint}` };
-}
-
 /** Print a refusal and return its exit code. */
 async function printRefusal<R extends Refusal>(
   refusal: R,
@@ -440,7 +419,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   const outcome =
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
-    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
+    const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
     return printRefusal(refusal, json, text?.refusal);
   }
   return finish(name, outcome.result, { json, text, host, store: deps.store, flags });

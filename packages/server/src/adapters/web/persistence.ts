@@ -3,6 +3,7 @@ import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import type { MessagesStoredSseEvent } from './conversation-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -194,11 +195,15 @@ export class MessagePersistence {
    * Flush buffered assistant segments to the database as individual message rows.
    * Each segment maps to one ChatMessage in the frontend, preserving the same
    * structure as the live streaming view (text+tools interleaving).
+   *
+   * Reports the outcome on the conversation's stream: `messages_stored` when it stored
+   * something, which is what the console reads messages on, and `warning` when a save failed.
    */
   async flush(conversationId: string): Promise<void> {
     const ready = this.takeReadySegments(conversationId);
     if (ready.length === 0) return;
 
+    let stored = false;
     try {
       const dbId = await this.databaseId(conversationId);
       const { routeWriters } = await import('../../services/route-writers');
@@ -217,6 +222,7 @@ export class MessagePersistence {
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
         };
         await routeWriters.addMessage(dbId, 'assistant', seg.content, metadata);
+        stored = true;
       }
     } catch (e: unknown) {
       getLog().error({ conversationId, err: e }, 'message_persistence_failed');
@@ -227,6 +233,15 @@ export class MessagePersistence {
           message: 'Assistant response could not be saved to history',
           timestamp: Date.now(),
         })
+      );
+    }
+    if (stored) {
+      void this.emitEvent(
+        conversationId,
+        JSON.stringify({
+          type: 'messages_stored',
+          timestamp: Date.now(),
+        } satisfies MessagesStoredSseEvent)
       );
     }
   }

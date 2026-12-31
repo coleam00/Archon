@@ -1,4 +1,5 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
+import { instantSchema } from '@archon/workflows/schemas/instant';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import {
   runStopRequestSchema,
@@ -516,6 +517,10 @@ export const artifactFileSchema = z
 export const listArtifactsResponseSchema = z
   .object({
     files: z.array(artifactFileSchema),
+    unreadable: z.array(z.string()).openapi({
+      description:
+        'Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself.',
+    }),
   })
   .openapi('ListArtifactsResponse');
 
@@ -524,8 +529,8 @@ export const dashboardRunsQuerySchema = z.object({
   status: workflowRunStatusSchema.optional(),
   codebaseId: z.string().optional(),
   search: z.string().optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
+  after: instantSchema.optional(),
+  before: instantSchema.optional(),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
 });

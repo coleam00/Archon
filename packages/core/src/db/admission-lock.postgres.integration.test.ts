@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 /**
  * How long each kind of admission holds the install-wide admission lock (`ADMISSION_LOCK_KEY`)
  * on a real PostgreSQL server, and how many statements it sends while it does. Every admission

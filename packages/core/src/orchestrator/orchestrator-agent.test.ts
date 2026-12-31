@@ -1237,7 +1237,13 @@ describe('paused run routing', () => {
     expect(mockGetPausedWorkflowRun).not.toHaveBeenCalled();
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
     // The platform rides along so command suggestions use its spelling.
-    expect(mockHandleCommand).toHaveBeenCalledWith(conversation, '   /status', operator, platform);
+    expect(mockHandleCommand).toHaveBeenCalledWith(
+      conversation,
+      '   /status',
+      operator,
+      unusedOperatorDeps,
+      platform
+    );
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
   });
 });

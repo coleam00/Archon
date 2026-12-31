@@ -35,6 +35,13 @@ import { packSettingsKey } from './pack-key';
 /** A workflow's declared `inputs:` block, or undefined when it declares none. */
 export type DeclaredInputs = WorkflowDefinition['inputs'];
 
+/** The input names a workflow declares: its own `inputs:` and its pack's settings. */
+export function declaredInputNames(
+  workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>
+): string[] {
+  return [...Object.keys(workflow.inputs ?? {}), ...Object.keys(workflow.pack?.settings ?? {})];
+}
+
 export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {
   return new Set(
     Object.entries(inputs ?? {})

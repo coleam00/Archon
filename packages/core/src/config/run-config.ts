@@ -30,6 +30,7 @@ import type {
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { decryptToken, encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
+import { retiredPiCapError } from './retired-pi-cap';
 import { isRecord } from '@archon/paths/record';
 
 type ConfigKey = keyof GlobalConfig | keyof RepoConfig;
@@ -190,6 +191,14 @@ export function parseWorkflowRunConfig(
     throw new Error("Invalid run config at 'document': expected an object");
   }
 
+  // Before the key check, which refuses a `concurrency` key first: a config with both would
+  // otherwise never be told where the Pi limit goes.
+  const retiredPiCap = retiredPiCapError(value.assistants);
+  if (retiredPiCap) {
+    // Only a `cli` source is a file; an inline layer's label is no name an operator gave.
+    const file = source.kind === 'cli' ? ` '${source.label}'` : '';
+    throw new Error(`Invalid run config${file} at 'assistants.pi.maxConcurrent': ${retiredPiCap}`);
+  }
   assertRunConfigKeys(value);
   const docs = value.docs;
   assertRunConfigDocs(docs);

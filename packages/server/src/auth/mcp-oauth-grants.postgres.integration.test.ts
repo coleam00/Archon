@@ -1,3 +1,4 @@
+// @archon-test-postgres
 /**
  * OAuth grants end to end on PostgreSQL, the one store that holds them: a hosted client signs a
  * person in through a real Better Auth on a scratch database, an admin lists and revokes the
@@ -64,6 +65,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     const oauthGrants = await import('@archon/core/db/oauth-grants');
     const oauth = await import('../test-support/mcp-oauth-flow');
     const { operatorDepsWith } = await import('@archon/core/test/operator-deps');
+    const { attentionInstall } = await import('../test-support/attention-install');
     const { registerApiGate } = await import('../routes/api-gate');
     const { registerMcpRoute } = await import('../mcp/mcp-route');
     const { registerOperationRoutes } = await import('../routes/api.operator-operations');
@@ -75,6 +77,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     if (!auth) throw new Error('auth was not built');
 
     const deps = operatorDepsWith({
+      queue: attentionInstall().queue,
       userOf: users.getUserById,
       operatorTokens,
       oauthGrants,

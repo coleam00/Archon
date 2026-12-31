@@ -1,6 +1,7 @@
 import type { WorkflowSource } from '../schemas';
 import type { UserAiPrefsError, UserAiPrefsLayer } from '../base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from '../model-validation';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
 
 /** A single validation issue with actionable hint */
 export interface ValidationIssue {
@@ -45,14 +46,13 @@ export interface CommandValidationResult {
 
 /** Config subset for validation (avoids WorkflowDeps dependency) */
 export interface ValidationConfig {
-  loadDefaultCommands?: boolean;
-  commandFolder?: string;
   /**
-   * Where the workflow's commands and scripts are read, when that is not `cwd`: an explicit
-   * `--workflow-source`. MCP configs and skills still resolve from `cwd`, the project a run
-   * executes in.
+   * Where the workflow's commands and scripts are read, with the settings that govern the
+   * commands: the project's, or an explicit `--workflow-source`'s. MCP configs and skills
+   * still resolve from `cwd`, the project a run executes in. Omitted, `cwd` with default
+   * settings.
    */
-  sourceRoot?: string;
+  sourceRoots?: LiveWorkflowSourceRoots;
   workflowSource?: WorkflowSource;
   assistant?: string;
   aliases?: RawAliasesConfig;
