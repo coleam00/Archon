@@ -9,7 +9,6 @@ import {
 import type { ChatContext } from '@archon/chat-contract';
 import { SlackAdapter, stripBotMention } from './adapter';
 import { SlackPlugin } from './plugin';
-import { descriptor } from './descriptor';
 import { StubSlack } from './test/slack';
 
 let slack: StubSlack;
@@ -46,9 +45,9 @@ const event = {
   user: 'U1',
   text: '<@UABC> hello <https://archon.diy|Archon>',
 };
-async function slash(text: string, kind = '/archon'): Promise<string[]> {
+async function slash(text: string, name = '/archon'): Promise<string[]> {
   const notes: string[] = [];
-  const handler = slack.commands.get(kind);
+  const handler = slack.commands.get(name);
   if (!handler) throw new Error('missing command');
   // Bolt supplies more fields; this fixture selects the ones the handler reads.
   await handler({
@@ -158,22 +157,22 @@ test('RPC failure gives a generic delivery error without message or identity log
   expect(slack.posts[0]).toMatchObject({ text: expect.stringContaining('Could not deliver') });
   expect(JSON.stringify(logs.mock.calls)).not.toContain('private text');
 });
-test('slash commands seed threads and translate the registered workflow command', async () => {
-  await start();
-  expect((await slash('run assist', '/archon-workflow'))[0]).toContain(
-    '/archon-workflow run assist'
-  );
-  expect(slack.posts[0]).toMatchObject({
-    text: expect.stringContaining('/archon-workflow run assist'),
+for (const text of ['run assist', '']) {
+  test(`the removed /archon-workflow answers privately and starts nothing (${text || 'no text'})`, async () => {
+    await start();
+    const notes = await slash(text, '/archon-workflow');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('`/archon <message>`');
+    expect(notes[0]).toContain('`archon workflow run`');
+    expect(slack.posts).toHaveLength(0);
+    expect(slack.userLookups).toBe(0);
+    expect(inbound).not.toHaveBeenCalled();
   });
-  expect(inbound.mock.calls[0]?.[0]).toMatchObject({
-    conversationId: 'C1:msg-1',
-    text: '/workflow run assist',
-  });
-});
-test('ordinary slash commands use the same inbound flow', async () => {
+}
+test('/archon seeds a thread and delivers its text', async () => {
   await start();
-  await slash('hello');
+  expect((await slash('hello'))[0]).toContain('Running `hello`');
+  expect(slack.posts[0]).toMatchObject({ text: '<@U1> via /archon: hello' });
   expect(inbound.mock.calls[0]?.[0]).toMatchObject({ text: 'hello', conversationId: 'C1:msg-1' });
 });
 test('empty slash commands show help without seeding or dispatch', async () => {
@@ -304,23 +303,4 @@ test('footers are informational and no-op without cost or usage', async () => {
   slack.failPost = new Error('footer failure');
   await plugin.resultFooter({ conversationId: 'C1:1', cost: 0.01 });
   expect(logs).toHaveBeenCalled();
-});
-
-test('workflow registration and slash text follow the descriptor prefix', async () => {
-  const original = descriptor.workflowCommand.prefix;
-  descriptor.workflowCommand.prefix = '/test-workflow ';
-  try {
-    await start();
-    expect([...slack.commands.keys()]).toEqual(['/archon', '/test-workflow']);
-    expect((await slash('', '/test-workflow'))[0]).toBe(
-      "Usage: `/test-workflow <subcommand>` — `list`, `reload` or `run <name> <args>`. Run control (status, get, cancel, resume, abandon) and resetting saved sessions are `archon workflow <verb>` in the CLI, or the run's controls in the Web UI; a pause is answered with `archon workflow answer --ref <ref>`."
-    );
-    expect(await slash('run assist', '/test-workflow')).toEqual([
-      'Running `/test-workflow run assist` — see thread for output.',
-    ]);
-    expect(slack.posts[0]).toMatchObject({ text: '<@U1> ran `/test-workflow run assist`' });
-    expect(inbound.mock.calls[0]?.[0].text).toBe('/workflow run assist');
-  } finally {
-    descriptor.workflowCommand.prefix = original;
-  }
 });

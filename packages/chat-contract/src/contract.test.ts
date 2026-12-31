@@ -316,10 +316,52 @@ test('a plugin that still declares defaultWorkflowDispatch connects, and the hos
   }
 });
 
-test('descriptor comparison checks policy, capabilities and command prefix regardless of key order', async () => {
+// The field went when chat lost its `/workflow` command (#8933). A receipt written before then
+// has it; one written by this version does not.
+for (const receipt of ['with', 'without'] as const) {
+  test(`a plugin that still declares workflowCommand works, from a receipt ${receipt} the field`, async () => {
+    const legacy = { ...descriptor, workflowCommand: { prefix: '/archon-workflow ' } };
+    const pair = streamPair();
+    const peer = new PluginRpc(pair.provider);
+    const sent: unknown[] = [];
+    peer.handle('initialize', () => legacy);
+    peer.handle('chat/start', () => ({}));
+    peer.handle('chat/send', params => {
+      sent.push(params);
+      return {};
+    });
+    const chat = await connectChat(pair.host, receipt === 'with' ? legacy : descriptor);
+    try {
+      expect(chat.descriptor).toEqual(descriptor);
+      const received: unknown[] = [];
+      chat.onInbound(message => {
+        received.push(message);
+        return { status: 'accepted' };
+      });
+      chat.onRunAction(action => {
+        received.push(action);
+        return { status: 'done', result: { kind: 'resumed', resumed: true } };
+      });
+      await chat.start();
+      const reply = { conversationId: 'thread', text: 'reply' };
+      await chat.send(reply);
+      expect(sent).toEqual([reply]);
+      const sender = { platformUserId: 'user' };
+      const message = { conversationId: 'thread', text: '/status', sender };
+      const action = { action: 'resume', runId: 'run', sender };
+      expect(await peer.request('chat/inbound', message)).toEqual({ status: 'accepted' });
+      expect(await peer.request('chat/run_action', action)).toMatchObject({ status: 'done' });
+      expect(received).toEqual([message, action]);
+    } finally {
+      await chat.close();
+      await peer.close();
+    }
+  });
+}
+
+test('descriptor comparison checks version, policy and capabilities regardless of key order', async () => {
   for (const changed of [
     { ...descriptor, version: '2' },
-    { ...descriptor, workflowCommand: { prefix: '/changed ' } },
     { ...descriptor, policy: { workspaceRetention: 'retain' } },
     {
       ...descriptor,

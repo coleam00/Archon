@@ -15,7 +15,6 @@ import {
   mockAddMessage,
   mockCaptureChatTurn,
   mockDiscoverWorkflowsWithConfig,
-  mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
@@ -516,8 +515,6 @@ describe('assistant command examples are ordinary text', () => {
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockGetPausedWorkflowRun.mockReset();
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
   });
 
   for (const nativeTools of [false, true]) {

@@ -1,8 +1,6 @@
 /**
  * Core type definitions for the Remote Coding Agent platform
  */
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-
 // TokenUsage is used by IPlatformAdapter below.
 import type { TokenUsage } from '@archon/providers/types';
 import type {
@@ -78,22 +76,13 @@ export interface HandleMessageContext {
    */
   readonly abortSignal?: AbortSignal;
   /**
-   * Handed each start this message wrote through `runStart` and the host admitted or queued,
-   * however it was asked for (a typed command, or the assistant while it is still replying).
-   * `handleMessage` returns after every such call and before the run settles; a caller that must outlive the run, such as `archon chat`, follows it. A
-   * paused run the message continues is not handed here: the host's `continueRun` owns it.
+   * Handed each start the assistant made for this message through `runStart` and the host
+   * admitted or queued, while it may still be replying. `handleMessage` returns after every
+   * such call and before the run settles; a caller that must outlive the run, such as
+   * `archon chat`, follows it. A run the assistant resumes is not handed here: the host's
+   * `continueRun` owns it.
    */
   readonly onRunStarted?: (started: RunStarted) => void;
-}
-
-/** A workflow start a chat command asks the dispatch for. */
-export interface WorkflowRequest {
-  kind: 'start';
-  definition: ResolvedWorkflow;
-  args: string;
-  force?: boolean;
-  /** Keys the engine dropped from this workflow's YAML (#2213). */
-  parseWarnings?: readonly string[];
 }
 
 /** A command's own answer, sent to the conversation. */
@@ -101,21 +90,7 @@ export interface CommandReply {
   success: boolean;
   message: string;
   modified?: boolean; // Indicates if conversation state was modified
-  workflow?: never;
 }
-
-/**
- * A command that hands a workflow start to the orchestrator. It carries no message: the
- * table's answer (a refusal, a queued or pending notice, or the host's announcement once the
- * run is admitted) is the only status the conversation hears about the start.
- */
-export interface WorkflowHandoff {
-  workflow: WorkflowRequest;
-  message?: never;
-  success?: never;
-}
-
-export type CommandResult = CommandReply | WorkflowHandoff;
 
 export type MessageMetadata = WorkflowMessageMetadata;
 
