@@ -130,10 +130,6 @@ type ResumePayload =
  */
 export type ExecuteWorkflowOptions = ResumePayload &
   Partial<CheckoutCreation> & {
-    /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
-    noWait?: boolean;
-    /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
-    callerRunId?: string;
     /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
     onExecutionClaimed?: (claim: string | null) => void;
     /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
@@ -167,14 +163,6 @@ export type ExecuteWorkflowOptions = ResumePayload &
      * worktree from the override while reporting the configured branch here.
      */
     baseOverride?: string;
-    /**
-     * GitHub issue/PR context. When provided:
-     * - Stored in `WorkflowRun.metadata` as `{ github_context }`
-     * - Substituted into `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` variables
-     * - Appended to prompts that reference none of those variables
-     * Expected format: Markdown with title, author, labels, and body.
-     */
-    issueContext?: string;
     /** Worktree / branch metadata for isolation-aware nodes. */
     isolationContext?: {
       branchName?: string;
@@ -188,11 +176,11 @@ export type ExecuteWorkflowOptions = ResumePayload &
     source?: WorkflowSource;
     /**
      * Keys the engine dropped from this workflow's YAML (#2213), as produced by
-     * discovery. Recorded on the run as a `workflow_parse_warnings` event at
-     * start, so the finding survives independently of whether the chat/console
-     * notification could be delivered — and so it exists for CLI- and REST-started
-     * runs, which have no conversation to post into. Optional: a caller that
-     * doesn't thread it through simply records nothing.
+     * discovery. Recorded on the run as a `workflow_parse_warnings` event at its
+     * fresh start. Both callers that start one pass the warnings of the definition the
+     * run froze: the admitted start (core's `startAdmittedResourceStart`) and a
+     * `workflow:` child's start. A resume may not (`RESUME_FORBIDDEN_OPTIONS`): the
+     * run's record already has them.
      */
     parseWarnings?: readonly string[];
     /**
@@ -662,8 +650,6 @@ function dagArgs(
     baseBranch,
     docsDir: dispatch.docsDir,
     config,
-    configuredCommandFolder: config.commands.folder,
-    issueContext: opts.issueContext,
     priorCompletedNodes: opts.priorCompletedNodes,
     // Only a run continued after a pause has moved past its earlier failures.
     replayedFailures:

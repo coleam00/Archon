@@ -26,7 +26,6 @@ import type { ServerNotification } from './protocol/ServerNotification';
 import type { ServerRequest } from './protocol/ServerRequest';
 import type { CodexBinary } from './binary-resolver';
 import type { CodexLogin } from './login';
-import { terminateTree } from '@archon/paths/plugin-process';
 import { envPathKey } from '@archon/paths/env-path';
 import { refuseIfNetworkBlocked } from '@archon/paths/network-guard';
 
@@ -37,8 +36,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('provider.codex.app-server');
   return cachedLog;
 }
-
-export type ProcessGroupOwner = 'connection' | 'host';
 
 /**
  * Starts the real binary. It is native, so the test network guard cannot reach it once it
@@ -56,7 +53,6 @@ export type Spawner = (
   options: {
     env: Record<string, string>;
     stdio: ['pipe', 'pipe', 'pipe'];
-    detached: boolean;
     windowsHide: boolean;
   }
 ) => ChildProcessWithoutNullStreams;
@@ -76,13 +72,10 @@ export class JsonRpcError extends Error {
   }
 }
 
-type ProcessExit = { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null };
-
 /** How the connection ended. */
 export type ConnectionEnd =
-  | ProcessExit
-  | { kind: 'spawn_failed'; error: NodeJS.ErrnoException }
-  | { kind: 'cleanup_failed'; exit: ProcessExit; error: Error };
+  | { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null }
+  | { kind: 'spawn_failed'; error: NodeJS.ErrnoException };
 
 /**
  * How often an app-server that has not exited yet is reported. There is no deadline: a
@@ -154,8 +147,6 @@ function describeEnd(end: ConnectionEnd): string {
   switch (end.kind) {
     case 'spawn_failed':
       return `could not start: ${end.error.message}`;
-    case 'cleanup_failed':
-      return `${describeEnd(end.exit)}; descendant cleanup failed: ${end.error.message}`;
     case 'exited':
       return `exited (${end.signal ? `signal ${end.signal}` : `code ${String(end.code)}`})`;
   }
@@ -193,21 +184,19 @@ export class AppServerConnection {
   private endedWith: ConnectionEnd | undefined;
   private hasExited = false;
   private drainTimer: ReturnType<typeof setTimeout> | undefined;
-  private closing = false;
   private responded = false;
   private stderrTail = '';
   /** Credential values from the process env, redacted from its stderr. */
   private readonly credentialValues: readonly string[];
   private readonly endSignal = Promise.withResolvers<ConnectionEnd>();
-  /** Resolves after process exit, bounded pipe drainage, and connection-owned POSIX cleanup. */
+  /** Resolves after the app-server exits and its pipes drain, for a bounded time. */
   readonly ended = this.endSignal.promise;
 
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     env: Record<string, string>,
     protectedEnvKeys: readonly string[] | undefined,
-    readonly runId: string | undefined,
-    private readonly processGroupOwner: ProcessGroupOwner
+    readonly runId: string | undefined
   ) {
     this.credentialValues = collectCredentialValues(env, protectedEnvKeys);
     let buffered = '';
@@ -238,7 +227,7 @@ export class AppServerConnection {
     child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
       this.hasExited = true;
       if (this.runId) getLog().debug({ runId: this.runId, code, signal }, 'codex.child_exit');
-      if (this.closing) return;
+      if (this.endedWith) return;
       this.drainTimer = setTimeout(() => {
         getLog().debug(
           { runId: this.runId, drainMs: POST_EXIT_DRAIN_MS },
@@ -266,15 +255,7 @@ export class AppServerConnection {
     args: string[],
     env: Record<string, string>,
     spawner: Spawner = spawnCodex,
-    {
-      protectedEnvKeys,
-      runId,
-      processGroupOwner = 'connection',
-    }: {
-      protectedEnvKeys?: readonly string[];
-      runId?: string;
-      processGroupOwner?: ProcessGroupOwner;
-    } = {}
+    { protectedEnvKeys, runId }: { protectedEnvKeys?: readonly string[]; runId?: string } = {}
   ): AppServerConnection {
     const childEnv = { ...env };
     if (binary.pathDirs.length > 0) {
@@ -285,9 +266,8 @@ export class AppServerConnection {
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      detached: process.platform !== 'win32' && processGroupOwner === 'connection',
     });
-    return new AppServerConnection(child, childEnv, protectedEnvKeys, runId, processGroupOwner);
+    return new AppServerConnection(child, childEnv, protectedEnvKeys, runId);
   }
 
   /** Sends a request and resolves with its result, or rejects with a {@link JsonRpcError}. */
@@ -331,8 +311,8 @@ export class AppServerConnection {
    * sent SIGTERM. Without it, none is sent: a SIGTERM that lands while Codex is still
    * exiting after stdin closed makes it wait about 40 seconds and exit 1, where it would
    * have exited 0 within seconds. Never SIGKILL a live app-server: SIGTERM lets Codex
-   * clean up its commands. Connection-owned POSIX groups stop after exit; hosted processes
-   * stay in the host's group.
+   * clean up its commands. The connection ends only its own child: the process host stops
+   * whatever is left in the plugin's process group.
    */
   async shutdown(termAfterMs?: number, warnMs = TERM_EXIT_WARN_MS): Promise<ConnectionEnd> {
     if (this.endedWith) return this.endedWith;
@@ -463,32 +443,8 @@ export class AppServerConnection {
 
   /** The one place the connection ends: pending requests fail and notifications stop. */
   private close(end: ConnectionEnd): void {
-    if (this.closing) return;
-    this.closing = true;
+    if (this.endedWith) return;
     clearTimeout(this.drainTimer);
-    // This stop follows an observed exit, so the group id may already belong to an
-    // unrelated process. It stays until issue 7039 holds the group id for the stop.
-    if (
-      end.kind === 'exited' &&
-      this.child.pid !== undefined &&
-      this.processGroupOwner === 'connection' &&
-      process.platform !== 'win32'
-    ) {
-      void terminateTree(this.child.pid).then(
-        () => this.finishClose(end),
-        (error: unknown) =>
-          this.finishClose({
-            kind: 'cleanup_failed',
-            exit: end,
-            error: error instanceof Error ? error : new Error(String(error)),
-          })
-      );
-    } else {
-      this.finishClose(end);
-    }
-  }
-
-  private finishClose(end: ConnectionEnd): void {
     this.endedWith = end;
     for (const request of this.pending.values()) request.reject(this.closedError(end));
     this.pending.clear();
@@ -515,7 +471,6 @@ export async function withAppServer<T>(
     env: Record<string, string>;
     login: CodexLogin | undefined;
     spawner: Spawner | undefined;
-    processGroupOwner: ProcessGroupOwner;
     shutdownGraceMs: number;
     signal: AbortSignal;
     aborted: Promise<never>;
@@ -528,8 +483,7 @@ export async function withAppServer<T>(
     options.binary,
     options.args,
     options.env,
-    options.spawner,
-    { processGroupOwner: options.processGroupOwner }
+    options.spawner
   );
   let result: { value: T } | undefined;
   const errors: string[] = [];

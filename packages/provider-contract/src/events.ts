@@ -63,22 +63,9 @@ export function toolCallDisplayName(call: { name: string; title?: string }): str
 
 /**
  * Longest `tool_call_update.output` the contract accepts, in Unicode code points: the unit
- * JSON Schema's `maxLength` counts, so a provider validating against the published schema
- * and the engine's parse agree.
+ * JSON Schema's `maxLength` and zod's `.max()` both count.
  */
 export const TOOL_OUTPUT_MAX_CHARS = 16_384;
-
-/** The string index where the first `TOOL_OUTPUT_MAX_CHARS` code points end, or `undefined` when the text fits. */
-function toolOutputCutIndex(text: string): number | undefined {
-  // A code point is one or two UTF-16 units, so text this short always fits.
-  if (text.length <= TOOL_OUTPUT_MAX_CHARS) return undefined;
-  let index = 0;
-  for (let points = 0; points < TOOL_OUTPUT_MAX_CHARS; points++) {
-    if (index >= text.length) return undefined;
-    index += (text.codePointAt(index) ?? 0) > 0xffff ? 2 : 1;
-  }
-  return index < text.length ? index : undefined;
-}
 
 /**
  * How a tool call ended. ACP `completed` and `failed`; `cancelled` is an Archon addition
@@ -104,10 +91,10 @@ export const toolCallUpdateSchema = z
      */
     output: z
       .string()
-      .refine(text => toolOutputCutIndex(text) === undefined, {
-        message: `Tool output exceeds ${String(TOOL_OUTPUT_MAX_CHARS)} code points`,
-      })
-      .meta({ maxLength: TOOL_OUTPUT_MAX_CHARS })
+      .max(
+        TOOL_OUTPUT_MAX_CHARS,
+        `Tool output exceeds ${String(TOOL_OUTPUT_MAX_CHARS)} code points`
+      )
       .optional(),
     /** Archon addition: set only when `truncateToolOutput` cut the output. */
     outputTruncated: z.literal(true).optional(),
@@ -257,7 +244,14 @@ export type ProviderChunk = z.infer<typeof providerChunkSchema>;
 
 /** Caps tool output at `TOOL_OUTPUT_MAX_CHARS` code points, so the cut never splits a character's surrogate pair. */
 export function truncateToolOutput(text: string): { output: string; outputTruncated?: true } {
-  const end = toolOutputCutIndex(text);
-  if (end === undefined) return { output: text };
-  return { output: text.slice(0, end), outputTruncated: true };
+  // A code point is one or two UTF-16 units, so text this short always fits.
+  if (text.length <= TOOL_OUTPUT_MAX_CHARS) return { output: text };
+  let end = 0;
+  for (let points = 0; points < TOOL_OUTPUT_MAX_CHARS; points++) {
+    if (end >= text.length) return { output: text };
+    end += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1;
+  }
+  return end < text.length
+    ? { output: text.slice(0, end), outputTruncated: true }
+    : { output: text };
 }

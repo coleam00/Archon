@@ -1055,6 +1055,12 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdra
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_by_proof TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_run_id TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS withdrawn_from_node_path TEXT;
+-- When later work replaced a refused start, and the id of that work: a run on its item, or a later
+-- start of its timer or of the same restart (a start's id is its run's id). Its preparation_status
+-- is 'complete' then, as a withdrawn one's is, and it keeps its refusal and preparation_error. No
+-- foreign key: the end outlives the run.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS replaced_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS replaced_by UUID;
 -- The start's id, given when it is recorded and kept as its request's and its run's, also when it
 -- is prepared again. NULL on a binding that matched nothing, and on a start an older binary
 -- recorded until a drain sends its queued request back to preparation, which stores that id.
@@ -1181,11 +1187,12 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
 
 -- The runs a refused start saw on the items with its key when it was refused, and below their
 -- steps, copied in the write that records the refusal, as an end's are: the refusal still
--- stops its item until work it did not see starts there (`refusalStanding`). The marker
--- runs_seen_recorded says the copy was made, since an empty copy is valid. NULL means an
--- older binary recorded the refusal; it is read by that binary's rule, a step started on the
--- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
--- the row.
+-- stops its item until work it did not see starts there (`laterWorkOn`). The marker
+-- runs_seen_recorded says a binary that copies them wrote the refusal, since an empty copy is
+-- valid; one on no item sees none and is marked too. NULL means an older binary recorded the
+-- refusal; it is read by that binary's rule: a step started on the item after the refusal row was
+-- written, or, on no item, any later start of its binding. run_id has no foreign key, so run
+-- cleanup keeps the row.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
 -- The runs a refused start saw on its items, copied in the transaction that records the refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
@@ -1806,13 +1813,20 @@ COMMENT ON COLUMN remote_agent_workflow_runs.conversation_id IS
   'Owning conversation. ON DELETE CASCADE erases the run rows on a hard conversation delete, silently dropping the live-run cleanup pin for its isolation environments (#2868); soft delete is the only supported path. A future hard-delete must resolve live runs first.';
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
-  ON remote_agent_workflow_runs(status);
--- The dashboard lists one codebase's runs newest first, and counts them by status.
+-- The dashboard lists one codebase's runs newest first, all of them or those in some statuses,
+-- and counts them by status. The second index replaces the one on (codebase_id, status).
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
   ON remote_agent_workflow_runs(codebase_id, started_at);
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status
-  ON remote_agent_workflow_runs(codebase_id, status);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status_started
+  ON remote_agent_workflow_runs(codebase_id, status, started_at);
+DROP INDEX IF EXISTS idx_workflow_runs_codebase_status;
+-- The run list pages every run, or those in one status, newest start first and then by id,
+-- across the whole install. The second index replaces the one on (status).
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_started
+  ON remote_agent_workflow_runs(started_at, id);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_started
+  ON remote_agent_workflow_runs(status, started_at, id);
+DROP INDEX IF EXISTS idx_workflow_runs_status;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
@@ -1893,7 +1907,12 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
   WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
     AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
--- when each ended. Expression and predicates are spelled as the read spells them.
+-- when each ended. Expression and predicates are spelled as the read spells them. The first
+-- index serves the run list's `endedAfter`, which takes every ending.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended
+  ON remote_agent_workflow_runs(
+    COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
+    codebase_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed
   ON remote_agent_workflow_runs(
     COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END),
@@ -2018,6 +2037,25 @@ CREATE TABLE IF NOT EXISTS remote_agent_web_push_subscriptions (
   p256dh TEXT NOT NULL,
   auth TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- MCP clients' webhook subscriptions to events (`events/subscribe` on /mcp), one row per live
+-- subscription; the server deletes it when the subscription ends. Both secrets are encrypted
+-- with the key stored credentials use. token_kind and token_hash find the token that made or last
+-- refreshed it, never the token itself: a subscription ends with its token.
+CREATE TABLE IF NOT EXISTS remote_agent_mcp_event_subscriptions (
+  id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL,
+  event_name TEXT NOT NULL,
+  arguments TEXT NOT NULL,
+  callback_url TEXT NOT NULL,
+  secret_encrypted TEXT NOT NULL,
+  previous_secret_encrypted TEXT,
+  previous_secret_expires_at TIMESTAMPTZ,
+  token_kind TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
 );
 
 -- The global feed pages by commit order independently of run membership.

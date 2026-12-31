@@ -213,6 +213,34 @@ function mcpCatalog(host: ConformanceHost): void {
     });
   });
 
+  test('operate_read runs runList, which finds a run on no item', async () => {
+    const { id } = await host.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: host.codebaseId,
+    });
+    await host.store.claimPendingWorkflowRun(id);
+    // The tool is named here, not taken from the declaration as `mcpSurface` takes it.
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        operatorApp(host.deps),
+        'tools/call',
+        {
+          name: 'operate_read',
+          arguments: { name: 'runList', input: { project: 'conformance', status: ['running'] } },
+        },
+        await bearer()
+      )
+    );
+    expect(answer.result).toMatchObject({
+      isError: false,
+      structuredContent: {
+        ok: true,
+        runs: expect.arrayContaining([expect.objectContaining({ id })]),
+      },
+    });
+  });
+
   test('attention_wait waits at most its bound, which is also its default', async () => {
     const app = operatorApp(host.deps);
     const call = async (name: string, args: Record<string, unknown>) =>

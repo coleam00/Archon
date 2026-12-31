@@ -1,6 +1,6 @@
 /**
  * Unit tests for the once-per-process OAuth flow registration
- * (`ensurePiOAuthFlowsRegistered`) that lets a compiled Archon binary resolve
+ * (`ensurePiOAuthFlowsRegistered`) that lets the compiled Pi plugin resolve
  * Pi `type: "oauth"` credentials (openai-codex, anthropic, github-copilot, …).
  *
  * The real registration dynamically imports `@earendil-works/pi-ai/bun-oauth`

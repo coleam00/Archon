@@ -1,5 +1,5 @@
 /**
- * Structured logging utility built on Pino
+ * Structured logging: one JSON line per event, or a readable form on a terminal
  *
  * Usage:
  *   import { createLogger } from '@archon/paths';
@@ -7,7 +7,7 @@
  *   log.info({ conversationId }, 'session_started');
  *   log.error({ err, conversationId }, 'session_failed');
  *
- * Log levels (standard Pino levels):
+ * Log levels, with the number a JSON line carries:
  *   fatal  (60) - Process cannot continue
  *   error  (50) - Failures needing immediate attention
  *   warn   (40) - Degraded behavior, fallbacks
@@ -24,33 +24,55 @@
  *   Pretty-printed when the destination is a TTY and NODE_ENV !== 'production'
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
  *
- * Every line is masked by `redactLogLine` before it is written, so a registered
- * token, a secret env value or a URL's credentials never reach a log, whatever the calling
- * code logged.
+ * Every line is masked by `redactLogLine` before it is formatted or written, so a registered
+ * token, a secret env value, a secret of the run that logs or a URL's credentials never reach a
+ * log, whatever the calling code logged.
  */
 
-import pino from 'pino';
-import type { DestinationStream, Logger } from 'pino';
-import pretty from 'pino-pretty';
+import { hostname } from 'node:os';
 import { redactLogLine } from './credential-redaction';
 import { serializeLoggedError } from './log-error-serializer';
+import { formatLogLine } from './log-terminal-format';
 
-export type { Logger } from 'pino';
+const LEVEL_VALUES = {
+  trace: 10,
+  debug: 20,
+  info: 30,
+  warn: 40,
+  error: 50,
+  fatal: 60,
+  // Above every level: nothing is written. The CLI uses it in --json mode to keep stdout to
+  // exactly the JSON payload.
+  silent: Infinity,
+} as const;
+export type LogLevel = keyof typeof LEVEL_VALUES;
 
-// 'silent' is Pino's built-in level that disables all output. The CLI uses it
-// in --json mode to keep stdout to exactly the JSON payload.
-const VALID_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
+/** `fields.err` holds an Error. An Error given as the fields is logged as `err`. */
+type LogMethod = (...args: [message: string] | [fields: object, message?: string]) => void;
 
-function getInitialLevel(): string {
+export interface Logger extends Record<Exclude<LogLevel, 'silent'>, LogMethod> {
+  /** Follows the parent's level until it is set on this logger. */
+  level: LogLevel;
+  isLevelEnabled(level: LogLevel): boolean;
+  /** A logger that adds `bindings` to each line. */
+  child(bindings: Record<string, unknown>): Logger;
+  bindings(): Record<string, unknown>;
+}
+
+function isLogLevel(level: string): level is LogLevel {
+  return Object.hasOwn(LEVEL_VALUES, level);
+}
+
+const LEVEL_NAMES = Object.keys(LEVEL_VALUES).join(', ');
+
+function getInitialLevel(): LogLevel {
   const envLevel = process.env.LOG_LEVEL?.toLowerCase();
   if (envLevel) {
-    if (VALID_LEVELS.has(envLevel)) {
-      return envLevel;
-    }
+    if (isLogLevel(envLevel)) return envLevel;
     // Warn via console since the logger itself isn't configured yet
     console.warn(
       `[logger] Invalid LOG_LEVEL '${process.env.LOG_LEVEL}'. ` +
-        `Valid levels: ${[...VALID_LEVELS].join(', ')}. Falling back to 'info'.`
+        `Valid levels: ${LEVEL_NAMES}. Falling back to 'info'.`
     );
   }
   return 'info';
@@ -69,108 +91,111 @@ export function setLogSink(sink: LogSink | undefined): LogSink | undefined {
   logSink = sink;
   return previous;
 }
-const streams: Partial<Record<LogDestination, DestinationStream>> = {};
 
-/**
- * Build the stream for one destination.
- *
- * Uses `pino-pretty` as a **destination stream** (not a worker-thread transport)
- * when that destination is a TTY and NODE_ENV !== 'production'. Running
- * pino-pretty as a destination stream keeps the formatter on the main thread,
- * which avoids the `require.resolve('pino-pretty')` lookup that crashes inside
- * Bun's `/$bunfs/` virtual filesystem in compiled binaries (see GitHub issue
- * #960 / #979).
- *
- * The same code path runs in dev and compiled binaries — no environment
- * detection required.
- */
-function buildStream(target: LogDestination): DestinationStream {
-  const fd = target === 'stdout' ? 1 : 2;
-  const isTTY = target === 'stdout' ? process.stdout.isTTY : process.stderr.isTTY;
-
-  if (isTTY && process.env.NODE_ENV !== 'production') {
-    try {
-      return pretty({
-        colorize: true,
-        levelFirst: true,
-        translateTime: 'SYS:standard',
-        ignore: 'pid,hostname',
-        destination: fd,
-      });
-    } catch (err) {
-      // pino-pretty failed to initialize (missing peer, broken TTY descriptor,
-      // or incompatible runtime). Fall back to plain JSON so logging keeps
-      // working instead of crashing the process on its first log line.
-      console.warn(
-        `[logger] pino-pretty failed to initialize, falling back to JSON output: ${(err as Error).message}`
-      );
-    }
+/** A value as JSON. Logging never fails on a value JSON cannot hold: it writes what it can. */
+function toJson(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    // A cycle, a BigInt, or a getter or toJSON that throws.
   }
-
-  // The process stream, not `pino.destination(fd)`: it is what pino picks by
-  // default under Bun, and it keeps log lines in order with `console` output
-  // written to the same stream.
-  return target === 'stdout' ? process.stdout : process.stderr;
+  const ancestors: unknown[] = [];
+  try {
+    return JSON.stringify(value, function (this: unknown, _key, member: unknown) {
+      if (typeof member === 'bigint') return member.toString();
+      if (typeof member !== 'object' || member === null) return member;
+      // `this` holds the member, so what was open below it is closed by now.
+      ancestors.length = ancestors.indexOf(this) + 1;
+      if (ancestors.includes(member)) return '[Circular]';
+      ancestors.push(member);
+      return member;
+    });
+  } catch {
+    return '"[unable to serialize]"';
+  }
 }
 
-/**
- * Build the root Pino logger.
- *
- * Child loggers share the root's stream, and modules create them at import
- * time, before the CLI has parsed its arguments. So the destination is resolved
- * on each write rather than when the logger is built, and each destination's
- * stream is built on its first write.
- */
-function buildLogger(): Logger {
-  return pino(
-    { level: getInitialLevel(), serializers: { err: serializeLoggedError } },
-    {
-      write(line: string): void {
-        const safe = redactLogLine(line);
-        if (logSink) {
-          logSink(safe, destination);
-          return;
-        }
-        const stream = (streams[destination] ??= buildStream(destination));
-        stream.write(safe);
-      },
-    }
-  );
+const PROCESS_FIELDS = { pid: process.pid, hostname: hostname() };
+
+function writeLine(level: number, fields: Record<string, unknown>, message?: string): void {
+  // A field cannot replace the level or the time; a message given as one is replaced by the
+  // call's own.
+  const stamp = { level, time: Date.now() };
+  const record: Record<string, unknown> = { ...stamp, ...PROCESS_FIELDS, ...fields, ...stamp };
+  if (record.err !== undefined) record.err = serializeLoggedError(record.err);
+  const { msg, ...rest } = record;
+  rest.msg = message ?? msg;
+  const members = Object.entries(rest).flatMap(([key, value]) => {
+    const json = toJson(value);
+    return json === undefined ? [] : `${JSON.stringify(key)}:${json}`;
+  });
+  const line = redactLogLine(`{${members.join(',')}}\n`);
+  if (logSink) {
+    logSink(line, destination);
+    return;
+  }
+  // The process stream keeps log lines in order with `console` output written to the same one.
+  const stream = destination === 'stdout' ? process.stdout : process.stderr;
+  const readable = stream.isTTY && process.env.NODE_ENV !== 'production';
+  stream.write(readable ? formatLogLine(line) : line);
 }
 
-/**
- * Root Pino logger instance. It holds the one log level, which every logger from
- * `createLogger` follows.
- */
-export const rootLogger: Logger = buildLogger();
+function buildLogger(bindings: Record<string, unknown>, parent?: Logger): Logger {
+  let ownLevel: LogLevel | undefined;
+  const method =
+    (level: LogLevel): LogMethod =>
+    (first, message?): void => {
+      if (!logger.isLevelEnabled(level)) return;
+      const value = LEVEL_VALUES[level];
+      if (typeof first === 'string') writeLine(value, bindings, first);
+      else if (first instanceof Error)
+        writeLine(value, { ...bindings, err: first }, message ?? first.message);
+      else writeLine(value, { ...bindings, ...first }, message);
+    };
+  const logger: Logger = {
+    trace: method('trace'),
+    debug: method('debug'),
+    info: method('info'),
+    warn: method('warn'),
+    error: method('error'),
+    fatal: method('fatal'),
+    get level() {
+      return ownLevel ?? parent?.level ?? 'info';
+    },
+    set level(level) {
+      ownLevel = level;
+    },
+    isLevelEnabled: level => LEVEL_VALUES[level] >= LEVEL_VALUES[logger.level],
+    child: extra => buildLogger({ ...bindings, ...extra }, logger),
+    bindings: () => bindings,
+  };
+  return logger;
+}
+
+/** The logger every other one comes from. Its level is theirs until they set their own. */
+export const rootLogger: Logger = buildLogger({});
+rootLogger.level = getInitialLevel();
 let levelSetByCode = false;
 
 /**
  * Create a child logger with a module binding.
  *
  * @param module - Dotted namespace for the module (e.g. 'orchestrator', 'workflow.executor')
- * @returns Pino child logger with `{ module }` binding
  */
 export function createLogger(module: string): Logger {
-  const child = rootLogger.child({ module });
-  // Pino copies the level onto a child when it creates it: a level value and one method per
-  // level. Without the copy the child finds the root's own through its prototype on each
-  // call, so a level chosen later also reaches loggers created at import time.
-  for (const level of Object.keys(rootLogger.levels.values)) Reflect.deleteProperty(child, level);
-  Reflect.deleteProperty(child, pino.symbols.levelValSym);
-  return child;
+  return rootLogger.child({ module });
 }
 
 /**
  * Set the log level of every logger, including those already created.
  *
  * @param level - One of: 'fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
- * @throws Error if level is not a valid Pino log level
+ * @throws Error if level is not a valid log level
  */
 export function setLogLevel(level: string): void {
   const normalized = level.toLowerCase();
-  if (!VALID_LEVELS.has(normalized)) {
-    throw new Error(`Invalid log level: '${level}'. Valid levels: ${[...VALID_LEVELS].join(', ')}`);
+  if (!isLogLevel(normalized)) {
+    throw new Error(`Invalid log level: '${level}'. Valid levels: ${LEVEL_NAMES}`);
   }
   rootLogger.level = normalized;
   levelSetByCode = true;
@@ -191,7 +216,7 @@ export function applyEnvLogLevel(): void {
   if (!levelSetByCode) rootLogger.level = getInitialLevel();
 }
 
-export function getLogLevel(): string {
+export function getLogLevel(): LogLevel {
   return rootLogger.level;
 }
 

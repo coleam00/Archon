@@ -100,6 +100,7 @@ const REFUSAL_STATUS = {
   checkout_released: 409,
   checkout_missing: 409,
   source_unavailable: 409,
+  requirement_unmet: 409,
   not_continuable_here: 409,
   not_terminal: 409,
   pr_head: 409,

@@ -277,14 +277,10 @@ async function readManifest(
 export async function resolveSource(
   ref: PluginRef,
   kind: PluginManifest['kind'] | undefined,
-  env: PluginEnvironment,
-  expectedCommit?: string
+  env: PluginEnvironment
 ): Promise<ResolvedSource> {
   const atTag = async (tag: string): Promise<ResolvedSource> => {
     const commit = await resolveTagCommit(ref, tag, env);
-    if (expectedCommit !== undefined && commit !== expectedCommit) {
-      throw new Error(`${ref.id}: release resolves to ${commit}, expected ${expectedCommit}`);
-    }
     return resolved(tag, commit, await readManifest(ref, commit, env));
   };
   if (ref.tag) return atTag(ref.tag);

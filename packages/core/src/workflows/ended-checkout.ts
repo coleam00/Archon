@@ -7,7 +7,7 @@
  * before the write that ends the run, so a start records the commit the run actually ended on.
  */
 import { existsSync } from 'node:fs';
-import { execFileAsync, getCurrentBranchStrict, toRepoPath } from '@archon/git';
+import { commitOf, getCurrentBranchStrict, toRepoPath } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { readCheckoutHandoff, type EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import {
@@ -91,19 +91,19 @@ export function createEndedCheckout(
     if ('none' in worktree) return { refused: worktree.none };
     const { path, branch } = worktree;
     let off: OffBranch | undefined;
-    let commit: string;
+    let commit: string | undefined;
     try {
       off = await readOffBranch(path, branch);
-      commit = (
-        await execFileAsync('git', ['-C', path, 'rev-parse', '--verify', 'HEAD^{commit}'], {
-          timeout: 10000,
-        })
-      ).stdout.trim();
+      commit = await commitOf(toRepoPath(path), 'HEAD');
     } catch (error) {
       return {
         refused: `the checkout of run '${run.id}' at '${path}' could not be read: ${(error as Error).message}`,
       };
     }
+    if (commit === undefined)
+      return {
+        refused: `the checkout of run '${run.id}' at '${path}' could not be read: its HEAD names no commit`,
+      };
     if (off)
       return { refused: `the worktree of run '${run.id}' at '${path}' ${offBranchPhrase(off)}` };
     return { handoff: { runId: run.id, branch, commit } };

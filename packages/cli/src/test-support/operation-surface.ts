@@ -54,6 +54,7 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
   const argv: string[] = [...cli.command];
   if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
   for (const key of Object.keys(input)) {
+    if (input[key] === undefined) continue;
     const flag = cli.input[key];
     // An integer flag carries only a whole number; the CLI refuses any other text as a flag
     // error before the operation runs, so the schema's refusal of it is reached by --data-file.

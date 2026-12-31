@@ -1,11 +1,13 @@
 import { loadConfig } from '@archon/core/config/config-loader';
-import { generateOutputTypes } from '@archon/workflows/output-types';
+import { generateOutputTypes, OutputTypesTargetError } from '@archon/workflows/output-types';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import type { PlainExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
 
 /**
  * `workflow types`: generate, or with `--check` compare, the TypeScript of a pack's or
- * workflow's declared node outputs. Returns the exit code: 1 only for a stale check.
+ * workflow's declared node outputs. Returns the exit code: 1 only for a stale check. A target that
+ * names none or several is refused.
  */
 export async function workflowTypesCommand(
   invokingCwd: string,
@@ -22,6 +24,12 @@ export async function workflowTypesCommand(
     check: options.check === true,
     envVarNames: Object.keys(config.envVars ?? {}),
     ...(options.out !== undefined ? { out: options.out } : {}),
+  }).catch((error: unknown) => {
+    if (!(error instanceof OutputTypesTargetError)) throw error;
+    throw refused('workflow types', {
+      code: error.names === 'none' ? 'unknown_workflow' : 'workflow_ambiguous',
+      message: error.message,
+    });
   });
   // Beside the result, never in it: the JSON document has no field for it.
   const { notice, ...document } = result;

@@ -1,11 +1,9 @@
 import { settlesWithin } from '../shared/settles-within';
-import { describe, test, expect, mock, spyOn } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { createMockLogger } from '../test/mocks/logger';
-import * as pluginProcess from '@archon/paths/plugin-process';
-import { processHasExited } from '@archon/paths/test-utils';
 
 const log = createMockLogger();
 mock.module('@archon/paths', () => ({
@@ -67,167 +65,7 @@ function rawChild(onKill: (child: EventEmitter, signal: string) => void = () => 
 const BINARY = { path: '/bin/codex', pathDirs: ['/vendor/codex-path'] };
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
-function killIfRunning(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-  }
-}
-
-async function expectProcessStopped(pid: number): Promise<void> {
-  const deadline = Date.now() + 1000;
-  while (Date.now() < deadline && !processHasExited(pid)) {
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  expect(processHasExited(pid)).toBe(true);
-}
-
 describe('AppServerConnection', () => {
-  for (const processGroupOwner of ['connection', 'host'] as const) {
-    test.each(['win32', 'linux', 'darwin'] as const)(
-      `post-exit cleanup respects platform and ${processGroupOwner} group ownership (%s)`,
-      async platform => {
-        const originalPlatform = process.platform;
-        const stop = spyOn(pluginProcess, 'terminateTree').mockResolvedValue(undefined);
-        try {
-          Object.defineProperty(process, 'platform', { value: platform });
-          const fake = rawChild();
-          Object.defineProperty(fake.child, 'pid', { value: 12345 });
-          const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner, {
-            processGroupOwner,
-          });
-          fake.child.emit('exit', 0, null);
-          fake.child.emit('close', 0, null);
-          expect(await connection.shutdown()).toEqual({ kind: 'exited', code: 0, signal: null });
-          expect(stop.mock.calls).toEqual(
-            platform !== 'win32' && processGroupOwner === 'connection' ? [[12345]] : []
-          );
-        } finally {
-          Object.defineProperty(process, 'platform', { value: originalPlatform });
-          stop.mockRestore();
-        }
-      }
-    );
-  }
-
-  test.skipIf(process.platform === 'win32')(
-    'stops POSIX descendants holding inherited pipes after exit and leaves other processes alone',
-    async () => {
-      const childScript = `
-      const { spawn } = require('node:child_process');
-      const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-        stdio: ['ignore', 'inherit', 'inherit']
-      });
-      process.stdout.write(String(grandchild.pid));
-      setInterval(() => {}, 1000);
-    `;
-      const script = `
-      const { spawn } = require('node:child_process');
-      const child = spawn(process.execPath, ['-e', ${JSON.stringify(childScript)}], {
-        stdio: ['ignore', 'pipe', 'inherit']
-      });
-      const ready = new Promise(resolve => child.stdout.once('data', data => resolve(Number(data))));
-      process.stdin.on('data', async () => process.stdout.write(JSON.stringify({
-        id: 1, result: [child.pid, await ready]
-      }) + '\\n'));
-      process.stdin.on('end', () => process.stdout.write(
-        JSON.stringify({ method: 'turn/completed', params: {} }) + '\\n', () => process.exit(0)
-      ));
-    `;
-      const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-        stdio: 'ignore',
-      });
-      let root: ChildProcessWithoutNullStreams | undefined;
-      const descendants: number[] = [];
-      const connection = AppServerConnection.start(
-        BINARY,
-        [],
-        process.env as Record<string, string>,
-        (_command, _args, options) => {
-          root = spawn(process.execPath, ['-e', script], options);
-          return root;
-        }
-      );
-      try {
-        const response = await connection.request('thread/start', {});
-        if (
-          !Array.isArray(response) ||
-          response.length !== 2 ||
-          !response.every((pid: unknown) => typeof pid === 'number')
-        ) {
-          throw new Error('Missing child and grandchild PIDs');
-        }
-        for (const pid of response) {
-          descendants.push(pid);
-          expect(process.kill(pid, 0)).toBe(true);
-        }
-        expect(await connection.shutdown()).toEqual({ kind: 'exited', code: 0, signal: null });
-        for (const pid of descendants) await expectProcessStopped(pid);
-        if (other.pid === undefined) throw new Error('Missing unrelated process PID');
-        expect(process.kill(other.pid, 0)).toBe(true);
-        const frames = [];
-        for await (const frame of connection.notifications()) frames.push(frame.method);
-        expect(frames).toEqual(['turn/completed']);
-      } finally {
-        other.kill();
-        if (root?.pid !== undefined) await pluginProcess.terminateTree(root.pid);
-        for (const pid of descendants) killIfRunning(pid);
-      }
-    },
-    10_000
-  );
-
-  test.skipIf(process.platform === 'win32')(
-    'zombie-only EPERM cleanup preserves a completed exit',
-    async () => {
-      const pid = 2_147_483_647;
-      const realStop = pluginProcess.terminateTree;
-      const refused = Object.assign(new Error('signal refused'), { code: 'EPERM' });
-      const kill = spyOn(process, 'kill').mockImplementation(() => {
-        throw refused;
-      });
-      const stop = spyOn(pluginProcess, 'terminateTree').mockImplementation((target, signal) =>
-        realStop(target, signal, async () => `${pid} ZN\n`)
-      );
-      try {
-        const fake = rawChild();
-        Object.defineProperty(fake.child, 'pid', { value: pid });
-        const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
-        fake.child.emit('exit', 0, null);
-        fake.child.emit('close', 0, null);
-        expect(await connection.shutdown()).toEqual({ kind: 'exited', code: 0, signal: null });
-        expect(stop.mock.calls).toEqual([[pid]]);
-        expect(kill.mock.calls).toEqual([[-pid, 'SIGKILL']]);
-      } finally {
-        stop.mockRestore();
-        kill.mockRestore();
-      }
-    }
-  );
-
-  test('a descendant cleanup failure fails pending work and cannot report a clean exit', async () => {
-    const originalPlatform = process.platform;
-    const stop = spyOn(pluginProcess, 'terminateTree').mockRejectedValue(
-      new Error('cleanup refused')
-    );
-    try {
-      Object.defineProperty(process, 'platform', { value: 'linux' });
-      const fake = rawChild();
-      Object.defineProperty(fake.child, 'pid', { value: 2_147_483_647 });
-      const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
-      const pending = connection.request('thread/start', {}).catch((error: unknown) => error);
-      fake.child.emit('exit', 0, null);
-      fake.child.emit('close', 0, null);
-      expect(await connection.shutdown()).toMatchObject({ kind: 'cleanup_failed' });
-      expect(await pending).toBeInstanceOf(ConnectionClosedError);
-      expect(((await pending) as ConnectionClosedError).message).toContain('cleanup refused');
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform });
-      stop.mockRestore();
-    }
-  });
-
   test.each([
     { code: 0, signal: null },
     { code: 1, signal: null },
@@ -427,11 +265,11 @@ describe('AppServerConnection', () => {
     fake.reply({
       id: 'tool-request',
       method: 'item/tool/call',
-      params: { tool: 'invoke_workflow' },
+      params: { tool: 'runStart' },
     });
     fake.reply({ id: 999, method: 'item/commandExecution/requestApproval', params: {} });
     await tick();
-    expect(handler).toHaveBeenCalledWith({ tool: 'invoke_workflow' });
+    expect(handler).toHaveBeenCalledWith({ tool: 'runStart' });
     expect(fake.sent()).toEqual([
       {
         id: 999,

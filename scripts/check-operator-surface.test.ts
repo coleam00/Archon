@@ -20,6 +20,9 @@ const WRITERS = 'packages/server/src/services/route-writers.ts';
 const CLI_WRITERS = 'packages/cli/src/utils/cli-writers.ts';
 const CLI_HOST = 'packages/cli/src/utils/workflow-host.ts';
 const ADAPTER = 'packages/core/src/workflows/store-adapter.ts';
+const RUNS = 'packages/core/src/operations/run-operations.ts';
+/** What `runCancel` runs through its deps. */
+const CANCEL = 'packages/core/src/operations/run-cancel.ts';
 
 /** Two reader surfaces: server routes, and CLI modules with one engine-host module. */
 const SERVER: ReaderSurface = {
@@ -40,7 +43,7 @@ const CLI: ReaderSurface = {
 };
 
 /**
- * A tree with a two-module table, SQL composition behind a barrel, a route writer over a db
+ * A tree with a two-module table, one of whose operations runs a function through its deps, SQL composition behind a barrel, a route writer over a db
  * write, and CLI writers returned by a function of the host.
  */
 function fixture(given: Record<string, string>): { root: string; layout: SurfaceLayout } {
@@ -61,8 +64,21 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
     'export const holdOperationEntries = { holdSet: 1, holdList: 2 }; export type Hold = number;'
   );
   write(
-    'packages/core/src/operations/run-operations.ts',
-    'export const runOperationEntries = { runCancel: 1 };'
+    RUNS,
+    [
+      "import { cancelReason, cancelRun, type Cancelled, type CancelError } from './run-cancel';",
+      'export interface RunDeps { cancel: typeof cancelRun; done: Cancelled; error: CancelError }',
+      'export const runOperationEntries = { runCancel: cancelReason };',
+    ].join('\n')
+  );
+  write(
+    CANCEL,
+    [
+      'export const cancelReason = 1;',
+      'export type Cancelled = number;',
+      'export class CancelError extends Error {}',
+      'export async function cancelRun(id: string) { return id; }',
+    ].join('\n')
   );
   write('packages/core/src/operations/operation.ts', 'export type AnyOperation = unknown;');
   write(
@@ -81,7 +97,7 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   );
   write(
     'packages/core/src/db/codebases.ts',
-    'export const renameCodebase = (id: string) => id; export const getCodebase = (id: string) => id;'
+    'export const renameCodebase = (id: string) => id; export const removeCodebase = (id: string) => id; export const getCodebase = (id: string) => id;'
   );
   write(
     WRITERS,
@@ -89,6 +105,7 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
       "import * as codebaseDb from '../../../core/src/db/codebases';",
       'export const routeWriters = {',
       '  renameProject: (id: Parameters<typeof codebaseDb.getCodebase>[0]) => codebaseDb.renameCodebase(id),',
+      '  removeProject: (id: string) => codebaseDb.removeCodebase(id),',
       '};',
     ].join('\n')
   );
@@ -130,7 +147,7 @@ describe('surface sites', () => {
     expect(operations).toEqual(
       new Map([
         ['packages/core/src/operations/hold-operations.ts', ['holdSet', 'holdList']],
-        ['packages/core/src/operations/run-operations.ts', ['runCancel']],
+        [RUNS, ['runCancel']],
       ])
     );
     expect(sites.map(site => [site.file, site.rule]).sort()).toEqual([
@@ -159,11 +176,49 @@ describe('surface sites', () => {
     ]);
   });
 
+  test('a reader module may not reach a function an operation runs through its deps; other modules may', () => {
+    const cancel = '../../../core/src/operations/run-cancel';
+    const reach = `import { cancelRun } from '${cancel}'; export const x = cancelRun;`;
+    const { root, layout } = fixture({
+      'packages/server/src/routes/cancel.ts': reach,
+      'packages/server/src/routes/helpers.ts': `import { cancelReason, CancelError } from '${cancel}'; export const x = [cancelReason, CancelError];`,
+      'packages/server/src/services/deps.ts': reach,
+      'packages/cli/src/commands/engine.ts': reach,
+    });
+    const { sites, operations } = findSurfaceSites(root, layout);
+    expect(
+      checkPaths({
+        sites,
+        operations,
+        writers: [],
+        webCalls: [],
+        tableRoutes: new Set(),
+        paths: [],
+      })
+    ).toEqual([
+      `packages/server/src/routes/cancel.ts:1:10 reaches cancelRun in ${CANCEL}, which ${RUNS} runs through its deps; go through operatorOperations.`,
+    ]);
+  });
+
+  test('every write a module reaches in one module is named, with its writer', () => {
+    const { root, layout } = fixture({
+      'packages/server/src/routes/writes.ts': `import * as db from '${DB}'; export const x = [db.renameCodebase, db.removeCodebase];`,
+    });
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.names, site.writers])).toEqual([
+      [
+        ['renameCodebase', 'removeCodebase'],
+        ['routeWriters.renameProject', 'routeWriters.removeProject'],
+      ],
+    ]);
+  });
+
   test('writer keys are read per surface, from an object or the object a function returns', () => {
     const { root, layout } = fixture({});
     const { writers } = findSurfaceSites(root, layout);
     expect(writers.map(writer => [writer.surface.surface, writer.name])).toEqual([
       ['server', 'renameProject'],
+      ['server', 'removeProject'],
       ['cli', 'putDocument'],
       ['cli', 'renameProject'],
     ]);
@@ -191,11 +246,13 @@ describe('surface sites', () => {
 
 // The directories the check scans are named in the script: a move or a rename must fail here
 // rather than drop a surface out of the check without anything going red.
-test("the repository's layout covers the chat tools, the chat host, CLI commands, routes and Web hosting", () => {
+test("the repository's layout covers the chat tools, the chat host, chat commands, CLI commands, routes and Web hosting", () => {
   const { layout, web } = repositoryLayout(join(import.meta.dir, '..'));
   expect(layout.surfaces).toEqual(
     expect.arrayContaining([
-      'packages/core/src/orchestrator/chat-tools.ts',
+      'packages/core/src/orchestrator/operation-tools.ts',
+      'packages/core/src/handlers/commands/reset.ts',
+      'packages/core/src/handlers/command-handler.ts',
       'packages/server/src/chat-host/inbound.ts',
       'packages/cli/src/commands/operator-operations.ts',
       'packages/server/src/routes/api.items.ts',
@@ -211,7 +268,13 @@ test("the repository's layout covers the chat tools, the chat host, CLI commands
     true
   );
   expect(surfaceOf('cli')?.fullStore.has('packages/cli/src/utils/workflow-host.ts')).toBe(true);
-  expect(surfaceOf('chat')?.readers).toEqual(['packages/core/src/orchestrator/']);
+  expect(surfaceOf('chat')?.readers).toEqual([
+    'packages/core/src/orchestrator/',
+    'packages/core/src/handlers/commands/',
+    'packages/core/src/handlers/command-handler.ts',
+  ]);
+  // Registration code beside the chat commands is no surface.
+  expect(layout.surfaces).not.toContain('packages/core/src/handlers/clone.ts');
   for (const surface of layout.readerSurfaces)
     expect(surface.fullStore.has('packages/core/src/workflows/store-adapter.ts')).toBe(true);
   expect(web).toContain('packages/web/src/experiments/console/skills/projects.ts');
@@ -252,6 +315,7 @@ describe('the closed list', () => {
       file: 'packages/cli/src/a.ts',
       at: 'packages/cli/src/a.ts:1:1',
       module: 'packages/core/src/operations/hold-operations.ts',
+      names: ['holdOperationEntries'],
       rule: 'handler' as const,
     };
     const operations = new Map([[site.module, ['holdSet', 'holdList']]]);

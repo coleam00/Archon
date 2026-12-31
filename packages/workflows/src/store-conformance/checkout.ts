@@ -54,22 +54,36 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     expect([await status(winner), await status(loser)]).toEqual(['running', 'pending']);
   });
 
-  test("a claim says when its checkout is held by its caller's own run or an ancestor of it", async () => {
+  test('a start queued for a checkout is listed with the run that holds it now, not the one it queued behind', async () => {
     const { store } = getHarness();
-    const holder = await running('/checkout/caller');
-    const child = await create('/checkout/caller-elsewhere', { parent_run_id: holder.id });
-    const grandchild = await create('/checkout/caller-elsewhere', { parent_run_id: child.id });
-    const unrelated = await create('/checkout/caller-other');
-    const start = await create('/checkout/caller');
-    for (const [callerRunId, heldByCaller] of [
-      [holder.id, true],
-      [grandchild.id, true],
-      [unrelated.id, false],
-    ] as const)
-      await expect(
-        store.claimPendingWorkflowRun(start.id, undefined, { callerRunId })
-      ).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: holder.id, heldByCaller });
-    expect(await status(start)).toBe('pending');
+    const on = (mutates: boolean) => {
+      const intent = start('queue', 'host', 5, { cwd: '/checkout/held-now' });
+      intent.launch.run.working_path = '/checkout/held-now';
+      intent.launch.run.metadata[ADMISSION_CHECKOUT_GUARD_METADATA_KEY] = mutates;
+      return intent;
+    };
+    // The reader joins from another resource: on its own one it would wait for the writer too.
+    const [writer, reader, queued] = [on(true), { ...on(false), resource: 'elsewhere' }, on(true)];
+    const writerId = writer.launch.run.id;
+    const readerId = reader.launch.run.id;
+    const requestId = queued.launch.run.id;
+    for (const intent of [writer, reader]) {
+      expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
+      await store.claimPendingWorkflowRun(intent.launch.run.id, undefined, {
+        mutatesCheckout: intent === writer,
+      });
+    }
+    const queuedBehind = { status: 'queued', blocker: { kind: 'run', id: writerId } };
+    expect(await store.admitResourceStart(queued)).toMatchObject(queuedBehind);
+    const held = { requestId, resource: 'resource', holds: 'checkout' as const };
+    expect(await store.listRunHeldStarts()).toEqual([{ ...held, runs: [writerId] }]);
+
+    await store.completeWorkflowRun(writerId, { duration_ms: 1 });
+    expect(await store.listRunHeldStarts()).toEqual([{ ...held, runs: [readerId] }]);
+    expect(await store.getResourceStartRequest(requestId)).toMatchObject(queuedBehind);
+
+    await store.completeWorkflowRun(readerId, { duration_ms: 1 });
+    expect(await store.listRunHeldStarts()).toEqual([]);
   });
 
   test('the claim removes what the start recorded it waited for', async () => {

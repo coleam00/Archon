@@ -56,7 +56,6 @@ import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
-import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -90,7 +89,7 @@ import {
 } from './schemas/run-metadata';
 import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
-import { runFields, runFieldsSchema } from './run-fields';
+import { runFields, runFieldsSchema, runRowSpend, runRowSpendSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
@@ -132,15 +131,10 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
-  spend: z.object({
-    usd: z.number().nullable(),
-    inputTokens: z.number().nullable(),
-    outputTokens: z.number().nullable(),
-  }),
+  spend: runRowSpendSchema,
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
-   * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
+   * item, and kept on a sub-run that was refused for it, which is cancelled.
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**
@@ -407,18 +401,13 @@ async function itemRun(
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
-  const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
     observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: {
-      usd: usage.costUsd ?? null,
-      inputTokens: usage.tokens?.input ?? null,
-      outputTokens: usage.tokens?.output ?? null,
-    },
+    spend: runRowSpend(run),
     heldBehind,
     capacityWait: await readCapacityWaitNow(source.store, run),
     operatorPause: operatorPause(run),

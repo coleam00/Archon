@@ -43,8 +43,11 @@ import type {
 } from '@archon/workflows/schemas/workflow';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
-import { asksSettledBindingCheck } from './asks-settled';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  looseFilesOfPack,
+} from '@archon/workflows/workflow-source';
 import { missingCheckout } from './binding-acceptance';
 import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
 import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
@@ -54,8 +57,7 @@ import {
   type OnBinding,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { runEndedBindingCheck } from './run-ended-checks';
-import type { RunFailedBinding } from './trigger-files';
+import { onBindingCheck } from './on-binding-checks';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
@@ -82,21 +84,36 @@ function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity
   });
 }
 
-/** The link a run-ended file starts its stage over, or null for a same-item start. */
-function installedLink(file: Exclude<OnBinding, RunFailedBinding>): InstalledArrow['linked'] {
-  return 'runEnded' in file ? graphLink(file.runEnded.linked, file.runEnded.inputs) : null;
-}
-
-/** Where an installed file's arrow starts, as the file spells it. */
-
-function installedFrom(file: Exclude<OnBinding, RunFailedBinding>): InstalledArrow['from'] {
-  return 'runEnded' in file
-    ? { stage: file.runEnded.workflowName, outcome: file.runEnded.outcome }
-    : {
-        stage: file.asksSettled.workflowName,
-        settled: file.asksSettled.settled,
-        ...(file.asksSettled.option === undefined ? {} : { option: file.asksSettled.option }),
+/**
+ * The arrow an installed file draws: where it starts, as the file spells it, and the link it
+ * starts its stage over, null for a same-item start. `readsRole` says whether what it starts
+ * may be no step of its item: an asks arrow starts on answers, so that role is never read. A
+ * run-failed file is the deployment's reaction to a failure, which no pack declares, so it
+ * draws none; `trigger check` lists it.
+ */
+function arrowOf(
+  file: OnBinding
+): (Pick<InstalledArrow, 'from' | 'linked'> & { readsRole: boolean }) | undefined {
+  switch (file.kind) {
+    case 'runEnded': {
+      const { workflowName, outcome, linked, inputs } = file.trigger;
+      return {
+        from: { stage: workflowName, outcome },
+        linked: graphLink(linked, inputs),
+        readsRole: true,
       };
+    }
+    case 'asksSettled': {
+      const { workflowName, settled, option } = file.trigger;
+      return {
+        from: { stage: workflowName, settled, ...(option === undefined ? {} : { option }) },
+        linked: null,
+        readsRole: false,
+      };
+    }
+    case 'runFailed':
+      return undefined;
+  }
 }
 
 /**
@@ -117,24 +134,22 @@ async function installedArrows(
       file => file.loose.on?.workflowName === undefined || touches(file.loose.on.workflowName)
     )
     .map(({ file, reason, fix }) => ({ file, reason, fix }));
-  // A run-failed file is the deployment's reaction to a failure, which no pack declares, so it
-  // draws no arrow; `trigger check` lists it.
-  const files = read.bindings.filter(
-    (file): file is Exclude<OnBinding, RunFailedBinding> => !('runFailed' in file)
-  );
-  if (files.length === 0) return { arrows: [], unread };
+  const drawn = read.bindings.flatMap(file => {
+    const arrow = arrowOf(file);
+    return arrow === undefined ? [] : [{ file, ...arrow }];
+  });
+  if (drawn.length === 0) return { arrows: [], unread };
   // The file store has no items, so a binding with `on` can never start anything there.
   if ((await loadStoreSelection()) === 'files')
     throw new FileStoreUnsupportedError(
-      `Run-ended and asks-settled triggers (${files.map(entry => entry.file).join(', ')})`
+      `Run-ended and asks-settled triggers (${drawn.map(({ file }) => file.file).join(', ')})`
     );
   // A path no project is registered at yet is a project of its own, as `trigger check`
   // counts it.
   const project = (await deps.projectKeyOf(cwd)) ?? cwd;
   const installed: InstalledArrow[] = [];
-  for (const file of files) {
+  for (const { file, from, linked, readsRole } of drawn) {
     const launchWorkflow = file.binding.launch.workflowName;
-    const from = installedFrom(file);
     if (!touches(from.stage) && !touches(launchWorkflow)) continue;
     const entry = {
       file: file.file,
@@ -143,7 +158,7 @@ async function installedArrows(
       capacity: file.binding.capacity ?? null,
       from,
       launchWorkflow,
-      linked: installedLink(file),
+      linked,
     };
     // A start from a missing checkout is in no project, so the end of a run never starts
     // it (`launchProjectKey`). Which project it was meant for cannot be known, so a file
@@ -155,13 +170,9 @@ async function installedArrows(
     }
     const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;
     if (launches !== project) continue;
-    // The binding check: a binding with a problem refuses its own starts. An asks arrow
-    // starts on answers, so the role of what it starts is never read.
-    const { problems, startsStep } =
-      'runEnded' in file
-        ? await runEndedBindingCheck(file, deps)
-        : { ...(await asksSettledBindingCheck(file, deps)), startsStep: true };
-    installed.push({ ...entry, startsStep, problems });
+    // The binding check: a binding with a problem refuses its own starts.
+    const { problems, startsStep } = await onBindingCheck(file, deps);
+    installed.push({ ...entry, startsStep: !readsRole || startsStep, problems });
   }
   return { arrows: installed, unread };
 }
@@ -226,7 +237,7 @@ async function settingsOf(
 async function packSettings(
   cwd: string,
   packKey: string,
-  workflows: ReturnType<typeof packWorkflows>,
+  workflows: readonly WorkflowWithSource[],
   source: string | undefined,
   deps: GraphDeps
 ): Promise<Pick<PackGraph, 'settings' | 'settingsFile'>> {
@@ -257,7 +268,9 @@ export async function readPackGraph(
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
     discoverWorkflowsWithConfig(source, deps.loadConfig));
-  const workflows = packWorkflows(discovered, packKey, source);
+  const roots = liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const looseFiles = await looseFilesOfPack(roots, packKey);
+  const workflows = packWorkflows(discovered, packKey, source, looseFiles);
   const stages = workflows.map(entry => entry.workflow);
   const declared = nearestPackBindings(workflows);
   const own = packWorkflowIdentities(
@@ -265,7 +278,7 @@ export async function readPackGraph(
     declared
   );
   const touches = (name: string): boolean => own.has(name);
-  const copies = await packCopies(discovered, liveSourceRoots(source), packKey);
+  const copies = await packCopies(discovered, roots, packKey);
   const { arrows: installed, unread } = await installedArrows(cwd, touches, deps);
   const graph = buildPackGraph({
     packKey,

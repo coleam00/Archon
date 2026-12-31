@@ -2,6 +2,7 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
+import * as attentionItemRefs from './attention-item-refs';
 import {
   type AttentionQueueSource,
   attentionQueueItemsForRun,
@@ -162,20 +163,64 @@ describe('a ref that names no run', () => {
 
   // A store keyed by UUID, as PostgreSQL is, fails on any other run id, so the resolver
   // must not hand it one.
-  test.each([`ask:${runId}`, 'garbage', 'garbage:pause-1'])(
-    'reads %p without a run lookup',
-    async ref => {
-      const getWorkflowRun = jest.fn(async () => null);
-      const source = {
-        store: { getWorkflowRun },
-        branchOf: async () => null,
-        itemsWithoutRun: async () => [],
-      } as unknown as AttentionQueueSource;
-      const read = await readAttentionQueueItemByRef(source, ref);
-      expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
-      expect(getWorkflowRun).not.toHaveBeenCalled();
+  test.each([
+    `ask:${runId}`,
+    attentionItemRefs.undrainedStartRef(runId),
+    'garbage',
+    'garbage:pause-1',
+  ])('reads %p without a run lookup', async ref => {
+    const getWorkflowRun = jest.fn(async () => null);
+    const source = {
+      store: { getWorkflowRun },
+      branchOf: async () => null,
+      itemsWithoutRun: async () => [],
+    } as unknown as AttentionQueueSource;
+    const read = await readAttentionQueueItemByRef(source, ref);
+    expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  // Every exported builder or fixed ref in attention-item-refs.ts must be recognised by
+  // isItemWithoutRunRef and read as closed (`none`) when not open, without touching runs.
+  test('every exported item-without-run ref builder and constant is recognised as closed when not open', async () => {
+    const builtRefs: string[] = [];
+    for (const [name, value] of Object.entries(attentionItemRefs)) {
+      if (name === 'isItemWithoutRunRef' || name.endsWith('OfRef')) continue;
+      if (typeof value === 'string') {
+        builtRefs.push(value);
+        continue;
+      }
+      if (typeof value === 'function') {
+        const args = Array.from({ length: value.length }, (_, i) =>
+          i === 0 ? runId : `part-${i}`
+        );
+        const ref = (value as (...parts: string[]) => string)(...args);
+        builtRefs.push(ref);
+      }
     }
-  );
+    expect(builtRefs).toContain(attentionItemRefs.undrainedStartRef(runId));
+
+    const getWorkflowRun = jest.fn(async () => null);
+    const source = {
+      store: { getWorkflowRun },
+      branchOf: async () => null,
+      itemsWithoutRun: async () => [],
+    } as unknown as AttentionQueueSource;
+
+    for (const ref of builtRefs) {
+      expect(attentionItemRefs.isItemWithoutRunRef(ref)).toBe(true);
+      expect(runIdOfRef(ref)).toBeUndefined();
+      expect(await readAttentionQueueItemByRef(source, ref)).toEqual({ kind: 'none' });
+    }
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+
+    // Bare prefixes and unrecognised strings stay unknown.
+    for (const bad of ['undrained-start:', 'ask:', 'wait:', 'garbage', '']) {
+      expect(attentionItemRefs.isItemWithoutRunRef(bad)).toBe(false);
+      expect(await readAttentionQueueItemByRef(source, bad)).toEqual({ kind: 'unknown' });
+    }
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+  });
 });
 
 describe('a usage-limit wait', () => {
@@ -300,32 +345,67 @@ describe('owner observations', () => {
     item_id: null,
   });
 
+  const observing = (
+    ownerLost: NonNullable<AttentionQueueSource['ownerLost']>
+  ): AttentionQueueSource => ({
+    store: {
+      listAttentionQueueRows: async () => [],
+      getWorkflowRun: async () => null,
+      getWorkflowRunForAttention: async () => null,
+      getProjectIdentity: async () => null,
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      listAttentionClaims: async () => new Map(),
+      listEventsForRuns: async () => new Map(),
+    },
+    branchOf: async () => null,
+    ownerLost,
+  });
+
+  test('a listed lost run offers what its stop request and its start leave open', async () => {
+    const stopped: WorkflowRun = {
+      ...running('stopped'),
+      metadata: { stop_requested: { at: '2026-11-25T09:00:00.000Z', by: null } },
+    };
+    const admitted: WorkflowRun = { ...running('admitted'), status: 'pending' };
+    const listed = await listAttentionQueue(
+      observing({
+        runs: async () => [stopped, admitted],
+        observe: async () => 'unreachable',
+        awaitingExecution: async () => ({
+          state: 'unowned',
+          requestId: 'admitted',
+          hostId: 'h1',
+          executor: null,
+        }),
+      })
+    );
+    const moves = Object.fromEntries(
+      listed.flatMap(item =>
+        'kind' in item && item.kind === 'owner_lost'
+          ? [[item.ref, item.moves?.map(({ action, via }) => `${action} (${via})`)]]
+          : []
+      )
+    );
+    expect(moves).toEqual({
+      stopped: ['abandon (server)'],
+      admitted: ['execute (terminal)', 'abandon (server)'],
+    });
+  });
+
   test('run a bounded number at once, and one past its deadline reads as unknown, never gone', async () => {
     const runs = Array.from({ length: OWNER_OBSERVATION_CONCURRENCY + 2 }, (_, index) =>
       running(`run-${String(index)}`)
     );
     const started: string[] = [];
-    const source: AttentionQueueSource = {
-      store: {
-        listAttentionQueueRows: async () => [],
-        getWorkflowRun: async () => null,
-        getWorkflowRunForAttention: async () => null,
-        getProjectIdentity: async () => null,
-        getItem: async () => null,
-        getItemPriority: async () => null,
-        listAttentionClaims: async () => new Map(),
-        listEventsForRuns: async () => new Map(),
+    const source = observing({
+      runs: async () => runs,
+      // The last run is gone; every other owner hangs, as a live one can on a busy machine.
+      observe: run => {
+        started.push(run.id);
+        return run === runs.at(-1) ? Promise.resolve('unreachable') : new Promise(() => {});
       },
-      branchOf: async () => null,
-      ownerLost: {
-        runs: async () => runs,
-        // The last run is gone; every other owner hangs, as a live one can on a busy machine.
-        observe: run => {
-          started.push(run.id);
-          return run === runs.at(-1) ? Promise.resolve('unreachable') : new Promise(() => {});
-        },
-      },
-    };
+    });
     jest.useFakeTimers();
     try {
       const listed = listAttentionQueue(source);
@@ -398,6 +478,11 @@ describe('a continuation a host gave up on', () => {
     branchOf: async () => null,
   };
 
+  const wayOut = (item: object | undefined) => {
+    const { cause, moves } = item as { cause: string; moves: { action: string }[] };
+    return { cause, actions: moves.map(({ action }) => action) };
+  };
+
   test('is listed while the run is at that continuation, with what to do', async () => {
     const [item] = await attentionQueueItemsForRun(
       source,
@@ -407,6 +492,11 @@ describe('a continuation a host gave up on', () => {
     expect(item && 'detail' in item ? item.detail : '').toContain(
       'archon workflow resume --run parked'
     );
+    expect(wayOut(item)).toEqual({
+      actions: ['resume', 'abandon'],
+      cause:
+        'a host stopped resuming it after 3 failed reads of its frozen workflow source (/src/manifest.json) at 2026-11-25T09:03:00.000Z. Resume it on a host that can read it',
+    });
   });
 
   test('is inert once the run waits at another continuation', async () => {
@@ -419,7 +509,7 @@ describe('a continuation a host gave up on', () => {
   });
 
   test('a gone checkout sends a sub-run to its parent, whatever its continuation', async () => {
-    const goneDetail = async (parent: string | null) => {
+    const gone = async (parent: string | null) => {
       const run = paused({
         wait,
         continuation_given_up: {
@@ -428,12 +518,20 @@ describe('a continuation a host gave up on', () => {
         },
       });
       const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
-      return item && 'detail' in item ? item.detail : '';
+      return { detail: item && 'detail' in item ? item.detail : '', ...wayOut(item) };
     };
-    expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
-    const child = await goneDetail('parent-run');
-    expect(child).toContain('archon workflow abandon --run parent-run');
-    expect(child).not.toContain('restart --run parked');
+    const top = await gone(null);
+    expect(top.detail).toContain('archon workflow abandon --run parked');
+    expect(top.actions).toEqual(['abandon']);
+    expect(top.cause).toEndWith('end it, then start it again from its record');
+    const child = await gone('parent-run');
+    expect(child.detail).toContain('archon workflow abandon --run parent-run');
+    expect(child.detail).not.toContain('restart --run parked');
+    expect(child.actions).toEqual(['abandon']);
+    expect(child.cause).toContain(
+      'end the parent (run parent-run), then start it again from its record'
+    );
+    for (const { cause } of [top, child]) expect(cause).not.toContain('archon');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

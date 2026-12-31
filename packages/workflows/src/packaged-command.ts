@@ -8,7 +8,7 @@ import {
   type PackFile,
 } from './pack-files';
 import type { PackagedResourceReference } from './packaged-workflow';
-import type { WorkflowSourceRoots } from './workflow-source/roots';
+import { workflowSourceConfigForRoots, type WorkflowSourceRoots } from './workflow-source/roots';
 
 /**
  * A packaged `command:` resolves from the workflow's own `commands/<name>.md`; only when it
@@ -39,16 +39,15 @@ function notFound({ owner, name }: PackagedResourceReference): CommandResolution
 
 /**
  * Resolve a packaged command under `roots`: the one lookup discovery, the include compiler,
- * the executor and the validator share. `loadDefaultCommands: false` turns bundled commands
- * off, as the project config's `defaults.loadDefaultCommands` does.
+ * the executor and the validator share. Roots whose config sets `load_default_commands` to
+ * false have no bundled commands.
  */
 export async function resolvePackagedCommand(
   roots: WorkflowSourceRoots,
-  packaged: PackagedResourceReference,
-  options: { loadDefaultCommands?: boolean } = {}
+  packaged: PackagedResourceReference
 ): Promise<CommandResolution> {
   const { owner, name } = packaged;
-  if (owner.source === 'bundled' && options.loadDefaultCommands === false) {
+  if (owner.source === 'bundled' && !workflowSourceConfigForRoots(roots).load_default_commands) {
     return notFound(packaged);
   }
   const files = await packFiles(roots, { source: owner.source, key: owner.pack });

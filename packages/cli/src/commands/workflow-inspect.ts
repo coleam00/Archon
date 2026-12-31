@@ -2,17 +2,15 @@ import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-sto
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
-import { printItemLine } from './workflow-run-items';
-import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync } from 'node:fs';
 import * as archonPaths from '@archon/paths';
+import { listRunArtifacts, resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
 import type { CliReaders } from '../utils/command-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
-  type RunOwnerObservation,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { join } from 'node:path';
 import type {
   RunWaitResult,
   UnknownOwnerLiveness,
@@ -32,7 +30,6 @@ import {
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
-  unreadableRunLines,
 } from '@archon/workflows/attention-text';
 import {
   firstFailedNodeState,
@@ -45,7 +42,9 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
+import { unreadableRunLines } from '@archon/workflows/stuck-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { blockedParentLines, waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import type { UnfinishedSubRun } from '@archon/workflows/owner-observation';
@@ -55,7 +54,8 @@ import {
   endedStartLines,
   type MissingTarget,
   missingRunLines,
-  missingStartFields,
+  missingRunRefusal,
+  missingStartField,
   type WaitingStart,
 } from './run-target';
 import { describeWaitingStart, startLabel } from './queued-start-text';
@@ -86,24 +86,24 @@ function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
   }
 }
 
+/** The item line of a printed run, or nothing for a run on none. */
+function printItemLine(itemKey: string | null | undefined): void {
+  if (itemKey != null) console.log(`  Item:   ${itemKey}`);
+}
+
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
   notice?: RecordedWorkflowNotice,
-  owner?: RunOwnerObservation | null
+  ownerText?: string
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
   console.log(`  Status: ${runStatusText(run)}`);
-  // Only a run reported unreachable has a move to name; `unknown` has none.
-  const ownerLine =
-    owner === 'unreachable'
-      ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
-      : (owner ?? null);
-  if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
+  if (ownerText !== undefined) console.log(`  Owner:  ${ownerText}`);
   const limit = await readRunLimit(host.deps.store, run);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   printEventWaitLine(run);
@@ -195,8 +195,8 @@ export function waitOutcomePayload(
       ok: false,
       runId,
       action: 'wait',
-      error: 'not_found',
-      ...missingStartFields(result),
+      ...missingStartField(result),
+      refusal: missingRunRefusal(resolvedId, result),
     } as const;
   return {
     ok: true,
@@ -232,8 +232,8 @@ export function formatWaitOutcome(
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
-        'The run was not changed. After verifying its work has stopped, run: ' +
-        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
+        (result.lost.id === result.runId ? '' : `It ${waitsOnLostText(result.lost)}. `) +
+        `The run was not changed. After verifying its work has stopped, ${ownerLostMovesText(result.lost)}`
       );
     case 'owner_elsewhere':
       return waitedElsewhereText(watchedRunId, result.elsewhere);
@@ -425,25 +425,19 @@ interface ArtifactOmissions {
   unreadable: string[];
 }
 
-/**
- * The run's `$ARTIFACTS_DIR`, or null when its output location cannot be resolved.
- *
- * #3097: route the persisted `output_root` through the shared resolver so the
- * same `ARCHON_HOME` containment check every other persisted-root reader
- * enforces applies here. An unresolvable root (out-of-tree persisted value with
- * no codebase row to re-derive from) yields the same null-root refusal the
- * transcript reader exposes.
- */
-export async function resolveRunArtifactsDir(
+/** The run's `$ARTIFACTS_DIR`, or null when its output location cannot be resolved. */
+export async function findRunArtifactsDir(
   host: CliReaders,
   run: WorkflowRun
 ): Promise<string | null> {
   const codebase = run.codebase_id
     ? await host.records.codebases.getCodebase(run.codebase_id)
     : null;
-  const root = archonPaths.resolveRunStorageRoot(run, codebase);
-  return root ? archonPaths.getRunArtifactsDirForRoot(root, run.id) : null;
+  return resolveRunArtifactsDir(run, codebase);
 }
+
+/** How many artifact files `workflow get` lists; the rest are reported as truncated (#2747). */
+const LEAVE_BEHIND_FILE_CAP = 200;
 
 export async function buildLeaveBehind(host: CliReaders, run: WorkflowRun): Promise<LeaveBehind> {
   const leaveBehind: LeaveBehind = {
@@ -470,71 +464,17 @@ export async function buildLeaveBehind(host: CliReaders, run: WorkflowRun): Prom
     }
   }
 
-  // Artifact file list — operator-facing files, capped for display.
-  const artifactsDir = await resolveRunArtifactsDir(host, run);
+  const artifactsDir = await findRunArtifactsDir(host, run);
   if (artifactsDir) {
-    try {
-      const listing = listArtifactFiles(artifactsDir);
-      leaveBehind.artifactFiles = listing.files;
-      leaveBehind.artifactFilesOmitted = listing.omitted;
-    } catch (error) {
-      getLog().debug({ err: error as Error }, 'cli.workflow_get_artifact_walk_failed');
-    }
+    const listing = await listRunArtifacts(artifactsDir, { engineFiles: 'count' });
+    leaveBehind.artifactFiles = listing.paths.slice(0, LEAVE_BEHIND_FILE_CAP);
+    leaveBehind.artifactFilesOmitted = {
+      internalFiles: listing.engineFiles,
+      truncated: listing.paths.length > LEAVE_BEHIND_FILE_CAP,
+      unreadable: listing.unreadable.map(({ path }) => path),
+    };
   }
   return leaveBehind;
-}
-
-/**
- * The operator-facing files under `dir`, relative and capped for display (#2747).
- *
- * The engine writes its own bookkeeping under `RUN_ARTIFACTS_ENGINE_SUBDIR` —
- * one typed-artifact listing per node invocation, node-output spills — which on
- * a pack run outnumbers the reports a person reads and used to consume the whole
- * cap. Those files are counted rather than listed (#3450); their content is
- * already reachable through the engine's own `nodes/` sidecars.
- *
- * The walk stays exhaustive so the counts are true: it is the same tree the
- * console's artifacts route already walks in full on every run page. Each
- * directory yields its own files before its subdirectories, sorted, so the cap
- * and the human preview fall on nested content rather than on whichever entries
- * `readdir` happened to return first — a run's reports sit at the top level.
- */
-export function listArtifactFiles(dir: string, maxFiles = 200): ArtifactListing {
-  const files: string[] = [];
-  const omitted: ArtifactOmissions = { internalFiles: 0, truncated: false, unreadable: [] };
-  const walk = (current: string, prefix: string, internal: boolean): void => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(current, { withFileTypes: true });
-    } catch (error) {
-      // A directory that is simply gone dropped nothing an operator could open.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') omitted.unreadable.push(prefix);
-      return;
-    }
-    // Order only matters where entries reach the list; inside the engine's child
-    // they are counted, and a pack run leaves hundreds of them there.
-    if (!internal) entries.sort((left, right) => left.name.localeCompare(right.name));
-    const relative = (entry: Dirent): string => (prefix ? `${prefix}/${entry.name}` : entry.name);
-    const isEngineOwned = (entry: Dirent): boolean =>
-      internal || archonPaths.isRunArtifactsEngineEntry(prefix, entry.name);
-    for (const entry of entries) {
-      if (entry.isDirectory()) continue;
-      if (isEngineOwned(entry)) omitted.internalFiles++;
-      else if (files.length >= maxFiles) omitted.truncated = true;
-      else files.push(relative(entry));
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      walk(join(current, entry.name), relative(entry), isEngineOwned(entry));
-    }
-  };
-  walk(dir, '', false);
-  return { files, omitted };
-}
-
-interface ArtifactListing {
-  files: string[];
-  omitted: ArtifactOmissions;
 }
 
 /**

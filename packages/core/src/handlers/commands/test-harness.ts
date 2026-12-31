@@ -11,7 +11,7 @@
  * without replacing the entire module in the global cache.
  */
 import type { RunActor } from '../../operations/run-authorization';
-import { expect, mock, spyOn } from 'bun:test';
+import { mock, spyOn } from 'bun:test';
 import {
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
@@ -20,7 +20,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import type { Codebase, CommandResult, Conversation, Session, WorkflowRequest } from '../../types';
+import type { Codebase, Conversation, Session } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
@@ -36,7 +36,6 @@ import { join } from 'path';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as gitUtils from '@archon/git';
-import * as workflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as CodebaseDb from '../../db/codebases';
 import type * as ConversationDb from '../../db/conversations';
 import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
@@ -129,17 +128,6 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
     item_id: null,
     ...overrides,
   };
-}
-
-export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
-  expect(request?.kind).toBe('start');
-  return request as WorkflowRequest;
-}
-
-/** The text of a command's reply; a workflow hand-off has none and fails the test. */
-export function replyText(result: CommandResult): string {
-  if (result.workflow !== undefined) throw new Error('expected a reply, got a workflow hand-off');
-  return result.message;
 }
 
 export const EMPTY_DASHBOARD_COUNTS = {
@@ -268,13 +256,8 @@ export let spyMkdirAsync: ReturnType<typeof spyOn>;
 // Spies for fs and fs/promises (avoid global mock.module pollution)
 export let spyExistsSync: ReturnType<typeof spyOn>;
 export let spyFsAccess: ReturnType<typeof spyOn>;
-export let spyFsMkdir: ReturnType<typeof spyOn>;
 export let spyFsReaddir: ReturnType<typeof spyOn>;
 export let spyFsRm: ReturnType<typeof spyOn>;
-export let spyFsWriteFile: ReturnType<typeof spyOn>;
-
-// Spies for workflows module
-export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
@@ -416,9 +399,6 @@ mock.module('@archon/isolation', () => ({
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
   refuseUnappliedStartPoint: mock(async () => undefined),
-  getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
-    state: 'NONE',
-  })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
   releaseRunVerificationImages: mock(async () => undefined),
@@ -590,18 +570,8 @@ export function setupSpies(): void {
   spyFsAccess = spyOn(fsPromises, 'access').mockImplementation(() =>
     Promise.reject(new Error('ENOENT'))
   );
-  spyFsMkdir = spyOn(fsPromises, 'mkdir').mockImplementation(() => Promise.resolve(undefined));
   spyFsReaddir = spyOn(fsPromises, 'readdir').mockImplementation(() => Promise.resolve([]));
   spyFsRm = spyOn(fsPromises, 'rm').mockImplementation(() => Promise.resolve());
-  spyFsWriteFile = spyOn(fsPromises, 'writeFile').mockImplementation(() =>
-    Promise.resolve(undefined)
-  );
-
-  // Workflow spies
-  spyDiscoverWorkflows = spyOn(workflowDiscovery, 'discoverWorkflowsWithConfig').mockResolvedValue({
-    workflows: [],
-    errors: [],
-  });
 }
 
 // Restore all spies
@@ -617,22 +587,8 @@ export function restoreSpies(): void {
   spyMkdirAsync?.mockRestore();
   spyExistsSync?.mockRestore();
   spyFsAccess?.mockRestore();
-  spyFsMkdir?.mockRestore();
   spyFsReaddir?.mockRestore();
   spyFsRm?.mockRestore();
-  spyFsWriteFile?.mockRestore();
-  spyDiscoverWorkflows?.mockRestore();
-}
-
-// The project the `/workflow …` describes attach to via `codebase_id: 'codebase-123'`.
-export function stubWorkflowCodebase(): void {
-  mockGetCodebase.mockResolvedValue(
-    makeCodebase({
-      id: 'codebase-123',
-      repository_url: 'https://github.com/test/repo',
-      default_cwd: '/workspace/test-repo',
-    })
-  );
 }
 
 export const baseConversation = makeConversation({

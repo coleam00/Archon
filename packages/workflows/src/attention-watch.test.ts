@@ -1510,11 +1510,13 @@ describe('watchAttentionQueue', () => {
         },
       }
     );
-    expect(await stream.next(ofRun(orphan, 'owner_lost'))).toMatchObject({
+    const lost = await stream.next(ofRun(orphan, 'owner_lost'));
+    expect(lost).toMatchObject({
       observedStatus: 'running',
       project: { key: '_cwd/alpha' },
       item: 'issue-7',
     });
+    expect(lost).not.toHaveProperty('stopRequested');
     await Bun.sleep(30);
     await stream.close();
     expect(stream.lines.filter(line => line.type === 'owner_lost')).toHaveLength(1);
@@ -1525,6 +1527,23 @@ describe('watchAttentionQueue', () => {
     await portless.next(ofRun(healthy, 'terminal'));
     await portless.close();
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
+  });
+
+  test('the line of a lost run that was asked to stop carries the request and offers no resume', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const stopRequested = { at: '2026-12-07T04:00:00.000Z', by: 'ana' };
+    const stream = await watch(
+      store,
+      {},
+      { ...host, ownerLoss: async () => ({ observedStatus: 'running', stopRequested }) }
+    );
+    expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({
+      stopRequested,
+      cause: expect.stringContaining('once its processes are gone'),
+      moves: [{ action: 'abandon', via: 'server' }],
+    });
+    await stream.close();
   });
 
   /** What the stream said about stalls, in order: each open and each close, by ref. */
@@ -2182,6 +2201,7 @@ describe('items runs stopped', () => {
     pausedAt: '2026-11-13T00:00:00.000Z',
     stoppedIn: { runId, workflow: 'wf', outcome: null },
     summary: null,
+    restart: 'record',
   });
   /**
    * A source that narrows its stops to a scope the way the queue does: the stops of the shown

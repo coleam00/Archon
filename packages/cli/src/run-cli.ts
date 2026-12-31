@@ -6,7 +6,9 @@
  */
 import { writeJsonLine } from './utils/stdout';
 import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './dispatch-guards';
-import { declaredCommand } from './accepted-flags';
+import { declaredCommand, MEMBER_OPEN_READS, modeOf, openToMember } from './accepted-flags';
+import type { CallerRefusal } from './help-table/command-refusals';
+import { CommandRefused, printRefusal } from './utils/print-refusal';
 import {
   commandExit,
   resolveCliExitCode,
@@ -38,7 +40,6 @@ import {
 import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
-  operationOf,
   operatorCliOperations,
   runOperation,
   type CliOperations,
@@ -353,40 +354,18 @@ async function resolveCaller(
   );
 }
 
-/**
- * The commands off the operator table that a chat member's turn credential may run: reads of
- * runs, and the CLI's own version and help. This list is the only owner of what a member's
- * shell may run outside the table; every operation on the table runs, and the table decides
- * it, as the member. An entry without a subcommand allows any.
- */
-export const MEMBER_OPEN_READS: readonly (readonly [string, string?])[] = [
-  ...['runs', 'get', 'status', 'logs', 'wait', 'attention', 'artifacts', 'list'].map(
-    subcommand => ['workflow', subcommand] as const
-  ),
-  ['version'],
-  ['help'],
-];
-
-/** Why this invocation may not run its command, or undefined when it may: the operator may. */
-function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string | undefined {
+/** Why a chat member may not run this command, or undefined when they, or the operator, may. */
+function memberRefusal(operations: CliOperations, ctx: CliRouteContext): CallerRefusal | undefined {
   if (ctx.caller.kind === 'operator') return undefined;
-  // An operation counts only where dispatch routes to it: `workflow run --internal-resume-run`
-  // names `runStart` but runs a resume's owner, which continues any run it names unchecked.
-  if (
-    operationOf(operations.declarations, ctx.positionals, ctx.values) !== undefined &&
-    ungatedWorkflowRoute(ctx) === undefined
-  )
-    return undefined;
-  const open = MEMBER_OPEN_READS.some(
-    ([command, subcommand]) =>
-      command === ctx.command && (subcommand === undefined || subcommand === ctx.subcommand)
-  );
-  if (open) return undefined;
-  const reads = MEMBER_OPEN_READS.map(entry => `archon ${entry.join(' ')}`).join(', ');
-  return (
-    `Error: '${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
-    `A chat assistant may run the operations on the operator table, as the user it chats with, and these reads: ${reads}.`
-  );
+  const mode = modeOf(ctx.positionals, ctx.values, operations.declarations);
+  if (mode !== undefined && openToMember(mode)) return undefined;
+  const reads = MEMBER_OPEN_READS.map(read => `archon ${read}`).join(', ');
+  return {
+    code: 'not_permitted',
+    message:
+      `'${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
+      `A chat assistant may run the operations on the operator table, as the user it chats with, and these reads: ${reads}.`,
+  };
 }
 
 /**
@@ -396,7 +375,7 @@ function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string 
 async function callerRefusal(
   operations: CliOperations,
   ctx: CliRouteContext
-): Promise<string | undefined> {
+): Promise<CallerRefusal | undefined> {
   const refusal = memberRefusal(operations, ctx);
   if (refusal !== undefined || !process.env.ARCHON_NODE_EXECUTION) return refusal;
   // Imported here: the CLI startup import boundary keeps `@archon/core` out of startup.
@@ -405,7 +384,11 @@ async function callerRefusal(
   return rejectInDryRun(ctx.positionals, ctx.values, operations.declarations);
 }
 
-async function reportCommandError(err: Error, json: boolean | undefined): Promise<RunFailedExit> {
+async function reportCommandError(
+  err: Error,
+  json: boolean | undefined
+): Promise<CliExit | RunFailedExit> {
+  if (err instanceof CommandRefused) return await printRefusal(err.refusal, json, err.print);
   // A detached child reports its run's own failure with a reserved status so its
   // launcher can tell that apart from a child that died before the run started.
   const exitCode = resolveCliExitCode(err);
@@ -446,7 +429,7 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
   const { command, subcommand } = ctx;
   // First: every route below, the early ones included, is one some callers may not reach.
   const refusal = await callerRefusal(operations, ctx);
-  if (refusal !== undefined) return await fail(ctx.json, refusal);
+  if (refusal !== undefined) return await printRefusal(refusal, ctx.json);
   await assertFileStoreIfNeeded(ctx);
 
   if (command === 'forge') return commandExit('forge', await routes.runForge(ctx));
@@ -563,7 +546,7 @@ function requiresGitRepo(
   // --project-of` read, which `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
-  if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
+  if (modeOf(positionals, values, operations.declarations)?.kind === 'operation') return false;
   if (command !== 'workflow') return true;
   if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
@@ -652,10 +635,10 @@ async function dispatchGatedCommand(
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
   // each over a workflow host it builds.
-  const operation = operationOf(operations.declarations, ctx.positionals, ctx.values);
-  if (operation !== undefined) {
+  const mode = modeOf(ctx.positionals, ctx.values, operations.declarations);
+  if (mode?.kind === 'operation') {
     const route = await workflowRoutes.loadWorkflowCommands(ctx);
-    return await runOperation(route, operations, operation);
+    return await runOperation(route, operations, mode.name);
   }
   switch (command) {
     case 'state':

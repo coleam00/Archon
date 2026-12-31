@@ -302,7 +302,7 @@ declare module 'archon:script' {
             readonly hostClaim?: true;
             readonly claimHost?: string;
           };
-          readonly headRepo: {
+          readonly headRepo?: {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
@@ -966,6 +966,60 @@ declare module 'archon:script' {
           readonly claimHost?: string;
         };
         readonly current_path: string;
+      };
+    };
+    'pr.of-commit': {
+      readonly request: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+      };
+      readonly result: {
+        readonly kind: 'unknown_commit';
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+      } | {
+        readonly kind: 'known';
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly commit: string;
+        readonly pull_requests: ReadonlyArray<{
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          };
+          readonly number: number;
+          readonly schemaVersion: 1;
+          readonly url: string;
+          readonly head: string;
+          readonly base: string;
+          readonly is_draft: boolean;
+          readonly state: 'open' | 'closed' | 'merged';
+          readonly head_repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          } | null;
+          readonly head_revision: string | null;
+          readonly base_revision: string | null;
+          readonly maintainer_can_modify: boolean | null;
+        }>;
       };
     };
     'pr.merge': {
@@ -2824,6 +2878,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
       readonly capacityWait?: {
         readonly since: string;
@@ -3024,6 +3082,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
       readonly waitsForRunLimit: boolean;
       readonly movesItem: boolean;
@@ -3037,6 +3099,10 @@ declare module 'archon:script' {
         readonly workflow: string;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+        };
       } | null;
     }>;
     readonly withdrawn: ReadonlyArray<{
@@ -3361,8 +3427,14 @@ declare module 'archon:script' {
           readonly branch: string | null;
         };
       };
-      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
+      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet';
       readonly detail: string;
+      readonly cause?: string;
+      readonly moves?: ReadonlyArray<{
+        readonly action: 'resume' | 'abandon' | 'execute';
+        readonly via: 'server' | 'terminal';
+        readonly command: string;
+      }>;
     } | {
       readonly kind: 'owner_lost';
       readonly ref: string;
@@ -3406,6 +3478,12 @@ declare module 'archon:script' {
         readonly at: string;
         readonly by: string | null;
       };
+      readonly cause?: string;
+      readonly moves?: ReadonlyArray<{
+        readonly action: 'resume' | 'abandon' | 'execute';
+        readonly via: 'server' | 'terminal';
+        readonly command: string;
+      }>;
     } | {
       readonly kind: 'owner_elsewhere';
       readonly ref: string;
@@ -3664,6 +3742,9 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly restartOf?: string;
+        readonly timer?: boolean;
+        readonly standsAlone?: boolean;
+        readonly laterRun?: string;
         readonly retryable: boolean;
       }>;
       readonly cause?: string;
@@ -3679,6 +3760,7 @@ declare module 'archon:script' {
       };
       readonly cancelled?: true;
       readonly restartable?: true;
+      readonly restart: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3718,7 +3800,7 @@ declare module 'archon:script' {
         readonly firstFailedAt: string;
         readonly lastFailedAt: string;
       };
-      readonly restart: 'record' | 'binding';
+      readonly restart: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -3810,6 +3892,9 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly restartOf?: string;
+        readonly timer?: boolean;
+        readonly standsAlone?: boolean;
+        readonly laterRun?: string;
         readonly retryable: boolean;
       };
       readonly messages?: {
@@ -4635,6 +4720,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
         readonly capacityWait?: {
           readonly since: string;
@@ -4835,6 +4924,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
         readonly waitsForRunLimit: boolean;
         readonly movesItem: boolean;
@@ -4848,6 +4941,10 @@ declare module 'archon:script' {
           readonly workflow: string;
           readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          readonly stopRequested?: {
+            readonly at: string;
+            readonly by: string | null;
+          };
         } | null;
       }>;
       readonly withdrawn: ReadonlyArray<{
@@ -5172,8 +5269,14 @@ declare module 'archon:script' {
             readonly branch: string | null;
           };
         };
-        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
+        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet';
         readonly detail: string;
+        readonly cause?: string;
+        readonly moves?: ReadonlyArray<{
+          readonly action: 'resume' | 'abandon' | 'execute';
+          readonly via: 'server' | 'terminal';
+          readonly command: string;
+        }>;
       } | {
         readonly kind: 'owner_lost';
         readonly ref: string;
@@ -5217,6 +5320,12 @@ declare module 'archon:script' {
           readonly at: string;
           readonly by: string | null;
         };
+        readonly cause?: string;
+        readonly moves?: ReadonlyArray<{
+          readonly action: 'resume' | 'abandon' | 'execute';
+          readonly via: 'server' | 'terminal';
+          readonly command: string;
+        }>;
       } | {
         readonly kind: 'owner_elsewhere';
         readonly ref: string;
@@ -5475,6 +5584,9 @@ declare module 'archon:script' {
             readonly workflow: string;
           };
           readonly restartOf?: string;
+          readonly timer?: boolean;
+          readonly standsAlone?: boolean;
+          readonly laterRun?: string;
           readonly retryable: boolean;
         }>;
         readonly cause?: string;
@@ -5490,6 +5602,7 @@ declare module 'archon:script' {
         };
         readonly cancelled?: true;
         readonly restartable?: true;
+        readonly restart: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -5529,7 +5642,7 @@ declare module 'archon:script' {
           readonly firstFailedAt: string;
           readonly lastFailedAt: string;
         };
-        readonly restart: 'record' | 'binding';
+        readonly restart: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
@@ -5621,6 +5734,9 @@ declare module 'archon:script' {
             readonly workflow: string;
           };
           readonly restartOf?: string;
+          readonly timer?: boolean;
+          readonly standsAlone?: boolean;
+          readonly laterRun?: string;
           readonly retryable: boolean;
         };
         readonly messages?: {
@@ -6513,9 +6629,9 @@ declare module 'archon:script' {
   }
   /**
    * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
-   * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
-   * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
-   * hand-written command (its message; exit 1).
+   * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from the operator
+   * operation (`input_invalid`, `not_permitted`, ...; exit 2), or `dry_run` when a dry run makes
+   * the call (exit 2). When the CLI was called wrongly, it is that error's text (exit 1).
    */
   export class ItemWriteError extends HostCommandError {
       readonly reason: string;
@@ -6742,8 +6858,9 @@ declare module 'archon:script' {
    * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
    * the reason, for a run still active, one that did not complete, one with no `returns:`,
    * and one whose result is text past the output cap. Throws `HostCommandError` when the
-   * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
-   * answer. A container run cannot call it, as it cannot call `item()`.
+   * host refuses (`unknown_run`, or `other_project` for a run of another project; `exitCode` is
+   * then 2 and the message ends with the code and its text) or gives no answer. A container run
+   * cannot call it, as it cannot call `item()`.
    */
   export function runResult(id: string): RunResult;
   /**
@@ -6751,7 +6868,8 @@ declare module 'archon:script' {
    * one short line, with labels a reader filters and counts by. It asks nothing of anyone:
    * the run does not pause and nobody can answer. Emit one when something real happened,
    * not for a pass that found nothing to do. Throws `HostCommandError` when the host
-   * refuses it: text over the length bound or with a line break, or a run past its notice limit.
+   * refuses it, with `exitCode` 2: text over the length bound or with a line break, or a run past
+   * its notice limit.
    */
   export function notice(text: string, labels?: Readonly<Record<string, string>>): void;
   export interface TriggerFireOptions {
@@ -6802,7 +6920,8 @@ declare module 'archon:script' {
        * project; a string is the path of a binding file no pack registered. `inputs` are its event
        * inputs. The run starts under the binding's resource, capacity and overlap policy, and
        * records this run and node as its source. Throws `HostCommandError`, with what happened and
-       * what starts the work again, when the start was refused or its run failed or was cancelled.
+       * what starts the work again, when the start was refused (`exitCode` 2) or its run failed or
+       * was cancelled (`exitCode` 1).
        */
       fire(binding: string | {
           readonly rule: string;

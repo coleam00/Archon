@@ -6,6 +6,7 @@ import {
   type NodeStateEventInput,
   type RunEndUsage,
   WorkflowNotResumableError,
+  WorkflowRunStateError,
 } from '../store';
 import { TERMINAL_WORKFLOW_STATUSES, isTerminalRunStatus } from '../schemas/workflow-run';
 import { terminalRecordSchema } from '../schemas/terminal-record';
@@ -206,22 +207,35 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       }
     );
     describeExecutionFailureConformance(getHarness);
-    test('failure rejects a missing run', async () => {
-      expect(await rejection(store.failWorkflowRun('missing-run', 'failure'))).toBeInstanceOf(
-        Error
-      );
-    });
+    test.each([
+      ['complete', id => store.completeWorkflowRun(id, { duration_ms: 0 })],
+      ['fail', id => store.failWorkflowRun(id, 'failure')],
+      ['update', id => store.updateWorkflowRun(id, { metadata: { a: 1 } })],
+      ['resume', id => store.resumeWorkflowRun(id)],
+      ['recover', id => store.recoverCancelledFanOutRun(id)],
+      ['pause', id => pauseAtAttention(store, id)],
+    ] satisfies [string, (id: string) => Promise<unknown>][])(
+      '%s refuses a missing run by type',
+      async (_name, write) => {
+        const missing = crypto.randomUUID();
+        const refusal = await rejection(write(missing));
+        expect(refusal).toBeInstanceOf(WorkflowRunStateError);
+        expect(refusal).toMatchObject({ runId: missing });
+      }
+    );
     test('terminal writer start-state predicates preserve losers', async () => {
       const pending = await create(store);
       expect(
         await rejection(store.completeWorkflowRun(pending.id, { duration_ms: 0 }))
-      ).toBeInstanceOf(Error);
+      ).toBeInstanceOf(WorkflowRunStateError);
       expect(await types(store, pending.id)).toEqual([]);
       expect(await store.failWorkflowRun(pending.id, 'setup failed')).toEqual({ failed: true });
       expect(await store.cancelWorkflowRun(pending.id)).toEqual({ cancelled: true });
       const paused = await running(store);
       await pauseAtAttention(store, paused.id);
-      expect(await rejection(store.failWorkflowRun(paused.id, 'bad'))).toBeInstanceOf(Error);
+      expect(await rejection(store.failWorkflowRun(paused.id, 'bad'))).toBeInstanceOf(
+        WorkflowRunStateError
+      );
       expect(await types(store, paused.id)).toEqual(['wait_started']);
       expect(await store.cancelWorkflowRun(paused.id)).toEqual({ cancelled: true });
       const completed = await running(store);
@@ -394,7 +408,9 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       await store.cancelFanOutRun(run.id, 'fan_out_orphan');
       expect((await store.recoverCancelledFanOutRun(run.id)).status).toBe('running');
       await store.cancelWorkflowRun(run.id);
-      expect(await rejection(store.recoverCancelledFanOutRun(run.id))).toBeInstanceOf(Error);
+      expect(await rejection(store.recoverCancelledFanOutRun(run.id))).toBeInstanceOf(
+        WorkflowRunStateError
+      );
       expect(await types(store, run.id)).toEqual(['workflow_resumed', 'workflow_cancelled']);
     });
     const spent = (id: string, figures: RunEndUsage['figures']): RunEndUsage => ({
@@ -548,6 +564,25 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       expect(await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID)).toEqual(
         []
       );
+    });
+    test('every resumable run of a conversation is listed and cancelled, without a cap', async () => {
+      const expected: string[] = [];
+      for (let index = 0; index < 51; index++) {
+        const run = await running(store, {
+          origin:
+            index % 3 === 0
+              ? { parentConversationId: CONFORMANCE_CONVERSATION_ID }
+              : { conversationId: CONFORMANCE_CONVERSATION_ID },
+        });
+        if (index % 2 === 0) await store.failWorkflowRun(run.id, 'failed');
+        else await pauseAtAttention(store, run.id);
+        expected.push(run.id);
+      }
+      expected.sort();
+      const listed = await store.listResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
+      expect(listed.map(run => run.id).sort()).toEqual(expected);
+      const cancelled = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
+      expect(cancelled.map(run => run.id).sort()).toEqual(expected);
     });
     test('a conversation-cancellation refusal sees the resumable snapshot and writes nothing', async () => {
       const paused = await running(store, {

@@ -11,6 +11,7 @@ import {
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
+import { EXECUTION_CLAIM_METADATA_KEY, executionClaim } from '../schemas/execution-claim';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -80,8 +81,7 @@ export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'ap
  * is opaque and only the issuing store reads it; null means the pass has reached the end.
  */
 export type RunEventRetentionBatch =
-  | { kind: 'events'; events: number; next: string | null }
-  | { kind: 'append_only' };
+  { kind: 'events'; events: number; next: string | null } | { kind: 'append_only' };
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
@@ -98,8 +98,7 @@ export interface WorkflowWaitCompletion {
  * pause's transaction, so a resume never finds the pause without it.
  */
 export type WorkflowWaitPause =
-  | { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput }
-  | { kind: 'continued' };
+  { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput } | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.
@@ -142,13 +141,7 @@ export function waitContinuedEvent(
 }
 
 export const DETACHED_LAUNCH_METADATA_KEY = 'cli_detached_launch_token';
-export const EXECUTION_CLAIM_METADATA_KEY = 'execution_claim';
-
-/** The initial execution has no token; resumes mint one so old executors cannot release a later claim. */
-export function executionClaim(metadata: Record<string, unknown>): string | null {
-  const claim = metadata[EXECUTION_CLAIM_METADATA_KEY];
-  return typeof claim === 'string' ? claim : null;
-}
+export { EXECUTION_CLAIM_METADATA_KEY, executionClaim };
 
 /** The statuses a failure under `expectedExecutionClaim` ends: `paused` only with `pausedUnderClaim`. */
 export function claimedFailureStatuses(

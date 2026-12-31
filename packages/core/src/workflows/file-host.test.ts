@@ -18,6 +18,7 @@ import { registerWorktree } from '@archon/isolation';
 import { toRepoPath, toWorktreePath } from '@archon/git';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { toBranchName } from '@archon/git';
 import { createFileWorkflowHost, isolationSchema } from './file-host';
@@ -1043,17 +1044,32 @@ async function pendingForgeBinding(
   });
 
   const started: string[] = [];
-  const drain = (engineChanged?: () => boolean) =>
+  /** The binding's claims and put-backs, as the store took them. */
+  const writes = { claimed: 0, putBack: 0 };
+  const drain = () =>
     drainResourceStartHost({
       ...host,
+      deps: {
+        ...host.deps,
+        store: {
+          ...store,
+          claimStartBindingPreparation: input => {
+            writes.claimed += 1;
+            return store.claimStartBindingPreparation(input);
+          },
+          resetStartBindingPreparation: input => {
+            writes.putBack += 1;
+            return store.resetStartBindingPreparation(input);
+          },
+        },
+      },
       hostId: 'host',
       startAdmitted: async id => {
         started.push(id);
         return null;
       },
-      ...(engineChanged ? { engineChanged } : {}),
     });
-  return { store, receiptId, started, drain };
+  return { store, receiptId, started, drain, writes };
 }
 
 const prRef = { repo: { host: 'github.com', path: 'o/project' }, number: 7 };
@@ -1142,6 +1158,28 @@ test('a preparation failure is stored as a refusal with its credentials masked',
   }
 });
 
+test('a start left for the installed engine stores what failed with its credentials masked', async () => {
+  const token = 'ghs_SECRET1234567890';
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  const { store, receiptId, drain, restore } = await prHeadBinding(async () => {
+    throw new Error(`forge refused token ${token}`);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    const bindings = (await store.getStartReceipt(receiptId))?.bindings;
+    expect(bindings).toMatchObject([
+      {
+        status: 'pending',
+        error: expect.stringContaining('What failed: forge refused token [REDACTED]'),
+      },
+    ]);
+    expect(JSON.stringify(bindings)).not.toContain(token);
+  } finally {
+    restore();
+    changed.mockRestore();
+  }
+});
+
 test('a binding whose pack forge this checkout cannot reach is refused before admission', async () => {
   const { store, receiptId, started, drain } = await pendingForgeBinding();
   const error = await drain().catch((caught: unknown) => caught);
@@ -1169,25 +1207,55 @@ test('a binding whose pack forge this checkout cannot reach is refused before ad
   ]);
 });
 
-test('a preparation that fails in a process whose engine changed stays pending for a current one', async () => {
-  const { store, receiptId, started, drain } = await pendingForgeBinding();
-  const error = await drain(() => true).catch((caught: unknown) => caught);
+test('a start a replaced engine cannot prepare is left once for the installed one, which refuses it', async () => {
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    const { store, receiptId, started, drain, writes } = await pendingForgeBinding();
+    const error = await drain().catch((caught: unknown) => caught);
 
-  if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
-  expect(String(error.failures[0]?.error)).toContain('Left pending');
-  expect(started).toEqual([]);
-  // The stored reason names the stage, never the failure's own text, which a plugin can print.
-  expect(await store.listStartsNotPrepared()).toEqual([
-    expect.objectContaining({
-      receiptId,
-      reason: expect.stringMatching(/installed engine.*launch_preparation_failed\.$/),
-    }),
-  ]);
-  // A process on the installed engine prepares it as any pending start: here it is refused.
-  await drain().catch(() => undefined);
-  expect((await store.getStartReceipt(receiptId))?.bindings).toMatchObject([
-    { status: 'rejected', error: 'launch_preparation_failed' },
-  ]);
+    if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+    expect(String(error.failures[0]?.error)).toContain('Left pending');
+    // Later passes of the same process leave it alone, and do not fail for it.
+    await drain();
+    await drain();
+    expect(writes).toEqual({ claimed: 1, putBack: 1 });
+    expect(started).toEqual([]);
+    expect(await store.listStartsNotPrepared()).toEqual([
+      expect.objectContaining({
+        receiptId,
+        reason: expect.stringMatching(/Restart `archon serve`.* What failed: .*forge/),
+      }),
+    ]);
+    // A process on the installed engine prepares it as any pending start: here it is refused.
+    changed.mockReturnValue(false);
+    await drain().catch(() => undefined);
+    expect((await store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+      { status: 'rejected', error: 'launch_preparation_failed' },
+    ]);
+  } finally {
+    changed.mockRestore();
+  }
+});
+
+test('a start another replaced process left is still tried here, and starts when this one can prepare it', async () => {
+  const forgeAccess = await import('@archon/workflows/run-forge-access');
+  const spies = [
+    spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue({}),
+    spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true),
+  ];
+  try {
+    const { store, receiptId, started, drain } = await pendingForgeBinding();
+    const identity = { receiptId, bindingId: 'binding', ownerId: crypto.randomUUID() };
+    await store.claimStartBindingPreparation(identity);
+    await store.resetStartBindingPreparation({
+      ...identity,
+      problem: 'Left pending for a process on the installed engine: by another process',
+    });
+    await drain();
+    expect(started).toHaveLength(1);
+  } finally {
+    spies.forEach(spy => spy.mockRestore());
+  }
 });
 
 test('a binding starts with the inputs naming the repository the forge check judged', async () => {

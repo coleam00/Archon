@@ -9,6 +9,7 @@ import {
   stateDocumentSummarySchema,
   stateNamePrefixSchema,
   statePatchOperation,
+  stateRevisionReadError,
   stateRevisionSchema,
   stateScopeKey,
   validateStateValue,
@@ -80,7 +81,7 @@ function hydrateWriter(row: Omit<RevisionRow, 'value' | 'operation'>): unknown {
     ? { kind: 'run', runId: row.writer_run_id, nodePath: row.writer_node_path }
     : { kind: 'surface', via: row.writer_via ?? 'cli' };
 }
-function hydrate(row: RevisionRow): StateRevision {
+function parseRevision(row: RevisionRow): StateRevision {
   return stateRevisionSchema.parse({
     name: row.name,
     revision: row.revision,
@@ -91,6 +92,15 @@ function hydrate(row: RevisionRow): StateRevision {
     createdAt: toIsoTimestamp(row.created_at),
   });
 }
+/** Parses one stored row; a row that does not fit is refused by its document's name. */
+function readRow<R extends { name: string; revision: number }, T>(row: R, parse: (row: R) => T): T {
+  try {
+    return parse(row);
+  } catch (error) {
+    throw stateRevisionReadError(row.name, row.revision, error);
+  }
+}
+const hydrate = (row: RevisionRow): StateRevision => readRow(row, parseRevision);
 /**
  * Revisions with their holder's current status. PostgreSQL stores run ids as UUID and
  * lease holders as text; the holder is cast, not the key, so the join uses the runs
@@ -281,14 +291,16 @@ export function createSqlStateDocumentStore(
         ''
       );
       return rows.map(row =>
-        stateDocumentSummarySchema.parse({
-          name: row.name,
-          revision: row.revision,
-          updatedAt: toIsoTimestamp(row.created_at),
-          writer: hydrateWriter(row),
-          lease: hydrateLease(row),
-          deleted: Boolean(row.deleted),
-        })
+        readRow(row, () =>
+          stateDocumentSummarySchema.parse({
+            name: row.name,
+            revision: row.revision,
+            updatedAt: toIsoTimestamp(row.created_at),
+            writer: hydrateWriter(row),
+            lease: hydrateLease(row),
+            deleted: Boolean(row.deleted),
+          })
+        )
       );
     },
     getStateDocuments: async (

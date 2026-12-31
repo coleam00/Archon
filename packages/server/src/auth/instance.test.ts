@@ -104,6 +104,7 @@ mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
 }));
 
 const { closeAuth, getAuth, getMcpOAuth, resetAuthForTest } = await import('./instance');
+const { mcpTokenHash } = await import('./mcp-oauth');
 
 const DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/archon';
 const SECRET = 'a-secure-better-auth-secret-with-32-characters';
@@ -250,7 +251,7 @@ describe('MCP OAuth plugins', (): void => {
     expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'public_url_has_path' });
   });
 
-  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, to clients registered by CIMD or DCR only', (): void => {
+  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, to clients registered by CIMD or DCR only', async (): Promise<void> => {
     getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
     const plugins = capturedOptions?.plugins ?? [];
     expect(plugins.map(p => p.id)).toEqual([
@@ -264,13 +265,14 @@ describe('MCP OAuth plugins', (): void => {
       resource: 'https://archon.example.test/mcp',
       scopes: ['operator:read', 'operator:write', 'offline_access'],
       disableJwtPlugin: true,
-      storeTokens: 'hashed',
       prefix: { opaqueAccessToken: 'archon_at_', refreshToken: 'archon_rt_' },
       grantTypes: ['authorization_code', 'refresh_token'],
       refreshTokenReuseInterval: 0,
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
     });
+    const { hash } = mcp?.options?.storeTokens as { hash: (token: string) => Promise<string> };
+    expect(await hash('a-token')).toBe(mcpTokenHash('a-token'));
     // No session-backed client CRUD: the DCR expiry reads a client without a discovery as DCR.
     const clientPrivileges = mcp?.options?.clientPrivileges as () => boolean;
     expect(clientPrivileges()).toBe(false);

@@ -33,6 +33,8 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
+
 ## Requests from other websites
 
 A website open in your browser can send requests to your machine. Archon answers these with 403:
@@ -92,7 +94,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 - **A project's secrets for its runs** belong in its Environment variables in the console. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
-- **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. The server log masks less than a chat does; treat it as sensitive.
+- **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
 - **Replies on a public repository are public.** Archon masks the credentials it knows there, and any text in a common vendor's key format, also in what a workflow posts through `archon forge`, and shortens the paths of its own folders. Other paths and the rest of an error are posted as written.
 - **A backup** holds all of these.
 

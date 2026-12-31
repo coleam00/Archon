@@ -121,6 +121,7 @@ function source(world: World = {}): ItemWindowSource {
               outcome: last?.completed_outcome ?? null,
             },
             summary: null,
+            restart: 'record' as const,
             ...(failed ? { failed: { error: null, resumeRefusal: null } } : {}),
           };
         }),

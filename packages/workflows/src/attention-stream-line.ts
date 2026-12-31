@@ -8,6 +8,8 @@ import { projectRefSchema } from './project-ref';
 import { attentionDegradedBaseSchema } from './schemas/attention-degraded';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import { recordSurfaceSchema } from './schemas/record-surface';
+import { wayOutFields } from './schemas/run-move';
+import { runStopRequestSchema } from './schemas/run-stop-request';
 import {
   attentionAnswererProofSchema,
   attentionAnsweringRunSchema,
@@ -141,6 +143,9 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
     observedStatus: workflowRunStatusSchema,
     /** The key of the item the run holds (`holdsItem`), so starts on it wait; null for none. */
     item: z.string().nullable().optional(),
+    /** Absent when nobody asked the run to stop; when set, only abandon ends it as asked. */
+    stopRequested: runStopRequestSchema.optional(),
+    ...wayOutFields,
   }),
   z.object({ type: z.literal('ready'), cursor: cursorSchema }),
   /** Sent only after a read that reached the head, so a stream that cannot read stops sending them. */

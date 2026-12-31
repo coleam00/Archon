@@ -12,7 +12,8 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { PrRef } from '@archon/forge';
-import { githubPages, githubRequest, location, type Fetch } from './api';
+import { githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { githubPages, location } from './api';
 import { applied, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
 import { namesRepository } from './api-url';

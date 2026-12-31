@@ -1,24 +1,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
-import { createLogger } from '@archon/paths';
 import {
   USER_CONTROLLED_VARIABLES,
   type UserControlledVariableContext,
 } from './user-controlled-variables';
 import {
   inputRefToken,
+  OUTPUT_REF_SOURCE,
   substituteTemplate,
   templateToken,
   type JsonValue,
   type TemplateToken,
 } from './output-ref';
-
-/** Lazy-initialized logger, under the executor-shared name these events have always carried. */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('workflow.executor-shared');
-  return cachedLog;
-}
 
 /**
  * Scope holding the current run's adopted artifact directory (#2747), entered by
@@ -94,13 +87,6 @@ export function currentRunRepository(): string | undefined {
 /** Matches what the substitution below replaces as `$PACK_DIR`. */
 export const PACK_DIR_REFERENCE = /\$PACK_DIR/;
 
-const contextVariables = USER_CONTROLLED_VARIABLES.filter(group => group.kind === 'context').map(
-  group => ({ ...group, pattern: `\\$(?:${group.names.join('|')})(?![A-Za-z0-9_])` })
-);
-
-/** Pattern string for context variables - used to create fresh regex instances */
-export const CONTEXT_VAR_PATTERN_STR = contextVariables.map(group => group.pattern).join('|');
-
 /**
  * The variables the engine alone sets, in the order a template tries them. User and model
  * text is `USER_CONTROLLED_VARIABLES`. `substituteWorkflowVariables` documents each.
@@ -172,6 +158,32 @@ export function waitQuestionTokens(values: WaitQuestionValues): TemplateToken[] 
 }
 
 /**
+ * Variables Archon no longer fills. The loader refuses a workflow that names one. A run
+ * admitted before that rule still resumes, and gets empty text there, as it did before.
+ */
+const RETIRED_VARIABLES = ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'] as const;
+
+const retiredVariableToken = (resolve: TemplateToken['resolve']): TemplateToken =>
+  templateToken(`\\$(?:${RETIRED_VARIABLES.join('|')})(?![A-Za-z0-9_])`, resolve);
+
+/**
+ * Which retired variables a text Archon fills names, and what to use instead; undefined when
+ * it names none. A node may have such a name, so its output reference is not one.
+ */
+export function retiredVariableProblem(text: string): string | undefined {
+  const names = new Set<string>();
+  substituteTemplate(text, [
+    templateToken(OUTPUT_REF_SOURCE, match => match[0]),
+    retiredVariableToken(match => {
+      names.add(`'${match[0]}'`);
+      return match[0];
+    }),
+  ]);
+  if (names.size === 0) return undefined;
+  return `names ${[...names].join(', ')}, which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead`;
+}
+
+/**
  * Reference grammars resolved in the same pass as the workflow variables, so nothing a
  * variable inserts is scanned again (#4046). `before` wins a `$` a workflow variable could
  * also match; `after`
@@ -205,7 +217,6 @@ export interface TemplateReferences {
  * - $NODE_OUTCOMES_FILE - The consumer's node-outcome observation (JSON), delivered with
  *   the typed-artifact listing and throwing under the same rule.
  * - $BASE_BRANCH - The base branch (from config or auto-detected)
- * - $CONTEXT, $EXTERNAL_CONTEXT, $ISSUE_CONTEXT - GitHub issue/PR context (if available)
  * - $DOCS_DIR - Documentation directory path (configured or default 'docs/')
  * - $LOOP_PREV_OUTPUT - Output of the previous loop iteration. Empty string on the
  *   first iteration (no prior output exists). Useful for fresh_context loops that need
@@ -216,9 +227,6 @@ export interface TemplateReferences {
  *
  * Every variable and every `options.references` grammar resolves in one scan of the
  * template: a substituted value is inserted verbatim and never read as template syntax.
- *
- * When issueContext is undefined, context variables are replaced with empty string
- * to avoid sending literal "$CONTEXT" to the AI.
  */
 export function substituteWorkflowVariables(
   prompt: string,
@@ -227,7 +235,6 @@ export function substituteWorkflowVariables(
   artifactsDir: string,
   baseBranch: string,
   docsDir: string,
-  issueContext?: string,
   loopPrevOutput?: string,
   options?: {
     shellSafe?: boolean;
@@ -246,7 +253,7 @@ export function substituteWorkflowVariables(
     nodeOutcomesFile?: string;
     references?: TemplateReferences;
   }
-): { prompt: string; contextSubstituted: boolean } {
+): string {
   const engine: Record<EngineControlledVariable, () => string> = {
     ...waitQuestionResolvers({ workflowId, artifactsDir, stateDir: options?.stateDir }),
     // $ADOPTED_RUN_DIR (#2747) resolves only under an explicit adoption. A run
@@ -330,10 +337,9 @@ export function substituteWorkflowVariables(
     const values: UserControlledVariableContext = {
       userMessage,
       loopPrevOutput,
-      issueContext,
     };
     tokens.push(
-      ...USER_CONTROLLED_VARIABLES.filter(group => group.kind === 'text').flatMap(group =>
+      ...USER_CONTROLLED_VARIABLES.flatMap(group =>
         group.names.map(name => variableToken(name, () => values[group.source] ?? ''))
       )
     );
@@ -345,87 +351,15 @@ export function substituteWorkflowVariables(
       // substituting '' — a typo'd input silently emptying is worse than a load-visible error.
       inputRefToken(options?.inputs)
     );
-    for (const group of contextVariables) {
-      tokens.push(templateToken(group.pattern, () => values[group.source] ?? ''));
-    }
-  }
-
-  const hasContextVariables = new RegExp(CONTEXT_VAR_PATTERN_STR).test(prompt);
-  if (!options?.shellSafe && !issueContext && hasContextVariables) {
-    getLog().debug(
-      {
-        action: 'clearing variables',
-        variables: contextVariables.flatMap(group => group.names.map(name => `$${name}`)),
-      },
-      'context_variables_cleared'
-    );
   }
 
   const references = options?.references;
-  return {
-    prompt: substituteTemplate(prompt, [
-      ...(references?.before ?? []),
-      ...tokens,
-      ...(references?.after ?? []),
-    ]),
-    contextSubstituted: hasContextVariables && !!issueContext,
-  };
-}
-
-/**
- * Apply variable substitution and optionally append issue context.
- * Appends context only if it wasn't already substituted via $CONTEXT variables.
- * This prevents duplicate context being sent to the AI.
- *
- * @param template - The command prompt template with variable placeholders
- * @param workflowId - The workflow run ID for variable substitution
- * @param userMessage - The user's trigger message for variable substitution
- * @param artifactsDir - The external artifacts directory for $ARTIFACTS_DIR substitution
- * @param baseBranch - The resolved base branch for $BASE_BRANCH substitution
- * @param docsDir - The resolved docs directory for $DOCS_DIR substitution
- * @param issueContext - Optional GitHub issue/PR context to substitute or append
- * @param logLabel - Human-readable label for logging (e.g., 'workflow step prompt')
- * @param options - Forwarded to {@link substituteWorkflowVariables}; carries `stateDir`
- *   for `$STATE_DIR`, `typedArtifactsFile` for `$TYPED_ARTIFACTS_FILE` and
- *   `nodeOutcomesFile` for `$NODE_OUTCOMES_FILE`, each of
- *   which throws when referenced without one, and the `references` resolved in the same
- *   pass.
- * @returns The final prompt with variables substituted and context optionally appended
- */
-export function buildPromptWithContext(
-  template: string,
-  workflowId: string,
-  userMessage: string,
-  artifactsDir: string,
-  baseBranch: string,
-  docsDir: string,
-  issueContext: string | undefined,
-  logLabel: string,
-  options?: {
-    shellSafe?: boolean;
-    stateDir?: string;
-    inputs?: Record<string, JsonValue>;
-    typedArtifactsFile?: string;
-    nodeOutcomesFile?: string;
-    references?: TemplateReferences;
-  }
-): string {
-  const { prompt, contextSubstituted } = substituteWorkflowVariables(
-    template,
-    workflowId,
-    userMessage,
-    artifactsDir,
-    baseBranch,
-    docsDir,
-    issueContext,
-    undefined,
-    options
-  );
-
-  if (issueContext && !contextSubstituted) {
-    getLog().debug({ logLabel }, 'issue_context_appended');
-    return prompt + '\n\n---\n\n' + issueContext;
-  }
-
-  return prompt;
+  return substituteTemplate(prompt, [
+    ...(references?.before ?? []),
+    ...tokens,
+    ...(references?.after ?? []),
+    // After the node references, so `$CONTEXT.output` reads a node of that name. Shell and
+    // script text keeps the name: there it can only be the author's own variable.
+    ...(options?.shellSafe ? [] : [retiredVariableToken(() => '')]),
+  ]);
 }

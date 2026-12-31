@@ -14,11 +14,12 @@ import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import {
+  ON_KINDS,
   triggerConfigSchema,
   unknownTriggerKeys,
-  type AsksSettledTrigger,
+  type OnKind,
+  type OnTriggers,
   type RunEndedTrigger,
-  type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 import type { ClockTrigger } from '@archon/workflows/schemas/clock-trigger';
@@ -50,20 +51,24 @@ export interface OnBindingFile {
   pack?: TriggerConfig['pack'];
 }
 
+/**
+ * A trigger file with `on`, as read (`onBindingOf`): its kind, and what it holds for that kind.
+ * A reader that treats the kinds differently switches on `kind` and names each, so a new kind
+ * does not compile until every one of them decides about it.
+ */
+export type OnBinding = {
+  [K in OnKind]: OnBindingFile & { kind: K; trigger: OnTriggers[K] };
+}[OnKind];
+type OnBindingOf<K extends OnKind> = Extract<OnBinding, { kind: K }>;
+
 /** A trigger file whose binding the end of a run starts. */
-export interface RunEndedBinding extends OnBindingFile {
-  runEnded: RunEndedTrigger;
-}
+export type RunEndedBinding = OnBindingOf<'runEnded'>;
 
 /** A trigger file whose binding the failure of a run starts (see `run-failed`). */
-export interface RunFailedBinding extends OnBindingFile {
-  runFailed: RunFailedTrigger;
-}
+export type RunFailedBinding = OnBindingOf<'runFailed'>;
 
 /** A trigger file whose binding the settling of a run's asks starts (see `asks-settled`). */
-export interface AsksSettledBinding extends OnBindingFile {
-  asksSettled: AsksSettledTrigger;
-}
+export type AsksSettledBinding = OnBindingOf<'asksSettled'>;
 
 /** A trigger file whose binding starts at times of day (see `clock-rules`). */
 export interface ClockBinding extends OnBindingFile {
@@ -77,12 +82,6 @@ export interface ClockBinding extends OnBindingFile {
    */
   since: Date;
 }
-
-export type OnBinding = RunEndedBinding | RunFailedBinding | AsksSettledBinding;
-
-/** The three `on` forms, by the key a file spells each with. */
-export type OnKind = 'runEnded' | 'runFailed' | 'asksSettled';
-const ON_KINDS: readonly OnKind[] = ['runEnded', 'runFailed', 'asksSettled'];
 
 /**
  * A trigger file that does not read as a binding: why (`reason`, naming the file), the
@@ -109,9 +108,16 @@ export interface UnreadTriggerFile {
  * run-failed file is about a failure, which attention lists as it is.
  */
 export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boolean {
-  const on = file.loose.on;
-  if (on?.kind === 'runFailed') return false;
-  return on?.workflowName === undefined || on.workflowName === workflowName;
+  const { on } = file.loose;
+  switch (on?.kind) {
+    case undefined:
+      return true;
+    case 'runEnded':
+    case 'asksSettled':
+      return on.workflowName === undefined || on.workflowName === workflowName;
+    case 'runFailed':
+      return false;
+  }
 }
 
 /** What starts a file, by the key it names; `unknown` when it is not JSON and names nothing. */
@@ -351,8 +357,8 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
   });
   return {
     exists: true,
-    ...withOwnSources('on', read, binding => ({
-      on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
+    ...withOwnSources('on', read, ({ kind, trigger }) => ({
+      on: { kind, workflowName: trigger.workflowName },
     })),
   };
 }
@@ -436,13 +442,20 @@ function withOwnSources<B extends OnBindingFile>(
   return result;
 }
 
-function onKind(binding: OnBinding): OnKind {
-  return 'runEnded' in binding ? 'runEnded' : 'runFailed' in binding ? 'runFailed' : 'asksSettled';
+/** The `on` of a binding as its file spells it: what its revision covers and `trigger check` prints. */
+export function fileOn({ kind, trigger }: OnBinding): NonNullable<TriggerConfig['on']> {
+  return { [kind]: trigger };
 }
 
-function onWorkflowName(binding: OnBinding): string {
-  if ('runEnded' in binding) return binding.runEnded.workflowName;
-  return 'runFailed' in binding ? binding.runFailed.workflowName : binding.asksSettled.workflowName;
+/** The end of a run a file binds, or null for one that something else starts. */
+export function boundEnd(file: OnBinding): RunEndedTrigger | null {
+  switch (file.kind) {
+    case 'runEnded':
+      return file.trigger;
+    case 'runFailed':
+    case 'asksSettled':
+      return null;
+  }
 }
 
 /** The bindings of one `on` form, and the unread files that may be of it. */
@@ -452,13 +465,9 @@ export interface OnBindingsOf<B extends OnBinding> {
   unread: UnreadTriggerFile[];
 }
 
-function ofKind<B extends OnBinding>(
-  read: OnBindings,
-  kind: OnKind,
-  isKind: (binding: OnBinding) => binding is B
-): OnBindingsOf<B> {
+function ofKind<K extends OnKind>(read: OnBindings, kind: K): OnBindingsOf<OnBindingOf<K>> {
   return {
-    bindings: read.bindings.filter(isKind),
+    bindings: read.bindings.filter((binding): binding is OnBindingOf<K> => binding.kind === kind),
     unread: read.unread.filter(file => file.loose.on === undefined || file.loose.on.kind === kind),
   };
 }
@@ -540,22 +549,14 @@ export async function readRuleFiles(
 export async function readRunFailedBindings(
   directory: string
 ): Promise<OnBindingsOf<RunFailedBinding>> {
-  return ofKind(
-    await readOnBindings(directory),
-    'runFailed',
-    (binding): binding is RunFailedBinding => 'runFailed' in binding
-  );
+  return ofKind(await readOnBindings(directory), 'runFailed');
 }
 
 /** Every asks-settled binding in `directory`, and the unread files that may be one. */
 export async function readAsksSettledBindings(
   directory: string
 ): Promise<OnBindingsOf<AsksSettledBinding>> {
-  return ofKind(
-    await readOnBindings(directory),
-    'asksSettled',
-    (binding): binding is AsksSettledBinding => 'asksSettled' in binding
-  );
+  return ofKind(await readOnBindings(directory), 'asksSettled');
 }
 
 /**
@@ -688,15 +689,20 @@ function assertAbsoluteCwd(file: string, { binding }: TriggerConfig): void {
     );
 }
 
-/** A parsed trigger file as a binding with `on`, or undefined when it has none. */
-function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined {
+/**
+ * A parsed trigger file as a binding with `on`, or undefined when it has none: the one place
+ * the file's form becomes a kind. `fileOn` turns it back.
+ */
+export function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined {
   const { on, sourceInstanceId, binding, pack } = config;
   if (!on) return undefined;
-  // The schema holds exactly one of the three.
   const read = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
-  if (on.runEnded) return { ...read, runEnded: on.runEnded };
-  if (on.runFailed) return { ...read, runFailed: on.runFailed };
-  if (on.asksSettled) return { ...read, asksSettled: on.asksSettled };
+  // The schema holds exactly one of these; a kind added to it does not compile until read here.
+  const { runEnded, runFailed, asksSettled, ...others } = on;
+  others satisfies Record<string, never>;
+  if (runEnded) return { ...read, kind: 'runEnded', trigger: runEnded };
+  if (runFailed) return { ...read, kind: 'runFailed', trigger: runFailed };
+  if (asksSettled) return { ...read, kind: 'asksSettled', trigger: asksSettled };
   throw new TriggerFileError(
     `Trigger file ${file} is invalid: on has none of runEnded, runFailed or asksSettled`
   );

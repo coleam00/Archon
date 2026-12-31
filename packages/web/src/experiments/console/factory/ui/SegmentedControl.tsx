@@ -3,8 +3,7 @@ import { Link, type To } from 'react-router';
 
 /** One segment: a link (a view kept in the URL) or a button (state kept on the page). */
 export type Segment =
-  | { key: string; label: string; to: To }
-  | { key: string; label: string; onSelect: () => void };
+  { key: string; label: string; to: To } | { key: string; label: string; onSelect: () => void };
 
 /**
  * A choice between two or more views of one thing, as one bordered group: the board's

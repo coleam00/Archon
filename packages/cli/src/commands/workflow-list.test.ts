@@ -335,7 +335,10 @@ describe('workflowListCommand', () => {
       workflowListCommand('/test/path', { name: 'missing', json: true })
     );
 
-    expect(error).toMatchObject({ loadErrors: [loadError] });
+    expect(error).toMatchObject({
+      refusal: { code: 'unknown_workflow' },
+      print: { beside: { errors: [loadError] } },
+    });
   });
 
   it('fails when a requested workflow name is not exact', async () => {

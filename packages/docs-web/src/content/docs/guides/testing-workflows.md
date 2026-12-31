@@ -54,6 +54,8 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 
 `--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending. Other `archon` commands that can change your install [are refused](#test-steps-that-call-other-archon-commands).
 
+With `--exec-code`, the trace shows `[REDACTED]` for each secret Archon knows, also under `--json`. The next step still gets the real value. In the reason of a failure, a secret shorter than 8 characters, or only a part of a secret, can still show.
+
 ## Keep tests as fixtures
 
 A fixture is a stub file with the result you expect. Save it as `fixtures/<name>.stubs.yaml` beside the workflow, one per route:
@@ -191,7 +193,7 @@ Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":
 In code that a dry run or a fixture executes, `archon` cannot change your install:
 
 - **Commands that only read work.** They read your real install: `archon workflow get`, `archon item list`, `archon hold list`.
-- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 1 and says that it does not work in a dry run. To test the steps after it, stub the node that calls it.
+- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 2 and says that it does not work in a dry run. With `--json`, `refusal.code` is `dry_run`. To test the steps after it, stub the node that calls it.
 - **`archon forge` still reaches the forge.** A comment or a merge it makes is real.
 
 This holds for the `archon` command. A request that the code sends to a running Archon server still changes the install.

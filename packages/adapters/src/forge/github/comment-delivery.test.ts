@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
-import { Octokit } from '@octokit/rest';
+import { GITHUB_COM_HOST } from '@archon/git';
 import { CommentDelivery } from './comment-delivery';
-import type { GitHubApi } from './types';
+import { githubApi, type GitHubApi } from './conversation-api';
 import * as log from './log';
 
 // Failure paths log at error level; keep them out of the test output.
@@ -17,22 +17,26 @@ afterAll(() => {
   getLogSpy.mockRestore();
 });
 
-type CreateComment = GitHubApi['rest']['issues']['createComment'];
+type CreateComment = GitHubApi['createComment'];
 
 function makeCreateCommentMock(): Mock<CreateComment> {
-  return mock(async () => ({ data: {} }));
+  return mock(async () => {});
 }
+
+const unusedApi = (): GitHubApi => {
+  throw new Error('No user token is configured');
+};
 
 /** PAT-mode delivery whose API calls all reach `createComment`. */
 function createDelivery(
   createComment: Mock<CreateComment>,
   retryDelayMs: (attempt: number) => number = attempt => 1000 * attempt
 ): CommentDelivery {
-  const octokit = { rest: { issues: { createComment } } } as unknown as GitHubApi;
+  const api = { createComment } as unknown as GitHubApi;
   return new CommentDelivery({
     appMode: false,
-    apiBaseUrl: 'https://api.github.com',
-    callApi: (_owner, _repo, fn) => fn(octokit),
+    apiFor: unusedApi,
+    callApi: (_owner, _repo, call) => call(api),
     retryDelayMs,
   });
 }
@@ -65,7 +69,7 @@ const MARKER = '\n\n<!-- archon-bot-response -->';
 /** The comment bodies posted, with the bot marker removed. */
 function payloads(createComment: Mock<CreateComment>): string[] {
   return createComment.mock.calls.map(([params]) => {
-    const body = params.body as string;
+    const { body } = params;
     expect(body.endsWith(MARKER)).toBe(true);
     return body.slice(0, -MARKER.length);
   });
@@ -131,7 +135,7 @@ describe('message splitting', () => {
 
   test('should throw error when chunk posting fails', async () => {
     const mockCreateComment = makeCreateCommentMock()
-      .mockResolvedValueOnce({ data: {} }) // First chunk succeeds
+      .mockResolvedValueOnce(undefined) // First chunk succeeds
       .mockRejectedValueOnce(new Error('API rate limit exceeded')); // Second chunk fails
 
     // Create message that will be split into 2 chunks
@@ -149,18 +153,21 @@ describe('message splitting', () => {
   });
 });
 
-type FetchCall = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
+let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
 
-/** Delivery through a real Octokit whose HTTP calls go to `fetchMock`. */
+type FetchCall = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Delivery through the real client whose HTTP calls go to `fetchMock`. */
 function createFetchDelivery(
   fetchMock: FetchCall,
   retryDelayMs: (attempt: number) => number = () => 1
 ): CommentDelivery {
-  const octokit = new Octokit({ auth: 'token', request: { fetch: fetchMock } });
+  fetchSpy.mockImplementation(fetchMock as unknown as typeof fetch);
+  const api = githubApi(GITHUB_COM_HOST, 'token');
   return new CommentDelivery({
     appMode: false,
-    apiBaseUrl: 'https://api.github.com',
-    callApi: (_owner, _repo, fn) => fn(octokit),
+    apiFor: unusedApi,
+    callApi: (_owner, _repo, call) => call(api),
     retryDelayMs,
   });
 }
@@ -184,6 +191,13 @@ function respondWith(...answers: Answer[]): Mock<FetchCall> {
 }
 
 describe('retry logic', () => {
+  beforeAll(() => {
+    fetchSpy = spyOn(globalThis, 'fetch');
+  });
+  afterAll(() => {
+    fetchSpy.mockRestore();
+  });
+
   test.each<[string, Answer]>([
     ['429', 429],
     ['403 with x-ratelimit-remaining: 0', [403, { 'x-ratelimit-remaining': '0' }]],
@@ -295,6 +309,10 @@ describe('retry logic', () => {
 
 describe('per-user attribution', () => {
   test('the per-user client posts to the configured API root', async () => {
+    const ghe = {
+      apiBaseUrl: 'https://ghe.example/api/v3',
+      graphqlUrl: 'https://ghe.example/api/graphql',
+    };
     const createComment = makeCreateCommentMock();
     const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ id: 1 }), {
@@ -305,9 +323,8 @@ describe('per-user attribution', () => {
     try {
       const delivery = new CommentDelivery({
         appMode: true,
-        apiBaseUrl: 'https://ghe.example/api/v3',
-        callApi: (_owner, _repo, fn) =>
-          fn({ rest: { issues: { createComment } } } as unknown as GitHubApi),
+        apiFor: token => githubApi(ghe, token),
+        callApi: (_owner, _repo, call) => call({ createComment } as unknown as GitHubApi),
         retryDelayMs: () => 0,
         getUserToken: async () => 'user-token',
       });
@@ -337,9 +354,8 @@ describe('per-user attribution', () => {
     try {
       const delivery = new CommentDelivery({
         appMode: true,
-        apiBaseUrl: 'https://api.github.com',
-        callApi: (_owner, _repo, fn) =>
-          fn({ rest: { issues: { createComment } } } as unknown as GitHubApi),
+        apiFor: token => githubApi(GITHUB_COM_HOST, token),
+        callApi: (_owner, _repo, call) => call({ createComment } as unknown as GitHubApi),
         retryDelayMs: () => 0,
         getUserToken: async userId => {
           tokensFor.push(userId);

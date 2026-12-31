@@ -10,8 +10,9 @@ import { AlignLeft, Bot, Cpu, SquareTerminal, TriangleAlert } from 'lucide-react
 import { RunningDot } from './LiveDot';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
+import { ReportedCost } from './ReportedCost';
 import { runDetailPath, type Run } from '../primitives/run';
-import { elapsedSince, formatClock, formatCost, formatElapsed, shortRunId } from '../lib/format';
+import { elapsedSince, formatClock, formatElapsed, shortRunId } from '../lib/format';
 import { runElapsedLabel } from '../lib/run-status';
 import { runPosition, type RunActivity, type RunPosition } from '../lib/run-view';
 import { runningModels, runsOnlyCommands, stepModelDetail, type RunStep } from '../lib/step-model';
@@ -483,12 +484,8 @@ export function runFacts(run: Run): Partial<Record<RunFactKey, ReactNode>> {
   if (branch !== null) facts.branch = branch;
   const model = runningModelDetail(run.progress);
   if (model !== null) facts.model = model;
-  if (typeof run.costUsd === 'number') {
-    facts.cost = (
-      <span className="tabular-nums" title="Reported agent cost; may be partial">
-        {`Reported cost ${formatCost(run.costUsd)} (may be partial)`}
-      </span>
-    );
+  if (run.cost !== null) {
+    facts.cost = <ReportedCost cost={run.cost} className="tabular-nums" />;
   }
   if (run.origin !== null) facts.origin = <OriginBadge origin={run.origin} />;
   const headline = runHeadline(run);

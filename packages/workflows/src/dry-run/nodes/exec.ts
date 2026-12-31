@@ -69,7 +69,6 @@ export async function prepareCodeExecution(
           baseBranch: 'dry-run-base',
           userMessage: ctx.userMessage,
           loopPrevOutput: probe?.loopPrevOutput ?? '',
-          issueContext: '',
           typedArtifactsFile: probe?.typedArtifactsFile ?? '',
           nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
           nodeExecution:

@@ -70,6 +70,8 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus,
 } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
+import { ownerLostAnswer } from './stuck-run';
 import {
   executionClaim,
   WorkflowEventCursorError,
@@ -87,7 +89,7 @@ const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
- * Watches one execution claim until its owner is lost (`observedStatus`), the claim
+ * Watches one execution claim until its owner is lost (what its row said then), the claim
  * changes, or the run stops needing its own process (null), including when a sub-run is now
  * the one to name. A loss means every process that could continue the run is proven gone.
  * Rejects or resolves early when `signal` aborts.
@@ -96,7 +98,7 @@ export type RunOwnerLossWatch = (
   runId: string,
   signal: AbortSignal,
   claim: ReturnType<typeof executionClaim>
-) => Promise<{ observedStatus: WorkflowRunStatus } | null>;
+) => Promise<{ observedStatus: WorkflowRunStatus; stopRequested?: RunStopRequest } | null>;
 
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
@@ -316,8 +318,10 @@ export async function watchAttentionQueue(
         project,
         runId,
         ...runContext(run),
-        observedStatus: result.observedStatus,
+        ...result,
         item,
+        // The watch read the row again when it judged the owner, so its facts are the newer ones.
+        ...ownerLostAnswer(run, { ...result, status: result.observedStatus }),
       });
     })();
   };

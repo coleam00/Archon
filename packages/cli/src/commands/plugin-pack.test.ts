@@ -1,6 +1,6 @@
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { registerFolder } from '@archon/core/handlers/clone';
-import { createPluginRepo } from '../test-support/plugin-fixture';
+import { createPluginRepo, pluginFolderEntries } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -298,12 +298,12 @@ async function listed(
 async function snapshot(dir: string): Promise<Record<string, string>> {
   let entries: string[];
   try {
-    entries = await readdir(dir, { recursive: true });
+    entries = await pluginFolderEntries(dir);
   } catch {
     return {};
   }
   const files: Record<string, string> = {};
-  for (const entry of entries.sort()) {
+  for (const entry of entries) {
     try {
       files[entry.split('\\').join('/')] = createHash('sha256')
         .update(await readFile(join(dir, entry)))
@@ -338,7 +338,11 @@ describe('archon plugin: workflow packs', () => {
     expect(receipts).toHaveLength(1);
     expect(receipts[0]).toMatchObject({ id: ID, commit: commit('head') });
     expect(receipts[0]).not.toHaveProperty('tag');
-    expect((await readdir(env.pluginsDir)).sort()).toEqual(['installed', 'packs']);
+    expect((await readdir(env.pluginsDir)).sort()).toEqual([
+      '.mutation-lock.db',
+      'installed',
+      'packs',
+    ]);
     expect((await run(env, 'list')).out).toBe(
       `${ID}  workflow-pack  -  ${commit('head').slice(0, 12)}  archon any`
     );
@@ -986,6 +990,49 @@ describe('archon plugin: workflow packs', () => {
         })
       );
       await refuse(other, [folder]);
+    });
+
+    test('packs whose owners differ only in case all work, from a folder and from GitHub', async () => {
+      const env = await environment();
+      const folderOf = async (owner: string, name: string): Promise<string> =>
+        (await packFolder({ 'archon-plugin.json': packManifest({ owner, name }) })).folder;
+      const add = async (target: string): Promise<void> => {
+        const { code, err } = await run(env, 'add', target);
+        expect(code, err).toBe(0);
+      };
+      const usable = async (): Promise<string[]> => {
+        const { packs, errors } = await listInstalledPacks({
+          kind: 'receipts',
+          pluginsDir: env.pluginsDir,
+        });
+        expect(errors).toEqual([]);
+        return packs.map(pack => installedWorkflowName(pack, 'review')).sort();
+      };
+
+      const second = await folderOf('acme', 'b');
+      await add(await folderOf('Acme', 'a'));
+      await add(second);
+      expect(await usable()).toEqual(['Acme/a:review', 'acme/b:review']);
+      expect((await run(env, 'list')).out).not.toContain('unreadable');
+
+      await writeFile(join(second, 'new.md'), 'x');
+      expect((await run(env, 'update', 'acme/b')).out).toContain('Updated acme/b');
+
+      // The unrelated owner's pack goes in, and then GitHub's `owner` beside it.
+      await add(await folderOf('Owner', 'c'));
+      await add(ID);
+      expect(await usable()).toEqual([
+        'Acme/a:review',
+        'Owner/c:review',
+        'acme/b:review',
+        'owner/review-kit:review',
+      ]);
+
+      // Removing both leaves a folder spelled `Acme` that the next `acme` install lands in.
+      expect((await run(env, 'remove', 'Acme/a')).code).toBe(0);
+      expect((await run(env, 'remove', 'acme/b')).code).toBe(0);
+      await add(second);
+      expect(await usable()).toContain('acme/b:review');
     });
 
     test('nothing about a pack from a folder goes to telemetry', async () => {

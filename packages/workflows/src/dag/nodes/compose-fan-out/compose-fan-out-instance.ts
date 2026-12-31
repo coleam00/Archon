@@ -18,8 +18,7 @@ import {
   serializeNodeStateRecord,
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
-import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { type ProviderFailure } from '@archon/provider-contract';
+import type { FanOutFrame, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import type { DagResumeSnapshot, DagUsageEventRow, PersistedNodeOutput } from '../../../store';
@@ -27,12 +26,18 @@ import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { logWorkflowEvent } from '../../../logger';
-import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
+import {
+  aggregateProviderFailure,
+  forwardedFailure,
+  rootFailures,
+  type ForwardedFailure,
+} from '../../../executor-shared';
 import { runLayers } from '../../run-layers';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import { restoredNodeOutput } from '../../resume-state';
 import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
@@ -42,13 +47,11 @@ type InstanceUsage = Pick<
 >;
 
 /** One composed fan-out instance's execution outcome, reduced into the aggregate (#2512). */
-export interface ComposeInstanceOutcome extends InstanceUsage {
+export interface ComposeInstanceOutcome extends InstanceUsage, ForwardedFailure {
   status: 'completed' | 'failed' | 'cancelled' | 'ambiguous';
   output: string;
   structuredOutput?: unknown;
   error?: string;
-  /** The failed instance's typed provider failure, from {@link aggregateProviderFailure}. */
-  providerFailure?: ProviderFailure;
 }
 
 /** What every instance of one composed fan-out pass shares. */
@@ -102,16 +105,17 @@ function threadCompletedInnerNodes(
     const persisted = priorOutputs.get(stepNamePrefix + innerNode.id);
     if (persisted === undefined) continue;
     priorNodes.set(innerNode.id, persisted);
-    nodeOutputs.set(innerNode.id, {
-      state: 'completed',
-      output: persisted.output,
-      ...(persisted.structuredOutput !== undefined
-        ? { structuredOutput: persisted.structuredOutput }
-        : {}),
-      ...(persisted.execution !== undefined ? { execution: persisted.execution } : {}),
-    });
+    nodeOutputs.set(innerNode.id, restoredNodeOutput(innerNode, persisted));
   }
   return { priorNodes, nodeOutputs };
+}
+
+/** The composed fan-outs around an instance, its own included. */
+function instanceFanOutPath(
+  { ctx, fanOutScopeName }: ComposeInstanceScope,
+  { identity }: FanOutInstanceSnapshot
+): FanOutFrame[] {
+  return [...ctx.fanOutPath, { scope: fanOutScopeName, identity }];
 }
 
 function startInstanceExecution(
@@ -125,9 +129,13 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation:
-        resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopGroupPath))
-          ?.invocation ?? newNodeInvocation(ctx.loopGroupPath),
+      // Set on a resumed invocation too: an earlier version may have recorded it without.
+      invocation: {
+        ...(resumeSnapshot.unfinishedInvocations?.get(
+          nodeInvocationKey(scopeName, ctx.loopGroupPath)
+        )?.invocation ?? newNodeInvocation(ctx.loopGroupPath)),
+        fanOutPath: instanceFanOutPath(scope, snapshot),
+      },
     }),
     diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
   };
@@ -209,8 +217,6 @@ function instanceRunContext(
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    configuredCommandFolder: ctx.configuredCommandFolder,
-    issueContext: ctx.issueContext,
     persistScope: ctx.persistScope,
     itemScope: ctx.itemScope,
     workflowPersistSessions: ctx.workflowPersistSessions,
@@ -234,10 +240,7 @@ function instanceRunContext(
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
     loopGroupPath: ctx.loopGroupPath,
-    fanOutPath: [
-      ...ctx.fanOutPath,
-      { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
-    ],
+    fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
     loopBodyScopes: [],
@@ -365,9 +368,9 @@ async function settleInstance(
   };
   const failed = [...instanceCtx.nodeOutputs.values()].filter(o => o.state === 'failed');
   if (failed.length > 0) {
-    const providerFailure = aggregateProviderFailure(
-      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(
-        ({ output }) => output.providerFailure
+    const forwarded = aggregateProviderFailure(
+      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(({ output }) =>
+        forwardedFailure(output)
       ),
       Date.now(),
       instanceCtx.providerLimitDeadline
@@ -376,7 +379,7 @@ async function settleInstance(
       status: 'failed',
       output: '',
       error: failed[0].error ?? 'composed instance node failed',
-      ...(providerFailure !== undefined ? { providerFailure } : {}),
+      ...forwarded,
       ...instanceUsage,
     };
     return recordInstanceTerminal(
@@ -386,7 +389,7 @@ async function settleInstance(
         status: 'failed',
         error: outcome.error ?? 'composed instance node failed',
         failureKind: 'child_failed',
-        ...(providerFailure !== undefined ? { providerFailure } : {}),
+        ...forwarded,
       },
       'failed and its terminal state could not be stored'
     );
@@ -471,12 +474,14 @@ function keptFailure(
     nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
   )?.lifecycle;
   if (lifecycle?.status !== 'failed' || !scope.pass.keepsFailure(ordinal)) return undefined;
-  const { error, providerFailure } = lifecycle;
+  const { error, providerFailure, failureProvider, failureCredential } = lifecycle;
   return {
     status: 'failed',
     output: '',
     error,
-    ...(providerFailure !== undefined ? { providerFailure } : {}),
+    providerFailure,
+    failureProvider,
+    failureCredential,
   };
 }
 

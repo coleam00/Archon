@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { toolCallAttentionContract } from './tool-call-attention.contract';
 /**
  * Integration tests: workflow-run queries that behave differently on a REAL Postgres
@@ -12,6 +13,7 @@ import { toolCallAttentionContract } from './tool-call-attention.contract';
  * - run ids are a uuid column, so a short-id prefix lookup must compare them as text;
  *   Postgres has no LIKE operator for uuid, and a lookup by an id that is no uuid finds no
  *   run where Postgres would refuse the comparison.
+ * - a metadata merge locks its row, so an overlapping merge waits for it. SQLite has no row lock.
  *
  * Opt-in via ARCHON_TEST_PG_URL (postgres://user:pass@host:port/db). The test creates
  * and drops its own scratch database; the database named in the URL is only used to
@@ -20,6 +22,8 @@ import { toolCallAttentionContract } from './tool-call-attention.contract';
 import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test';
 import type { Pool as PgPool } from 'pg';
 import { currentExecutionOwner } from '@archon/workflows/store';
+import { lockWaiters } from '../test/lock-waiters';
+import type { TransactionQuery } from './resource-slots';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
 const realPaths = await import('@archon/paths');
@@ -49,6 +53,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
   let admin: PgPool;
   let db: import('./adapters/postgres').PostgresAdapter;
   let workflows: typeof import('./workflows');
+  let mergePatch: (query: TransactionQuery, id: string, patch: object) => Promise<unknown>;
   let conversationId: string;
   let scratchUrl: string;
 
@@ -74,6 +79,15 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }));
 
     workflows = await import('./workflows');
+    const { mergeMetadata } = await import('./metadata-merge');
+    mergePatch = (query, id, patch) =>
+      mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
+        `UPDATE remote_agent_workflow_runs
+            SET metadata = ${postgresDialect.jsonMerge('metadata', 2)} WHERE id = $1`,
+        [id, JSON.stringify(patch)],
+        { query }
+      );
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
        VALUES ('test', 'metadata-merge') RETURNING id`
@@ -241,6 +255,64 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     await workflows.updateWorkflowRun(id, { metadata: { b: 2 } });
     expect(workflowWarnings.mock.calls.length).toBe(warnings);
     expect(await storedMetadata(id)).toEqual({ a: 1, b: 2 });
+  });
+
+  test('two overlapping merges on one run keep both keys, and only the first replaces the old value', async () => {
+    const id = await seed('running', {});
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      '[1]',
+      id,
+    ]);
+    workflowWarnings.mockClear();
+
+    let second: Promise<void> | undefined;
+    await db.withTransaction(async query => {
+      await mergePatch(query, id, { a: 1 });
+      second = workflows.updateWorkflowRun(id, { metadata: { b: 2 } });
+      // Awaited below; this keeps a failed wait for the lock from leaving it unhandled.
+      second.catch(() => undefined);
+      await lockWaiters(db, 1);
+    });
+    await second;
+
+    expect(await storedMetadata(id)).toEqual({ a: 1, b: 2 });
+    // The UPDATE alone keeps both keys. The lock taken by the read before it is what makes the
+    // second merge see the first one's object, not the array that one replaced.
+    expect(
+      workflowWarnings.mock.calls.filter(([, message]) => message === 'db.metadata_not_object')
+    ).toEqual([[replaced(id), 'db.metadata_not_object']]);
+  });
+
+  test('a merge on its own holds its row lock until it writes', async () => {
+    const { mergeMetadata } = await import('./metadata-merge');
+    const id = await seed('running', {});
+    // The lock writes its transaction's id to the row's xmax, so the UPDATE finds its own id
+    // there only when the read and the write share a transaction.
+    await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
+      `UPDATE remote_agent_workflow_runs
+          SET metadata = jsonb_build_object('locked', xmax::text = pg_current_xact_id()::text)
+        WHERE id = $1`,
+      [id]
+    );
+    expect(await storedMetadata(id)).toEqual({ locked: true });
+  });
+
+  test("a merge inside a caller's transaction is undone with it", async () => {
+    const id = await seed('running', { kept: true });
+    const undone = new Error('the caller failed');
+    await expect(
+      db.withTransaction(async query => {
+        await mergePatch(query, id, { a: 1 });
+        const { rows } = await query<{ metadata: unknown }>(
+          'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
+          [id]
+        );
+        expect(rows).toEqual([{ metadata: { kept: true, a: 1 } }]);
+        throw undone;
+      })
+    ).rejects.toBe(undone);
+    expect(await storedMetadata(id)).toEqual({ kept: true });
   });
 
   test('resuming an interrupted run removes its stop reason and error keys', async () => {

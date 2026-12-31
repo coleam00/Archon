@@ -28,19 +28,35 @@ import {
   registeredProjectKeyForPath,
   resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
-import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
+import {
+  type BindingRefusal,
+  bindingRefusal,
+  judgeDelivery,
+  knownUserIn,
+  refusalText,
+} from './binding-acceptance';
 import type { WorkflowHost } from './host-store';
 import { findOrRegisterCodebase } from './resource-start-host';
 import type { ClockTime } from './clock-times';
 import { triggerRevision } from './run-ended';
 import { deliveryReceiptId } from './seen-markers';
-import { firedSource } from './trigger-files';
+import { firedSource, onBindingOf } from './trigger-files';
+
+/**
+ * Why a fire was refused: the binding cannot start as asked, its delivery id was used with other
+ * inputs, or it asks for priority and names no item, which is a wrong use of the flag.
+ */
+export type FireRefusalCode = 'fire_refused' | 'delivery_conflict' | 'priority_without_item';
 
 /** A fire that cannot be recorded as asked, with why. Nothing was recorded or started. */
 export class FireRefusedError extends Error {
   /** The message without its remedy, for a caller that gives one of its own. */
   readonly problem: string;
-  constructor(message: string, options?: ErrorOptions & { problem?: string }) {
+  constructor(
+    readonly code: FireRefusalCode,
+    message: string,
+    options?: ErrorOptions & { problem?: string }
+  ) {
     super(message, options);
     this.name = 'FireRefusedError';
     this.problem = options?.problem ?? message;
@@ -96,14 +112,19 @@ export function fireConfig(json: unknown): TriggerConfig {
   return value.data;
 }
 
+function refusedFire(refusal: BindingRefusal): FireRefusedError {
+  return new FireRefusedError('fire_refused', refusalText(refusal), {
+    problem: `${refusal.problem}.`,
+  });
+}
+
 /** A start runs as its binding's user, so a fire of one naming an unknown user is refused. */
 export async function assertKnownRunAsUser(
   host: { records: { users: Pick<WorkflowHost['records']['users'], 'getUserById'> } },
   config: TriggerConfig
 ): Promise<void> {
   const refusal = await bindingRefusal(config.binding, knownUserIn(host.records.users));
-  if (refusal !== null)
-    throw new FireRefusedError(refusalText(refusal), { problem: `${refusal.problem}.` });
+  if (refusal !== null) throw refusedFire(refusal);
 }
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
@@ -113,19 +134,32 @@ function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): str
 }
 
 /**
- * A fire has no ended or asking run to take the checkout from; starting the stage anyway would
- * cut it from the base branch, which is the one place such a binding must never run.
+ * A fire has no ended, failed or asking run to take the checkout from; starting the stage
+ * anyway would cut it from the base branch, which is the one place such a binding must never run.
  */
-function assertOwnCheckout(file: string, { on, binding }: TriggerConfig): void {
-  const { workflowName } = binding.launch;
-  if (on?.runEnded?.checkout !== undefined)
-    throw new FireRefusedError(
-      `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
-    );
-  if (on?.asksSettled?.checkout !== undefined)
-    throw new FireRefusedError(
-      `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
-    );
+function assertOwnCheckout(file: string, config: TriggerConfig): void {
+  const source = onBindingOf(file, config);
+  if (source?.trigger.checkout === undefined) return;
+  const { workflowName } = config.binding.launch;
+  switch (source.kind) {
+    case 'runEnded':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
+      );
+    case 'asksSettled':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(source.trigger.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
+      );
+    case 'runFailed':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run that failed (on.runFailed.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the checkout: the failed run, or, when metadata.checkout_handoff.lane in archon workflow get <failed-run-id> --json is 'copy', the run in metadata.checkout_handoff.runId. Pass an --input <name>=<value> for each input the file maps (${mappedNames(source.trigger.inputs)}): --adopt carries the checkout, not the inputs. Read the failed run's inputs from archon workflow get <failed-run-id> --json and the item's answers from archon workflow runs --item <key> --json.`
+      );
+    default:
+      source satisfies never;
+  }
 }
 
 /**
@@ -153,9 +187,11 @@ async function inheritedItemKey(
   const on = `This run is on item '${item.key}' in project '${await named(item.projectKey)}'`;
   if (project === null)
     throw new FireRefusedError(
+      'fire_refused',
       `${on}, but the fired start's checkout (${cwd}) is not a registered project, so it cannot be that item's project. The start cannot inherit the item: pass --item <key> to name its item there, or --no-item to start it on no item.`
     );
   throw new FireRefusedError(
+    'fire_refused',
     `${on}, but the fired start runs in project '${await named(project)}'. An item belongs to one project, so the start cannot inherit it: pass --item <key> to name its item there, or --no-item to start it on no item.`
   );
 }
@@ -164,6 +200,7 @@ async function inheritedItemKey(
 function assertPriorityItem(itemKey: string | undefined): asserts itemKey is string {
   if (itemKey === undefined)
     throw new FireRefusedError(
+      'priority_without_item',
       '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
     );
 }
@@ -204,6 +241,7 @@ export function boundItemKey(
   );
   if (!mapped.ok)
     throw new FireRefusedError(
+      'fire_refused',
       `Binding '${binding.bindingId}' names its item from the fire's --inputs or --input, but its ${mapped.reason}. Nothing was recorded or started.`
     );
   return mapped.key;
@@ -325,15 +363,15 @@ export async function fireBinding(
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   const sourceActor = firedBy(caller, config);
-  // A redelivery keeps the binding snapshot of its first acceptance, so today's users
-  // must not turn a recorded delivery into a failure; the store answers replay or
-  // conflict for it. This lookup is the only run-as gate before persistence. It holds
-  // because receipts are never deleted: retention would let a vanished receipt pass
-  // here as an unvalidated first acceptance.
-  const recorded =
-    deliveryId !== null &&
-    (await store.hasStartReceiptForDelivery(config.sourceInstanceId, deliveryId));
-  if (!recorded) await assertKnownRunAsUser(host, config);
+  const { recorded, refusal } = await judgeDelivery(
+    { sourceInstanceId: config.sourceInstanceId, deliveryId },
+    [config.binding],
+    {
+      isKnownUser: knownUserIn(host.records.users),
+      hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
+    }
+  );
+  if (refusal !== null) throw refusedFire(refusal);
   const startOverrides = await fire.startOverrides?.(recorded);
   const { cwd } = config.binding.launch;
   const itemKey = await fireItemKey({
@@ -376,6 +414,7 @@ export async function fireBinding(
   } catch (error) {
     if (error instanceof SourceReceiptDigestConflictError)
       throw new FireRefusedError(
+        'delivery_conflict',
         `Delivery ID '${deliveryId}' was already used with different inputs`,
         { cause: error }
       );

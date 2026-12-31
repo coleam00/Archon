@@ -58,7 +58,12 @@ import {
   retireRunFiles,
   updateWorkflowRunMetadataIfPending,
 } from '../db/workflow-run-writes';
-import { listEndedRuns } from '../db/workflow-run-lists';
+import {
+  countRuns,
+  listEndedRuns,
+  listOpenRunCandidates,
+  listRuns,
+} from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
@@ -100,6 +105,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
+import { recordedRunInputs, workflowOfRun } from './rebuild-reads';
 import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
 import { heldStartProjectKey, heldStartReads } from './held-item-starts';
 import { startProject } from './start-project';
@@ -258,7 +264,7 @@ async function itemIn(
 /**
  * The refused starts listed on their own item that still stop it, each placed in its project
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
- * listed, not one the item moved on from, one that work on the item holds, or one an end holds
+ * listed, not one later work replaced, one that work on the item holds, or one an end holds
  * over. One whose item does not resolve has no standing and is listed, as is one that names no
  * item, which `listStoredRefusedStarts` alone decides.
  */
@@ -276,7 +282,8 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
             itemId: item.id,
           });
     if (standing !== null && standing.state !== 'outstanding') continue;
-    starts.push({ ...start, codebase, item });
+    const laterRun = standing?.laterRun ?? null;
+    starts.push({ ...start, laterRun, codebase, item });
   }
   return starts;
 }
@@ -360,6 +367,20 @@ export function createWorkflowStore(): IWorkflowStore {
   const asksSettledStarts = createAsksSettledStarts({
     ...onBindingDeps(itemsDb.getItem),
     getItemAsk: itemAsksDb.getItemAsk,
+    runInputsOf: async runId => {
+      const run = await workflowDb.getWorkflowRun(runId);
+      if (!run) return { unreadable: `run '${runId}', which left the asks, no longer exists` };
+      return recordedRunInputs(run, {
+        endedWorkflow: ended =>
+          workflowOfRun(
+            {
+              deps: { loadConfig: loadMergedConfig, providers: providerRegistry },
+              records: { codebases: codebaseDb },
+            },
+            ended
+          ),
+      });
+    },
   });
   return {
     ...createSqlStateDocumentStore(() => connection.getDatabase()),
@@ -424,7 +445,9 @@ export function createWorkflowStore(): IWorkflowStore {
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     listEndedRuns,
-    findOpenWorkRuns: workflowDb.findOpenWorkRuns,
+    countRuns,
+    listOpenRunCandidates,
+    listRuns,
     getItemRuns: itemsDb.getItemRuns,
     getItem: itemsDb.getItem,
     listItemRulings: itemRulingsDb.listItemRulings,

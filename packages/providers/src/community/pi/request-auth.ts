@@ -222,8 +222,8 @@ function substitutePart(
  * `<homedir>/.pi/agent/models.json`. Replicated here (rather than imported
  * from `@earendil-works/pi-coding-agent`) to keep this module's module-load
  * side effects off Pi's `dist/config.js` — that file reads `package.json`
- * next to `process.execPath` at module load, which crashes compiled Archon
- * binaries at startup (v0.3.7 symptom, see provider.ts header note).
+ * next to `process.execPath` at module load, which crashes the compiled Pi
+ * plugin at startup (see provider.ts header note).
  */
 export function getUserModelsPath(): string {
   const envDir = process.env.PI_CODING_AGENT_DIR?.trim();
@@ -310,12 +310,16 @@ function stripPiJsonComments(raw: string): string {
 
 const AUTH_HEADER_NAMES = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'];
 
-/** Strip the entry's own credentials, and its models' and overrides', so the delivered one wins. */
+/**
+ * Strip the entry's own credentials, and those of every object one level inside its blocks (its
+ * models and each kind of model override), so the delivered one wins. Pi owns the names of those
+ * blocks and adds new ones, so none is named here.
+ */
 function removeCompetingAuth(providerEntry: Record<string, unknown>): void {
-  const { models, modelOverrides } = providerEntry;
-  const overrides =
-    modelOverrides && typeof modelOverrides === 'object' ? Object.values(modelOverrides) : [];
-  for (const entry of [providerEntry, ...(Array.isArray(models) ? models : []), ...overrides]) {
+  const nested = Object.values(providerEntry).flatMap((block): unknown[] =>
+    block && typeof block === 'object' ? Object.values(block) : []
+  );
+  for (const entry of [providerEntry, ...nested]) {
     if (entry && typeof entry === 'object') removeAuth(entry as Record<string, unknown>);
   }
 }

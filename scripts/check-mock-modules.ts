@@ -84,7 +84,7 @@ function owningConfig(root: string, file: string): string {
   }
 }
 
-function isMockModuleCall(node: ts.Node): node is ts.CallExpression {
+export function isMockModuleCall(node: ts.Node): node is ts.CallExpression {
   return (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&

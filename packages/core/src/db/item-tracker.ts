@@ -330,8 +330,7 @@ export async function activateTrackerDestination(
 }
 
 export type TrackerPassClaim =
-  | { claimed: true }
-  | { claimed: false; heldBy: ProcessOwner; since: string };
+  { claimed: true } | { claimed: false; heldBy: ProcessOwner; since: string };
 
 interface TrackerPassRow {
   /** The process running the pass and when it took it; absent when no pass runs. */

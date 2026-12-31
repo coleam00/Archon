@@ -430,9 +430,7 @@ function mapCompactionEnd(
  * independently without reaching into the generator's closure.
  */
 export type BridgeQueueItem =
-  | { kind: 'chunk'; chunk: MessageChunk }
-  | { kind: 'done' }
-  | { kind: 'error'; error: Error };
+  { kind: 'chunk'; chunk: MessageChunk } | { kind: 'done' } | { kind: 'error'; error: Error };
 
 /** Attach the structured output to the result and log which channel produced it. */
 function attachStructuredOutput(
@@ -653,7 +651,7 @@ export async function* bridgeSession(
   };
   // A wedged session can ignore abort(): prompt() never settles and no event arrives.
   // Waking the loop lets it throw and run the cleanup below, which releases the
-  // session, the extension turn, and the caller's concurrency slot before a retry.
+  // session and the extension turn.
   const onAbortSignal = (): void => {
     onAbort();
     queue.push({ kind: 'error', error: new Error('Query aborted') });

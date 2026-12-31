@@ -103,11 +103,16 @@ const host = {
 const writeStdout = mock(async (value: string) => {
   output.push(JSON.parse(value));
 });
-mock.module('../utils/stdout', () => ({ writeStdout }));
+const realStdout = { ...(await import('../utils/stdout')) };
+mock.module('../utils/stdout', () => ({
+  ...realStdout,
+  writeStdout,
+  writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, writeStdout),
+}));
 const realNativeSchedule = await import('../triggers/native-schedule');
 let fingerprint: string | undefined = 'engine';
-const realEngineFingerprint = await import('../utils/engine-fingerprint');
-mock.module('../utils/engine-fingerprint', () => ({
+const realEngineFingerprint = await import('@archon/paths/engine-fingerprint');
+mock.module('@archon/paths/engine-fingerprint', () => ({
   ...realEngineFingerprint,
   engineFingerprint: () => fingerprint,
   recordLoadedEngine: () => undefined,
@@ -470,6 +475,19 @@ test('schedule installation failure is reported with a nonzero exit', () =>
     install.mockRejectedValueOnce(new Error('service not registered'));
     expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(1);
     expect(output[0]).toMatchObject({ ok: false, error: 'service not registered' });
+  }));
+
+test('schedule installation beside a job that differs is refused', () =>
+  onPlatform('darwin', async () => {
+    install.mockRejectedValueOnce(
+      new realNativeSchedule.ScheduleDiffersError('another job is installed')
+    );
+    await expect(
+      workflowWakeScheduleCommand(['schedule', 'install'], { json: true })
+    ).rejects.toMatchObject({
+      refusal: { code: 'schedule_differs', message: 'another job is installed' },
+      print: { beside: { action: 'wake' } },
+    });
   }));
 
 test('schedule installs on Windows with a one-minute default and status reports the job', () =>
@@ -1661,6 +1679,9 @@ function refuseObservedStart(fault?: Error): void {
         refusal: { reason: 'launch_preparation_failed', problem: 'the workflow is gone' },
         causedBy: null,
         restartOf: null,
+        timer: false,
+        standsAlone: false,
+        laterRun: null,
         retryable: true,
       })
     );

@@ -55,7 +55,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--cwd <path>',
-    description: 'Override working directory (default: current directory)',
+    description:
+      'The directory to work in (default: the current directory). A relative path in a flag\nor an argument is read from it',
     owners: [],
   },
   {
@@ -94,13 +95,14 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--stubs <path>',
-    description: 'YAML node-output map for the dry run',
+    description:
+      'YAML node-output map for the dry run; a relative path is read from the checkout root',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--stubs-init <path>',
     description:
-      'Write a dry-run stub scaffold and exit; omits child workflows.\n' +
+      'Write a dry-run stub scaffold and exit; omits child workflows.\nA relative path is read from the checkout root.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
@@ -167,16 +169,6 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
-    spec: '--status <status>',
-    description: 'Only runs in one status (running, completed, failed, ...)',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
-    spec: '--item <key>',
-    description: "Read the item's runs, open questions and answers",
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
     spec: '--item <key>',
     description: 'The item to wait on: its live runs, and its starts still waiting to run',
     owners: [{ command: 'workflow', subcommand: 'wait' }],
@@ -195,12 +187,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--priority',
     description: "Give the start's item priority once, when the fire is accepted",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
-  },
-  {
-    spec: '--open',
-    description:
-      'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--limit <n>',
@@ -303,7 +289,7 @@ export function groupEntry(
 
 /**
  * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
- * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ * `--from, --from-branch <name>`, or `ref` in `--ref <ref>`.
  */
 export function flagsIn(spec: string): string[] {
   return (

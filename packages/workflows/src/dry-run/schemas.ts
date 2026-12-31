@@ -10,6 +10,14 @@ import {
 import { workflowNoticeDataSchema } from '../workflow-notice';
 import { dryRunFireSchema } from './fires';
 
+// The result is what a dry run shows, its secrets masked, so a text here can be longer than
+// the wait or notice it came from allows, and an option id can hold `[REDACTED]`. The limits
+// on both were checked where the wait was resolved and the notice emitted.
+const shownNoticeSchema = workflowNoticeDataSchema.extend({
+  text: z.string(),
+  labels: z.record(z.string(), z.string()),
+});
+
 /**
  * Where a node's provider/model will come from at run time.
  *
@@ -73,8 +81,10 @@ const dryRunTraceBaseSchema = z.object({
   attentionAsk: z
     .object({
       form: attentionFormSchema,
-      options: z.array(attentionOptionSchema.omit({ value: true })).optional(),
-      recommendation: attentionRecommendationSchema.optional(),
+      options: z
+        .array(attentionOptionSchema.omit({ value: true }).extend({ id: z.string() }))
+        .optional(),
+      recommendation: attentionRecommendationSchema.extend({ option: z.string() }).optional(),
       labels: attentionLabelsSchema.optional(),
       other: z.literal(true).optional(),
     })
@@ -132,7 +142,7 @@ export const dryRunResultSchema = z.object({
   toleratedMissingStubs: z.array(z.string()),
   unusedStubs: z.array(z.string()),
   /** The notices executed code emitted, in order. None was sent. */
-  notices: z.array(workflowNoticeDataSchema),
+  notices: z.array(shownNoticeSchema),
   /** The trigger fires executed code asked for, in order. None was sent, so nothing started. */
   fires: z.array(dryRunFireSchema),
   summary: z.string().optional(),

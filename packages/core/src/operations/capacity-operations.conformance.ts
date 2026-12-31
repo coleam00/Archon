@@ -8,8 +8,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import type { ResourceStartIntent } from '@archon/workflows/schemas/resource-start';
-import { listProviderAttemptHolders, tryAdmitProviderAttempt } from '../db/provider-attempts';
+import type { z } from 'zod';
+import { tryAdmitProviderAttempt } from '../db/provider-attempts';
+import type { listCapacityResultSchema } from './capacity-operations';
 import type { ConformanceHost } from './operation.conformance';
+
+type CapacityList = z.infer<typeof listCapacityResultSchema>;
 
 /** The capacity operations' fixtures, over the install `host` opens. */
 export function capacityConformance(host: ConformanceHost): void {
@@ -72,7 +76,7 @@ export function capacityConformance(host: ConformanceHost): void {
       ]);
       expect(await call('capacityList', { resource: 'listed' })).toEqual({
         ok: true,
-        result: { resources: slots },
+        result: { resources: slots, attempts: [] },
       });
       expect(await call('capacitySet', { resource: 'unused', limit: 4 })).toMatchObject({
         ok: true,
@@ -88,7 +92,7 @@ export function capacityConformance(host: ConformanceHost): void {
       };
       expect(await call('capacityList', { resource: 'unused' })).toEqual({
         ok: true,
-        result: { resources: [unused] },
+        result: { resources: [unused], attempts: [] },
       });
       // With no resource named, every slot admission reads and every configured number.
       const everything = await call('capacityList', {});
@@ -98,6 +102,7 @@ export function capacityConformance(host: ConformanceHost): void {
           resources: [...(await host.store.listResourceSlots()), unused].sort((a, b) =>
             a.resource < b.resource ? -1 : 1
           ),
+          attempts: expect.any(Array),
         },
       });
       expect(everything).toMatchObject({
@@ -206,34 +211,75 @@ export function capacityConformance(host: ConformanceHost): void {
       for (const runId of held) expect(await statusOf(runId)).toBe('running');
     });
 
-    test('a release frees an attempt this host cannot prove gone, and refuses one still running here', async () => {
-      const attempted = async (attemptId: string, host = currentProcessOwner.host) =>
+    test('a listed attempt is released by its id, unless its process still runs here', async () => {
+      const provider = 'conformance';
+      const admitAttempt = async (owner: Partial<typeof currentProcessOwner> = {}) => {
+        const attemptId = crypto.randomUUID();
         expect(
           await tryAdmitProviderAttempt({
-            provider: 'conformance',
+            provider,
             capacity: 2,
             attemptId,
-            owner: { ...currentProcessOwner, host },
+            owner: { ...currentProcessOwner, ...owner },
           })
         ).toMatchObject({ admitted: true });
-      const local = crypto.randomUUID();
-      const remote = crypto.randomUUID();
-      await attempted(local);
-      await attempted(remote, 'elsewhere');
+        return attemptId;
+      };
+      const listAttempts = async (input: { resource?: string } = {}) => {
+        const listed = await call('capacityList', input);
+        if (!listed.ok) throw new Error(JSON.stringify(listed));
+        return (listed.result as CapacityList).attempts;
+      };
+      const local = await admitAttempt();
+      await admitAttempt({ host: 'elsewhere' });
+
+      const { pid } = currentProcessOwner;
+      const remote = (await listAttempts()).find(
+        attempt => attempt.provider === provider && attempt.owner?.host === 'elsewhere'
+      );
+      if (!remote) throw new Error('The attempt held elsewhere is not listed');
+      // Exact, so the owner's internal `instance` is not published.
+      expect(remote).toEqual({
+        provider,
+        attemptId: expect.any(String),
+        acquiredAt: expect.any(String),
+        owner: { host: 'elsewhere', pid },
+        ownerOnThisHost: false,
+      });
+      // A named resource is never a provider's, so the attempts are left out.
+      expect(await listAttempts({ resource: 'listed' })).toEqual([]);
 
       expect(await call('capacityRelease', { attempt: local })).toMatchObject({
         ok: false,
         refusal: { code: 'owner_running', message: expect.stringContaining(local) },
       });
-      expect(await call('capacityRelease', { attempt: remote })).toEqual({
+      expect(await call('capacityRelease', { attempt: remote.attemptId })).toEqual({
         ok: true,
-        result: { attempt: remote },
+        result: { attempt: remote.attemptId },
       });
-      expect(await call('capacityRelease', { attempt: remote })).toMatchObject({
+      expect(await call('capacityRelease', { attempt: remote.attemptId })).toMatchObject({
         ok: false,
-        refusal: { code: 'unknown_attempt', message: expect.stringContaining(remote) },
+        refusal: { code: 'unknown_attempt', message: expect.stringContaining(remote.attemptId) },
       });
-      expect((await listProviderAttemptHolders()).map(holder => holder.attemptId)).toContain(local);
+      const left = await listAttempts();
+      expect(left.map(attempt => attempt.attemptId)).not.toContain(remote.attemptId);
+      expect(left.find(attempt => attempt.attemptId === local)).toMatchObject({
+        ownerOnThisHost: true,
+      });
+
+      // A corrupt owner record blocks every later admission for its provider, so it comes last.
+      const corrupt = await admitAttempt({ pid: -999999 });
+      expect((await listAttempts()).find(attempt => attempt.attemptId === corrupt)).toEqual({
+        provider,
+        attemptId: corrupt,
+        acquiredAt: expect.any(String),
+        owner: null,
+        invalidOwner: expect.stringMatching(/\S/),
+      });
+      expect(await call('capacityRelease', { attempt: corrupt })).toEqual({
+        ok: true,
+        result: { attempt: corrupt },
+      });
     });
   });
 }

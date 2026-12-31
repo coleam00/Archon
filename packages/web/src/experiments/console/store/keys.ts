@@ -1,5 +1,7 @@
 /** Centralized cache key constructors. Refactoring key shape = one file. */
 
+import type { RunsTabQuery } from '../primitives/run';
+
 /** A scope is either the literal 'all' or a project id. Encoded as a string. */
 export type Scope = string;
 export const ALL_SCOPE = 'all';
@@ -7,6 +9,9 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
+const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
+
+const ATTENTION = 'attention';
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 
@@ -14,18 +19,16 @@ export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
   workflows: (cwd: string): string => `workflows:${cwd}`,
-  worktrees: (projectId: string): string => `worktrees:${projectId}`,
-  runsAttention: 'runs:attention' as const,
   /**
-   * One project's attention list as the server selects it; under `runs:attention`, so whatever
+   * The install's attention list, which the rail reads on every page. Outside `runs`, so node
+   * and iteration events do not refetch it (`lib/changes.ts` says what does).
+   */
+  attention: ATTENTION,
+  /**
+   * One project's attention list as the server selects it; under `attention`, so whatever
    * refetches the install's list refetches it too.
    */
-  projectAttention: (projectId: string): string => `runs:attention:project:${projectId}`,
-  /**
-   * The install's attention list as the rail counts it, on every page; attention and run status
-   * events refetch it, node events do not.
-   */
-  railAttention: 'rail:attention' as const,
+  projectAttention: (projectId: string): string => `${ATTENTION}:project:${projectId}`,
   /**
    * Every item of a project: the board's columns, decision strip, work orders, Merged column and
    * Table and the overview's numbers all read it. Run and attention events refetch `board:*`.
@@ -47,7 +50,13 @@ export const K = {
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
-  runs: (scope: Scope): string => `runs:${scopeKey(scope)}`,
+  /** The prefix of every run list of a scope, to refetch them all; no read uses it as its key. */
+  runs,
+  /** One page of a runs tab. */
+  runsTab: (scope: Scope, q: RunsTabQuery): string =>
+    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+  /** The runs of a scope that have not ended, whatever a tab or a search shows. */
+  activeRuns: (scope: Scope): string => `${runs(scope)}:active`,
   run: (id: string): string => `run:${id}`,
   /**
    * The graph of the workflow a run ran. Not under `run:`, which every live event refetches.
@@ -62,8 +71,6 @@ export const K = {
   projectForge: (projectId: string): string => `project-forge:${projectId}`,
   messages: (conversationId: string): string => `messages:${conversationId}`,
   conversations: (projectId: string): string => `conversations:${projectId}`,
-  countsGlobal: 'counts:global' as const,
-  pendingRuns: 'pendingRuns' as const,
   envVars: (projectId: string): string => `envVars:${projectId}`,
   artifacts: (runId: string): string => `artifacts:${runId}`,
   // Installation-wide settings surfaces (static keys — one row each).

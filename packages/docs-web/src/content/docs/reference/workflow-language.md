@@ -83,7 +83,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 | `container` | `enabled`, and `write_back: approve` or `auto`; see [containers](/guides/container-isolation/) |
 | `mutates_checkout` | `false` lets several runs work in one checkout at once; see [runs that share a folder](#runs-that-share-a-folder). Default `true`: one run at a time |
 | `resource` | A named slot each run holds, such as `resource: build` or `{ name: build, capacity: 3 }`. Starts queue while it is full; `--no-queue` refuses instead |
-| `requires` | `[github]` refuses the run unless the user who starts it connected a GitHub identity. Checked only where users connect their own |
+| `requires` | `[github]` refuses to start or resume a run unless the user it runs as connected a GitHub identity, whoever resumes it. Checked only where users connect their own |
 | `observes` | `true` says that the runs watch an item without being a stage of it; see [items and stages](/guides/items-and-stages/) |
 | `tags` | Labels. Archon gives them no meaning |
 | `display` | Words and pictures for the pack graph. Never changes a run |
@@ -126,7 +126,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
 | `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
-| `fan_out` | `include`, `workflow` | One copy for each item of a list |
+| `fan_out` | `include`, `workflow` | One copy for each item of a list. `items` is a JSON array from a step's output (`items: $files.output`) or a workflow input (`items: $INPUTS.areas`); see [run once per item](/guides/composition/#run-once-per-item-of-a-list) |
 
 ## Common node fields
 
@@ -142,7 +142,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `output_type` | Files the output under a type, so later nodes find it; see [passing data](/reference/variables/#collect-every-output-of-one-type) |
 | `retry` | `max_attempts`, `delay_ms`, `on_error`; see [when a node fails](/guides/failure-and-resume/#retry-a-node) |
 | `always_run` | `true` runs the node again on resume, even when it completed before |
-| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/` |
+| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/`, and a notice in the run's output and transcript names them |
 | `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [asks](/guides/asks/) |
 
 ## Agent node fields
@@ -172,7 +172,7 @@ A `loop` takes `provider`, `model`, `pi`, `allowed_tools`, `denied_tools`, `idle
 
 ## Keys that are wrong
 
-- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing.
+- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing. `archon validate workflows`, `archon workflow list` and `archon workflow run` name the key, and `archon workflow get <id> --verbose` lists the keys a run ignored.
 - **A key of another node kind is an error.** So is a loop setting outside `loop:` or `loop_group:`.
 - **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format` on `loop_group`.
 - A warning belongs to the file that has the key. Validate an included workflow by its own name.
@@ -209,7 +209,7 @@ An input takes these keys:
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
-Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
+Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts names it does not declare. `--input`, `--input-file`, `trigger fire --inputs` and `runStart` take only a name that starts with a letter or `_` and then has letters, digits, `_` and `-`; any other name is refused before the start is recorded. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
 `returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, [asks](/guides/asks/) `asks`, `names`, `options` and `other`, and [items and stages](/guides/items-and-stages/) the rest.
 

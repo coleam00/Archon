@@ -28,6 +28,7 @@ import type { ConfiguredBinding, SplitSourceConfig } from '@archon/workflows/web
 import { getArchonHome } from '@archon/paths';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { refused } from '../utils/print-refusal';
 import type { EventOutcome } from './event';
 import { wakeJobSourcesUses } from './wake-observation';
 import { dropWakeJobSources } from './wake-schedule';
@@ -203,9 +204,10 @@ async function readCarried(
         const key = JSON.stringify([file.kind, file.ids.sourceInstanceId, file.ids.bindingId]);
         const other = carried.get(key);
         if (other !== undefined && !Bun.deepEquals(other.document, file.document))
-          throw new Error(
-            `${other.from} and ${path} both hold ${nameOf(file)}, and differ. Nothing was changed; name the one to move with --from.`
-          );
+          throw refused('event move', {
+            code: 'files_differ',
+            message: `${other.from} and ${path} both hold ${nameOf(file)}, and differ. Nothing was changed; name the one to move with --from.`,
+          });
         carried.set(key, other ?? { ...file, from: path });
       }
     }

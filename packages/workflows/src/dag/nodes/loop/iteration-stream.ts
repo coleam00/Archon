@@ -5,6 +5,7 @@ import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
+import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
@@ -223,8 +224,10 @@ function foldAttempt(run: LoopRun, state: LoopState, turn: AgentAttemptState): v
   for (const id of turn.backgroundTasksIncomplete) state.backgroundTasksIncomplete.add(id);
 }
 
-function recordIterationFailed(run: LoopRun, i: number, error: string, duration: number): void {
+function recordIterationFailed(run: LoopRun, i: number, reason: string, duration: number): void {
   const { ctx, node } = run;
+  // An iteration has no node record of its own to mask it.
+  const error = maskFailureText(reason);
   getWorkflowEventEmitter().emit({
     type: 'loop_iteration_failed',
     runId: ctx.workflowRun.id,
@@ -340,14 +343,13 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
   // $LOOP_PREV_OUTPUT carries the previous iteration's output and is empty on
   // the first iteration (no prior output exists).
-  const { prompt } = substituteWorkflowVariables(
+  return substituteWorkflowVariables(
     run.promptTemplate,
     ctx.workflowRun.id,
     ctx.workflowRun.user_message,
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     state.lastOutput,
     {
       stateDir: ctx.stateDir,
@@ -356,5 +358,4 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
       references: nodeTemplateReferences(run.promptTemplate, ctx),
     }
   );
-  return prompt;
 }

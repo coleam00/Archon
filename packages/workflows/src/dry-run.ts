@@ -12,7 +12,12 @@ import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import {
   resolveRunStartInputs,
   type PackSettingsSource,
@@ -47,6 +52,9 @@ import {
 import { formatDryRunFire } from './dry-run/fires';
 import { dryRunStore, type DryRunState } from './dry-run/store';
 import { simulateNodes } from './dry-run/simulate';
+import { shownDryRunResult } from './dry-run/shown-result';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
+import { configCredentialValues } from './config-credentials';
 
 export {
   dryRunResultSchema,
@@ -198,7 +206,12 @@ function createDryRunContext(
     userMessage: options.userMessage,
     cwd: options.cwd,
     execWorkspace: options.execWorkspace ?? options.cwd,
-    sourceRoots: options.sourceRoots ?? liveSourceRoots(options.cwd),
+    sourceRoots:
+      options.sourceRoots ??
+      liveSourceRoots(
+        options.cwd,
+        options.config ? workflowSourceConfigFrom(options.config) : DEFAULT_WORKFLOW_SOURCE_CONFIG
+      ),
     stubs: options.stubs ?? {},
     iterationStubs: options.iterationStubs ?? {},
     checkoutProducers: collectCheckoutProducers(options.workflow.nodes),
@@ -250,7 +263,7 @@ export class DryRunProbeTreeSurvivedError extends Error {
   }
 }
 
-/** A walk's public result, and what only the fixture check reads from the same walk. */
+/** A walk's result, and what only the fixture check reads from the same walk. */
 export interface DryRunSimulation {
   readonly result: DryRunResult;
   /**
@@ -262,10 +275,21 @@ export interface DryRunSimulation {
   readonly computed: ReadonlyMap<string, JsonValue>;
 }
 
+/**
+ * Simulate a workflow and return what an operator may see of it. Only executed code can read
+ * a secret, so a simulation of stubs alone is returned as it is.
+ */
 export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResult> {
-  return (await simulateWorkflow(options)).result;
+  const { result } = await simulateWorkflow(options);
+  return options.execCode
+    ? shownDryRunResult(result, configCredentialValues(options.config ?? {}))
+    : result;
 }
 
+/**
+ * The simulation as it ran, for a caller that compares values: failure reasons are masked, and
+ * outputs and resolved text are not. What it shows of those goes through `shownDryRunResult`.
+ */
 export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSimulation> {
   const iterationStubs = dryRunIterationStubsSchema.parse(options.iterationStubs ?? {});
   assertDisjointStubs(options.stubs ?? {}, iterationStubs);
@@ -298,8 +322,9 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
     const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
-    await runWithRunRepository(repository, () =>
-      simulateNodes(options.workflow.plan, outputs, ctx)
+    const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
+    await runWithSecrets(secrets, () =>
+      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
     );
     notices = await ctx.store.notices();
     fires = await ctx.store.fires();

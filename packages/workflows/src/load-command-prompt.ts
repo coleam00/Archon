@@ -1,10 +1,5 @@
 import { createLogger } from '@archon/paths';
-import type { WorkflowDeps } from './deps';
-import {
-  liveSourceRoots,
-  workflowSourceConfigForRoots,
-  type WorkflowSourceRoots,
-} from './workflow-source';
+import type { WorkflowSourceRoots } from './workflow-source';
 import { isValidCommandName } from './command-validation';
 import type { LoadCommandResult } from './schemas';
 import { commandProblem, resolveCommand } from './command-resolution';
@@ -17,33 +12,19 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Load command prompt from file.
+ * Load a command's prompt from its file.
  *
- * Two directories are in play and they are not interchangeable. `cwd` is the workspace
- * the run acts on: it owns config, and it is where a `commands.folder` setting is read
- * from. `sourceRoots` is where the command TEXT lives — the authoring checkout, or a
- * run's frozen capture of it. They describe the same place for an ordinary in-place run
- * and differ whenever a workflow authored in one checkout executes against another.
- * Passing `cwd` for both is what made a workflow's own commands invisible inside its
- * isolated worktree.
- *
- * @param deps - Workflow dependencies (for config loading)
- * @param cwd - Target workspace; owns config only
+ * @param roots - Where the command text lives, with the settings that decide the lookup: a
+ *   run's frozen capture, or live roots carrying the project's config
  * @param commandName - Name of the command (without .md extension)
- * @param configuredFolder - Optional additional folder from config to search
- * @param sourceRoots - Roots to resolve command files under; defaults to reading `cwd` live
+ * @param verifiedFiles - The verified files of a run's capture
  * @returns On success: `{ success: true, content }`. On failure: `{ success: false, reason, message }`.
  */
 export async function loadCommandPrompt(
-  deps: Pick<WorkflowDeps, 'loadConfig'>,
-  cwd: string,
+  roots: WorkflowSourceRoots,
   commandName: string,
-  configuredFolder?: string,
-  sourceRoots?: WorkflowSourceRoots,
   verifiedFiles?: ReadonlySet<string>
 ): Promise<LoadCommandResult> {
-  const roots = sourceRoots ?? liveSourceRoots(cwd);
-  const sourceConfig = sourceRoots && workflowSourceConfigForRoots(sourceRoots);
   // Validate command name first
   if (!isValidCommandName(commandName)) {
     getLog().error({ commandName }, 'invalid_command_name');
@@ -54,20 +35,7 @@ export async function loadCommandPrompt(
     };
   }
 
-  // Opt-out comes from the SOURCE when there is one — a capture carries the settings that
-  // were in force when it was taken, so a resume cannot let the target's `defaults:`
-  // decide whether the bundled scope counts. Falls back to reading `cwd` live.
-  const loadDefaultCommands =
-    sourceConfig?.load_default_commands ?? (await configuredLoadDefaultCommands(deps, cwd));
-
-  // The SOURCE's command folder, when a capture supplied one. `configuredFolder` is the
-  // target's, which is the right answer only for an in-place run — for a captured run it
-  // would search folders the frozen source never used.
-  const command = await resolveCommand(roots, commandName, {
-    commandFolder: sourceConfig?.command_folder ?? configuredFolder,
-    loadDefaultCommands,
-    verifiedFiles,
-  });
+  const command = await resolveCommand(roots, commandName, verifiedFiles);
   if (command.kind === 'found') {
     getLog().debug({ commandName, path: command.path }, 'command_loaded');
     return { success: true, content: command.content };
@@ -88,25 +56,5 @@ export async function loadCommandPrompt(
         message,
       };
     }
-  }
-}
-
-async function configuredLoadDefaultCommands(
-  deps: Pick<WorkflowDeps, 'loadConfig'>,
-  cwd: string
-): Promise<boolean> {
-  try {
-    return (await deps.loadConfig(cwd)).defaults?.loadDefaultCommands ?? true;
-  } catch (error) {
-    const err = error as Error;
-    getLog().warn(
-      {
-        err,
-        cwd,
-        note: 'Default commands will be loaded. Check your .archon/config.yaml if this is unexpected.',
-      },
-      'config_load_failed_using_defaults'
-    );
-    return true;
   }
 }

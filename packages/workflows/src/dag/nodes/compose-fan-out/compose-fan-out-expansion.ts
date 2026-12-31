@@ -21,11 +21,10 @@ import { getLog } from '../../log';
 import { type RunLayersContext } from '../../run-context';
 import { resolveFanOutStaticInputs } from '../fan-out-shared';
 
-/** A composed fan-out failure: the persisted error, its kind, and the platform notice. */
+/** A composed fan-out failure: the error to record and its kind. */
 export interface ComposeFanOutFailure {
   error: string;
   failureKind: NodeFailureKind;
-  notice: string;
 }
 
 function snapshotsDiffer(
@@ -98,7 +97,6 @@ export async function planComposeInstances(
     return {
       error: staticInputs.error,
       failureKind: 'config',
-      notice: `❌ **Composed fan-out failed** (node \`${node.id}\`): ${staticInputs.error}`,
     };
   }
   if ('error' in currentItems) {
@@ -119,7 +117,6 @@ export async function planComposeInstances(
     return {
       error,
       failureKind: 'unknown',
-      notice: `❌ **Composed fan-out blocked** (node \`${node.id}\`): ${error}`,
     };
   }
   return { snapshots };

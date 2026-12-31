@@ -9,7 +9,6 @@
 import type { WorktreeStatusBreakdown } from '@archon/isolation';
 import { isBranchMerged, isPatchEquivalent, toBranchName, toRepoPath } from '@archon/git';
 import type { RepoPath, BranchName } from '@archon/git';
-import type { PrLookup } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
 import {
   getRegisteredPlatformPolicies,
@@ -22,6 +21,7 @@ import * as conversationDb from '../db/conversations';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
 import { ConversationNotFoundError } from '../types';
+import { branchPullRequestReads } from './branch-pull-requests';
 import { getLog } from './cleanup/log';
 import { cleanupFailureMessage } from './cleanup/unverified-checkout';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
@@ -160,7 +160,7 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     getLog().info({ count: environments.length }, 'active_environments_found');
     const sweep = {
       staleDays: STALE_THRESHOLD_DAYS,
-      prStateCache: new Map<string, PrLookup>(),
+      readBranchPullRequests: branchPullRequestReads(),
       remoteTips: sweepRemoteTips(),
       report,
     };

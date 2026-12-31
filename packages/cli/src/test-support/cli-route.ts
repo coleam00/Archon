@@ -14,9 +14,12 @@ import {
   runWorkflowWait,
   type WorkflowRoute,
 } from '../routes/workflow';
-import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
+import { modeOf } from '../accepted-flags';
+import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
+import { answered } from './answered';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
+import type { OperatorOperationName } from '@archon/core/operations/operator-declarations';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
@@ -30,10 +33,10 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     const operations = operatorCliOperations;
-    const operation = operationOf(operations.declarations, route.positionals, route.values);
-    return operation === undefined
-      ? await run(route)
-      : await runOperation(route, operations, operation);
+    const mode = modeOf(route.positionals, route.values);
+    return mode?.kind === 'operation'
+      ? await runOperation(route, operations, mode.name as OperatorOperationName)
+      : await run(route);
   };
 }
 
@@ -113,8 +116,8 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
  * home and caller environment in `env`, with the context `routeContext` builds; its directory
  * is the process's working directory for the call. The CLI's dispatch picks the route from
  * the command; the test names it. Process startup, env files, the error-to-exit-code mapping
- * and the exit drain are not run: a test of those spawns the CLI. A thrown error exits 1 with
- * its message on stderr.
+ * and the exit drain are not run: a test of those spawns the CLI. A refusal is printed as the
+ * CLI prints it (`answered`); any other thrown error exits 1 with its message on stderr.
  */
 export async function runRoute(
   env: NodeJS.ProcessEnv,
@@ -131,7 +134,7 @@ export async function runRoute(
   process.chdir(ctx.cwd);
   const { value, stdout, stderr } = await captureStreams(() =>
     captureCommand({ ARCHON_CLI_COMMAND: cliCommand.ARCHON_CLI_COMMAND, ...env }, async () => {
-      exitCode = await route(ctx);
+      exitCode = await answered(route(ctx), ctx.json === true);
     })
   ).finally(() => process.chdir(previous));
   return {

@@ -1,4 +1,4 @@
-/** Fakes for the `@archon/core/db` modules the workflow commands read and write. */
+/** Fakes for the `@archon/core/db/*` modules the workflow commands read and write. */
 import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
 import { mock } from 'bun:test';
 
@@ -145,7 +145,6 @@ mock.module('@archon/core/db/workflows', () => ({
   updateWorkflowRun: mock(() => Promise.resolve()),
   listWorkflowRuns: mock(() => Promise.resolve([])),
   listDashboardRuns: mockListDashboardRuns,
-  findOpenWorkRuns: mock(() => Promise.resolve([])),
   deleteOldWorkflowRuns: mock(() => Promise.resolve({ runs: [] })),
 }));
 

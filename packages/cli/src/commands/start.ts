@@ -29,6 +29,7 @@ import {
 } from '../utils/detached-run-control';
 import type { PlainExit } from '../utils/exit-codes';
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
+import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 import { inspectedRun } from './trigger-receipt';
 
@@ -132,7 +133,11 @@ async function inspectStart(host: WorkflowHost, id: string): Promise<void> {
   const receipt = await store.getStartReceipt(id);
   if (receipt) return writeJsonLine(await inspectedReceipt(store, receipt));
   const start = await startNamed(store, id);
-  if (!start) throw new Error(`No start and no start receipt has id ${id}.`);
+  if (!start)
+    throw refused('start inspect', {
+      code: 'unknown_start',
+      message: `No start and no start receipt has id ${id}.`,
+    });
   return writeJsonLine(await inspectedStart(store, start));
 }
 

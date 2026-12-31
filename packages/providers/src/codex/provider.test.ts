@@ -56,7 +56,6 @@ import {
 } from '../test/codex-app-server-fake';
 import { CodexProvider } from './provider';
 import { steered } from './turn-messages';
-import * as pluginProcess from '@archon/paths/plugin-process';
 import { TOOL_FREE_THREAD_CONFIG } from './turn-params';
 import type { CodexErrorInfo } from './protocol/v2/CodexErrorInfo';
 import type { ServerNotification } from './protocol/ServerNotification';
@@ -194,35 +193,6 @@ afterAll(() => {
 });
 
 describe('CodexProvider', () => {
-  test.each([false, true])(
-    'a post-result cleanup failure throws without settling (remote=%s)',
-    async remote => {
-      const originalPlatform = process.platform;
-      const stop = spyOn(pluginProcess, 'terminateTree').mockRejectedValue(
-        new Error('cleanup refused')
-      );
-      try {
-        const server = createFakeAppServer();
-        const provider = new CodexProvider((command, args, options) => {
-          Object.defineProperty(process, 'platform', { value: 'linux' });
-          const child = server(command, args, options);
-          Object.defineProperty(child, 'pid', { value: 2_147_483_647 });
-          return child;
-        });
-        const client = remote ? overStreams(() => provider, descriptor) : provider;
-        const chunks: MessageChunk[] = [];
-        const collect = async (): Promise<void> => {
-          for await (const chunk of client.sendQuery('test', '/workspace')) chunks.push(chunk);
-        };
-        await expect(collect()).rejects.toThrow('cleanup refused');
-        expect(chunks.map(chunk => chunk.type)).toEqual(['session', 'result']);
-      } finally {
-        Object.defineProperty(process, 'platform', { value: originalPlatform });
-        stop.mockRestore();
-      }
-    }
-  );
-
   test('a tool received after cancellation must not begin a new side effect', async () => {
     const controller = new AbortController();
     const handler = mock(async () => 'registered');
@@ -269,11 +239,11 @@ describe('CodexProvider', () => {
       turnId: TURN_ID,
       callId: 'call-1',
       namespace: null,
-      tool: 'invoke_workflow',
+      tool: 'runStart',
       arguments: input,
     };
     const tool = (handler: NativeTool['handler']): NativeTool => ({
-      name: 'invoke_workflow',
+      name: 'runStart',
       description: 'Launch a workflow',
       inputSchema: { properties: { prompt: { kind: 'string' } }, required: ['prompt'] },
       handler,
@@ -308,7 +278,7 @@ describe('CodexProvider', () => {
         dynamicTools: [
           {
             type: 'function',
-            name: 'invoke_workflow',
+            name: 'runStart',
             inputSchema: { type: 'object', required: ['prompt'] },
           },
         ],
@@ -385,7 +355,7 @@ describe('CodexProvider', () => {
 
     // A fixed identifier, so a session saved by an older binary still resumes.
     const savedId =
-      'thread-1:archon-codex-tools:52e650d28c71262d384b8b25df7f242c4b99389e782c24f6db7711a2d4375b77';
+      'thread-1:archon-codex-tools:c9b36eead1a5594d852af753365bd5861798c6c0e36fad3079b4e9c9700c1937';
 
     test('a process exit still reports the resumable tool session', async () => {
       const failed = resultOf(
@@ -460,7 +430,7 @@ describe('CodexProvider', () => {
             itemCompleted({
               type: 'dynamicToolCall',
               id: 'failed-call',
-              tool: 'invoke_workflow',
+              tool: 'runStart',
               namespace: null,
               arguments: input,
               ...failure,
@@ -500,7 +470,7 @@ describe('CodexProvider', () => {
       });
       expect(server.processes[0].toolResponses[0].result).toMatchObject({
         success: false,
-        contentItems: [{ text: 'invoke_workflow failed: dispatch unavailable' }],
+        contentItems: [{ text: 'runStart failed: dispatch unavailable' }],
       });
     });
 
@@ -681,22 +651,7 @@ describe('CodexProvider', () => {
         const process = server.processes[0];
         if (chunk.type === 'result') {
           process.send(itemStarted(bg, 'child-thread', 'child-turn'));
-          process.send(
-            itemCompleted(
-              {
-                type: 'agentMessage',
-                moderation: null,
-                id: 'child-reply',
-                text: 'child answer',
-                phase: null,
-                memoryCitation: null,
-                delivery: null,
-                questions: null,
-              },
-              'child-thread',
-              'child-turn'
-            )
-          );
+          process.send(agentMessage('child answer', 'child-reply', 'child-thread', 'child-turn'));
           process.send(turnCompleted('completed', null, TURN_ID, 'child-thread'));
           process.send(itemStarted(subAgentActivity('completed')));
         } else if (

@@ -4,8 +4,10 @@
  */
 import { unmetHoldSchema } from './schemas/hold';
 import { runTimerSchema } from './schemas/item-role';
+import { wayOutFields } from './schemas/run-move';
 import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
+import { restartFromSchema } from './schemas/restart-from';
 import { startIdSchema } from './schemas/start-id';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
@@ -230,11 +232,12 @@ const unreadableItemSchema = z
     run: z.object(heldRunFields),
     reason: runAttentionUnreadableReasonSchema,
     detail: z.string(),
+    ...wayOutFields,
   })
   .meta({
     id: 'AttentionQueueUnreadableItem',
     description:
-      'A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed.',
+      'A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume.',
   });
 
 const ownerLostItemSchema = z
@@ -249,16 +252,14 @@ const ownerLostItemSchema = z
      * host `archon start execute <startId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
-    /**
-     * Set when the run, running or paused, was asked to stop (`runStopRequestSchema`): its executor, which
-     * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
-     */
+    /** Set when the run, running or paused, was asked to stop. */
     stopRequested: runStopRequestSchema.optional(),
+    ...wayOutFields,
   })
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
-      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon start execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
+      'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: `cause` says why it is stuck, `moves` what can be done now (`runResume`, `runAbandon`, or running the start on its machine). A parent paused on an unfinished sub-run is not listed; the sub-run is. A sub-run whose process ran on another host is never listed here, because only that host can prove it gone: see `owner_elsewhere`.',
   });
 
 const ownerElsewhereItemSchema = z
@@ -336,6 +337,11 @@ export const refusedStartSchema = z
      * cause is `restart`): it is started again by restarting that run, not by a trigger.
      */
     restartOf: z.string().optional(),
+    /** A timer made this start, so its rule's next start replaces it; an event did, so nothing does. */
+    timer: z.boolean().optional(),
+    standsAlone: z.boolean().optional(),
+    /** The later run on its item that did not answer it (`standsAlone`); it can then be withdrawn. */
+    laterRun: z.string().optional(),
     /**
      * `archon start retry` can start it again: from the start it recorded, or from the kept
      * message its source refused (`refusalRetryable`). False for a start refused while its
@@ -393,6 +399,8 @@ const stoppedItemSchema = z
      * known outcome or a restart of it was refused, and it starts from its record (`restartFrom`).
      */
     restartable: z.literal(true).optional(),
+    /** As on `run_failed`. A sub-run's stop reads `record` too: `restartable` offers a restart. */
+    restart: restartFromSchema,
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -419,11 +427,8 @@ const runFailedItemSchema = z
         lastFailedAt: z.string(),
       })
       .optional(),
-    /**
-     * Where the run is started again (`restartFrom`): from its record with
-     * `workflow restart`, or, for a run on a pull request's head, from its binding.
-     */
-    restart: z.enum(['record', 'binding']),
+    /** Where the run is started again; `restartFrom` says what each value means. */
+    restart: restartFromSchema,
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
@@ -438,15 +443,10 @@ const refusedStartItemSchema = z
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
-     * that run's stop shows it too): one on another item, or one on this item once a later
-     * step moved it on or its failure ended, or always when the binding itself cannot start, when `binding` names
-     * the file, why and the fix. While a stop on its item is listed, it shows on that stop
-     * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
-     * than a sibling start of the same end, or a later start of the same binding on it, closes it.
-     * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
-     * start, shown once per binding; any later start of that binding, a retry included, closes it.
-     * An operator's start on no item is shown by itself, until it is retried. Either closes too
-     * when an operator withdraws it (`startWithdraw`), which no start on an item does.
+     * that run's stop shows it too): one on another item, or one on this item once that stop no
+     * longer shows it. When the binding itself cannot start, `binding` names the file, why and the
+     * fix. While a stop on its item is listed, it shows on that stop (`refusedStarts`) instead.
+     * `pausedAt` is when it was refused; the description below says what closes it.
      */
     start: refusedStartSchema,
     /**
@@ -460,7 +460,7 @@ const refusedStartItemSchema = z
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `startRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding; a hand start (`runStart`) that names no item is shown by itself, when its caller was answered before it was refused, until it is retried. `startWithdraw` closes one that names no item without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
+      'A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z

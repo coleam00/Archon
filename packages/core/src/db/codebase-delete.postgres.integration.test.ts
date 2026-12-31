@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 import { toBranchName } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { expect, mock, test } from 'bun:test';
@@ -8,6 +9,7 @@ import {
   ActiveWorktreeEnvironmentsError,
 } from './codebase-delete-error';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
+import { lockWaiters } from '../test/lock-waiters';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 
@@ -55,18 +57,7 @@ for (const provider of ['container', 'worktree'] as const) {
             (error: unknown) => error
           );
           try {
-            let blocked = false;
-            const deadline = Date.now() + 5000;
-            while (!blocked && Date.now() < deadline) {
-              const locks = await registrar.query(
-                `SELECT pid FROM pg_stat_activity
-               WHERE datname = $1 AND wait_event_type = 'Lock'
-               AND query = 'SELECT id FROM remote_agent_codebases WHERE id = $1 FOR UPDATE'`,
-                [scratchName]
-              );
-              blocked = locks.rows.length > 0;
-            }
-            expect(blocked).toBe(true);
+            await lockWaiters(adapter, 1);
           } finally {
             await client.query('COMMIT');
           }

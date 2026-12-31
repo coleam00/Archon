@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import ts from 'typescript';
+import { isMockModuleCall } from './check-mock-modules';
 
 export const TEST_ISOLATION_DIRECTIVE = '// @archon-test-isolated';
 
@@ -18,17 +20,47 @@ export const WINDOWS_TEST_DIRECTIVE = '// @archon-test-windows';
  */
 export const SCHEDULED_TEST_DIRECTIVE = '// @archon-test-scheduled';
 
+/**
+ * Marks a test file that can run against a real PostgreSQL server: CI's `postgres-parity` job
+ * runs the set (`bun run test --postgres`). A normal run still includes the file, where its
+ * PostgreSQL cases skip or it uses SQLite. Placed like `WINDOWS_TEST_DIRECTIVE`.
+ */
+export const POSTGRES_TEST_DIRECTIVE = '// @archon-test-postgres';
+
+/**
+ * The variable a test file reads for the URL of its scratch PostgreSQL server.
+ * `test-inventory.test.ts` refuses a test file that names it without `POSTGRES_TEST_DIRECTIVE`.
+ */
+export const POSTGRES_TEST_URL_ENV = 'ARCHON_TEST_PG_URL';
+
 /** The sets a file-level marker puts a test file in; each runs with `bun run test --<set>`. */
 export const TEST_SET_DIRECTIVES = {
   windows: WINDOWS_TEST_DIRECTIVE,
   scheduled: SCHEDULED_TEST_DIRECTIVE,
+  postgres: POSTGRES_TEST_DIRECTIVE,
 } as const;
 export type TestSet = keyof typeof TEST_SET_DIRECTIVES;
 
-/** The set `--windows` or `--scheduled` names, when those are the whole argument list. */
+/** The set a `--<set>` argument names, when it is the whole argument list. */
 export function testSetFlag(args: readonly string[]): TestSet | undefined {
   if (args.length !== 1) return undefined;
   return (Object.keys(TEST_SET_DIRECTIVES) as TestSet[]).find(set => args[0] === `--${set}`);
+}
+
+/**
+ * Why the set cannot run in this environment, or `undefined` when it can. Without a server the
+ * PostgreSQL cases skip, so the set would pass having proved nothing.
+ */
+export function testSetRefusal(
+  set: TestSet,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  if (set !== 'postgres' || env[POSTGRES_TEST_URL_ENV]) return undefined;
+  return [
+    `The postgres set needs a server, and ${POSTGRES_TEST_URL_ENV} is not set.`,
+    'Name a scratch PostgreSQL server whose user may create databases, never a live one:',
+    `${POSTGRES_TEST_URL_ENV}=postgres://<user>@<scratch host>:<port>/postgres bun run test --postgres`,
+  ].join('\n');
 }
 
 /**
@@ -83,6 +115,26 @@ export function withoutTestFiles(
   });
 }
 
+/**
+ * The groups a normal run of a package has, without its scheduled-only files, and those files.
+ * Each group's first selector is its key in `test-weights.json`.
+ */
+export function normalTestGroups(
+  packageDirectory: string,
+  manifest: unknown
+): { groups: string[][]; scheduled: string[] } {
+  const files = discoverPackageTestFiles(packageDirectory);
+  const scheduled = selectTestSetFiles(packageDirectory, files, 'scheduled');
+  return {
+    groups: withoutTestFiles(
+      resolvePackageTestGroups(packageDirectory, manifest),
+      files,
+      scheduled
+    ),
+    scheduled,
+  };
+}
+
 function readTestSource(packageDirectory: string, file: string): string {
   try {
     return readFileSync(join(packageDirectory, file), 'utf8').replace(/^\uFEFF/, '');
@@ -92,8 +144,8 @@ function readTestSource(packageDirectory: string, file: string): string {
 }
 
 /**
- * The Windows marker shares the leading comment lines with the isolation directive, which only
- * counts on line 1. A file with the marker above the directive would silently lose its own
+ * A set marker shares the leading comment lines with the isolation directive, which only
+ * counts on line 1. A file with a marker above the directive would silently lose its own
  * process, so the directive anywhere else in those lines is refused. Checked for every file
  * before grouping, so a file a manifest group names is held to it too.
  */
@@ -153,25 +205,108 @@ export function resolvePackageTestGroups(
   return groupDiscoveredTestFiles(packageDirectory, candidates);
 }
 
+/**
+ * Whether loading a module calls `mock.module()`. A call inside a function counts as offered, not
+ * made: a test that calls such a function, or a helper that passes one to a hook such as
+ * `beforeEach`, is not seen, and that test needs the directive by hand.
+ */
+function mocksOnLoad(path: string, source: string): boolean {
+  // Parsing every module would be slow, and few contain the text.
+  if (!source.includes('mock.module(')) return false;
+  const visit = (node: ts.Node): boolean =>
+    isMockModuleCall(node) || (!ts.isFunctionLike(node) && ts.forEachChild(node, visit) === true);
+  return visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+}
+
+/** The repository's code files a module imports: static, re-exported, required and dynamic. */
+function importedFiles(path: string, source: string): string[] {
+  const loader = /\.[jt]sx$/.test(path) ? 'tsx' : 'ts';
+  let imports: Bun.Import[];
+  try {
+    imports = new Bun.Transpiler({ loader }).scanImports(source);
+  } catch (cause) {
+    throw new Error(`Cannot read the imports of ${path}: ${String(cause)}`, { cause });
+  }
+  return imports.flatMap(({ path: specifier }) => {
+    if (/^(?:node|bun):/.test(specifier)) return [];
+    let resolved: string;
+    try {
+      resolved = Bun.resolveSync(specifier, dirname(path));
+    } catch {
+      // Bun reports an import that does not resolve when the test loads it.
+      return [];
+    }
+    const isCode = /\.(?:[cm]?[jt]s|[jt]sx)$/.test(resolved);
+    return isCode && !/[\\/]node_modules[\\/]/.test(resolved) ? [resolved] : [];
+  });
+}
+
+/**
+ * Finds the nearest module a test file imports, at any depth, that replaces a module while it
+ * loads. The returned function reads each module once, however many test files reach it.
+ */
+function mockingHelperFinder(): (testFile: string) => string | undefined {
+  const modules = new Map<string, { imports: string[]; mocks: boolean }>();
+  const read = (path: string): { imports: string[]; mocks: boolean } => {
+    let module = modules.get(path);
+    if (module === undefined) {
+      const source = readFileSync(path, 'utf8');
+      module = { imports: importedFiles(path, source), mocks: mocksOnLoad(path, source) };
+      modules.set(path, module);
+    }
+    return module;
+  };
+  return testFile => {
+    // A set iterates over what is added to it on the way, so this walks breadth-first.
+    const reached = new Set(read(testFile).imports);
+    for (const path of reached) {
+      const { imports, mocks } = read(path);
+      if (mocks) return path;
+      for (const imported of imports) reached.add(imported);
+    }
+    return undefined;
+  };
+}
+
 function groupDiscoveredTestFiles(packageDirectory: string, files: readonly string[]): string[][] {
   if (files.length === 0) throw new Error('Test discovery found no tests under src');
+  // Module resolution returns real paths.
+  const root = realpathSync(packageDirectory);
+  const findMockingHelper = mockingHelperFinder();
   const isolated: string[][] = [];
   const shared: string[] = [];
   const unmarkedMocks: string[] = [];
+  const unmarkedHelperMocks: string[] = [];
   for (const file of files) {
     const source = readTestSource(packageDirectory, file);
-    if (source.split(/\r?\n/, 1)[0] === TEST_ISOLATION_DIRECTIVE) isolated.push([file]);
-    else if (source.includes('mock.module(')) unmarkedMocks.push(file);
-    else shared.push(file);
+    if (source.split(/\r?\n/, 1)[0] === TEST_ISOLATION_DIRECTIVE) {
+      isolated.push([file]);
+      continue;
+    }
+    if (source.includes('mock.module(')) {
+      unmarkedMocks.push(file);
+      continue;
+    }
+    const helper = findMockingHelper(join(root, file));
+    if (helper === undefined) shared.push(file);
+    else {
+      const name = relative(root, helper).replaceAll('\\', '/');
+      unmarkedHelperMocks.push(`${file} (through ${name})`);
+    }
   }
-  // A direct mock.module() call in the shared process would leak into every other
-  // unmarked file. Mocks reached through a helper cannot be seen here; those files
-  // still need the directive by hand.
+  // A module replaced in the shared process would leak into every other unmarked file.
+  const refusals: string[] = [];
   if (unmarkedMocks.length > 0) {
-    throw new Error(
+    refusals.push(
       `These tests call mock.module() but do not start with "${TEST_ISOLATION_DIRECTIVE}": ${unmarkedMocks.join(', ')}`
     );
   }
+  if (unmarkedHelperMocks.length > 0) {
+    refusals.push(
+      `These tests replace a module through a helper they import but do not start with "${TEST_ISOLATION_DIRECTIVE}": ${unmarkedHelperMocks.join(', ')}`
+    );
+  }
+  if (refusals.length > 0) throw new Error(refusals.join('\n'));
   return shared.length > 0 ? [...isolated, shared] : isolated;
 }
 
@@ -224,7 +359,8 @@ export function parseTestPart(value: string | undefined): TestPart | undefined {
  * Splits groups into `count` parts of about equal measured time, each part's groups slowest
  * first. Every group lands in exactly one part, so the parts together run the whole suite
  * whatever the weights say; stale or missing weights cost only balance. A group is weighed by
- * its first selector, and a group with no recorded weight counts as one second.
+ * its first selector. A group with no recorded weight is a fast one (`recordedWeights`) or one
+ * added since the last refresh, and counts as one second.
  *
  * Slowest first also shortens a single part run with `testConcurrency` above 1: a long group
  * started last would otherwise finish alone after every other worker is idle.
@@ -245,4 +381,23 @@ export function partitionTestGroups(
     lightest.total += weightOf(group);
   }
   return parts.map(part => part.groups);
+}
+
+/** The shortest group time `test-weights.json` records; a faster group barely moves the split. */
+const RECORDED_WEIGHT_SECONDS = 5;
+
+/**
+ * The entries of `measured` (first selector to seconds) worth recording: at least
+ * `RECORDED_WEIGHT_SECONDS`, for a group that `groups` still has.
+ */
+export function recordedWeights(
+  measured: Readonly<Record<string, number>>,
+  groups: readonly string[][]
+): Record<string, number> {
+  const keys = new Set(groups.map(group => group[0]));
+  return Object.fromEntries(
+    Object.entries(measured).filter(
+      ([selector, seconds]) => seconds >= RECORDED_WEIGHT_SECONDS && keys.has(selector)
+    )
+  );
 }

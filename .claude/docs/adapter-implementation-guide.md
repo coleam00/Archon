@@ -21,7 +21,6 @@ Defined at `packages/core/src/types/index.ts` — search for `export interface I
 | `start` | `(): Promise<void>` | Yes |
 | `stop` | `(): void` | Yes |
 | `sendStructuredEvent` | `(conversationId: string, event: MessageChunk): Promise<void>` | Optional |
-| `emitRetract` | `(conversationId: string): Promise<void>` | Optional |
 | `prepareBackgroundConversation` | `(context: { workerConversationId; parentConversationId }): Promise<() => Promise<void>>` — implement it only if the platform shows worker conversations (the web does): each run it starts then gets a hidden worker conversation and a worktree of its own, and core awaits the returned finalizer when the run settles. Without it, a run lives in the conversation that started it. | Optional |
 
 `WebAdapter` (`packages/server/src/adapters/web.ts`) adds web-only methods such as `setConversationDbId` and `emitLockEvent`. The server holds the concrete `WebAdapter` and calls them directly; core sees only `IPlatformAdapter`.
@@ -109,7 +108,7 @@ Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin
 
 **Conversation ID:** `owner/repo#number` (e.g., `acme/api#42`).
 
-**Sending:** `octokit.rest.issues.createComment` with retry logic (3 attempts, exponential backoff). Appends `<!-- archon-bot-response -->` marker to every comment.
+**Sending:** `createComment` in `conversation-api.ts`, over the shared GitHub client (`@archon/core/github-auth/github-client`). Only a rate limit is retried (3 attempts, growing waits). Appends `<!-- archon-bot-response -->` marker to every comment.
 
 **Streaming mode:** Always `'batch'` (hardcoded).
 
@@ -139,8 +138,6 @@ Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin
 4. Forces immediate `persistence.flush()` for `workflow_result` category
 
 **`sendStructuredEvent()` (line 81):** Handles `'tool'`, `'result'` (session info), `'workflow_dispatch'` message chunks.
-
-**`emitRetract()` (line 212):** Removes last buffered segment from persistence, emits `{ type: 'retract' }` over SSE.
 
 **Streaming mode:** Always `'stream'` (hardcoded).
 

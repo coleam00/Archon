@@ -15,6 +15,7 @@ import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   refusalRetryCommand,
+  replacedStartText,
   retryStartCommand,
   startText,
 } from '@archon/workflows/start-commands';
@@ -388,6 +389,8 @@ async function messageRead(
       return none(state.reason ?? 'its binding matched nothing to start');
     case 'withdrawn':
       return none('its start was withdrawn');
+    case 'replaced':
+      return none(`its start ${replacedStartText(state.by)}`);
     case 'skipped':
       return none(
         `its resource was full and its binding says \`overlap: skip\`, so its start is gone for good: neither attention nor the same message sent again brings it back. To run it, ${messageStartRoute()}`,
@@ -445,7 +448,7 @@ const startWithdrawRefusals = refusalSet({
     stops_item: {
       kind: 'conflict',
       meaning:
-        'The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
+        'The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
     },
     preparing: {
       kind: 'conflict',
@@ -498,7 +501,7 @@ const startWithdrawResultSchema = z.discriminatedUnion('source', [
 ]);
 export type StartWithdrawResult = z.infer<typeof startWithdrawResultSchema>;
 
-/** Withdraw a start that has not run: unprepared, queued, or refused on no item (`withdrawStart`). */
+/** Withdraw a start that has not run: unprepared, queued, or refused and stopping no item (`withdrawStart`). */
 const startWithdraw = repair(operatorDeclarations.startWithdraw, {
   input: z.strictObject({
     start: z.string().min(1).describe('The start to withdraw, by its id, or its receipt'),

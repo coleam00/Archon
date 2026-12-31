@@ -14,7 +14,12 @@ import {
 } from '@archon/core/operations/operator-declarations';
 import { type CliFlag, GLOBAL_FLAGS } from './args';
 import { forgeSubcommands } from './help-table/forge-operations';
-import { type Declarations, operationFlags, operationOf } from './routes/operator-operations';
+import {
+  type Declarations,
+  isPathDefault,
+  operationFlags,
+  operationOf,
+} from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -50,8 +55,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'ai alias list': ['json'],
   'ai alias set': ['scope', 'effort'],
   'ai alias unset': ['scope'],
-  'ai capacity': ['json'],
-  'ai capacity list': ['json'],
   'ai default': ['scope'],
   'ai key set': ['name'],
   'ai login': ['name', 'token'],
@@ -197,17 +200,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow logs': [CHAT, 'follow', 'format'],
   'workflow notice': ['label', 'json'],
   'workflow result': [CHAT, 'project-of', 'json'],
-  'workflow runs': [
-    CHAT,
-    'all',
-    'status',
-    'limit',
-    'open',
-    'item',
-    'item-of',
-    'throughput',
-    'json',
-  ],
   'workflow status': [CHAT, 'events', 'all', 'lost', 'json'],
   'workflow test': ['json'],
   // And every flag of the `runStart` operation it calls (`COMMAND_OPERATIONS`).
@@ -240,16 +232,30 @@ export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-s
  * reads the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
- * `state get --raw` prints the text alone, so it has no JSON.
+ * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
+ * one item, where `workflow runs` lists runs (`runList`).
  */
-const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>> = {
-  'workflow attention': {
-    selectedBy: 'watch',
-    flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after', 'json'],
-  },
-  'state get': { selectedBy: 'raw', flags: STATE_FLAGS },
-  'workflow run': { selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] },
+const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags: Flags }[]>> = {
+  'workflow attention': [
+    {
+      selectedBy: 'watch',
+      flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after', 'json'],
+    },
+  ],
+  'state get': [{ selectedBy: 'raw', flags: STATE_FLAGS }],
+  'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] }],
+  'workflow runs': [
+    { selectedBy: 'item', flags: ['item', 'json'] },
+    { selectedBy: 'item-of', flags: ['item-of', 'json'] },
+  ],
 };
+
+/** The flags that select a command mode of its own within command path `path`. */
+export function flagModesOf(path: string): readonly string[] {
+  return (Object.hasOwn(FLAG_MODES, path) ? (FLAG_MODES[path] ?? []) : []).map(
+    mode => mode.selectedBy
+  );
+}
 
 /**
  * The command modes, as `modeOf` names them, that code a dry run or a fixture executes may call:
@@ -266,8 +272,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow notice',
   // Read the install.
   'ai alias list',
-  'ai capacity',
-  'ai capacity list',
   'ai tier list',
   'doctor',
   'home backup-schedule status',
@@ -294,7 +298,8 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow list',
   'workflow logs',
   'workflow result',
-  'workflow runs',
+  'workflow runs --item',
+  'workflow runs --item-of',
   'workflow status',
   'workflow wait',
   'workflow wake schedule status',
@@ -316,6 +321,42 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   // Acts on the forge, not on the install.
   'forge',
 ];
+
+/**
+ * The commands off the operator table that a chat member's turn credential may run: reads of
+ * runs, and the CLI's own version and help. This list is the only owner of what a member's
+ * shell may run outside the table; every operation on the table runs, and the table decides
+ * it, as the member. An entry covers every mode of its command.
+ */
+export const MEMBER_OPEN_READS: readonly string[] = [
+  'workflow runs',
+  'workflow get',
+  'workflow status',
+  'workflow logs',
+  'workflow wait',
+  'workflow attention',
+  'workflow artifacts',
+  'workflow list',
+  'version',
+  'help',
+];
+
+/**
+ * Whether a chat member's turn credential may run `mode`. An operation counts only where argv
+ * selects it: `workflow run --internal-resume-run` is a command mode (`FLAG_MODES`), which
+ * continues any run it names unchecked.
+ */
+export function openToMember(mode: CommandMode): boolean {
+  return (
+    mode.kind === 'operation' ||
+    MEMBER_OPEN_READS.some(read => mode.path === read || mode.path.startsWith(`${read} `))
+  );
+}
+
+/** Whether code that a dry run or a fixture executes may run `mode`: it cannot change the install. */
+export function openToDryRun(mode: CommandMode): boolean {
+  return mode.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode.path);
+}
 
 /**
  * Command paths that call an operator operation as their own work, and so read its flags
@@ -383,21 +424,18 @@ export type CommandMode =
   | { kind: 'command'; path: string; flags: ReadonlySet<string> }
   | {
       kind: 'operation';
+      /** The operation's name on its table. */
+      name: string;
       path: string;
       cli: CliAddress;
       readOnly: boolean;
       flags: ReadonlySet<string>;
     };
 
-/** An operation its path runs when no flag selects another: `workflow run` is `runStart`. */
-function isPathDefault(cli: CliAddress): boolean {
-  return cli.selectedBy === undefined && cli.modeFlag === undefined;
-}
-
 /**
- * The mode `archon <positionals>` with these flags runs: the one decision of which flags an
- * invocation accepts, which the dispatch guard enforces and the help test checks help
- * against. The operation argv selects, chosen as dispatch chooses it (`operationOf`), unless
+ * The mode `archon <positionals>` with these flags runs: the one decision of what an invocation
+ * runs, which dispatch and the project gate route by, and of which flags it accepts, which the
+ * dispatch guard enforces and the help test checks help against. The operation argv selects (`operationOf`), unless
  * it is the path's default and a flag selects a command mode there (`FLAG_MODES`); else the
  * command mode of the longest declared path the positionals begin with. A path
  * lists every flag it reads (with those of the operation it calls, `COMMAND_OPERATIONS`), and
@@ -410,26 +448,31 @@ export function modeOf(
   declarations: Declarations = operatorDeclarations
 ): CommandMode | undefined {
   const command = positionals.slice(0, 2).join(' ');
-  const flagMode = Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined;
+  const flagMode = (Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined)?.find(
+    mode => values[mode.selectedBy] !== undefined
+  );
   const operation = operationOf(declarations, positionals, values);
   const declaration = operation === undefined ? undefined : declarations[operation];
   const cli = declaration?.cli;
   // A flag-selected operation outranks a flag mode; a flag mode outranks the path's default.
-  if (
-    flagMode !== undefined &&
-    values[flagMode.selectedBy] !== undefined &&
-    (cli === undefined || isPathDefault(cli))
-  )
+  if (flagMode !== undefined && (cli === undefined || isPathDefault(cli)))
     return {
       kind: 'command',
       path: `${command} --${flagMode.selectedBy}`,
       flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
     };
-  if (declaration !== undefined) {
+  if (operation !== undefined && declaration !== undefined) {
     const { cli, readOnly } = declaration;
     // Every operation prints its result or its refusal as JSON, as its usage says (`operationSpec`).
     const flags = new Set([...GLOBAL_FLAGS, 'json', ...operationFlags(cli)]);
-    return { kind: 'operation', path: cli.command.join(' '), cli, readOnly, flags };
+    return {
+      kind: 'operation',
+      name: operation,
+      path: cli.command.join(' '),
+      cli,
+      readOnly,
+      flags,
+    };
   }
   const declared = declaredCommand(positionals, declarations);
   const [first] = declared.path;
@@ -437,6 +480,18 @@ export function modeOf(
   if (!Object.hasOwn(COMMAND_FLAGS, path)) return undefined;
   const flags = new Set([...GLOBAL_FLAGS, ...commandFlags(path, COMMAND_FLAGS[path] ?? [])]);
   return { kind: 'command', path, flags };
+}
+
+/**
+ * The command modes `path` and the paths under it run without a flag that selects another
+ * (`trigger schedule`: its install, remove and status), operator operations left out.
+ */
+export function commandModesOf(path: string): Extract<CommandMode, { kind: 'command' }>[] {
+  const under = Object.keys(COMMAND_FLAGS).filter(other => other.startsWith(`${path} `));
+  return [path, ...under].flatMap(words => {
+    const mode = modeOf(words.split(' '), {});
+    return mode?.kind === 'command' ? [mode] : [];
+  });
 }
 
 /**

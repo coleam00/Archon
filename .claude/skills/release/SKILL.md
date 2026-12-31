@@ -319,6 +319,39 @@ file's own section order is what makes breaking changes appear first on the rele
 
 Leave the `[Unreleased]` header with nothing under it.
 
+5. **Upgrade notes** (`packages/docs-web/upgrade-notes/`), put on the page of the release they
+   ship in: `<major>-<minor>.md`, or `<major>-<minor>-<patch>.md` for a patch release, because
+   `archon update` shows a page by the version in its name. A patch release with no notes needs
+   no page. When the page does not exist, create it first from the newest page: its frontmatter
+   and opening, with the new versions in the title, the `description` and the opening, and a
+   `sidebar.order` that sorts it above that page:
+
+   ```bash
+   PAGE=packages/docs-web/src/content/docs/upgrading/<page>.md
+   test -f "$PAGE" && for note in $(ls packages/docs-web/upgrade-notes | grep -v '^README.md$' | sort -n); do
+     { printf '\n'; cat "packages/docs-web/upgrade-notes/$note"; } >> "$PAGE" &&
+       git rm -q "packages/docs-web/upgrade-notes/$note" || break
+   done
+   bun run check:ratchet   # checks every internal link on the page
+   ```
+
+   Read the page once as an operator would: put notes about the same command or client
+   together, and correct a note that a later change made untrue.
+
+6. **Test timing table** — only when `scripts/update-test-weights.ts` exists. At every release,
+   refresh `scripts/test-weights.json`, which splits the test jobs into even parts, from the
+   newest scheduled `dev` run the script accepts:
+
+```bash
+for RUN in $(gh run list --repo coleam00/Archon --workflow test.yml --branch dev --event schedule --status success --limit 7 --json databaseId --jq '.[].databaseId'); do
+  bun scripts/update-test-weights.ts "$RUN" && break
+done
+```
+
+Some scheduled runs skip the Windows test jobs, and the script refuses those. If it accepts
+none, release with the table as it is: a weight only balances the parts, and an old or missing
+one never leaves a test out.
+
 ### Step 7: Present for Review
 
 Show the user:
@@ -336,7 +369,8 @@ Only after user approval:
 
 ```bash
 # Stage version file, workspace packages, lockfile, and changelog
-git add <version-file> packages/*/package.json <lockfile> CHANGELOG.md
+git add <version-file> packages/*/package.json <lockfile> CHANGELOG.md packages/docs-web
+git add scripts/test-weights.json   # only when Step 6 refreshed it
 git commit -m "Release x.y.z"
 
 # Push dev
@@ -382,7 +416,7 @@ gh run watch "$RUN_ID" --repo coleam00/Archon --exit-status --interval 30
 ```
 
 `dry-run=true` builds every platform's binaries, runs the smokes on each build, and skips the
-`release` and `update-homebrew` jobs, so nothing is published. One smoke does not run on
+`release`, `publish-image` and `update-homebrew` jobs, so nothing is published. One smoke does not run on
 Windows: the Claude plugin with Claude Code installed, because the script installs Claude Code
 with a bash installer. Check the run's head commit is the release commit
 (`gh run view "$RUN_ID" --json headSha`).
@@ -485,6 +519,8 @@ bun run check:sqlite-vintages
 > before running Step 10 manually.
 
 After the tag is pushed, `.github/workflows/release.yml` builds platform binaries and uploads them to the GitHub release. This takes 5-10 minutes. The Homebrew formula SHA256 values cannot be known until these binaries exist.
+
+Then its `publish-image` job builds and pushes the Docker image, which takes 15-25 minutes more. It waits for the binaries because the image carries the Slack plugin of its own release. There is no pin to move. Go on with the formula meanwhile, and check before you announce the release that the job passed. If only that job failed, run `gh run rerun <RUN_ID> --failed`.
 
 **Wait for all assets to appear on the release:**
 
@@ -830,7 +866,7 @@ command their Archon lacks.
 
 ## Recovery: deterministic release CI failure
 
-Reached here because Step 10 detected two consecutive workflow failures. The tag `vx.y.z` is pushed, the GitHub release exists, but assets are missing or incomplete. Every `install.sh` run currently resolves `releases/latest` to this broken release and 404s on download. Homebrew users are safe because Step 10's atomic formula update was blocked.
+Reached here because Step 10 detected two consecutive workflow failures. The tag `vx.y.z` is pushed, the GitHub release exists, but assets are missing or incomplete. No Docker image of `x.y.z` exists either: it is built only after the assets are uploaded, so `latest` is still the previous release. Every `install.sh` run currently resolves `releases/latest` to this broken release and 404s on download. Homebrew users are safe because Step 10's atomic formula update was blocked.
 
 **Do not re-run the release workflow a third time hoping it succeeds.** If the failure was reproducible twice, it's a code bug — you need to ship code to fix it.
 

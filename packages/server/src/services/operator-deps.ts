@@ -137,7 +137,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     drainsHost: hostId => host.drainedHostIds.includes(hostId),
     drainQueuedStarts,
     capacity: { store },
-    endedRuns: { store },
+    runLists: { store },
     runCleanup: { store },
     startRepairs: { store },
     itemConfig: { store },

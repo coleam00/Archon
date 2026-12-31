@@ -20,16 +20,17 @@ describe('observeRunOwners', () => {
     const seen: string[] = [];
     const owners = await observeRunOwners(
       {
-        runs: async () => [],
         observe: async run => {
           seen.push(run.id);
+          if (run.id === 'd') throw new Error('its rows do not read');
           return run.id === 'b' ? 'unreachable' : run.id === 'c' ? 'reachable' : 'unknown';
         },
       },
-      ['a', 'b', 'c'].map(run)
+      ['a', 'b', 'c', 'd'].map(run)
     );
-    expect(owners).toEqual(['unknown', 'unreachable', 'reachable']);
-    expect([...seen].sort()).toEqual(['a', 'b', 'c']);
+    // One that fails is not known to be gone, and does not fail the others.
+    expect(owners).toEqual(['unknown', 'unreachable', 'reachable', 'unknown']);
+    expect([...seen].sort()).toEqual(['a', 'b', 'c', 'd']);
   });
 
   test('an observation past its deadline reads unknown, not "needs no owner" and not gone', async () => {

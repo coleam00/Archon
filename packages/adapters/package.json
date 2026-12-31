@@ -22,11 +22,10 @@
     "@archon/git": "workspace:*",
     "@archon/isolation": "workspace:*",
     "@archon/paths": "workspace:*",
+    "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@hono/zod-openapi": "^1.4.0",
-    "@octokit/rest": "^22.0.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"
@@ -73,6 +72,7 @@
     [
       "src/forge/github/lifecycle.test.ts",
       "src/forge/github/merge-facts.test.ts",
+      "src/forge/github/branch-pull-requests.test.ts",
       "src/forge/github/workitems.test.ts",
       "src/forge/github/review-threads.test.ts",
       "src/forge/github/reviews.test.ts",

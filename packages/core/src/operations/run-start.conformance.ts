@@ -453,8 +453,10 @@ export function runStartConformance(host: ConformanceHost): void {
       ).toEqual(refused('unknown_run'));
     });
 
-    test('an input that is no start is refused input_invalid', async () => {
+    test('an input that is no start is refused input_invalid, and nothing is recorded', async () => {
       await project();
+      const receipts = async () => (await host.store.listStartReceipts()).map(({ id }) => id);
+      const recorded = await receipts();
       const workflow = WORKFLOW;
       for (const input of [
         { workflow, project: PROJECT, branch: 'b', noWorktree: true },
@@ -463,8 +465,11 @@ export function runStartConformance(host: ConformanceHost): void {
         { workflow, project: PROJECT, config: { configPath: '/etc/passwd' } },
         { workflow, project: PROJECT, model: { '@': 'x' } },
         { project: PROJECT },
+        // A name no workflow can declare.
+        { workflow, project: PROJECT, inputs: { note: 'x', '1x': 'v' } },
       ])
         expect(await call('runStart', input)).toEqual(refused('input_invalid'));
+      expect(await receipts()).toEqual(recorded);
     });
 
     test('a start naming a conversation that does not exist is refused not_permitted', async () => {

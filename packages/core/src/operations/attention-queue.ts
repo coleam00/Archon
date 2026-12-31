@@ -3,7 +3,7 @@
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import {
@@ -83,6 +83,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { overdueClockRules } from '../workflows/clock-rules';
 import {
+  boundEnd,
   type ClockBinding,
   getTriggersPath,
   readClockBindings,
@@ -191,31 +192,28 @@ export function attentionQueueSource<Store extends QueueStore>(
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
-      (await readOnBindings(getTriggersPath())).bindings.flatMap(file =>
-        file.binding.limit === undefined
-          ? []
-          : [
-              {
-                limit: file.binding.limit.name,
-                bindingId: file.binding.bindingId,
-                workflow: file.binding.launch.workflowName,
-                runEnded:
-                  'runEnded' in file
-                    ? { workflowName: file.runEnded.workflowName, outcome: file.runEnded.outcome }
-                    : null,
-              },
-            ]
-      ),
+      (await readOnBindings(getTriggersPath())).bindings.flatMap(file => {
+        const { limit, bindingId, launch } = file.binding;
+        if (limit === undefined) return [];
+        const end = boundEnd(file);
+        return [
+          {
+            limit: limit.name,
+            bindingId,
+            workflow: launch.workflowName,
+            runEnded: end && { workflowName: end.workflowName, outcome: end.outcome },
+          },
+        ];
+      }),
   };
 }
 
 /**
  * The listed stops and refused starts with each refused start moved onto its item's listed
- * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
- * already offers the step and the end that close it. Both lists are final, every hold applied,
+ * stop (`refusedStarts`), whatever its reason or cause: the item is one decision. A
+ * step or the item's end closes the stop; what clears the start is said on it (`refusalClearsText`). Both lists are final, every hold applied,
  * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
- * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
- * among them) is not repeated. When an item lists several stops (a failure stays listed until a
+ * A refusal its causing run's stop records is not listed (`stopShowsRefusal`), so none is repeated. When an item lists several stops (a failure stays listed until a
  * later step completes), a refusal none of them records goes on the newest. Joins on ids.
  */
 function foldRefusedStartsOntoStops(
@@ -225,18 +223,8 @@ function foldRefusedStartsOntoStops(
   const folded = [...stops];
   // Stops are listed by start, so the last on an item is its newest.
   const stopAt = new Map<string, number>();
-  // What the listed stops of each item record, whichever of them does.
-  const recorded = new Set<string>();
-  const startKey = (itemId: string, start: { receiptId?: string; bindingId: string }) =>
-    JSON.stringify([itemId, start.receiptId, start.bindingId]);
   folded.forEach((stop, index) => {
-    if (isAttentionDegraded(stop) || stop.item === undefined) return;
-    stopAt.set(stop.item.id, index);
-    for (const start of [
-      ...(stop.limit === undefined ? [] : [stop.limit]),
-      ...(stop.refused ?? []),
-    ])
-      recorded.add(startKey(stop.item.id, start));
+    if (!isAttentionDegraded(stop) && stop.item !== undefined) stopAt.set(stop.item.id, index);
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
@@ -246,11 +234,9 @@ function foldRefusedStartsOntoStops(
       kept.push(entry);
       continue;
     }
-    const { start } = entry;
-    if (entry.item !== undefined && recorded.has(startKey(entry.item.id, start))) continue;
     const withStart = {
       ...stop,
-      refusedStarts: [...(stop.refusedStarts ?? []), start],
+      refusedStarts: [...(stop.refusedStarts ?? []), entry.start],
       // A stop dates from its latest refusal, as a refusal it records does.
       pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
     };
@@ -522,11 +508,7 @@ export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const reference = resolveProjectReference(
-    await codebases.listCodebaseClaims(),
-    spec,
-    storageKeyToRecord
-  );
+  const reference = resolveProjectReference(await codebases.listCodebaseClaims(), spec);
   return reference.kind === 'found'
     ? { kind: 'found', project: projectRefForCodebase(reference.project) }
     : reference;

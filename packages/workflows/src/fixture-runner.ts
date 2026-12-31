@@ -42,7 +42,6 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -62,6 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
+import { configCredentialValues } from './config-credentials';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
@@ -188,6 +188,11 @@ function validateFixtureStubOwnership(
   return iterationStubs;
 }
 
+/** The named target has no fixture to run. */
+export class NoFixturesError extends Error {
+  override readonly name = 'NoFixturesError';
+}
+
 export interface FixtureCheckResult {
   readonly fixture: string;
   readonly workflow: string;
@@ -298,9 +303,6 @@ async function withCapturedFixtureSource<T>(
     capture = await captureWorkflowSource({
       sourceRoot: cwd,
       captureRoot,
-      ...(sourceConfig.command_folder !== undefined
-        ? { commandFolder: sourceConfig.command_folder }
-        : {}),
       sourceConfig,
     });
   } catch (error) {
@@ -400,7 +402,7 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
  * warning, not a failure — stubs for conditionally-skipped branches are legitimate.
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
-  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
+  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd, options.sourceConfig);
   // Same scopes discovery reads; bundled only when enabled, or its fixtures fail unloaded.
   // A binary embeds its packs without fixtures, so it has no bundled folder to walk.
   const all = await discoverFixtures([
@@ -485,7 +487,7 @@ async function selectFixtures(
           : fixtures.length === 0
             ? ' No workflow in any discovery scope declares fixtures.'
             : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(
+      throw new NoFixturesError(
         [
           `No fixtures found for '${targetName}'.${hint}`,
           ...ignoredFixtureLines(ignoredLabels(matching)),
@@ -597,11 +599,7 @@ async function checkFixture(
         { result, computed },
         parsed.declaration,
         ws.workflow.returns,
-        collectCredentialValues(
-          { ...process.env, ...config?.envVars },
-          config?.protectedEnvKeys,
-          config?.protectedCredentialValues
-        )
+        configCredentialValues(config ?? {})
       );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)

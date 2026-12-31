@@ -7,6 +7,7 @@ import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
 import { isContainerRun, readSourceRelease, type SourceRelease } from './run-metadata';
 import { runStopRequest } from './run-stop-request';
 import { readContinuationGiveUp } from './continuation-give-up';
+import { readContinuationRefusal } from './continuation-refusal';
 import { runItemRef } from './run-item-ref';
 import {
   isTerminalRunStatus,
@@ -72,12 +73,12 @@ export function replaceStreamToolCallAttention(
 /**
  * Why a run cannot be described, or why nothing will continue it unless someone looks.
  * An enum rather than prose alone because the reasons are not interchangeable to a
- * reader: a run an older version paused at a removed pause shape is offered only
- * `abandon`, while the others may also be resumed.
+ * reader: `unreadableMoves` (`stuck-run.ts`) says for each what can be done.
  *
  * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
- * from `runAttention` itself; `continuation_given_up` from the host that gave up on a run.
+ * from `runAttention` itself, and so does `requirement_unmet`, from the refusal recorded on the
+ * run (`readContinuationRefusal`); `continuation_given_up` from the host that gave up on a run.
  * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
  * follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the
  * projection is pure and never does.
@@ -91,6 +92,7 @@ export const runAttentionUnreadableReasonSchema = z.enum([
   'child_chain_too_deep',
   'source_release_not_continued',
   'continuation_given_up',
+  'requirement_unmet',
 ]);
 export type RunAttentionUnreadableReason = z.infer<typeof runAttentionUnreadableReasonSchema>;
 
@@ -206,25 +208,6 @@ export function describeAttentionRecommendation(recommendation: AttentionRecomme
 }
 
 /**
- * What an attention wait offers, as text lines for a surface that lists runs: each option
- * with what it does, then the recommendation.
- */
-export function attentionChoiceSummary(
-  attention: Extract<RunAttention, { kind: 'attention' }>
-): string[] {
-  const { options, recommendation } = attention;
-  const listed = options.map(option =>
-    option.does === undefined ? option.id : `${option.id} (${option.does})`
-  );
-  return [
-    ...(listed.length > 0 ? [`options: ${listed.join(', ')}`] : []),
-    ...(recommendation === undefined
-      ? []
-      : [`recommended: ${describeAttentionRecommendation(recommendation)}`]),
-  ];
-}
-
-/**
  * The single derivation of "what does this run need from outside, if anything".
  *
  * No database or I/O. The clock computes display durations only. The run row is
@@ -274,11 +257,14 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
 }
 
 /**
- * A paused run is released, paused by an operator, blocked on sub-runs, or at a wait,
- * checked in that order. A run an older version paused at a shape this build no longer
- * interprets is reported, never read: see `removedPauseAttention`.
+ * A paused run was refused its continuation, is released, paused by an operator, blocked on
+ * sub-runs, or at a wait, checked in that order. A run an older version paused at a shape this
+ * build no longer interprets is reported, never read: see `removedPauseAttention`.
  */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
+  // Whatever it waited for is over: only its user can clear why it did not continue.
+  const refused = readContinuationRefusal(run);
+  if (refused) return unreadableAttention(run.id, refused.reason, refused.message);
   // A release is written only by the running -> paused transition and cleared on resume,
   // so while it is present it is why the run is paused; any wait beside it is history.
   // The host continues a released run, except a container run.
@@ -360,7 +346,9 @@ export function removedPauseRefusal(run: RunAttentionInput): string | undefined 
 }
 
 /** Whether an unreadable reason names a pause shape this build removed. */
-export function isRemovedPauseReason(reason: RunAttentionUnreadableReason): boolean {
+export function isRemovedPauseReason(
+  reason: RunAttentionUnreadableReason
+): reason is 'removed_approval_gate' | 'wait_without_pause_id' {
   return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
 }
 

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./conformance": "./src/conformance.ts",
     "./effort": "./src/effort.ts",
+    "./iso-time": "./src/iso-time.ts",
     "./plugin": "./src/plugin/index.ts",
     "./plugin/wire": "./src/plugin/wire.ts"
   },
@@ -17,10 +18,11 @@
     "check:schema": "bun src/scripts/generate-schema.ts --check"
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.7.0"
+    "@agentclientprotocol/sdk": "2.16.1",
+    "ajv": "^8.21.0"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

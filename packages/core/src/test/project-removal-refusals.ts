@@ -19,11 +19,11 @@ import {
 
 export const PROJECT_REMOVAL_REFUSAL_CASES: Record<ProjectRemovalRefusal['kind'], () => Error> = {
   checkouts_held: () =>
-    new ProjectCheckoutsHeldError([
+    new ProjectCheckoutsHeldError('codebase-1', [
       { envId: 'env-1', holder: runHolder({ id: 'run-1', status: 'running' }) },
     ]),
   clone_holds_other_checkouts: () =>
-    new ProjectCloneHoldsOtherCheckoutsError(['project other at /workspaces/other']),
+    new ProjectCloneHoldsOtherCheckoutsError('codebase-1', ['project other at /workspaces/other']),
   clone_path_unreadable: () =>
     new ProjectClonePathUnreadableError('/workspaces/other', { code: 'EACCES' }),
   active_containers: () => new ActiveContainerEnvironmentsError(['env-container']),

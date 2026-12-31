@@ -41,8 +41,7 @@ function getLog(): ReturnType<typeof createLogger> {
  *               original error is attached for the caller to forward
  */
 export type CredentialHelperInstallResult =
-  | { kind: 'installed'; helperPath: string }
-  | { kind: 'failed'; error: Error };
+  { kind: 'installed'; helperPath: string } | { kind: 'failed'; error: Error };
 
 /**
  * Write the helper to `~/.archon/bin/git-credential-archon` when outdated and

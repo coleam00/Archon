@@ -34,11 +34,13 @@ import { oauthGrantOperationEntries } from './oauth-grant-operations';
 import { whoamiOperationEntries } from './whoami-operation';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import type { WorkflowOperations } from './workflow-operations';
 import { trackerOperationEntries } from './tracker-operations';
 import { startOperationEntries } from './start-operations';
 import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
+import { runListOperationEntries } from './run-list-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
@@ -64,6 +66,7 @@ export const operatorOperations = operatorTable({
   ...triggerOperationEntries,
   ...eventOperationEntries,
   ...runOperationEntries,
+  ...runListOperationEntries,
   ...runListEndedOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,
@@ -89,5 +92,11 @@ export const operatorOperations = operatorTable({
   ...oauthGrantOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
-/** What the table's operations read, all together. */
-export type OperatorDeps = TableDeps<OperatorOperations>;
+/**
+ * What a host hands the table and the chat commands: what the table's operations read, all
+ * together, and the one thing `/reset` reads that is no operation of its own, abandoning a
+ * conversation's runs.
+ */
+export type OperatorDeps = TableDeps<OperatorOperations> & {
+  operations: Pick<WorkflowOperations, 'abandonResumableRunsForConversation'>;
+};

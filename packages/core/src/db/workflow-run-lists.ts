@@ -1,11 +1,19 @@
 /**
  * List and dashboard queries over workflow runs: the dashboard, the attention
- * queue's rows, filtered lists, the open-work inbox and the health check.
+ * queue's rows, filtered lists, the run list and the health check.
  * Re-exported from the `./workflows` entry.
  */
 import type { EndedRuns, EndedRunsQuery } from '@archon/workflows/run-ended-list';
 import {
+  RunListCursorError,
+  type ListedRunRead,
+  type OpenRunCandidate,
+  type RunListQuery,
+} from '@archon/workflows/run-list';
+import { noRunCounts, type RunCounts } from '@archon/workflows/schemas/workflow-run-listing';
+import {
   isAttentionDegraded,
+  splitAttentionRead,
   type AttentionRead,
 } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -24,7 +32,6 @@ import type {
   DashboardWorkflowRun,
   ListDashboardRunsOptions,
 } from '../schemas/workflow-run';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { storedStartCause } from './item-step';
@@ -35,7 +42,7 @@ import {
   readWorkflowRunOrigin,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, runEndedAt, validJson } from './workflow-run-shared';
+import { getLog, runEndedAt, storeFailure, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
 
@@ -72,24 +79,33 @@ function dashboardStatuses(
   return [...new Set(Array.isArray(status) ? status : [status])];
 }
 
+/** Whether run `r` ended at or after the time in parameter `$n`. */
+function endedSince(n: number): string {
+  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
+  // that ended in the second the window opens is in it.
+  const from =
+    getDatabaseType() === 'postgresql' ? `$${String(n)}::timestamptz` : `datetime($${String(n)})`;
+  return `${runEndedAt('r')} >= ${from}`;
+}
+
 /**
  * Build WHERE clauses shared between the list and count queries.
  * Returns the clauses array and values array (mutated in place).
  */
 function buildDashboardWhereClauses(
-  options: ListDashboardRunsOptions | undefined,
+  options: ListDashboardRunsOptions,
   values: unknown[]
 ): string[] {
   const whereClauses: string[] = [];
 
-  if (options?.status) {
+  if (options.status) {
     whereClauses.push(`r.status IN (${sqlInList(values, dashboardStatuses(options.status))})`);
   }
-  if (options?.codebaseId) {
+  if (options.codebaseId) {
     values.push(options.codebaseId);
     whereClauses.push(`r.codebase_id = $${String(values.length)}`);
   }
-  if (options?.parentRunIds !== undefined) {
+  if (options.parentRunIds !== undefined) {
     values.push(JSON.stringify(options.parentRunIds));
     const parameter = `$${String(values.length)}`;
     const parents =
@@ -98,25 +114,42 @@ function buildDashboardWhereClauses(
         : `SELECT value FROM json_each(${parameter})`;
     whereClauses.push(`r.parent_run_id IN (${parents})`);
   }
-  if (options?.excludeLeafStatuses?.length) {
+  if (options.excludeLeafStatuses?.length) {
     whereClauses.push(
       `(r.status NOT IN (${sqlInList(values, options.excludeLeafStatuses)}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
     );
   }
-  if (options?.search) {
-    const pattern = `%${options.search}%`;
-    values.push(pattern, pattern);
+  if (options.search) {
+    values.push(options.search);
+    const text = `$${String(values.length)}`;
+    // A substring function, not LIKE, so `%` and `_` are literal. SQLite's lower() folds ASCII
+    // only; the "C" collation makes PostgreSQL's do the same, whatever the database's locale.
+    const position = (column: string): string =>
+      getDatabaseType() === 'postgresql'
+        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C"))`
+        : `instr(lower(${column}), lower(${text}))`;
+    // Subqueries, not joins: the counts read this clause too, and they join nothing.
+    whereClauses.push(`(${position('r.workflow_name')} > 0
+           OR ${position('r.user_message')} > 0
+           OR ${position('CAST(r.id AS TEXT)')} = 1
+           OR r.codebase_id IN (SELECT id FROM remote_agent_codebases WHERE ${position('name')} > 0)
+           OR r.item_id IN (SELECT id FROM remote_agent_items WHERE ${position('key')} > 0 OR ${position('title')} > 0))`);
+  }
+  if (options.after) {
+    values.push(options.after.toISOString());
     whereClauses.push(
-      `(r.workflow_name LIKE $${String(values.length - 1)} OR r.user_message LIKE $${String(values.length)})`
+      `${getDialect().instant('r.started_at')} >= ${getDialect().instant(`$${String(values.length)}`)}`
     );
   }
-  if (options?.after) {
-    values.push(options.after);
-    whereClauses.push(`r.started_at >= $${String(values.length)}`);
+  if (options.before) {
+    values.push(options.before.toISOString());
+    whereClauses.push(
+      `${getDialect().instant('r.started_at')} < ${getDialect().instant(`$${String(values.length)}`)}`
+    );
   }
-  if (options?.before) {
-    values.push(options.before);
-    whereClauses.push(`r.started_at < $${String(values.length)}`);
+  if (options.endedAfter) {
+    whereClauses.push(`r.status IN (${sqlInList(values, TERMINAL_WORKFLOW_STATUSES)})`);
+    whereClauses.push(endedSince(values.push(options.endedAfter.toISOString())));
   }
 
   return whereClauses;
@@ -135,9 +168,14 @@ type JoinedWorkflowRunRow = WorkflowRunRow &
 
 /**
  * A run (`r`) with the names a list shows beside it: its conversations, project and item.
- * `indexed` is the run table's `indexedBy` clause, when the read forces an index.
+ * `indexed` is the run table's `indexedBy` clause, when the read forces an index; `columns` are
+ * what one read selects besides.
  */
-const joinedRunSelect = (indexed = ''): string => `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
+const joinedRunSelect = (
+  indexed = '',
+  columns: readonly string[] = []
+): string => `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
+                ${columns.map(column => `${column},`).join(' ')}
                 c.platform_type,
                 c.platform_conversation_id AS worker_platform_id,
                 pc.platform_conversation_id AS parent_platform_id,
@@ -151,30 +189,60 @@ const joinedRunSelect = (indexed = ''): string => `SELECT r.*, CAST(r.origin AS 
          LEFT JOIN remote_agent_items i ON i.id = r.item_id`;
 
 /**
- * The dashboard's listing for one page: a codebase's runs newest first. Exported so a plan test
- * asserts the SQL that ships instead of a copy of it.
+ * The indexes the reads of `dashboardRunsSql` name. Without statistics SQLite walks the
+ * start-time index for a filtered page, past every newer run that does not match, so a filter
+ * that has an index of its own forces it (`indexedBy`).
  */
-export function dashboardRunsListSql(
-  whereClause: string,
-  limitParam: string,
-  offsetParam: string
-): string {
-  return `${joinedRunSelect()}
-         ${whereClause}
-         ORDER BY r.started_at DESC
-         LIMIT ${limitParam} OFFSET ${offsetParam}`;
+function dashboardIndexes(options: ListDashboardRunsOptions): { list: string; counts: string } {
+  if (options.endedAfter) {
+    const ended = getDialect().indexedBy('idx_workflow_runs_ended');
+    return { list: ended, counts: ended };
+  }
+  const byStatus = options.codebaseId && options.status;
+  return {
+    list: byStatus ? getDialect().indexedBy('idx_workflow_runs_codebase_status_started') : '',
+    counts: '',
+  };
 }
 
 /**
- * The per-status counts for the same filter, with the status filter dropped on purpose so the
- * filter bar can show what is not currently selected. No id in the select: grouping by status
- * names no run, so the counts read (codebase_id, status) alone.
+ * The two reads of `listDashboardRuns`. `list` is one page of the matching runs, newest first;
+ * runs that started together keep one fixed order, so no page repeats or skips one. `counts` is
+ * how many match in each status, with the status filter dropped on purpose so the filter bar can
+ * show what is not currently selected. It selects no id: grouping by status names no run, so an
+ * unfiltered count reads one index alone. Exported so a plan test asserts the SQL that ships
+ * instead of a copy of it.
  */
-export function dashboardRunsCountsSql(countWhereClause: string): string {
-  return `SELECT r.status, COUNT(*) AS cnt
-         FROM remote_agent_workflow_runs r
-         ${countWhereClause}
-         GROUP BY r.status`;
+export function dashboardRunsSql(options: ListDashboardRunsOptions = {}): {
+  list: { sql: string; params: unknown[] };
+  counts: { sql: string; params: unknown[]; whereClauses: string[] };
+} {
+  const where = (clauses: string[]): string =>
+    clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const indexed = dashboardIndexes(options);
+  const listParams: unknown[] = [];
+  const listWhere = where(buildDashboardWhereClauses(options, listParams));
+  const limit = listParams.push(options.limit ?? 50);
+  const offset = listParams.push(options.offset ?? 0);
+  const countParams: unknown[] = [];
+  const whereClauses = buildDashboardWhereClauses({ ...options, status: undefined }, countParams);
+  return {
+    list: {
+      sql: `${joinedRunSelect(indexed.list)}
+         ${listWhere}
+         ORDER BY r.started_at DESC, r.${getDialect().rowOrderTieBreaker} DESC
+         LIMIT $${String(limit)} OFFSET $${String(offset)}`,
+      params: listParams,
+    },
+    counts: {
+      sql: `SELECT r.status, COUNT(*) AS cnt
+         FROM remote_agent_workflow_runs r${indexed.counts}
+         ${where(whereClauses)}
+         GROUP BY r.status`,
+      params: countParams,
+      whereClauses,
+    },
+  };
 }
 
 /**
@@ -259,54 +327,21 @@ async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
 export async function listDashboardRuns(
   options?: ListDashboardRunsOptions
 ): Promise<DashboardRunsResult> {
-  // Build shared WHERE for both queries
-  const listValues: unknown[] = [];
-  const whereClauses = buildDashboardWhereClauses(options, listValues);
-
-  const limit = options?.limit ?? 50;
-  const offset = options?.offset ?? 0;
-  listValues.push(limit);
-  const limitParam = `$${String(listValues.length)}`;
-  listValues.push(offset);
-  const offsetParam = `$${String(listValues.length)}`;
-
-  const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
-  // Build count query with the same base filters MINUS the status filter.
-  // This lets us compute per-status counts across the full filtered set.
-  const countValues: unknown[] = [];
-  const countWhereClauses = buildDashboardWhereClauses(
-    options ? { ...options, status: undefined } : undefined,
-    countValues
-  );
-  const countWhereStr =
-    countWhereClauses.length > 0 ? `WHERE ${countWhereClauses.join(' AND ')}` : '';
+  const { list, counts: counting } = dashboardRunsSql(options);
 
   try {
     const [listResult, countResult] = await Promise.all([
-      pool.query<JoinedWorkflowRunRow>(
-        dashboardRunsListSql(whereStr, limitParam, offsetParam),
-        listValues
-      ),
-      pool.query<{ status: string; cnt: string }>(
-        dashboardRunsCountsSql(countWhereStr),
-        countValues
-      ),
+      pool.query<JoinedWorkflowRunRow>(list.sql, list.params),
+      pool.query<{ status: string; cnt: string }>(counting.sql, counting.params),
     ]);
 
-    const counts = {
-      all: 0,
-      ...(Object.fromEntries(workflowRunStatusSchema.options.map(status => [status, 0])) as Record<
-        WorkflowRunStatus,
-        number
-      >),
-    };
+    const counts = noRunCounts();
     for (const row of countResult.rows) {
       const status = workflowRunStatusSchema.safeParse(row.status);
       // A status this build does not know still names a run, and only then is one read.
       if (!status.success)
         throw new WorkflowStatusReadError(
-          await runIdWithUnknownStatus(countWhereClauses, countValues, row.status),
+          await runIdWithUnknownStatus(counting.whereClauses, counting.params, row.status),
           row.status
         );
       const n = Number(row.cnt);
@@ -331,10 +366,7 @@ export async function listDashboardRuns(
 
     return { runs, total, counts };
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err }, 'list_dashboard_runs_failed');
-    throw new Error(`Failed to list dashboard runs: ${err.message}`);
+    throw storeFailure(error, 'list_dashboard_runs_failed', 'Failed to list dashboard runs');
   }
 }
 
@@ -361,16 +393,193 @@ async function readJoinedRuns(
   sql: string,
   params: unknown[] = []
 ): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  const result = await query<JoinedWorkflowRunRow>(sql, params);
-  return result.rows.map(row => {
-    try {
-      return normalizeWorkflowRun({ ...row, active_nodes: [], queued_nodes: [] });
-    } catch {
-      // Parser errors can quote stored data, including message text.
-      getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
-      return { type: 'degraded', reason: 'run_unreadable', runId: row.id };
-    }
+  return (await query<JoinedWorkflowRunRow>(sql, params)).rows.map(readJoinedRun);
+}
+
+/** `row` as the run it stores, or, when it does not normalize, the report in its place. */
+function readJoinedRun<R extends JoinedWorkflowRunRow>(
+  row: R
+): AttentionRead<ReturnType<typeof normalizeWorkflowRun<R & RunNodeColumns>>> {
+  try {
+    const run = normalizeWorkflowRun({ ...row, active_nodes: [], queued_nodes: [] });
+    // Only a corrupt SQLite TEXT gives a time that is none; every reader formats these.
+    for (const time of [run.started_at, run.completed_at, run.last_activity_at])
+      if (time !== null && Number.isNaN(time.getTime())) throw new Error('Invalid run time');
+    return run;
+  } catch {
+    // Parser errors can quote stored data, including message text.
+    getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
+    return { type: 'degraded', reason: 'run_unreadable', runId: row.id };
+  }
+}
+
+/** What a listed run shows of its nodes; a read that folds no node events leaves both empty. */
+type RunNodeColumns = Pick<DashboardWorkflowRun, 'active_nodes' | 'queued_nodes'>;
+
+/** A run's place in the run list, as `RunPosition` spells it. */
+interface PositionColumns {
+  id: string;
+  position_started_at: string;
+}
+
+/**
+ * The SQL of the run list's one order (`@archon/workflows/run-list`): newest start first, then
+ * highest id. `position` is the start as the text a place carries, `before` the condition that a
+ * row comes after the place in two parameters. SQLite's column is that text already; PostgreSQL
+ * writes its microseconds, which a `Date` would drop.
+ */
+function runListOrder(): {
+  by: string;
+  position: string;
+  before: (at: string, id: string) => string;
+} {
+  const postgres = getDatabaseType() === 'postgresql';
+  return {
+    by: 'r.started_at DESC, r.id DESC',
+    position: `${
+      postgres
+        ? `to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+        : 'r.started_at'
+    } AS position_started_at`,
+    before: (at, id) =>
+      `(r.started_at, r.id) < (${postgres ? `${at}::timestamptz, ${id}::uuid` : `${at}, ${id}`})`,
+  };
+}
+
+/**
+ * The run list's page. The ids are chosen first, from an index alone, and only their rows are
+ * read whole: a sort of whole rows would carry each run's metadata through it. Each status is a
+ * range of its index that is already in order, so the first `limit` of each hold the page,
+ * however many runs have the status. Without statistics SQLite would walk every newer run
+ * instead, so a status forces its index. Exported so a plan test asserts the SQL that ships.
+ */
+export function listRunsSql(query: RunListQuery): { sql: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const bind = (value: unknown): string => `$${String(params.push(value))}`;
+  const order = runListOrder();
+  let ids: string;
+  if ('ids' in query) ids = sqlInList(params, query.ids);
+  else {
+    const { codebaseId, statuses, after } = query;
+    const scope = [
+      ...(codebaseId === undefined ? [] : [`r.codebase_id = ${bind(codebaseId)}`]),
+      ...(after === undefined ? [] : [order.before(bind(after.startedAt), bind(after.id))]),
+    ];
+    const limit = bind(query.limit);
+    const first = (terms: string[], indexed = ''): string =>
+      `SELECT r.id, r.started_at FROM remote_agent_workflow_runs r${indexed}
+        ${terms.length > 0 ? `WHERE ${terms.join(' AND ')}` : ''}
+        ORDER BY ${order.by} LIMIT ${limit}`;
+    const byStatus = getDialect().indexedBy(statusIndex(codebaseId));
+    const ranges =
+      statuses === undefined
+        ? [first(scope)]
+        : [...new Set(statuses)].map(status =>
+            first([`r.status = ${bind(status)}`, ...scope], byStatus)
+          );
+    ids = `SELECT r.id FROM (${ranges
+      .map((range, at) => `SELECT * FROM (${range}) range_${String(at)}`)
+      .join(' UNION ALL ')}) r ORDER BY ${order.by} LIMIT ${limit}`;
+  }
+  return {
+    sql: `${joinedRunSelect('', ['i.project_key AS item_project_key', order.position])}
+         WHERE r.id IN (${ids})
+         ORDER BY ${order.by}`,
+    params,
+  };
+}
+
+/** The index over the runs in one status, newest start first, of one project or of all. */
+const statusIndex = (codebaseId: string | undefined): string =>
+  codebaseId === undefined
+    ? 'idx_workflow_runs_status_started'
+    : 'idx_workflow_runs_codebase_status_started';
+
+/** The runs `query` names, each with its place (see `IRunListStore.listRuns`). */
+export async function listRuns(query: RunListQuery): Promise<ListedRunRead[]> {
+  if ('ids' in query && query.ids.length === 0) return [];
+  const { sql, params } = listRunsSql(query);
+  let rows: readonly (JoinedWorkflowRunRow &
+    PositionColumns & { item_project_key: string | null })[];
+  try {
+    ({ rows } = await pool.query<(typeof rows)[number]>(sql, params));
+  } catch (error) {
+    // SQLSTATE class 22, a value that is not of its type: only `after` comes from a caller.
+    const { code } = error as { code?: unknown };
+    if (
+      typeof code === 'string' &&
+      code.startsWith('22') &&
+      !('ids' in query) &&
+      query.after !== undefined
+    )
+      throw new RunListCursorError({ cause: error });
+    throw error;
+  }
+  const reads = rows.map(({ position_started_at: startedAt, ...row }) => ({
+    position: { startedAt, id: row.id },
+    run: readJoinedRun(row),
+  }));
+  const readable = splitAttentionRead(reads.map(read => read.run)).values;
+  const activity = await listRunNodeActivity(readable.map(run => run.id));
+  const listed = (await withStartOrigins(readable)).map(run => {
+    const { active, queued } = activity.get(run.id) ?? { active: [], queued: [] };
+    return { ...run, active_nodes: active, queued_nodes: queued };
   });
+  const byId = new Map(listed.map(run => [run.id, run]));
+  return reads.map(({ position, run }) => ({
+    position,
+    run: isAttentionDegraded(run) ? run : (byId.get(run.id) ?? { ...run, start_origin: null }),
+  }));
+}
+
+/** How many runs a scope has in each status (see `IRunListStore.countRuns`). */
+export async function countRuns({ codebaseId }: { codebaseId?: string }): Promise<RunCounts> {
+  const { rows } = await pool.query<{ status: string; cnt: string }>(
+    `SELECT r.status, COUNT(*) AS cnt FROM remote_agent_workflow_runs r
+      ${codebaseId === undefined ? '' : 'WHERE r.codebase_id = $1'}
+      GROUP BY r.status`,
+    codebaseId === undefined ? [] : [codebaseId]
+  );
+  const counts = noRunCounts();
+  for (const { status: stored, cnt } of rows) {
+    const status = workflowRunStatusSchema.safeParse(stored);
+    counts.all += Number(cnt);
+    if (status.success) counts[status.data] += Number(cnt);
+  }
+  return counts;
+}
+
+/** The failed runs nobody took over (see `IRunListStore.listOpenRunCandidates`). */
+export async function listOpenRunCandidates({
+  codebaseId,
+}: {
+  codebaseId?: string;
+}): Promise<OpenRunCandidate[]> {
+  const order = runListOrder();
+  const { rows } = await pool.query<
+    PositionColumns & {
+      item_id: string | null;
+      parent_run_id: string | null;
+      item_has_end: boolean | number;
+    }
+  >(
+    `SELECT r.id, r.item_id, r.parent_run_id, ${order.position},
+            EXISTS (SELECT 1 FROM remote_agent_item_ends e WHERE e.item_id = r.item_id) AS item_has_end
+       FROM remote_agent_workflow_runs r${getDialect().indexedBy(statusIndex(codebaseId))}
+      WHERE r.status = 'failed'
+        ${codebaseId === undefined ? '' : 'AND r.codebase_id = $1'}
+        AND NOT EXISTS (
+          SELECT 1 FROM remote_agent_workflow_runs a WHERE a.adopted_from_run_id = r.id
+        )
+      ORDER BY ${order.by}`,
+    codebaseId === undefined ? [] : [codebaseId]
+  );
+  return rows.map(row => ({
+    position: { startedAt: row.position_started_at, id: row.id },
+    itemId: row.item_id,
+    parentRunId: row.parent_run_id,
+    itemHasEnd: Boolean(row.item_has_end),
+  }));
 }
 
 /**
@@ -402,11 +611,8 @@ export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuer
   named: { sql: string; params: unknown[] };
 } {
   const endedAt = runEndedAt('r');
-  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
-  // that ended in the second the window opens is in it.
-  const from = getDatabaseType() === 'postgresql' ? '$1::timestamptz' : 'datetime($1)';
   const params: unknown[] = [since.toISOString()];
-  let inWindow = `${endedAt} >= ${from}`;
+  let inWindow = endedSince(params.length);
   if (codebaseId !== undefined)
     inWindow += ` AND r.codebase_id = $${String(params.push(codebaseId))}`;
   const matching = [...params];
@@ -501,65 +707,7 @@ export async function listWorkflowRuns(options?: {
     );
     return result.rows.map(normalizeWorkflowRun);
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_list_failed');
-    throw new Error(`Failed to list workflow runs: ${err.message}`);
-  }
-}
-
-/**
- * Open-work candidates (#2747): terminal AND failed AND no run has adopted or superseded
- * the run (the NOT EXISTS closes the row behaviorally when a successor claims it). The shared
- * inbox read applies item ends before its limit. Paused/waiting/cancelled runs are excluded
- * by design: they are live or already judged.
- */
-export async function findOpenWorkRuns(
-  options?: Parameters<IWorkflowStore['findOpenWorkRuns']>[0]
-): Promise<WorkflowRun[]> {
-  const values: unknown[] = [];
-  let codebaseClause = '';
-  if (options?.codebaseId) {
-    values.push(options.codebaseId);
-    codebaseClause = `AND codebase_id = $${String(values.length)}`;
-  }
-  const limit = options?.limit === null ? null : (options?.limit ?? 50);
-  let limitClause = '';
-  if (limit !== null) {
-    values.push(limit);
-    limitClause = `LIMIT $${String(values.length)}`;
-  }
-
-  try {
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs r
-       WHERE r.status = 'failed'
-         ${codebaseClause}
-         AND NOT EXISTS (
-           SELECT 1 FROM remote_agent_workflow_runs a
-           WHERE a.adopted_from_run_id = r.id
-         )
-       ORDER BY r.started_at DESC
-       ${limitClause}`,
-      values
-    );
-    const runs: WorkflowRun[] = [];
-    for (const row of result.rows) {
-      try {
-        const run = normalizeWorkflowRun(row);
-        if (!Number.isFinite(run.started_at.getTime())) throw new Error('Invalid run start time');
-        runs.push(run);
-      } catch {
-        // This inbox returns readable runs only. Omit unreadable candidates; parser errors
-        // can quote private stored contents, so log only the run id and failure reason.
-        getLog().error({ workflowRunId: row.id }, 'open_work_run_normalization_failed');
-      }
-    }
-    return runs;
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_open_work_list_failed');
-    throw new Error(`Failed to list open workflow runs: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_run_list_failed', 'Failed to list workflow runs');
   }
 }
 
@@ -575,10 +723,12 @@ export async function findAdoptingRuns(runId: string): Promise<WorkflowRun[]> {
     );
     return result.rows.map(normalizeWorkflowRun);
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, runId }, 'db.workflow_run_adopters_lookup_failed');
-    throw new Error(`Failed to find adopting runs: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_adopters_lookup_failed',
+      'Failed to find adopting runs',
+      { runId }
+    );
   }
 }
 

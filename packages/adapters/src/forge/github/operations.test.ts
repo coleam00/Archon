@@ -6,7 +6,7 @@ import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { cancelledWithFailedJob, pushedBranchGitHub } from './pushed-branch.test-fixture';
 import { readRequiredContexts } from './required-checks';
-import { rateLimitRetryAt, type Fetch } from './api';
+import { rateLimitRetryAt, type Fetch } from '@archon/core/github-auth/github-client';
 import { pull } from './lifecycle-fixture';
 
 const invalidRemotePaths = [
@@ -83,6 +83,8 @@ describe('GitHub outbound producer', () => {
         'repo.label.ensure',
         'pr.view',
         'pr.view:any-state',
+        'pr.view:any-head-repo',
+        'pr.of-commit',
         'pr.create',
         'pr.edit',
         'pr.ready',
@@ -175,6 +177,13 @@ describe('GitHub outbound producer', () => {
       'team/repo\\extra',
     ],
     ['SCP-like SSH', 'git@github.com:Archon/Repo.git', 'github.com', 'Archon/Repo'],
+    ['SCP-like IPv6', 'git@[::1]:Archon/Repo.git', '[::1]', 'Archon/Repo'],
+    ...['git+ssh', 'ssh+git'].map(scheme => [
+      `${scheme} URL`,
+      `${scheme}://git@github.com/Archon/Repo.git`,
+      'github.com',
+      'Archon/Repo',
+    ]),
   ])('resolves an explicit %s remote', async (_label, remote, host, path) => {
     const response = await handleGithubOperation(
       { operationId: 'resolve-1', op: 'resolve', remote },
@@ -312,6 +321,9 @@ describe('GitHub outbound producer', () => {
     'http://ghes.example.test:8080/a/b.git#fragment',
     'ssh://ghes.example.test:8080/a/b.git?',
     'ssh://ghes.example.test:8080/a/b.git#',
+    'git+ssh://git:secret@github.com/a/b.git',
+    'git+ssh://git@github.com/a/b.git?query=1',
+    'git+ssh://git@github.com/a/b.git#fragment',
   ])('rejects credentials, queries and fragments: %s', async remote => {
     expect(
       await handleGithubOperation(
@@ -1432,7 +1444,7 @@ test('workflow-run approval enumeration includes later enterprise pages', async 
 });
 
 test('empty-response mode is explicit and never disables existing JSON validation', async () => {
-  const { githubRequest } = await import('./api');
+  const { githubRequest } = await import('@archon/core/github-auth/github-client');
   const fetch = async () => new Response(null, { status: 201 });
   await expect(githubRequest(fetch, 'token', 'https://api.github.com/test')).rejects.toThrow(
     'invalid JSON'
@@ -1767,6 +1779,9 @@ test('dispatch resolves only claimed GitHub remotes', async () => {
     [`https://${host}/team/repo.git`, host],
     [`ssh://git@${host}/team/repo.git`, host],
     ['git@github.com:team/repo.git', 'github.com'],
+    [' git@github.com:team/repo.git', 'github.com'],
+    ['git+ssh://git@github.com/team/repo.git', 'github.com'],
+    ['ssh+git://git@github.com/team/repo.git', 'github.com'],
     ['git@ssh.github.com:team/repo.git', 'github.com'],
     ['ssh://git@SSH.GitHub.COM:443/team/repo.git', 'github.com'],
   ]) {

@@ -20,7 +20,11 @@ import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import type { WebAdapter } from '../adapters/web';
-import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
+import { messagesStoredSseEventSchema } from '../adapters/web/conversation-event.schemas';
+import {
+  dagNodeSseEventSchema,
+  workflowStepSseEventSchema,
+} from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
 import { createProjectForgeReader } from '../services/project-forge';
@@ -109,6 +113,8 @@ export function registerApiRoutes(
   const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
+  app.openAPIRegistry.register('WorkflowStepSseEvent', workflowStepSseEventSchema);
+  app.openAPIRegistry.register('MessagesStoredSseEvent', messagesStoredSseEventSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);

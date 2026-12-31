@@ -6,9 +6,10 @@ import { getRun } from '../skills/runs';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
-import { shortRunId, formatElapsed, elapsedSince, formatCost } from '../lib/format';
+import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
-import { ENDED_BY_WORKFLOW_LABEL, statusTextClass, workflowEnding } from '../lib/run-status';
+import { runStatusLabel, statusGlyph, statusTextClass, workflowEnding } from '../lib/run-status';
+import { ReportedCost } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface RecentRunRowProps {
@@ -16,12 +17,6 @@ interface RecentRunRowProps {
   showProject?: boolean;
   selected?: boolean;
 }
-
-const STATUS_GLYPH: Record<string, string> = {
-  completed: '●',
-  failed: '✕',
-  cancelled: '◌',
-};
 
 /**
  * Compact row for terminal-state runs (completed / failed / cancelled).
@@ -46,7 +41,6 @@ export function RecentRunRow({
     run.projectId !== null &&
     run.workflow !== '' &&
     (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled');
-  const glyph = STATUS_GLYPH[run.status] ?? '·';
   const ending = workflowEnding(run);
 
   const onClick = (): void => {
@@ -74,7 +68,7 @@ export function RecentRunRow({
     <span className="flex shrink-0 items-center gap-2.25">
       {run.status === 'failed' ? (
         <span aria-hidden className={`text-console-12 leading-none ${statusTextClass.failed}`}>
-          {glyph}
+          {statusGlyph.failed}
         </span>
       ) : (
         <span
@@ -89,7 +83,7 @@ export function RecentRunRow({
       <span
         className={`font-mono text-console-11 font-semibold uppercase tracking-wider ${statusTextClass[run.status]}`}
       >
-        {ending === null ? run.status : ENDED_BY_WORKFLOW_LABEL.toLowerCase()}
+        {runStatusLabel(run)}
       </span>
       <RunOutcomeBadge outcome={run.outcome} />
     </span>
@@ -162,14 +156,10 @@ export function RecentRunRow({
           verb={run.finishedAt === null ? 'Started' : 'Ended'}
         />
       </span>
-      <span
+      <ReportedCost
+        cost={run.cost}
         className="text-right font-mono text-console-12 tabular-nums text-text-primary"
-        title={typeof run.costUsd === 'number' ? 'Reported agent cost; may be partial' : undefined}
-      >
-        {typeof run.costUsd === 'number'
-          ? `Reported cost ${formatCost(run.costUsd)} (may be partial)`
-          : ''}
-      </span>
+      />
     </>
   );
 

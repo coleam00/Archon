@@ -13,14 +13,8 @@ import {
   type ResourceCapacityOverride,
   resumeRefusal,
 } from '../resource-start-store';
-import {
-  NODE_STATE_EVENT_TYPES,
-  WorkflowResourceBusyError,
-  foldActiveNodeIds,
-  foldQueuedNodes,
-  queuedNodesOf,
-  pauseCursorMatches,
-} from '../store';
+import { WorkflowResourceBusyError, pauseCursorMatches } from '../store';
+import { createFileRunList, listedRuns } from './run-list';
 import { createFileStateDocumentStore } from './state-documents';
 import { fileStoreEventRetention } from './snapshot';
 import { createHash } from 'node:crypto';
@@ -30,7 +24,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
-import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -99,7 +92,7 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      ? new ResumeCheckoutReleasedError(run, true)
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
@@ -281,6 +274,7 @@ export async function createFileWorkflowStore(
   }
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
+    ...createFileRunList(root, getCodebase),
     getCodebase,
     // The host's codebase document is validated whole, so this read has no laxer form.
     getProjectIdentity: getCodebase,
@@ -325,7 +319,7 @@ export async function createFileWorkflowStore(
             workingPath: path,
           });
           if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
-            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
           checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -474,7 +468,6 @@ export async function createFileWorkflowStore(
     findWorkflowRunsByIdPrefix: (prefix, codebase) =>
       query('all', view => view.findWorkflowRunsByIdPrefix(prefix, codebase)),
     findAdoptingRuns: id => query('all', view => view.findAdoptingRuns(id)),
-    findOpenWorkRuns: options => query('all', view => view.findOpenWorkRuns(options)),
     getItemRuns: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -578,40 +571,16 @@ export async function createFileWorkflowStore(
     listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
-      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
-      const admission = createAdmissionTransaction(root);
-      result.runs = await Promise.all(
-        result.runs.map(async run => {
-          const events = await eventsFor([run.id]);
-          const active = new Set<string>();
-          const queued = new Map<string, string>();
-          for (const event of events) {
-            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
-            if (type) foldActiveNodeIds(active, event.step_name, type);
-            foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
-          }
-          // The receipt stays the one owner of why a start happened; this only reads it.
-          const origin = readResourceStartOrigin(run.metadata);
-          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
-          return {
-            ...run,
-            start_origin: origin
-              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
-              : null,
-            active_nodes: [...active],
-            queued_nodes: queuedNodesOf(queued, active),
-          };
-        })
-      );
-      return result;
+      const listed = listedRuns(root);
+      return { ...result, runs: await Promise.all(result.runs.map(listed)) };
     },
     listDueWorkflowContinuations: async (now, limit = 25) => {
       const due = await query('all', view => view.listDueWorkflowContinuations(now));
       const kept = await keptFromSlot(due);
       return due.filter(run => !kept.has(run.id)).slice(0, limit);
     },
-    deferWorkflowContinuation: (id, retry, cursor) =>
-      write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
+    deferWorkflowContinuation: (id, retry, cursor, refused) =>
+      write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
     answerAttentionWait: (id, answered) =>
       write([id], view => view.answerAttentionWait(id, answered)),
     expireAttentionWait: (id, pauseId, now) =>

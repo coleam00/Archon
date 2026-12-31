@@ -15,10 +15,10 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  commitOf,
   ConfiguredBaseBranchNotFoundError,
   execFileAsync,
   fetchBranch,
-  GitFailure,
   getDefaultBranch,
   mergeBase,
   toBranchName,
@@ -392,9 +392,8 @@ async function fetchBase(
         fetchBranch(repo, remote, toBranchName(branch), { timeout: FETCH_TIMEOUT_MS, env })
       );
     const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
-    const commit = (
-      await git(input.checkout, ['rev-parse', '--verify', `${local}^{commit}`])
-    ).trim();
+    const commit = await commitOf(repo, local);
+    if (commit === undefined) throw new Error(`${local} names no commit in ${input.checkout}.`);
     return { remote, branch, commit };
   } catch (error) {
     // The named branch is proven absent: the fix is the setting that named it.
@@ -410,21 +409,21 @@ async function fetchBase(
 }
 
 async function readHead(top: string, checkout: string): Promise<string> {
+  let head: string | undefined;
   try {
-    return (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim();
+    head = await commitOf(toRepoPath(top), 'HEAD');
   } catch (error) {
-    // With --quiet, git exits 1 without a message when HEAD is unborn, and also when its commit
-    // object is missing or its branch ref is broken: all read as "has no commit" below.
-    if (!(error instanceof GitFailure && error.code === 1))
-      throw new DefinitionSourceError(
-        `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
-        { cause: error }
-      );
     throw new DefinitionSourceError(
-      `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`,
+      `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
       { cause: error }
     );
   }
+  // Git answers alike for an unborn HEAD, a missing commit object and a broken branch ref.
+  if (head === undefined)
+    throw new DefinitionSourceError(
+      `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`
+    );
+  return head;
 }
 
 async function readMergeBase(

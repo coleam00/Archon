@@ -4,7 +4,7 @@ import {
   type ForgeOverviewConformanceCase,
 } from '@archon/forge/conformance';
 import { forgeResponseSchema, type ForgeRequest } from '@archon/forge/operations';
-import type { Fetch } from './api';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 
 const repo = { host: 'github.com', path: 'archon/test' };

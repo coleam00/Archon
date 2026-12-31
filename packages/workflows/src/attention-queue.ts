@@ -44,6 +44,8 @@ import {
   type RunAttentionReadStore,
 } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
+import { ownerLostRun } from './owner-lost-text';
+import { ownerLostAnswer } from './stuck-run';
 import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
 import { stateProjectKeySchema } from './state-document-store';
 import type { IWorkflowStore } from './store';
@@ -407,6 +409,7 @@ async function ownerLostItem(
     observedStatus: run.status,
     ...lost,
     ...stopRequestOf(run),
+    ...ownerLostAnswer(run, { ...ownerLostRun(run), ...lost }),
   };
 }
 

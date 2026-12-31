@@ -115,7 +115,7 @@ test('a followed run that waited and is refused prints the reason and the retry,
   rmSync(workflowFile(fixture));
   await fixture.attempt(route.hold, ['hold', 'withdraw', '--install']);
   const followed = await following;
-  expect(followed.exitCode).toBe(1);
+  expect(followed.exitCode).toBe(2);
   expect(followed.stderr).toContain("workflow 'quick' is not in this project");
   expect(followed.stderr).toContain(retryOf(start?.start_id ?? ''));
   expect(await listed(fixture)).toEqual([]);

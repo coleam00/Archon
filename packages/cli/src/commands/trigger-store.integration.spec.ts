@@ -1192,7 +1192,7 @@ async function rewriteBinding(
   await writeFile(path, JSON.stringify(document));
 }
 
-/** What following `start` printed as it ended with exit 1. */
+/** What following `start` printed as it ended with exit 2. */
 async function followFailure(
   host: WorkflowHost,
   start: Parameters<typeof followStartedRun>[1],
@@ -1200,12 +1200,44 @@ async function followFailure(
 ): Promise<string> {
   const printed = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await followStartedRun(host, start, cwd)).toBe(1);
+    expect(await followStartedRun(host, start, cwd, undefined)).toBe(2);
     return printed.mock.calls.join('\n');
   } finally {
     printed.mockRestore();
   }
 }
+
+test('a start its source refused shows why through the file store, and its retry names the way back', async () => {
+  const host = await hostForTest();
+  const receipt = {
+    id: randomUUID(),
+    sourceInstanceId: 'portable',
+    deliveryId: 'refused',
+    contentDigest: 'refused',
+    receivedAt: new Date().toISOString(),
+    occurredAt: null,
+    sourceActor: null,
+  };
+  const route = { kind: 'readd_label', label: 'build' } as const;
+  await host.deps.store.acceptStartReceipt({
+    receipt,
+    outcome: 'unmatched',
+    reason: 'nothing started',
+    bindings: [],
+    route,
+    evaluatedBindings: [
+      { bindingId: 'stage', bindingRevision: 'v1', status: 'rejected', reason: 'label missing' },
+    ],
+  });
+
+  expect(await printedJson(() => startCommand(host, 'inspect', [receipt.id]))).toMatchObject({
+    bindings: [{ refusal: { reason: 'rejected_by_source', route, problem: 'label missing' } }],
+  });
+  expect(await retryRefusedStart(host, keptMessageRetry(host, {}), receipt.id)).toEqual({
+    kind: 'not_retryable',
+    message: expect.stringContaining("remove label 'build' and add it again"),
+  });
+});
 
 test('a start whose only binding does not read is not reported as waiting: its read-back says why and its follow ends', async () => {
   const { host, project, userId, stateRoot, restore } = await fireFixture(true);

@@ -166,9 +166,7 @@ type ClaimHeld = { kind: 'claim_held'; claim: AttentionClaim };
  * other operator may hold it.
  */
 export type AnswerVerdict =
-  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
-  | AnswerPermission
-  | ClaimHeld;
+  { kind: 'takes_no_answer'; item: TakesNoAnswerItem } | AnswerPermission | ClaimHeld;
 
 /**
  * A close that settled its set and wrote no start receipt: no asks-settled binding matched,
@@ -614,16 +612,11 @@ type ClaimRefusal =
 
 /** What became of claiming the item a ref names; `renewed` when the caller already held it. */
 export type AttentionItemClaimResult =
-  | ClaimRefusal
-  | ClaimHeld
-  | { kind: 'claimed'; claim: AttentionClaim; renewed: boolean };
+  ClaimRefusal | ClaimHeld | { kind: 'claimed'; claim: AttentionClaim; renewed: boolean };
 
 /** What became of releasing the item a ref names; `not_held` when nobody held it. */
 export type AttentionItemReleaseResult =
-  | ClaimRefusal
-  | ClaimHeld
-  | { kind: 'released' }
-  | { kind: 'not_held' };
+  ClaimRefusal | ClaimHeld | { kind: 'released' } | { kind: 'not_held' };
 
 /**
  * Why the caller may not claim or release the item `ref` names, or undefined when they may:

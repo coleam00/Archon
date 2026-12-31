@@ -13,7 +13,7 @@ import {
 } from '@archon/workflows/schemas/item-change';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, pool } from './connection';
-import { ensureItemInProject } from './items';
+import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
@@ -59,24 +59,14 @@ export async function itemsOfChange(
   changes: readonly string[]
 ): Promise<WorkflowItem[]> {
   const params: unknown[] = [];
-  const found = await query<{
-    id: string;
-    project_key: string;
-    key: string;
-    title: string | null;
-  }>(
-    `SELECT CAST(i.id AS TEXT) AS id, i.project_key, i.key, i.title
+  const found = await query<ItemRow>(
+    `SELECT ${ITEM_COLUMNS}
        FROM remote_agent_item_changes c JOIN remote_agent_items i ON i.id = c.item_id
       WHERE c.change IN (${sqlInList(params, changes)})
       ORDER BY i.project_key, i.key`,
     params
   );
-  return found.rows.map(({ id, project_key: projectKey, key, title }) => ({
-    id,
-    projectKey,
-    key,
-    title,
-  }));
+  return found.rows.map(itemOf);
 }
 
 export function getItemChange(itemId: string): Promise<ItemChange | ItemChangeDegraded | null> {

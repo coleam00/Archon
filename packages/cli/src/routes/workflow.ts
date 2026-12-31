@@ -2,8 +2,8 @@
  * Routes for `archon workflow <subcommand>`: one function per subcommand, each
  * mapping parsed argv onto the workflow command module.
  */
+import { wholeNumber } from '../utils/command-flags';
 import type { CliCommandHost } from '../utils/command-host';
-import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 import type { CommandExit, PlainExit } from '../utils/exit-codes';
@@ -23,18 +23,8 @@ export async function runWorkflowTest({
   json,
 }: CliRouteContext): Promise<PlainExit> {
   const target = positionals[2];
-  try {
-    const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow-list'));
-    return await workflowTestCommand(cwd, target, { json });
-  } catch (error) {
-    const err = error as Error;
-    if (json) {
-      await writeJsonLine({ ok: false, error: err.message });
-    } else {
-      console.error(`Error: ${err.message}`);
-    }
-    return 1;
-  }
+  const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow-list'));
+  return await workflowTestCommand(cwd, target, { json });
 }
 
 /** `workflow types`: generation reads workflow files only, so it runs before the gate. */
@@ -51,22 +41,12 @@ export async function runWorkflowTypes({
       'Usage: archon workflow types <name|folder|path> [--out <file>] [--check] [--json]'
     );
   }
-  try {
-    const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
-    return await workflowTypesCommand(cwd, target, {
-      json,
-      check: values.check as boolean | undefined,
-      out: values.out as string | undefined,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (json) {
-      await writeJsonLine({ ok: false, error: err.message });
-    } else {
-      console.error(`Error: ${err.message}`);
-    }
-    return 1;
-  }
+  const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
+  return await workflowTypesCommand(cwd, target, {
+    json,
+    check: values.check as boolean | undefined,
+    out: values.out as string | undefined,
+  });
 }
 
 /**
@@ -93,19 +73,11 @@ export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> 
     return await fail(json, 'Usage: archon workflow list [name] [--full] [--json]');
   }
   const list = await loadRoute(() => import('../commands/workflow-list'));
-  try {
-    await list.workflowListCommand(effectiveCwd, {
-      json,
-      name: positionals[2],
-      full: values.full as boolean | undefined,
-    });
-  } catch (error) {
-    if (json && error instanceof list.WorkflowListLookupError) {
-      await writeJsonLine({ ok: false, error: error.message, errors: error.loadErrors });
-      return 1;
-    }
-    throw error;
-  }
+  await list.workflowListCommand(effectiveCwd, {
+    json,
+    name: positionals[2],
+    full: values.full as boolean | undefined,
+  });
   return 0;
 }
 
@@ -228,26 +200,13 @@ export async function runWorkflowWait(route: WorkflowRoute): Promise<CommandExit
   );
 }
 
+/** `workflow runs --item` and `--item-of`; every other `workflow runs` is an operator operation. */
 export async function runWorkflowRuns(route: WorkflowRoute): Promise<PlainExit> {
   const { values, json, effectiveCwd } = route;
-  const rawLimit = values.limit as string | undefined;
-  let limit: number | undefined;
-  if (rawLimit !== undefined) {
-    limit = Number(rawLimit);
-    if (!Number.isInteger(limit) || limit < 1) {
-      return await fail(json, `Error: --limit must be a positive integer, got '${rawLimit}'.`);
-    }
-  }
+  const itemOf = values['item-of'] as string | undefined;
   return await route.commands.workflowRunsCommand(route.host, effectiveCwd, {
     json,
-    all: values.all as boolean | undefined,
-    status: values.status as string | undefined,
-    limit,
-    open: values.open as boolean | undefined,
-    item: values.item as string | undefined,
-    itemOf: values['item-of'] as string | undefined,
-    verbose: values.verbose as boolean | undefined,
-    throughput: values.throughput as boolean | undefined,
+    ...(itemOf === undefined ? { item: values.item as string } : { itemOf }),
   });
 }
 
@@ -294,7 +253,7 @@ export async function runWorkflowItems(route: WorkflowRoute): Promise<PlainExit>
   const { positionals, values, json, commands, effectiveCwd } = route;
   if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);
   const rawLimit = values.limit as string | undefined;
-  const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+  const limit = rawLimit === undefined ? undefined : wholeNumber('--limit <n>', rawLimit);
   const since = values.since as string | undefined;
   const until = values.until as string | undefined;
   const after = values.after as string | undefined;

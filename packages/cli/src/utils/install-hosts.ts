@@ -16,7 +16,6 @@ import type { HoldDeps } from '@archon/core/operations/hold-operations';
 import { reportedDrain, type QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { cliPullRequestReader } from './command-host';
-import { engineChangedSinceLoad } from './engine-fingerprint';
 
 /**
  * A start handed to an executor. An admitted request's id is its run's id. The run goes
@@ -77,9 +76,6 @@ export async function drainHosts(
         hostId,
         startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
         startRefused: start => void refusedStarts.push(start),
-        // A resident process (a wake watch) updated under it leaves a failed preparation
-        // pending for a process on the installed engine.
-        engineChanged: engineChangedSinceLoad,
       });
     } catch (error) {
       failures.push({ hostId, error });

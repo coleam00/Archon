@@ -19,7 +19,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
-import { readOpenWorkRuns } from '../operations/open-work';
+import { readOpenRuns } from '../operations/open-work';
 import {
   ask,
   completeWithAsks,
@@ -107,7 +107,7 @@ async function stoppedRefs(harness: Harness): Promise<string[]> {
 }
 
 async function openWorkIds(harness: Harness, limit = 50): Promise<string[]> {
-  const runs = await readOpenWorkRuns(harness.store, {
+  const runs = await readOpenRuns(harness.store, {
     codebaseId: CONFORMANCE_CODEBASE_ID,
     limit,
   });

@@ -103,7 +103,11 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "80:80"
+      # Compose refuses the file with this text while .env still sets up the form login that
+      # 0.22 removed. The new Caddyfile.example has no login of its own, so going on could open
+      # the server. Set another login and delete AUTH_PASSWORD_HASH:
+      # https://archon.diy/upgrading/0-22/
+      - "80:80${AUTH_PASSWORD_HASH:+ the form login of AUTH_PASSWORD_HASH was removed, see archon.diy upgrading 0.22}"
       - "443:443"
       - "443:443/udp"
     volumes:
@@ -115,24 +119,6 @@ services:
     depends_on:
       app:
         condition: service_healthy
-
-  # -------------------------------------------------------------------------
-  # Auth service — form-based login for Caddy forward_auth (optional: --profile auth)
-  # Use alongside --profile cloud: docker compose --profile cloud --profile auth up -d
-  # Requires AUTH_USERNAME, AUTH_PASSWORD_HASH, COOKIE_SECRET in .env.
-  # Setup: https://archon.diy/deployment/docker/#form-login-sidecar
-  # -------------------------------------------------------------------------
-  auth-service:
-    build: ./auth-service
-    profiles: ["auth"]
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      AUTH_PORT: "${AUTH_SERVICE_PORT:-9000}"
-    expose:
-      - "${AUTH_SERVICE_PORT:-9000}"
-    networks:
-      - archon-network
 
 volumes:
   archon_data:

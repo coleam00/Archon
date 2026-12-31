@@ -1,9 +1,10 @@
 import { resolveBashPath } from '@archon/git';
 import { bashInvocation } from '../bash-invocation';
+import { formatSubprocessFailure } from '../executor-shared';
 import { writeInvocationListings } from '../invocation-listings';
 import type { LoopGroupNode, LoopNode } from '../schemas';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
-import { hostSpawnFailure, type RawSubprocessRejection } from '../subprocess';
+import { hostSpawnFailure, isSubprocessTimeout, type RawSubprocessRejection } from '../subprocess';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../workflow-variables';
 import { getLog } from './log';
 import { nodeTemplateReferences, type TemplateSources } from './references';
@@ -13,9 +14,7 @@ import { runSubprocessUntilRunStops } from './run-control';
 
 /** What one `until_bash` check decided. A cancelled run stops the loop through its caller. */
 export type UntilBashOutcome =
-  | { kind: 'completed' }
-  | { kind: 'not_completed' }
-  | { kind: 'cancelled'; message: string };
+  { kind: 'completed' } | { kind: 'not_completed' } | { kind: 'cancelled'; message: string };
 
 /**
  * Run a `loop` or `loop_group` node's `until_bash` for one iteration: exit 0 completes it,
@@ -43,14 +42,13 @@ export async function runUntilBash(
   const bashPath = resolveBashPath();
   const listings = await writeInvocationListings(ctx);
   try {
-    const { prompt: script } = substituteWorkflowVariables(
+    const script = substituteWorkflowVariables(
       check.script,
       workflowRun.id,
       workflowRun.user_message,
       artifactsDir,
       baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
       undefined,
       {
         shellSafe: true,
@@ -95,7 +93,6 @@ export async function runUntilBash(
             baseBranch,
             userMessage: workflowRun.user_message,
             loopPrevOutput: check.loopPrevOutput,
-            issueContext: ctx.issueContext,
             adoptedRunDir: currentAdoptedRunDir(),
             ...listings,
             nodeExecution: check.execution,
@@ -108,18 +105,25 @@ export async function runUntilBash(
     const err = e as RawSubprocessRejection;
     if (err.cancelled) return { kind: 'cancelled', message: err.message };
     const logContext = { err, nodeId: node.id, iteration: check.iteration };
+    const label = `${node.kind === 'loop' ? 'Loop node' : 'Loop group'} '${node.id}' until_bash`;
     if (hostSpawnFailure(ctx.execContext, err) !== undefined) {
       getLog().error(logContext, `${logPrefix}.until_bash_failed`);
       throw new Error(
-        `${node.kind === 'loop' ? 'Loop node' : 'Loop group'} '${node.id}' until_bash failed: ` +
+        `${label} failed: ` +
           `cannot execute bash at '${bashPath}' (${err.code}). Set ARCHON_BASH_PATH if Git ` +
           'Bash is installed elsewhere.'
       );
     }
     if (typeof err.code !== 'number') {
       getLog().error(logContext, `${logPrefix}.until_bash_unexpected_error`);
-      throw err;
+      throw checkFailure(err, label, ctx.execContext.kind === 'host' ? bashPath : undefined);
     }
     return { kind: 'not_completed' };
   }
+}
+
+/** A killed check's own message quotes Archon's bash wrapper, so name the signal and output instead. */
+function checkFailure(err: RawSubprocessRejection, label: string, command?: string): Error {
+  if (!err.commandFailed || isSubprocessTimeout(err)) return err;
+  return new Error(formatSubprocessFailure(err, label, command).userMessage);
 }

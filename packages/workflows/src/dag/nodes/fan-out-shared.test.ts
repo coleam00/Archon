@@ -18,7 +18,15 @@ function context(): ShellInputContext {
     workflowRun: {
       id: 'parent',
       user_message: 'request',
-      metadata: { inputs_values: { flag: true, bag: { count: 2 } } },
+      metadata: {
+        inputs_values: {
+          flag: true,
+          bag: { count: 2 },
+          areas: ['a', { v: 1 }],
+          listText: '["a","b"]',
+          prose: 'private value',
+        },
+      },
     },
     artifactsDir: '/artifacts',
     stateDir: '/state',
@@ -52,22 +60,46 @@ for (const node of [workflowNode, composeNode]) {
       expect(resolveFanOutItems(node, context(), { items: '[]' })).toEqual({ items: [] });
     });
 
-    it('keeps the malformed JSON error', () => {
-      let parseError = '';
-      try {
-        JSON.parse('broken');
-      } catch (err) {
-        parseError = (err as Error).message;
-      }
-      expect(resolveFanOutItems(node, context(), { items: 'broken' })).toEqual({
-        error: `fan_out.items on 'fan' could not be resolved to a JSON array: ${parseError}`,
+    it('resolves a run input that holds a list, or the JSON text of one', () => {
+      expect(resolveFanOutItems(node, context(), { items: '$INPUTS.areas' })).toEqual({
+        items: ['a', { v: 1 }],
       });
+      expect(resolveFanOutItems(node, context(), { items: '$INPUTS.listText' })).toEqual({
+        items: ['a', 'b'],
+      });
+    });
+
+    it('gives an unknown input the message other fields give', () => {
+      expect(resolveFanOutItems(node, context(), { items: '$INPUTS.area' })).toEqual({
+        error:
+          "fan_out.items on 'fan' could not be resolved to a JSON array: " +
+          "Unknown input '$INPUTS.area'. Did you mean $INPUTS.areas?",
+      });
+    });
+
+    it('names an input that is not a list, and quotes none of its text', () => {
+      expect(resolveFanOutItems(node, context(), { items: '$INPUTS.bag' })).toEqual({
+        error:
+          "fan_out.items on 'fan' resolved to object, not a JSON array. '$INPUTS.bag' must give a JSON array.",
+      });
+      expect(resolveFanOutItems(node, context(), { items: '$INPUTS.prose' })).toEqual({
+        error:
+          "fan_out.items on 'fan' resolved to text that is not a JSON array. '$INPUTS.prose' must give a JSON array.",
+      });
+    });
+
+    it('names the reference of text that is not JSON, and quotes none of it', () => {
+      const ctx = context();
+      ctx.nodeOutputs.set('text', { state: 'completed', output: 'private value' });
+      const resolved = resolveFanOutItems(node, ctx, { items: '$text.output' });
+      expect(resolved).toEqual({ error: expect.stringContaining("'$text.output'") });
+      expect(JSON.stringify(resolved)).not.toContain('private');
     });
 
     it('keeps the non-array error including the source expression', () => {
       expect(resolveFanOutItems(node, context(), { items: '$data.output' })).toEqual({
         error:
-          "fan_out.items on 'fan' resolved to object, not a JSON array. '$data.output' must reference a node output that produces a JSON array.",
+          "fan_out.items on 'fan' resolved to object, not a JSON array. '$data.output' must give a JSON array.",
       });
     });
 

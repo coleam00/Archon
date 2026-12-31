@@ -4,16 +4,12 @@
  * it. The rail keeps the list on every page, so this costs no request of its own.
  */
 import { useCallback, useMemo } from 'react';
-import type { Run, RunsAttention } from '../primitives/run';
-import * as skill from '../skills';
-import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import type { Run } from '../primitives/run';
+import { useInstallAttention } from './pending-input';
 
 /** The server's text for each such sub-run, by run id; none while the list's last read failed. */
 export function useQuietSubRuns(): ReadonlyMap<string, readonly string[]> {
-  const { data, error } = useEntity<RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data, error } = useInstallAttention();
   const entries = error === undefined ? data?.entries : undefined;
   return useMemo(
     () =>

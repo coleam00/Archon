@@ -14,7 +14,6 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
 import { workflowDryRunCommand } from './workflow-run-owned';
 import { dryRunDefinitions } from './workflow-run-definitions';
-import { readSuppliedInputs } from './workflow-dry-run';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowRunOptions } from './workflow-shared';
 
@@ -496,7 +495,7 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
     const dryRun = await import('@archon/workflows/dry-run');
 
     await dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
-      inputs: ['diff=D1'],
+      inputs: { diff: 'D1' },
     });
 
     expect(dryRun.dryRunWorkflow).toHaveBeenCalledTimes(1);
@@ -539,32 +538,11 @@ describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
 
     await expect(
       dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
-        inputs: ['diff=D1', 'stlye=terse'],
+        inputs: { diff: 'D1', stlye: 'terse' },
       })
     ).rejects.toThrow(/does not declare input 'stlye'/);
 
     expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
-  });
-});
-
-describe('readSuppliedInputs (#5678)', () => {
-  it('keeps an --input value that names an existing file as that string', async () => {
-    const path = import.meta.path; // this test file: it exists
-    expect(await readSuppliedInputs({ inputs: [`big=${path}`] })).toEqual({ big: path });
-  });
-
-  it('reads --input-file as the file contents beside --input', async () => {
-    const path = import.meta.path;
-    expect(await readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { b: path } })).toEqual({
-      a: 'typed',
-      b: await Bun.file(path).text(),
-    });
-  });
-
-  it('refuses an input both flags name', async () => {
-    await expect(
-      readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { a: import.meta.path } })
-    ).rejects.toThrow("Input 'a' is given by both --input and --input-file");
   });
 });
 
@@ -614,7 +592,7 @@ describe('workflowDryRunCommand — workflow selection', () => {
     expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
   });
 
-  // #2213 — `--json` silences Pino entirely (cli.ts sets the level to 'silent'),
+  // #2213 — `--json` silences the logger entirely (cli.ts sets the level to 'silent'),
   // so stderr is the only channel left. This asserts only the CHANNEL
   // (console.warn, not console.log).
   it('warns on stderr about keys the engine drops, even in json mode', async () => {

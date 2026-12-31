@@ -5,7 +5,7 @@ import {
   resourceStartDispositionSchema,
   type ResourceStartDisposition,
 } from '@archon/workflows/schemas/resource-start';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event';
 import { expect, test, setSystemTime } from 'bun:test';
@@ -135,6 +135,17 @@ test('JSON resume returns a refusal status to the process', async () => {
   expect(JSON.parse(result.output)).toMatchObject({
     ok: false,
     refusal: { code: 'unknown_run' },
+  });
+}, 30000);
+test('capacity list answers over files, where no provider attempt holds capacity', async () => {
+  const f = fixture('store: files\nconcurrency:\n  resources:\n    build: 2\n');
+  const listed = await inProcess(host =>
+    operatorOperationCommand(host, 'capacityList', {}, true, process.env, f.project)
+  );
+  expect(listed.code, listed.error).toBe(0);
+  expect(JSON.parse(listed.output)).toMatchObject({
+    resources: [{ resource: 'build', limit: 2 }],
+    attempts: [],
   });
 }, 30000);
 test('timer fire admits, queues, skips and drains through files without SQL', async () => {

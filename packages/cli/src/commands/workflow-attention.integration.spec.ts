@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { answered } from '../test-support/answered';
 import { getLog } from './workflow-shared';
 import { heldRunOf } from '@archon/workflows/attention-queue';
 import * as chatScope from '../workflow-scope';
@@ -92,7 +93,7 @@ async function captured(command: () => Promise<number>): Promise<{ code: number;
     return true;
   }) as typeof process.stdout.write);
   try {
-    const code = await command();
+    const code = await answered(command());
     // The test logger shares stdout; the command's own output is its last document.
     return { code, json: JSON.parse(chunks.at(-1) ?? '') };
   } finally {
@@ -219,10 +220,9 @@ test('the queue scopes by project the way archon state names it, across a rename
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(scratchKey, { byKey: true }),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(scratchKey, { byKey: true }),
+        message: unknownProjectMessage(scratchKey),
       },
     },
   });
@@ -296,6 +296,21 @@ test('the queue scopes by project the way archon state names it, across a rename
     ok: true,
     runId: unregistered,
     item: { run: { id: unregistered }, revision: 2, labels: { class: 'ci-other' } },
+  });
+
+  const missing = crypto.randomUUID();
+  expect(
+    await captured(() =>
+      workflowAttentionCommand(host, scratchDir, missing, { json: true, labels: [] })
+    )
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      runId: missing,
+      action: 'attention',
+      refusal: { code: 'unknown_run', message: `Workflow run not found: ${missing}` },
+    },
   });
 
   const conflicting = await captured(() =>
@@ -725,10 +740,9 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(betaKey, { byKey: true }),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(betaKey, { byKey: true }),
+        message: unknownProjectMessage(betaKey),
       },
     },
   });
@@ -915,7 +929,7 @@ test.each([
 test.each(['beta', 'scratch'])(
   'selected chat scope governs every run query from %s',
   async cwdName => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const root = track(mkdtempSync(join(tmpdir(), 'chat-query-scope-')));
     process.env.ARCHON_HOME = join(root, 'home');
     const host = await createHost();
@@ -966,12 +980,6 @@ test.each(['beta', 'scratch'])(
       return 0;
     });
     expect(status.json).toMatchObject({ runs: [{ id: alpha.run.id }], scopeFallback: false });
-    for (const open of [false, true]) {
-      const result = await captured(() => workflowRunsCommand(host, cwd, { json: true, open }));
-      expect(result.code).toBe(0);
-      const runs = (result.json as { runs: { id: string }[] }).runs.map(run => run.id).sort();
-      expect(runs).toEqual((open ? [alpha.failed.id] : [alpha.run.id, alpha.failed.id]).sort());
-    }
     for (const project of [
       undefined,
       alpha.project.id,
@@ -1014,16 +1022,6 @@ test.each(['beta', 'scratch'])(
       { item: { run: { id: alpha.run.id } } },
     ]);
     await expect(workflowStatusCommand(host, cwd, { all: true })).rejects.toThrow('--all');
-    for (const open of [false, true]) {
-      const refused = await captured(() =>
-        workflowRunsCommand(host, cwd, {
-          json: true,
-          all: true,
-          open,
-        })
-      );
-      expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-    }
     for (const mode of [{}, { countBy: 'project' }, { watch: true }]) {
       for (const selection of [
         { all: true },
@@ -1048,13 +1046,11 @@ test.each(['beta', 'scratch'])(
 test.each(['', 'missing-project'])(
   'invalid selected chat scope %j refuses every run query',
   async scope => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const host = await createHost();
     scopeSpy.mockReturnValue(scope);
     await expect(workflowStatusCommand(host, process.cwd())).rejects.toThrow('registered project');
     const queries = [
-      () => workflowRunsCommand(host, process.cwd(), { json: true }),
-      () => workflowRunsCommand(host, process.cwd(), { json: true, open: true }),
       ...[{}, { countBy: 'project' }, { watch: true }].map(
         mode => () =>
           workflowAttentionCommand(host, process.cwd(), undefined, {
@@ -1215,8 +1211,12 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   for (const env of [{}, node(run, other), node('00000000-0000-4000-8000-000000000001')])
     expect(await notice(env)).toMatchObject({ code: 1, json: { ok: false, action: 'notice' } });
   expect(await notice(node(run), 'two\nlines')).toMatchObject({
-    code: 1,
-    json: { reason: 'invalid', error: 'A notice is one line' },
+    code: 2,
+    json: {
+      ok: false,
+      action: 'notice',
+      refusal: { code: 'invalid', message: 'A notice is one line' },
+    },
   });
   expect(await store.listWorkflowNoticeRows()).toEqual([]);
 
@@ -1303,10 +1303,16 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   // A run past its ceiling is refused, and so is one that is no longer running.
   for (let emitted = 3; emitted < WORKFLOW_NOTICE_LIMITS.perRun; emitted++)
     expect((await notice(node(run))).code).toBe(0);
-  expect(await notice(node(run))).toMatchObject({ code: 1, json: { reason: 'run_limit' } });
+  expect(await notice(node(run))).toMatchObject({
+    code: 2,
+    json: { refusal: { code: 'run_limit' } },
+  });
   expect(await store.listWorkflowNoticeRows()).toHaveLength(WORKFLOW_NOTICE_LIMITS.perRun);
   await store.completeWorkflowRun(other, { duration_ms: 1 });
-  expect(await notice(node(other))).toMatchObject({ code: 1, json: { reason: 'run_not_running' } });
+  expect(await notice(node(other))).toMatchObject({
+    code: 2,
+    json: { refusal: { code: 'run_not_running' } },
+  });
 });
 
 test.each([

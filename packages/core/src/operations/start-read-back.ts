@@ -14,13 +14,14 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
-import type { DeclaredRefusal } from './operation';
+import type { DeclaredRefusal, Refusal } from './operation';
 import {
   startRetrier,
   startRetrierSchema,
   startRetrierText,
   type StartRetrier,
   type StartRetrierDeps,
+  type UnpreparedStart,
 } from './start-retrier';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
@@ -36,6 +37,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
     withdrawn: binding.withdrawn,
+    replacedBy: binding.replaced?.by ?? null,
   }));
 }
 
@@ -51,14 +53,13 @@ function unreadBindings({ damagedBindings }: StartReceiptInspection): string | u
     : damagedBindings.map(({ error }) => error).join('; ');
 }
 
-/** The binding that waits because a fault stopped its preparation, with its host and the fault. */
-function stoppedPreparation(
-  inspected: StartReceiptInspection
-): { hostId: string; problem: string } | undefined {
+/** The binding that waits because a fault stopped its preparation. */
+function stoppedPreparation(inspected: StartReceiptInspection): UnpreparedStart | undefined {
   for (const { bindingId, hostId } of inspected.bindings) {
     const state = startStateOf(inspected, bindingId);
     if (state.status !== 'pending' || state.preparing || hostId === null) continue;
-    if (state.problem !== null) return { hostId, problem: state.problem };
+    if (state.problem !== null)
+      return { receiptId: inspected.id, bindingId, hostId, error: state.problem };
   }
   return undefined;
 }
@@ -150,6 +151,11 @@ export const notBegunRefusals = {
   },
 } as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
 
+/** Whether `refusal` is of a start that is recorded and may still run, unlike a refused one. */
+export function isNotBegunRefusal(refusal: Refusal): boolean {
+  return Object.hasOwn(notBegunRefusals, refusal.code);
+}
+
 /** For an operation that answers `refused` when the start it wrote is refused. */
 export const startRefusedRefusals = {
   refused: {
@@ -182,8 +188,8 @@ export async function answerStart(
   written: Pick<SourceReceiptAcceptance, 'outcome'>
 ): Promise<StartAnswer> {
   const inspected = await store.getStartReceipt(receiptId);
-  const answer = await readBack(inspected, receiptId, written, hostId =>
-    startRetrier(deps, store, hostId)
+  const answer = await readBack(inspected, receiptId, written, stopped =>
+    startRetrier(deps, store, stopped)
   );
   const settled =
     inspected === null ||
@@ -203,7 +209,7 @@ async function readBack(
   inspected: StartReceiptInspection | null,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>,
-  retrierOf: (hostId: string) => Promise<StartRetrier>
+  retrierOf: (start: UnpreparedStart) => Promise<StartRetrier>
 ): Promise<StartAnswer> {
   if (inspected === null)
     return {
@@ -225,15 +231,15 @@ async function readBack(
     };
   const stopped = stoppedPreparation(inspected);
   if (stopped !== undefined) {
-    const retry = await retrierOf(stopped.hostId);
+    const retry = await retrierOf(stopped);
     return {
       notBegun: {
         code: 'start_not_prepared',
         // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `${recorded}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: ${inspectStartCommand({ startId, receiptId })}. The cause: ${stopped.problem}`,
+        message: `${recorded}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: ${inspectStartCommand({ startId, receiptId })}. The cause: ${stopped.error}`,
         startId,
         receiptId,
-        reason: stopped.problem,
+        reason: stopped.error,
         retry,
       },
     };
@@ -245,9 +251,9 @@ async function readBack(
     bindings: startBindingsOf(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
-  // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
-  const withdrawn = inspected.bindings.some(binding => binding.withdrawn);
-  if (rejected === undefined && (inspected.outcome === 'matched' || withdrawn))
+  // Refused at the hand-off and withdrawn or replaced since, its receipt still reads unmatched.
+  const ended = inspected.bindings.some(binding => binding.withdrawn || binding.replaced);
+  if (rejected === undefined && (inspected.outcome === 'matched' || ended))
     return { startId, start, inspected };
   return { startId, start, inspected, refused: refusedStart(inspected, rejected) };
 }

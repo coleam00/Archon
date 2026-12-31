@@ -22,6 +22,7 @@ import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance'
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
 import { isConversationVisible } from '../db/conversation-visibility';
@@ -149,6 +150,23 @@ function checked<T>(check: (value: T) => unknown) {
   };
 }
 
+/**
+ * Whether the input chooses its own checkout, which a pull request's head takes the place of:
+ * a start gives one or the other.
+ */
+export function choosesCheckout(
+  input: Pick<RunStartInput, 'branch' | 'from' | 'base' | 'noWorktree' | 'container' | 'adopt'>
+): boolean {
+  return (
+    input.branch !== undefined ||
+    input.from !== undefined ||
+    input.base !== undefined ||
+    input.noWorktree === true ||
+    input.container !== undefined ||
+    input.adopt !== undefined
+  );
+}
+
 export const runStartInputSchema = z
   .strictObject({
     workflow: z.string().min(1),
@@ -156,7 +174,10 @@ export const runStartInputSchema = z
     item: itemKeySchema.optional(),
     message: z.string().optional(),
     /** Values for the workflow's declared inputs; a file's input is sent as its content. */
-    inputs: z.record(z.string(), jsonValueSchema).optional(),
+    inputs: z
+      .record(z.string(), jsonValueSchema)
+      .superRefine(checked(inputs => assertInputNames(Object.keys(inputs))))
+      .optional(),
     /** A sparse run config layer, as a `--config` file would hold it. */
     config: z
       .record(z.string(), z.unknown())
@@ -192,13 +213,7 @@ export const runStartInputSchema = z
     if (input.container && checkout.length > 0)
       refuse(`${checkout.join(', ')} names a worktree, which a container run does not use.`);
     // A pull request's head is its own checkout, cut fresh at that commit.
-    if (
-      input.pullRequest !== undefined &&
-      (checkout.length > 0 ||
-        input.noWorktree ||
-        input.container !== undefined ||
-        input.adopt !== undefined)
-    )
+    if (input.pullRequest !== undefined && choosesCheckout(input))
       refuse(
         "pullRequest works in a worktree at the pull request's head; it takes no branch, from, base, noWorktree, container or adopt."
       );
@@ -473,8 +488,7 @@ async function resolveStart(
   if (!target.ok) return target;
   const codebase = await runStart.codebases.getCodebase(target.project.codebaseId);
   // Removed since the lookup above: refused as a project that names nothing.
-  if (codebase === null)
-    return { ok: false, refusal: unknownProjectRefusal(input.project, { byKey: true }) };
+  if (codebase === null) return { ok: false, refusal: unknownProjectRefusal(input.project) };
   let declared: ResolvedRunContinuation | undefined;
   try {
     declared = await resolveRunContinuation({

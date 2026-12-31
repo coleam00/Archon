@@ -40,12 +40,7 @@ import { isWorkflowScoped, readComposedMeta } from './compiled-command';
  * the two apart without the engine keeping a second resolution layer to do it.
  */
 export type ResolutionOrigin =
-  | 'node'
-  | 'model ref'
-  | 'workflow'
-  | 'assistant config'
-  | 'default assistant'
-  | 'unset';
+  'node' | 'model ref' | 'workflow' | 'assistant config' | 'default assistant' | 'unset';
 
 export interface NodeModelResolution {
   provider: string;

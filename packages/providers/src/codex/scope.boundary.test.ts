@@ -198,7 +198,7 @@ beforeAll(async () => {
   await mkdir(join(home, 'skills', 'ambient-fixture'), { recursive: true });
   await writeFile(
     join(home, 'skills', 'ambient-fixture', 'SKILL.md'),
-    '---\nname: ambient-fixture\ndescription: AMBIENT-CATALOGUE-MARKER\n---\nAMBIENT-BODY-MARKER\n'
+    '---\nname: ambient-fixture\ndescription: ambient fixture\n---\nAMBIENT-BODY-MARKER\n'
   );
   // The user's own hook, which every node keeps.
   await writeFile(join(home, 'hooks.json'), JSON.stringify({ hooks: promptHook('user') }));
@@ -378,6 +378,9 @@ async function addUserConfig(
   );
 }
 
+/** The user's own skill. Codex's catalog lists skills by name, without descriptions. */
+const AMBIENT_SKILL = 'ambient-fixture';
+
 const PROMPT = 'Use $alpha:alpha-skill and $beta:beta-skill.';
 
 /** One workflow-node turn against the fixture home; returns its chunks. */
@@ -544,7 +547,7 @@ describe('Codex capability scope on the real binary', () => {
                 type: 'function_call',
                 id: `fc_${String(index)}`,
                 call_id: `call_${String(index)}`,
-                name: 'invoke_workflow',
+                name: 'runStart',
                 arguments: JSON.stringify({ prompt }),
               }
             : {
@@ -573,7 +576,7 @@ describe('Codex capability scope on the real binary', () => {
       const calls: Record<string, unknown>[] = [];
       const nativeTools = [
         {
-          name: 'invoke_workflow',
+          name: 'runStart',
           description: 'Launch the workflow',
           inputSchema: {
             properties: { prompt: { kind: 'string' as const } },
@@ -590,7 +593,7 @@ describe('Codex capability scope on the real binary', () => {
       expect(chunks).toContainEqual(
         expect.objectContaining({
           type: 'tool_call',
-          name: 'invoke_workflow',
+          name: 'runStart',
           rawInput: { prompt },
         })
       );
@@ -604,10 +607,10 @@ describe('Codex capability scope on the real binary', () => {
       expect(first.isError).not.toBe(true);
       expect(first.sessionId).toBeDefined();
       expect(calls).toEqual([{ prompt }]);
-      expect(modelRequests[0].body).toContain('invoke_workflow');
+      expect(modelRequests[0].body).toContain('runStart');
       expect(modelRequests[0].body).toContain('USER-GUIDANCE-MARKER');
       expect(modelRequests[0].body).toContain('PROJECT-GUIDANCE-MARKER');
-      expect(modelRequests[0].body).toContain('AMBIENT-CATALOGUE-MARKER');
+      expect(modelRequests[0].body).toContain(AMBIENT_SKILL);
       expect(modelRequests[1].body).toContain('queued-1');
       const resumed = resultOf(await runRequest({ nativeTools, env }, first.sessionId));
       expect(resumed.isError).not.toBe(true);
@@ -629,11 +632,11 @@ describe('Codex capability scope on the real binary', () => {
   test(
     'a title keeps native guidance and hooks but has no ambient capabilities and a read-only rollout',
     async () => {
-      expect(unscopedRequest).toContain('AMBIENT-CATALOGUE-MARKER');
+      expect(unscopedRequest).toContain(AMBIENT_SKILL);
       const result = resultOf(await runRequest({ purpose: 'title-generation' }));
       expect(result.failure?.evidence).toContain('stub model');
       expect(await seen()).toEqual({ tools: [], skills: [], hooks: ['user'], guidance: true });
-      expect(modelRequests[0].body).not.toContain('AMBIENT-CATALOGUE-MARKER');
+      expect(modelRequests[0].body).not.toContain(AMBIENT_SKILL);
       expect(modelRequests[0].body).not.toContain('AMBIENT-BODY-MARKER');
       expect(modelRequests[0].body).not.toContain('## Skills');
       expect(modelRequests[0].body).not.toContain('# Apps');
@@ -662,6 +665,20 @@ describe('Codex capability scope on the real binary', () => {
       const chunks = await runNode({});
       expect(resultOf(chunks).failure?.evidence).toContain('stub model');
       expect(await seen()).toEqual({ tools: [], skills: [], hooks: ['user'], guidance: true });
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    'a node gets no tool that lists or reads skills when the user turned Codex’s on; a chat does',
+    async () => {
+      await addUserConfig('[features]\nhost_skills_read = true');
+      await runRequest({});
+      expect(requestTools(modelRequests[0].body)).toContain('skills.read');
+      modelRequests = [];
+      await runNode({});
+      expect(requestTools(modelRequests[0].body).filter(t => t.startsWith('skills'))).toEqual([]);
+      expect(modelRequests[0].body).not.toContain(AMBIENT_SKILL);
     },
     testTimeout(20_000)
   );
