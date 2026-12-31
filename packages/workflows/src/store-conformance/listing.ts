@@ -446,7 +446,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         status: 'cancelled',
         adopted_from_run_id: null,
       });
-      expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+      for (const days of [-1, 3.5])
+        expect(await rejection(store.deleteOldWorkflowRuns(days))).toBeInstanceOf(Error);
       expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
     });
     test('open work with a null limit returns every candidate beyond the numeric default', async () => {

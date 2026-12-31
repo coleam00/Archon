@@ -565,6 +565,25 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
         []
       );
     });
+    test('every resumable run of a conversation is listed and cancelled, without a cap', async () => {
+      const expected: string[] = [];
+      for (let index = 0; index < 51; index++) {
+        const run = await running(store, {
+          origin:
+            index % 3 === 0
+              ? { parentConversationId: CONFORMANCE_CONVERSATION_ID }
+              : { conversationId: CONFORMANCE_CONVERSATION_ID },
+        });
+        if (index % 2 === 0) await store.failWorkflowRun(run.id, 'failed');
+        else await pauseAtAttention(store, run.id);
+        expected.push(run.id);
+      }
+      expected.sort();
+      const listed = await store.listResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
+      expect(listed.map(run => run.id).sort()).toEqual(expected);
+      const cancelled = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
+      expect(cancelled.map(run => run.id).sort()).toEqual(expected);
+    });
     test('a conversation-cancellation refusal sees the resumable snapshot and writes nothing', async () => {
       const paused = await running(store, {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
