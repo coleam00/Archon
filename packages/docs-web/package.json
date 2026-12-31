@@ -15,7 +15,7 @@
     "@archon/plugin-manifest": "workspace:*",
     "@astrojs/markdown-remark": "^7.4.0",
     "astro": "^7.5.5",
-    "@astrojs/starlight": "^0.42.11",
+    "@astrojs/starlight": "^0.43.4",
     "sharp": "^0.35.6",
     "starlight-llms-txt": "^0.12.0"
   },
