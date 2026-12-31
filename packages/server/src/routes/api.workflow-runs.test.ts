@@ -1584,8 +1584,10 @@ describe('GET /api/dashboard/runs', () => {
     ['?search=deploy', { search: 'deploy' }],
     [
       '?after=2024-01-01T00:00:00Z&before=2024-12-31T23:59:59Z',
-      { after: '2024-01-01T00:00:00Z', before: '2024-12-31T23:59:59Z' },
+      { after: new Date('2024-01-01T00:00:00Z'), before: new Date('2024-12-31T23:59:59Z') },
     ],
+    ['?after=2024-01-01T10:00:00%2B02:00', { after: new Date('2024-01-01T08:00:00Z') }],
+    ['?before=2024-01-01', { before: new Date('2024-01-01T00:00:00Z') }],
     ['?limit=200', { limit: 200 }],
     ['', { limit: 50, offset: 0 }],
     ['?offset=50', { offset: 50 }],
@@ -1607,6 +1609,16 @@ describe('GET /api/dashboard/runs', () => {
   ])('refuses the dashboard query %s', async query => {
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(400);
+    expect(mockListDashboardRuns).not.toHaveBeenCalled();
+  });
+
+  test.each(['after', 'before'])('refuses a dashboard %s that is not a date', async field => {
+    const { app } = makeApp();
+    const response = await app.request(`/api/dashboard/runs?${field}=yesterday`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: expect.stringMatching(new RegExp(`^${field}: must be an ISO date`)),
+    });
     expect(mockListDashboardRuns).not.toHaveBeenCalled();
   });
 
