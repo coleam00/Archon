@@ -4377,7 +4377,7 @@ export interface paths {
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
-         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new comment on the pull request or runStart with pullRequest.
+         *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest).
          *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
          *     - `source_missing`: The path the run read its workflow from is no longer a directory.
          *     - `project_missing`: The run's project no longer exists.

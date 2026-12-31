@@ -13,6 +13,7 @@
  * nothing and is answered with the first (`alreadyRequested`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
@@ -166,8 +167,7 @@ export const runRestartRefusals = refusalSet({
     },
     pr_head: {
       kind: 'conflict',
-      meaning:
-        "The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new comment on the pull request or runStart with pullRequest.",
+      meaning: `The run was started on a pull request's head, which a restart cannot fetch. Start it again with ${START_AGAIN_WITH.binding}, or, when no binding started it, with ${START_AGAIN_WITH.operator}.`,
     },
     source_unreadable: {
       kind: 'conflict',
