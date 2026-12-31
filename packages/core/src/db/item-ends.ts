@@ -29,6 +29,7 @@ import { endFailuresOnEndedItem } from './item-failures';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
+import { takeItemTurn } from './take-turn';
 import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
@@ -184,6 +185,7 @@ export async function recordItemEnd(
 ): Promise<ItemEnd> {
   if (input.reason.trim() === '') throw new Error('An end needs a reason.');
   return getDatabase().withTransaction(async query => {
+    await takeItemTurn(query, input.itemId);
     const row = await insertItemEnd(query, input);
     const blocker = await blockerOf(query, input.itemId);
     if (blocker !== null) throw new ItemEndRefusedError(input.key, blocker);
