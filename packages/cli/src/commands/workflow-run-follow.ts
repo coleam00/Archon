@@ -281,6 +281,15 @@ function printStoppedFollowing(run: WorkflowRun): void {
 }
 
 /**
+ * Print why Archon did not run the followed start, and give the refusal's exit: a script can then
+ * tell it from a run that started and failed, which exits 1.
+ */
+function endWithoutRun(text: string): OperationExit<'runStart'> {
+  console.error(`Error: ${text}`);
+  return OPERATION_EXITS.runStart.refused.code;
+}
+
+/**
  * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
  * executes it, `ownWait` ends it before its claim, or `signal` stops it.
  */
@@ -322,10 +331,7 @@ async function followRun(
   );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
-  if (refusal !== undefined) {
-    console.error(`Error: ${refusal}`);
-    return 1;
-  }
+  if (refusal !== undefined) return endWithoutRun(refusal);
   if (signal.aborted) {
     printStoppedFollowing(run);
     return OPERATION_EXITS.runStart.interrupted.code;
@@ -345,9 +351,10 @@ async function followRun(
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
  * that executes it, 0 when it waits for an operator, which the last line says, and 130 when Ctrl-C
- * stopped the follow, which leaves the start or its run as it is. A start that waits for
- * `callingRunId`, the run whose node made this call, or for an ancestor of it, is ended and
- * refused with 1. `onAdmitted` hears the run id once the start is admitted, before its transcript.
+ * stopped the follow, which leaves the start or its run as it is. A start that ends without a run
+ * gives 2, and so does one that waits for `callingRunId`, the run whose node made this call, or
+ * for an ancestor of it: the follow ends that one. `onAdmitted` hears the run id once the start is
+ * admitted, before its transcript.
  */
 export async function followStartedRun(
   host: Follow,
@@ -377,25 +384,20 @@ export async function followStartedRun(
         await onAdmitted?.(state.runId);
         return await followRun(host, state.runId, cwd, ownWait, controller.signal);
       case 'waits_for_caller':
-        console.error(`Error: ${state.refusal}`);
-        return 1;
+        return endWithoutRun(state.refusal);
       case 'refused': {
         // A refusal is final, so the receipt still holds the one this state read.
         const receipt = await host.deps.store.getStartReceipt(start.receiptId);
         const refused = refusedStartOf(receipt, OPERATOR_START_BINDING_ID);
-        if (refused === undefined) {
-          console.error(`Error: ${endedStartText(state)}`);
-          return 1;
-        }
-        console.error(`Error: ${refusedStartReportLines(refused).join('\n  ')}`);
+        if (refused === undefined) return endWithoutRun(endedStartText(state));
+        const code = endWithoutRun(refusedStartReportLines(refused).join('\n  '));
         // The operation answered that the start waits; this is the outcome it still owed, with
         // the reason and the way on that attention would give.
         await host.deps.store.recordAnswerOwed(start.receiptId, false);
-        return 1;
+        return code;
       }
       default:
-        console.error(`Error: ${endedStartText(state)}`);
-        return 1;
+        return endWithoutRun(endedStartText(state));
     }
   } finally {
     process.off('SIGINT', stop);

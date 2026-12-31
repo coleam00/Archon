@@ -83,7 +83,7 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * prompt and the refusal of an answer to the parent. The parent takes no answer and continues
  * by itself. Its row does not say whether a sub-run waits on an answer or is still running,
  * so the text points at attention, which says what a sub-run asks and how to answer it
- * (`pause-answer.ts`), or that one lost its process and how to resume it. It stays one size
+ * (`pause-answer.ts`), or that one lost its process and what moves it on. It stays one size
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to

@@ -3,10 +3,16 @@
  * process sees of each active run's owner.
  */
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { lostRunOf, observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { CliReaders } from '../utils/command-host';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
+import {
+  ownerLostMovesText,
+  ownerLostRun,
+  waitsOnLostText,
+} from '@archon/workflows/owner-lost-text';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
   DashboardWorkflowRun,
   RunOwnerObservation,
@@ -62,6 +68,27 @@ export function lostOnly(
   owners: ReadonlyMap<string, RunOwnerObservation | null>
 ): DashboardWorkflowRun[] {
   return runs.filter(run => owners.get(run.id) === 'unreachable');
+}
+
+/**
+ * What a listed run's Owner line says; none when its state needs no owner. Only a run reported
+ * unreachable has moves to name, its own or those of the lost sub-run it waits on. When that read
+ * fails none is named: a guess could offer the wrong command, and the listing goes on without it.
+ */
+async function ownerText(
+  host: CliReaders,
+  run: WorkflowRun,
+  owner: RunOwnerObservation | null | undefined
+): Promise<string | undefined> {
+  if (owner !== 'unreachable') return owner ?? undefined;
+  try {
+    const lost = ownerLostRun(await lostRunOf(host.deps.store, run));
+    const waits = lost.id === run.id ? '' : `${waitsOnLostText(lost)}; `;
+    return `${owner} — ${waits}${ownerLostMovesText(lost)}`;
+  } catch (error) {
+    getLog().warn({ err: error, runId: run.id }, 'cli.workflow_status_lost_run_unreadable');
+    return owner;
+  }
 }
 
 async function verboseStatusRuns(
@@ -146,6 +173,7 @@ export async function printStatusText(
 
   console.log(`\nActive workflows (${runs.length}):\n`);
   for (const run of runs) {
-    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owners.get(run.id));
+    const owner = await ownerText(host, run, owners.get(run.id));
+    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner);
   }
 }

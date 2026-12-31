@@ -283,6 +283,28 @@ test('a head selector for any state accepts a closed pull request from a plugin 
   });
 });
 
+test('a head selector without a head repository is asked only of a plugin that declares it', async () => {
+  const anywhere = {
+    operationId: 'head-anywhere',
+    op: 'pr.view',
+    selector: { kind: 'head', repo: ref.repo, head: 'feature' },
+  } satisfies ForgeRequest;
+  expect((await dispatch(anywhere, 'view-content')).response).toMatchObject({ ok: true });
+  // A plugin that does not declare it requires the field.
+  expect((await dispatch(anywhere, 'no-field-capabilities')).response).toMatchObject({
+    ok: false,
+    error: { kind: 'unsupported_op' },
+  });
+});
+
+test('pr.of-commit takes a full commit id only', () => {
+  const asks = (commit: string): boolean =>
+    forgeRequestSchema.safeParse({ operationId: 'c', op: 'pr.of-commit', repo: ref.repo, commit })
+      .success;
+  expect(['a'.repeat(40), 'a'.repeat(64)].map(asks)).toEqual([true, true]);
+  expect(['main', 'a'.repeat(7), 'a'.repeat(41)].map(asks)).toEqual([false, false, false]);
+});
+
 test('checks of a branch since a commit are asked only of a plugin that declares them', async () => {
   const since = {
     operationId: 'since',

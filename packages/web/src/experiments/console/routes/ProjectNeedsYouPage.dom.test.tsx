@@ -51,7 +51,8 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+    invalidate(prefix);
 });
 
 async function mount(
@@ -75,7 +76,7 @@ async function mount(
   };
   set(K.projectAttention('web'), listed);
   // The install's page, here with one project's items.
-  set(K.runsAttention, listed);
+  set(K.attention, listed);
   set(K.projects, []);
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
@@ -846,7 +847,7 @@ test('a restart answered after its card closed still shows its result', async ()
     const root = await mount('/console/needs-you', [], [failed]);
     await press(restartButton(root));
     // The attention stream announces the change before the restart request returns.
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     await listRead();
     expect(root.querySelector('[data-attention-entry]')).toBeNull();
     answer.resolve(Response.json(admittedRestart));
@@ -892,7 +893,7 @@ test.each([
       expect(root.querySelector('[data-attention-entry]')?.textContent).toContain(says);
 
       server.listed = nothingListed;
-      invalidate(K.runsAttention);
+      invalidate(K.attention);
       await listRead();
       expect(root.querySelector('[data-attention-entry]')).toBeNull();
       expect(root.querySelector('[data-action-result]')).toBeNull();
@@ -908,7 +909,7 @@ test('a list read sent before the restart was answered does not lose its result'
   server.listed = early.promise;
   try {
     const root = await mount('/console/needs-you', [], [observed]);
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     server.listed = nothingListed;
     await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Restart');
     early.resolve(listedFailure);

@@ -83,6 +83,8 @@ describe('GitHub outbound producer', () => {
         'repo.label.ensure',
         'pr.view',
         'pr.view:any-state',
+        'pr.view:any-head-repo',
+        'pr.of-commit',
         'pr.create',
         'pr.edit',
         'pr.ready',

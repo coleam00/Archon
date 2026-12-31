@@ -192,6 +192,7 @@ describe('attention wait with a real owner endpoint', () => {
         kind: 'owner_lost',
         runId: run.id,
         observedStatus: 'running',
+        lost: { id: run.id, status: 'running' },
       });
       expect(run.status).toBe('running');
     } finally {

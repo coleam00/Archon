@@ -128,6 +128,16 @@ describe('chatCommand', () => {
     }
   });
 
+  test('exits 1, not its own 2, when a start it followed was refused', async () => {
+    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onRunStarted?.(started);
+      return 'answered';
+    });
+    mockFollowStartedRun.mockResolvedValueOnce(2);
+
+    expect(await chatCommand('run the workflow', host, unusedOperatorDeps, cwd)).toBe(1);
+  });
+
   test('refuses a --project that names no project before sending the message', async () => {
     const printed = spyOn(console, 'error').mockImplementation(() => undefined);
     try {

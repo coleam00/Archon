@@ -6,7 +6,7 @@
  * runs' files. A one-shot wake runs none.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { writeStdout } from '../utils/stdout';
+import { writeNdjsonLine } from '../utils/stdout';
 import type { WakeRetentionResult } from '@archon/core/workflows/wake-last-pass';
 import type { lastPassRecorder } from './wake-job';
 
@@ -39,7 +39,7 @@ export async function startRetentionLoop(
   ): Promise<void> => {
     if (json) {
       const line = { ok: errors.length === 0, action: 'retention', errors, ...result };
-      await writeStdout(`${JSON.stringify(line)}\n`);
+      await writeNdjsonLine(line);
       return;
     }
     for (const error of errors) console.error(`retention: ${error}`);

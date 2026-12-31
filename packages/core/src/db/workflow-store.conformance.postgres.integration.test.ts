@@ -103,35 +103,32 @@ import { endedRunsSql, listRunsSql } from './workflow-run-lists';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { liveAdmissionRunsSql } from './live-admission-runs';
 import { getSchemaSQL } from './bundled-schema';
+import { emptiedPostgres, type CaseDatabase } from '../test/emptied-postgres';
 import { endPgPool } from '../test/end-pg-pool';
 import { lockWaiters } from '../test/lock-waiters';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
-  let admin: Pool;
+  let databases: ReturnType<typeof emptiedPostgres>;
   beforeAll(() => {
-    admin = new Pool({ connectionString: baseUrl });
+    databases = emptiedPostgres(baseUrl!);
   });
   afterAll(async () => {
-    await admin?.end();
+    await databases?.close();
   });
-  const makeHarness = async () => {
-    const name = `archon_conformance_${randomUUID().replaceAll('-', '')}`;
-    await admin.query(`CREATE DATABASE "${name}"`);
-    const url = new URL(baseUrl!);
-    url.pathname = `/${name}`;
-    const db = new PostgresAdapter(url.toString());
+  const harnessOn = async ({ url, release }: CaseDatabase) => {
+    const db = new PostgresAdapter(url);
     const close = async () => {
       try {
         await db.close();
       } finally {
-        await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+        await release();
       }
     };
     // Admission's lock, held in a transaction on a connection of its own.
     const holdAdmission = async () => {
-      const holder = new Pool({ connectionString: url.toString(), max: 1 });
+      const holder = new Pool({ connectionString: url, max: 1 });
       const client = await holder.connect();
       await client.query('BEGIN');
       await client.query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
@@ -155,17 +152,25 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     };
     try {
       const harness = await makeSqlConformanceHarness(db, postgresDialect, 'postgresql', close);
-      return { ...harness, db, url: url.toString(), holdAdmission };
+      return { ...harness, db, url, holdAdmission };
     } catch (error) {
       await close();
       throw error;
     }
   };
+  /** On the file's shared database, emptied when the harness closes. */
+  const makeHarness = async () => harnessOn(await databases.shared());
+  /**
+   * On a new database of the case's own. For a case that changes the schema, which the shared
+   * database refuses, and for one that reads a query plan: plans depend on table sizes and
+   * statistics that emptying leaves behind, and nothing catches that.
+   */
+  const makeOwnHarness = async () => harnessOn(await databases.own());
   describeWorkflowStoreConformance('PostgreSQL', makeHarness);
   // PostgreSQL uses a partial index only when the query implies its predicate, so this holds the
   // read's `stepRun` term and the index's to one expression.
   test("the stopped-item read seeks an item's steps through the steps index", async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       // The indexes hold what the reads ask for and nothing more: steps, and active links. A
       // broader predicate would still be chosen and read the rest.
@@ -237,7 +242,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('refusal and receipt reads seek retries by their original receipt', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       // Give the planner ordinary delivery history and only a handful of retries.
       await harness.db.query(
@@ -274,7 +279,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('the ended-run list reads its page and counts through its own indexes', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       for (const [ending, index] of [
         [{ kind: 'failed' }, 'idx_workflow_runs_ended_failed'],
@@ -355,7 +360,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('a pre-phase schema upgrades legacy rows and accepts old-style inserts', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       const { db, store } = harness;
       const run = await store.createWorkflowRun({ workflow_name: 'legacy', user_message: '' });
@@ -1308,7 +1313,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('archives deleted events after the events table gains a column', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       const { db, store } = harness;
       await db.query('ALTER TABLE remote_agent_workflow_events ADD COLUMN later_column TEXT');
@@ -1336,7 +1341,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test("the head includes events ordered by the previous binary's trigger", async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     try {
       const { db, store } = harness;
       await db.query(`CREATE OR REPLACE FUNCTION archon_assign_workflow_event_order() RETURNS trigger AS $$
@@ -1358,7 +1363,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('trigger admission preserves atomic run/request/holder writes and origin-free claims', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     const { store, db } = harness;
     try {
       const launch = (id: string) => ({
@@ -1510,7 +1515,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   test('conversation reset rolls back all rows and events when a terminal insert fails', async () => {
-    const harness = await makeHarness();
+    const harness = await makeOwnHarness();
     const { store, db } = harness;
     try {
       const paused = await store.createWorkflowRun({

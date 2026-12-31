@@ -12,7 +12,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
-import { setOpenPullRequestSource } from '@archon/core/services/open-pull-requests';
+import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -61,7 +61,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { cliOpenPullRequestReads, cliPullRequestReader } from '../utils/command-host';
+import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { readDataFile } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
@@ -586,7 +586,7 @@ export async function cliOperatorDeps(
   const hostWaking = 'wakes_none';
   // Set here and not in `loadRoute`: only the caller knows the environment that may name the
   // plugins, and every CLI path to a worktree cleanup builds these deps.
-  setOpenPullRequestSource(cliOpenPullRequestReads(forgeTrustedEnv));
+  setBranchPullRequestSource(cliBranchPullRequestReads(forgeTrustedEnv));
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
@@ -656,11 +656,11 @@ export async function cliOperatorDeps(
 }
 
 /**
- * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
- * a workflow host of its own. An operation that continues a run in this process (`workflow
- * signal`) builds a host that executes workflows, and a start this process prepares
- * (`workflow run` and `item order`, whose preparation fetches the project's base with the forge credential) one
- * that prepares only, so a misconfigured GitHub App fails before anything is written.
+ * Operator operation `name` from its CLI route, on a workflow host of its own. A signal
+ * continues the run it is recorded on in this process, so it builds a host that executes
+ * workflows. A start this process prepares (`workflow run` and `item order`, whose preparation
+ * fetches the project's base with the forge credential) builds one that prepares only. Either
+ * way a misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
   name: OperatorOperationName,
@@ -669,20 +669,17 @@ export async function cliOperatorOperation(
   context: {
     forgeTrustedEnv: NodeJS.ProcessEnv;
     cwd: string;
-    subcommand: string | undefined;
     caller: CliCaller;
   }
 ): Promise<CliExit> {
-  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
-    import('../utils/workflow-host'),
-    import('../dispatch-guards'),
-  ]);
-  const { forgeTrustedEnv, cwd, subcommand, caller } = context;
-  const execution = isContinueSubcommand(subcommand)
-    ? { forgeTrustedEnv }
-    : name === 'runStart' || name === 'itemOrder'
-      ? { forgeTrustedEnv, preparesOnly: true as const }
-      : undefined;
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, caller } = context;
+  const execution =
+    name === 'waitSignal'
+      ? { forgeTrustedEnv }
+      : name === 'runStart' || name === 'itemOrder'
+        ? { forgeTrustedEnv, preparesOnly: true as const }
+        : undefined;
   const host = await createCliWorkflowHost(execution);
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd, caller);
 }

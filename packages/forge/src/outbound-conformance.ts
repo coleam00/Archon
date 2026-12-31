@@ -15,6 +15,7 @@ import {
   type ForgeResponse,
   type PluginMetadata,
   type RepoOverview,
+  type ForgePrRecord,
 } from './operations';
 
 /** A repository-addressed fixture names its own host as both the identity and the claim. */
@@ -309,6 +310,61 @@ export async function runForgePrHeadConformance(
     const value = parsed.data.result.value;
     if (value.revision !== expected.revision || value.ref !== expected.ref)
       failures.push(`${fixture.name}: head revision or ref differs`);
+  }
+  return failures;
+}
+
+type CommitPullRequest = Pick<ForgePrRecord, 'repo' | 'number' | 'state' | 'head_revision'>;
+
+/** A commit of the fixture's repository, and the pull requests its forge has for it. */
+export interface ForgePrOfCommitConformanceCase {
+  name: string;
+  request: Extract<ForgeRequest, { op: 'pr.of-commit' }>;
+  /** Every pull request that contains the commit, in any order. */
+  expected: 'unknown_commit' | readonly CommitPullRequest[];
+}
+
+/**
+ * Run an adapter's controlled commits through `pr.of-commit`. Give it a commit with no pull
+ * request, one with several, one with more than a page of them and one the forge does not
+ * have: a list cut short, or an unknown commit answered as one without a pull request, fails.
+ */
+export async function runForgePrOfCommitConformance(
+  invoke: (request: ForgeRequest) => Promise<ForgeResponse>,
+  metadata: PluginMetadata,
+  cases: readonly ForgePrOfCommitConformanceCase[]
+): Promise<string[]> {
+  const listed = (prs: readonly CommitPullRequest[]): string =>
+    JSON.stringify(
+      prs
+        .map(({ repo, number, state, head_revision }) =>
+          [repo.host, repo.path, String(number), state, head_revision ?? ''].join(' ').toLowerCase()
+        )
+        .sort()
+    );
+  const failures: string[] = [];
+  for (const { name, request, expected } of cases) {
+    const parsed = forgeResponseSchema.safeParse(await invoke(request));
+    if (
+      !parsed.success ||
+      !parsed.data.ok ||
+      parsed.data.result.op !== 'pr.of-commit' ||
+      parsed.data.operationId !== request.operationId ||
+      !matchesForgeOperationResponse(
+        request,
+        parsed.data,
+        metadata,
+        repositoryHosts(request.repo.host)
+      )
+    ) {
+      failures.push(`${name}: no valid answer for the requested commit`);
+      continue;
+    }
+    const value = parsed.data.result.value;
+    if (value.kind === 'unknown_commit' || expected === 'unknown_commit') {
+      if (value.kind !== expected) failures.push(`${name}: whether the commit is known differs`);
+    } else if (listed(value.pull_requests) !== listed(expected))
+      failures.push(`${name}: listed pull requests differ`);
   }
   return failures;
 }

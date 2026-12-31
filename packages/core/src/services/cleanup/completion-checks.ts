@@ -23,7 +23,7 @@ import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { z } from 'zod';
 import { loadRepoConfig } from '../../config/config-loader';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
-import { openPullRequestLookups } from '../open-pull-requests';
+import { branchPullRequestReads } from '../branch-pull-requests';
 import { getLog } from './log';
 import { readBranchPrEvidence, readLocalTips } from './merge-verdict';
 import { readCleanupRemote } from './run-lock';
@@ -121,11 +121,11 @@ async function checkCompletionPullRequests(
         remote,
         worktreePath,
         codebaseId: env.codebase_id,
-        readOpenPullRequest: openPullRequestLookups(),
+        readBranchPullRequests: branchPullRequestReads(),
       },
       await readLocalTips(repoPath, branchName, worktreePath)
     );
-    // NO_OPEN's hasUnknownCommit is not a blocker here: the unique-commit and unpushed
+    // NO_OPEN's `commits` is not a blocker here: the unique-commit and unpushed
     // checks already refuse local-only work.
     if (evidence.state === 'OPEN') {
       check.blockers.push({
@@ -133,10 +133,9 @@ async function checkCompletionPullRequests(
         message: `open PR on ${remote} for ${branch} or containing its commits`,
       });
     } else if (evidence.state === 'UNAVAILABLE') {
-      const why = evidence.reason === null ? '' : ` (${evidence.reason})`;
       check.blockers.push({
         reason: 'pull_request_unverified',
-        message: `could not check for open PRs on ${remote}${why} — refusing to delete unverified`,
+        message: `could not check for open PRs on ${remote} (${evidence.reason}) — refusing to delete unverified`,
       });
     }
   } catch (error) {

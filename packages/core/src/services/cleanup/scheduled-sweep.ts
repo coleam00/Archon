@@ -4,8 +4,7 @@
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
 import type { RetentionReport } from './reports';
-import type { PrLookup } from '@archon/isolation';
-import type { ReadOpenPullRequest } from '@archon/workflows/pull-request-read';
+import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import {
   getLastCommitDate,
   toBranchName,
@@ -46,10 +45,8 @@ export interface CleanupReport {
 /** State one scheduled cycle shares across every environment it sweeps. */
 export interface ScheduledSweep {
   staleDays: number;
-  /** Invocation cache shared across every registered repository. */
-  prStateCache: Map<string, PrLookup>;
-  /** Asks forge plugins, found once per cycle (openPullRequestLookups). */
-  readOpenPullRequest: ReadOpenPullRequest;
+  /** Asks forge plugins, found once per cycle (branchPullRequestReads). */
+  readBranchPullRequests: ReadBranchPullRequests;
   /** Each repository's remote tips, listed once per cycle (sweepRemoteTips). */
   remoteTips: RemoteTipsReader;
   report: CleanupReport;
@@ -130,9 +127,8 @@ export async function sweepScheduledEnvironment(
   const verdict = await judgeBranchForRemoval({
     repoPath: mainRepoPath,
     branchName: toBranchName(env.branch_name),
-    prStateCache: sweep.prStateCache,
     codebaseId: env.codebase_id,
-    readOpenPullRequest: sweep.readOpenPullRequest,
+    readBranchPullRequests: sweep.readBranchPullRequests,
     remote,
     worktreePath: toWorktreePath(env.working_path),
   });

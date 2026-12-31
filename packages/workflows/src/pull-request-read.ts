@@ -21,9 +21,11 @@ export type PullRequestView = NonNullable<ResultOf<'pr.view'>>;
 export type ForgeResolved = Extract<ResultOf<'resolve'>, { kind: 'resolved' }>;
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
+/** A request for one of `Op`, without the id that whoever sends it gives it. */
+export type ForgeAsk<Op extends ForgeRequest['op']> = WithoutId<Extract<ForgeRequest, { op: Op }>>;
 /** Ask the forge one of the two reads; the caller owns the transport and the credential. */
 export type AskForge = (
-  request: WithoutId<Extract<ForgeRequest, { op: 'resolve' | 'pr.view' }>>
+  request: ForgeAsk<'resolve' | 'pr.view'>
 ) => Promise<{ result: ForgeResult } | Failed>;
 
 /** The kind of a URL that names no pull request: no forge reads it, or it names an issue. */
@@ -61,20 +63,22 @@ export async function viewPullRequest(
 
 /**
  * The pull request opened from branch `head` of `repo`, or a null view when the forge shows
- * none. Without `state` it is the open one; `any` takes one in any state.
+ * none. Without `state` it is the open one; `any` takes the newest in any state. With
+ * `anyHeadRepo` the branch may be in any repository, a fork included. A plugin must declare
+ * both (`PR_VIEW_ANY_STATE`, `PR_VIEW_ANY_HEAD_REPO`).
  */
 export async function viewPullRequestOfHead(
   ask: AskForge,
   repo: PrRef['repo'],
   head: string,
-  state?: 'any'
+  { state, anyHeadRepo = false }: { state?: 'any'; anyHeadRepo?: boolean } = {}
 ): Promise<{ view: PullRequestView | null } | Failed> {
   const answer = await ask({
     op: 'pr.view',
     selector: {
       kind: 'head',
       repo,
-      headRepo: repo,
+      ...(anyHeadRepo ? {} : { headRepo: repo }),
       head,
       ...(state === undefined ? {} : { state }),
     },
@@ -126,20 +130,39 @@ export async function readPullRequestState(ask: AskForge, url: string): Promise<
  */
 export type ReadPullRequest = (url: string, codebaseId: string) => Promise<PullRequestAnswer>;
 
-/**
- * Whether a branch has an open pull request. `no_forge` means that no forge plugin claims the
- * remote's host, so there was nobody to ask; `none` is a forge's own answer.
- */
-export type OpenPullRequestAnswer =
-  { state: 'open'; url: string } | { state: 'none' } | { state: 'no_forge' } | Failed;
+/** A merged or closed pull request, and the commit its head was at. */
+export interface EndedPullRequest {
+  state: 'merged' | 'closed';
+  headSha: string;
+}
 
 /**
- * Read whether `branch` has an open pull request on the forge that serves the git `remote` URL,
- * with the credential of the registered project `codebaseId`, never a person's. It never
- * throws: what it could not do is the failure.
+ * What a forge knows about a branch and its local commits. An open pull request ends the
+ * question. `ended` holds candidates: whether one covers the local work is the caller's to
+ * prove. `commits` says whether the forge was asked about the commits, `unknown` when it does not
+ * have one of them; a plugin that cannot
+ * be asked gives no candidates, and `reason` says so with the operator's next step. `no_forge` means that
+ * no forge serves the remote's host, so there was nobody to ask.
  */
-export type ReadOpenPullRequest = (
-  remote: string,
-  branch: string,
-  codebaseId: string
-) => Promise<OpenPullRequestAnswer>;
+export type BranchPullRequests =
+  | { state: 'open'; url: string }
+  | {
+      state: 'none_open';
+      ended: readonly EndedPullRequest[];
+      commits: { kind: 'answered'; unknown: boolean } | { kind: 'unsupported'; reason: string };
+    }
+  | { state: 'no_forge' }
+  | Failed;
+
+/** A branch, and the full ids of the commits its local work ends at. */
+export interface BranchPullRequestQuery {
+  /** The git remote URL whose forge is asked. */
+  remote: string;
+  branch: string;
+  commits: readonly string[];
+  /** The registered project whose credential the read takes, never a person's. */
+  codebaseId: string;
+}
+
+/** Read `BranchPullRequests`. It never throws: what it could not do is the failure. */
+export type ReadBranchPullRequests = (query: BranchPullRequestQuery) => Promise<BranchPullRequests>;
