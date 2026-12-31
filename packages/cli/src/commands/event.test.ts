@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventsRead } from '@archon/core/workflows/events-read';
@@ -190,6 +190,15 @@ describe('archon event', () => {
     await refuses(['set', 'intake', '--no-label'], 'binding_ambiguous', 'both match');
     await did('remove', 'intake', '--source', 'second');
     expect(await readdir(join(home, 'events', 'bindings'))).toEqual(['intake.json']);
+  });
+
+  test('a source that several files hold is not changed or removed', async () => {
+    const { file } = await addSource();
+    await copyFile(String(file), join(home, 'events', 'sources', 'copy.json'));
+    const set = ['source', 'set', 'github', '--every', '45'];
+    await refuses(set, 'source_ambiguous', 'both match');
+    await refuses(['source', 'remove', 'github'], 'source_ambiguous', 'both match');
+    expect(await read(file)).not.toHaveProperty('observe');
   });
 
   test('beside an old sources file not yet moved, add refuses and changes nothing; after the move it works', async () => {
