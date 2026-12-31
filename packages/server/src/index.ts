@@ -24,7 +24,6 @@ if (!BUNDLED_IS_BINARY) {
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
-import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
 import { checkAiAuth } from './boot/ai-auth-check';
 import { assertPublicUrlAtBoot } from './boot/public-url-check';
 
@@ -136,7 +135,6 @@ import { startGitCredentialSource } from '@archon/core/github-auth/git-credentia
 import { getLog } from './server-log';
 
 export function handleUnhandledRejection(reason: unknown): void {
-  if (BUNDLED_IS_BINARY && claimPiExtensionProcessError(reason)) return;
   getLog().fatal({ reason }, 'unhandled_rejection.fatal');
   void exitAfterTelemetryFlush(1);
 }
@@ -145,7 +143,6 @@ export function handleUncaughtException(
   error: Error,
   origin?: NodeJS.UncaughtExceptionOrigin
 ): void {
-  if (BUNDLED_IS_BINARY && claimPiExtensionProcessError(error)) return;
   getLog().fatal({ err: error, origin }, 'uncaught_exception.fatal');
   void exitAfterTelemetryFlush(1);
 }

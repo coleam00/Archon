@@ -222,8 +222,8 @@ function substitutePart(
  * `<homedir>/.pi/agent/models.json`. Replicated here (rather than imported
  * from `@earendil-works/pi-coding-agent`) to keep this module's module-load
  * side effects off Pi's `dist/config.js` — that file reads `package.json`
- * next to `process.execPath` at module load, which crashes compiled Archon
- * binaries at startup (v0.3.7 symptom, see provider.ts header note).
+ * next to `process.execPath` at module load, which crashes the compiled Pi
+ * plugin at startup (see provider.ts header note).
  */
 export function getUserModelsPath(): string {
   const envDir = process.env.PI_CODING_AGENT_DIR?.trim();
