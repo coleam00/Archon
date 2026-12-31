@@ -34,7 +34,7 @@ type UnreadableMove = 'resume' | 'abandon';
  * The moves open on an unreadable run, in the order to offer them. `checkoutGone` says a give-up
  * was over a removed worktree: the store refuses every resume of such a run.
  */
-export function unreadableMoves(
+function unreadableMoves(
   reason: RunAttentionUnreadableReason,
   checkoutGone = false
 ): readonly UnreadableMove[] {

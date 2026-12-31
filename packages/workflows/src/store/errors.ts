@@ -237,7 +237,8 @@ const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
  * restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
  * ended and restarted. A run on a pull request's head is started again by what started it.
- * Without `commands` it names no step's operation or command, and names the parent by its id.
+ * Without `commands` its end and restart steps name no operation or command, and the parent is
+ * named by its id.
  */
 export function checkoutGoneAdvice(run: GoneCheckoutRun, { commands = true } = {}): string {
   const { id: runId, status, parent_run_id: parentRunId } = run;

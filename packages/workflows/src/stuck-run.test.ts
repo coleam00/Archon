@@ -37,7 +37,7 @@ const REASONS: Record<
   requirement_unmet: {
     moves: [RESUME, ABANDON],
     cause:
-      "its workflow requires a GitHub connection, and the user it runs as ('ana') has no usable one. That user must connect GitHub, for example on the Web UI Settings page; then the run can be resumed",
+      "its workflow requires a GitHub connection, and the user it runs as ('ana') has no usable one. That user must connect GitHub (the Web UI Settings page); then the run can be resumed",
   },
 };
 

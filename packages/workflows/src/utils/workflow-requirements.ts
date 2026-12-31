@@ -26,9 +26,10 @@ export interface RequirementBearingWorkflow {
   requires?: readonly WorkflowRequirement[];
 }
 
+const connectGithub = (cli: string): string => `connect GitHub (${cli}the Web UI Settings page)`;
+
 /** The step that connects a user's GitHub identity, as a clause every message can embed. */
-export const CONNECT_GITHUB_STEP =
-  'connect GitHub (CLI: `archon auth github`, or the Web UI Settings page)';
+export const CONNECT_GITHUB_STEP = connectGithub('CLI: `archon auth github`, or ');
 
 /**
  * Thrown when a declared requirement is unmet. `message` is user-facing and
@@ -76,13 +77,17 @@ export async function assertStartRequirements(
   if (unmet !== undefined) throw new WorkflowRequirementError(unmet);
 }
 
-/** Why a run cannot continue for `userId`, the user it runs as; null when its row names none. */
-const unmetForResumeText = (userId: string | null): string =>
-  `its workflow requires a GitHub connection, and the user it runs as${userId === null ? '' : ` ('${userId}')`} has no usable one`;
+/**
+ * Why a run cannot continue for `userId`, the user it runs as (null when its row names none), and
+ * the `step` that lets it. `stays` is a sentence to say between the two.
+ */
+const unmetForResumeText = (userId: string | null, step: string, stays = ''): string =>
+  `its workflow requires a GitHub connection, and the user it runs as${userId === null ? '' : ` ('${userId}')`} has no usable one. ` +
+  `${stays}That user must ${step}; then the run can be resumed`;
 
 /** What `ResumeRequirementUnmetError` says, without a command: attention shows it as the cause. */
 export const connectForResumeText = (userId: string | null): string =>
-  `${unmetForResumeText(userId)}. That user must connect GitHub, for example on the Web UI Settings page; then the run can be resumed`;
+  unmetForResumeText(userId, connectGithub(''));
 
 /**
  * A resume was refused because the user the run runs as does not meet a requirement of its
@@ -95,8 +100,7 @@ export class ResumeRequirementUnmetError extends Error {
     readonly userId: string
   ) {
     super(
-      `Run ${run.id} cannot continue: ${unmetForResumeText(userId)}. ` +
-        `It stays ${run.status}. That user must ${CONNECT_GITHUB_STEP}; then the run can be resumed.`
+      `Run ${run.id} cannot continue: ${unmetForResumeText(userId, CONNECT_GITHUB_STEP, `It stays ${run.status}. `)}.`
     );
     this.name = 'ResumeRequirementUnmetError';
   }
