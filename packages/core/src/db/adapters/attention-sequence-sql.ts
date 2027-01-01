@@ -5,7 +5,8 @@
  * observes changes (`../attention-observers.ts`, through {@link ATTENTION_SEQUENCE_ADVANCE_SQL}).
  * The watcher in `../attention-sequence.ts` is its only reader. It carries
  * no item content: it only says that the attention list may have changed, and the list read
- * says what did.
+ * says what did. The counted tables hold every start, hold and run row too, so the server also
+ * takes a move as the cue that the console's lists of runs and starts may have changed.
  *
  * SQLite keeps it in a one-row table, advanced in the writer's transaction. PostgreSQL keeps it
  * in a sequence and announces each advance with NOTIFY, which is delivered only if the writer

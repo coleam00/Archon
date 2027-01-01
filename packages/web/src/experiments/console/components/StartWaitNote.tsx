@@ -2,11 +2,12 @@
  * What a run waiting to start waits for, with a link to the run that holds it: what the start
  * recorded on its run (`recordedStartWait`), else what its item read says (`runStartWait`). The
  * read comes from the project's items, the one read the board uses, so a run page needs no item
- * key. Nothing when neither says: its label already reads "Waiting to start".
+ * key. Nothing when neither says, or while the run is set up: its label says that already.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { knownStartWait, recordedStartWait, runStartWait, type StartWait } from '../lib/start-wait';
+import { isBeingSetUp } from '../lib/run-status';
 import { runDetailPath, type Run } from '../primitives/run';
 import { useBoardItems } from '../factory/useBoardItems';
 
@@ -14,11 +15,11 @@ export function StartWaitNote({
   run,
   className = '',
 }: {
-  run: Pick<Run, 'id' | 'projectId' | 'waitingToStart' | 'startWait'>;
+  run: Pick<Run, 'id' | 'projectId' | 'waitingToStart' | 'startWait' | 'awaitingExecution'>;
   className?: string;
 }): ReactElement | null {
   const { projectId, startWait } = run;
-  if (run.waitingToStart !== true || projectId === null) return null;
+  if (run.waitingToStart !== true || isBeingSetUp(run) || projectId === null) return null;
   // A kind a newer binary recorded that this console cannot word falls back to the item read.
   if (startWait != null && knownStartWait(startWait.kind))
     return (
