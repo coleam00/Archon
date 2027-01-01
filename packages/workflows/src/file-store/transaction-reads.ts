@@ -393,7 +393,11 @@ export function createTransactionReads(
         )
         .sort((a, b) => endedAt(b) - endedAt(a) || (a.id < b.id ? -1 : 1));
       return {
-        runs: await Promise.all(matching.slice(0, limit).map(dashboardRun)),
+        runs: await Promise.all(
+          matching
+            .slice(0, limit)
+            .map(async run => ({ ...(await dashboardRun(run)), item_pull_request: null }))
+        ),
         total: matching.length,
         namedOutcomes: [...named]
           .map(([outcome, count]) => ({ outcome, runs: count }))
