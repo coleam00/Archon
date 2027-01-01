@@ -407,7 +407,7 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
     // Both settle before either throws: a walk that failed still records the end a node decided.
     const [walked] = await Promise.allSettled([runLayers(runCtx)]);
     const [ended] = await Promise.allSettled([ending.record()]);
-    settledValuesOrThrow([ended, walked], workflowRun.id);
+    settledValuesOrThrow<unknown>([ended, walked], workflowRun.id);
   } catch (error) {
     const unwound = await unwindRunLayers(error);
     if (unwound === 'budget_failed') return;

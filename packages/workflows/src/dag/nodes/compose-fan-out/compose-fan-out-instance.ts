@@ -353,11 +353,15 @@ function blockingBoundaryError(primarySink: string, ctx: RunLayersContext): stri
   return undefined;
 }
 
-/** Reduce a finished body run to the instance outcome, storing its terminal record. */
+/**
+ * Reduce a body walk to the instance outcome, storing its terminal record. `finished` is
+ * what `runLayers` returned for that walk.
+ */
 async function settleInstance(
   instance: InstanceRun,
   instanceCtx: RunLayersContext,
-  primarySink: string
+  primarySink: string,
+  finished: boolean
 ): Promise<ComposeInstanceOutcome> {
   // Every instance exit carries the work it already paid for.
   const instanceUsage: InstanceUsage = {
@@ -394,10 +398,6 @@ async function settleInstance(
       'failed and its terminal state could not be stored'
     );
   }
-  // Cancellation or another terminal status can stop runLayers early. A claimed
-  // deterministic instance finishes through a sibling's pause and reaches its sink.
-  // Surface any remaining incompleteness rather than treating absent output as success.
-  const terminal = instanceCtx.nodeOutputs.get(primarySink);
   const error = blockingBoundaryError(primarySink, instanceCtx);
   if (error !== undefined) {
     return recordInstanceTerminal(
@@ -407,7 +407,11 @@ async function settleInstance(
       'failed and its terminal state could not be stored'
     );
   }
-  if (terminal?.state !== 'completed') {
+  // The instance is finished when its walk ended, whatever its result step says: a skipped
+  // one leaves empty text, and one that completed before a cancellation stopped the walk
+  // leaves the instance open, so a resume runs the steps that are left.
+  const terminal = instanceCtx.nodeOutputs.get(primarySink);
+  if (!finished || terminal === undefined) {
     return {
       status: 'ambiguous',
       output: '',
@@ -420,7 +424,7 @@ async function settleInstance(
   const outcome: ComposeInstanceOutcome = {
     status: 'completed',
     output: terminal.output,
-    ...(terminal.structuredOutput !== undefined
+    ...(terminal.state === 'completed' && terminal.structuredOutput !== undefined
       ? { structuredOutput: terminal.structuredOutput }
       : {}),
     ...instanceUsage,
@@ -558,6 +562,6 @@ export async function runComposeInstance(
   if (notStarted !== undefined) return notStarted;
 
   const instanceCtx = instanceRunContext(instance, expanded.nodes, threaded);
-  await runLayers(instanceCtx);
-  return settleInstance(instance, instanceCtx, expanded.primarySink);
+  const finished = await runLayers(instanceCtx);
+  return settleInstance(instance, instanceCtx, expanded.primarySink, finished);
 }

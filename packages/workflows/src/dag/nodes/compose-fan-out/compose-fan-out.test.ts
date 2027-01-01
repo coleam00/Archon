@@ -1984,4 +1984,57 @@ ${
       expect(event.data.aggregate).toBe(true);
     }
   });
+
+  it('stores what an item spent when its last step was skipped because the one before it was', async () => {
+    await writeBlock(
+      `name: compose-blk
+description: paid work, then steps that may skip
+mutates_checkout: false
+nodes:
+  - id: work
+    prompt: Work.
+  - id: classify
+    depends_on: [work]
+    bash: echo no
+  - id: gated
+    depends_on: [classify]
+    when: "$classify.output == 'yes'"
+    bash: echo gated
+  - id: last
+    depends_on: [gated]
+    bash: echo last
+`
+    );
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'done' };
+      yield { type: 'result', cost: 0.02 };
+    });
+    const store = createMockStore();
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: {
+          name: 'compose-parent',
+          nodes: [
+            {
+              id: 'fan',
+              kind: 'compose_fan_out',
+              include: 'compose-blk',
+              fan_out: { items: '["a"]', as: 'item', max_parallel: 1, join: 'all_success' },
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('compose-skipped-last-cost'),
+      })
+    );
+
+    const completed = eventsOf(store).filter(e => e.event_type === 'node_completed');
+    expect(completed.find(e => e.step_name === 'fan')?.data.structured_output).toEqual(['']);
+    expect(completed.find(e => e.data.type === 'compose_fan_out_instance')?.data.cost_usd).toBe(
+      0.02
+    );
+    expect(runUsageWrites(store).map(write => write.total_cost_usd)).toEqual([0.02]);
+  });
 });
