@@ -17,10 +17,10 @@ import * as telemetry from '@archon/paths/telemetry';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
 import { createPluginRepo, fixtureGit } from '../test-support/plugin-fixture';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import { pluginCommand } from './plugin';
-import { installPlugin } from './plugin-install';
-import { reportInstalled } from './plugin-telemetry';
+import { installPlugin } from '@archon/core/plugins/install';
+import { reportInstalled } from '@archon/core/plugins/telemetry';
 
 const TOKEN = 'ghp_workingfixturetoken0123456789abcdef';
 const REJECTED = 'ghp_rejectedfixturetoken0123456789abcde';

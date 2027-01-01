@@ -12,13 +12,20 @@ export const scopeKey = (scope: Scope): string =>
 const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
 
 const ATTENTION = 'attention';
+const PACKS = 'packs';
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
-  workflows: (cwd: string): string => `workflows:${cwd}`,
+  /**
+   * Everything read from the installed workflow packs, to read it all again when a pack
+   * changes: a key for such a read goes under this prefix.
+   */
+  packs: PACKS,
+  /** A project's workflow list; under `packs`, which bring workflows to every project. */
+  workflows: (cwd: string): string => `${PACKS}:workflows:${cwd}`,
   /**
    * The install's attention list, which the rail reads on every page. Outside `runs`, so node
    * and iteration events do not refetch it (`lib/changes.ts` says what does).
@@ -49,7 +56,7 @@ export const K = {
   /** Every resource's limit, holders, waiting paused runs and queue (`GET /api/capacity/list`), install-wide. */
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
-    `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
+    `${PACKS}:graph:${projectId}:${encodeURIComponent(pack)}`,
   /** The prefix of every run list of a scope, to refetch them all; no read uses it as its key. */
   runs,
   /** One page of a runs tab. */

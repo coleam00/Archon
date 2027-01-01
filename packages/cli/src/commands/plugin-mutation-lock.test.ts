@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'nod
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 
 const trackRoot = trackTempRoots();
 const pluginsFolder = async () =>

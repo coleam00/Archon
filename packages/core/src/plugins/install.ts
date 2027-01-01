@@ -5,17 +5,17 @@ import {
   type PluginReceipt,
 } from '@archon/plugin-manifest';
 import { scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
-import { stagePackFolder } from '@archon/core/plugins/pack-source';
-import { parsePluginRef, resolveSource, type PluginRef } from '@archon/core/plugins/source';
+import { stagePackFolder } from './pack-source';
+import { parsePluginRef, resolveSource, type PluginRef } from './source';
 import {
   assertCompatible,
   assertSameKind,
   brokenReceiptNote,
   type PluginEnvironment,
-} from '@archon/core/plugins/common';
-import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './plugin-binary';
-import { installPack, placeFolderPack, updateFolderPack, withPackStaging } from './plugin-pack';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+} from './common';
+import { canUpgradeProvider, downloadBinary, installBinaryPlugin } from './binary';
+import { installPack, placeFolderPack, updateFolderPack, withPackStaging } from './pack';
+import { withPluginMutationLock } from './mutation-lock';
 
 type InstallMode = 'install' | 'update' | 'replace';
 
@@ -80,30 +80,32 @@ interface InstallResult {
    * public. Never for a pack from a folder, which may exist nowhere else.
    */
   readAnonymously: boolean;
+  /** What was done, a line each, for whoever asked. */
+  report: string[];
 }
 
-/** Install the workflow pack in `folder`, an absolute path. */
-export async function addFolderPack(folder: string, env: PluginEnvironment): Promise<void> {
+/** Install the workflow pack in `folder`, an absolute path; returns what it did, a line each. */
+export async function addFolderPack(folder: string, env: PluginEnvironment): Promise<string[]> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
-  await withPackStaging(env, async staging => {
+  return await withPackStaging(env, async staging => {
     const pack = await stagePackFolder(folder, staging);
     const { id, manifest } = pack;
     const previous = receipts.find(receipt => receipt.id === id);
     const brokenSelf = broken.find(entry => entry.id === id);
     assertInstallAllowed(id, 'install', previous, brokenSelf, receipts, broken, folder);
     assertCompatible(id, manifest, env.archonVersion);
-    await placeFolderPack(pack, folder, receipts, undefined, env);
+    return await placeFolderPack(pack, folder, receipts, undefined, env);
   });
 }
 
-/** Say what became of the unusable receipt an install replaced. */
-function reportReplacedReceipt(
+/** What became of the unusable receipt an install replaced. */
+function replacedReceiptLine(
   id: string,
   source: Awaited<ReturnType<typeof resolveSource>>,
   replaced: BrokenReceipt,
   broken: readonly BrokenReceipt[],
   env: PluginEnvironment
-): void {
+): string {
   if (
     source.kind !== 'workflow-pack' &&
     canUpgradeProvider(
@@ -112,14 +114,9 @@ function reportReplacedReceipt(
       broken
     )
   ) {
-    console.log(
-      `  Replaced the older-protocol receipt ${replaced.file} using validated executable ownership.`
-    );
-    return;
+    return `  Replaced the older-protocol receipt ${replaced.file} using validated executable ownership.`;
   }
-  console.log(
-    `  Replaced the ${replaced.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${replaced.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`
-  );
+  return `  Replaced the ${replaced.unavailableReason ? 'unavailable' : 'unreadable'} receipt ${replaced.file}. File ownership could not be verified; any this install did not overwrite remain under ${env.pluginsDir}.`;
 }
 
 export async function installPlugin(
@@ -138,27 +135,29 @@ export async function installPlugin(
       throw new Error(
         `${ref.id} was installed from the folder ${previous.folder.path}, which has no tags. Use: archon plugin update ${ref.id}`
       );
-    await updateFolderPack(previous, receipts, env);
-    return { kind: previous.manifest.kind, added: false, readAnonymously: false };
+    const report = await updateFolderPack(previous, receipts, env);
+    return { kind: previous.manifest.kind, added: false, readAnonymously: false, report };
   }
 
   const source = await resolveSource(ref, previous?.manifest.kind, env);
   if (previous) assertSameKind(ref.id, previous.manifest.kind, source.kind);
   // The kind check above means an existing receipt here is of the source's kind.
+  let report: string[];
   if (source.kind !== 'workflow-pack') {
     const binaryReceipt = previous && isBinaryReceipt(previous) ? previous : undefined;
-    await installBinaryPlugin(ref, source, receipts, broken, binaryReceipt, env, () =>
+    report = await installBinaryPlugin(ref, source, receipts, broken, binaryReceipt, env, () =>
       downloadBinary(ref, source, env)
     );
   } else {
     const packReceipt = previous && !isBinaryReceipt(previous) ? previous : undefined;
-    await installPack(ref, source, receipts, packReceipt, env);
+    report = await installPack(ref, source, receipts, packReceipt, env);
   }
-  if (brokenSelf) reportReplacedReceipt(ref.id, source, brokenSelf, broken, env);
+  if (brokenSelf) report.push(replacedReceiptLine(ref.id, source, brokenSelf, broken, env));
   return {
     kind: source.kind,
     added: !previous && !brokenSelf,
     readAnonymously: source.readAnonymously,
+    report,
   };
 }
 

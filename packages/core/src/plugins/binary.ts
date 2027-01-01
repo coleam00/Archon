@@ -27,8 +27,8 @@ import {
   isOlderMaintainedProviderReceipt,
   type BrokenReceipt,
 } from '@archon/plugin-manifest/store';
-import { inspectProviderPlugin } from '@archon/core/providers/inspect-provider-plugin';
-import { processProviderRegistration } from '@archon/core/providers/process-registration';
+import { inspectProviderPlugin } from '../providers/inspect-provider-plugin';
+import { processProviderRegistration } from '../providers/process-registration';
 import {
   assertProviderRegistrationAllowed,
   isMaintainedProvider,
@@ -41,19 +41,19 @@ import {
   RESERVED_CHAT_PLATFORMS,
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
-import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
+import { maintainedDescriptors } from '@archon/providers';
 import { bunTarget } from '@archon/paths/release-asset';
-import type { PluginRef, ResolvedBinarySource } from '@archon/core/plugins/source';
-import { downloadVerifiedAsset, githubRelease } from '@archon/core/plugins/github-release';
-import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
-import { changeInstalledFiles, mutationWorkPath } from './publish-plugin';
+import type { PluginRef, ResolvedBinarySource } from './source';
+import { downloadVerifiedAsset, githubRelease } from './github-release';
+import { inspectChatPlugin } from '../platforms/inspect-chat-plugin';
+import { changeInstalledFiles, mutationWorkPath } from './publish';
 import {
   assertCompatible,
   brokenReceiptNote,
   pathExists,
   stagingName,
   type PluginEnvironment,
-} from '@archon/core/plugins/common';
+} from './common';
 
 async function inspectInstallableProvider(
   stagedBinary: string,
@@ -82,8 +82,8 @@ async function inspectInstallableProvider(
     processProviderRegistration(maintainedDescriptors[entry], [stagedBinary])
   );
   const installed = receipts.filter(isProviderReceipt).filter(receipt => receipt.id !== id);
+  // The receipts on disk, not this process's registry: a server has the version it replaces loaded.
   const registrations = [
-    ...getRegisteredProviders().filter(provider => !isMaintainedProvider(provider.id)),
     ...reserved,
     ...installed.map(receipt => processProviderRegistration(receipt.descriptor, [stagedBinary])),
   ];
@@ -238,7 +238,10 @@ async function inspectStagedBinary(
   return undefined;
 }
 
-/** Call it under the plugin mutation lock, which owns the folder the files are staged in. */
+/**
+ * Installs what `acquire` gives; returns what it did, a line each. Call it under the plugin
+ * mutation lock, which owns the folder the files are staged in.
+ */
 export async function installBinaryPlugin(
   ref: PluginRef,
   source: ResolvedBinarySource,
@@ -248,7 +251,7 @@ export async function installBinaryPlugin(
   env: PluginEnvironment,
   acquire: () => Promise<BinaryPluginArtifact[]>,
   expectedChatDescriptor?: ChatPluginDescriptor
-): Promise<void> {
+): Promise<string[]> {
   const { tag, commit, manifest } = source;
   assertCompatible(`${ref.id}@${tag}`, manifest, env.archonVersion);
   const platform = env.platform ?? process.platform;
@@ -308,13 +311,11 @@ export async function installBinaryPlugin(
   });
 
   const from = `github.com/${ref.owner}/${ref.repo} ${tag} (commit ${commit})`;
-  console.log(
+  return [
     previous
       ? `Updated ${ref.id}: ${previous.tag} (commit ${previous.commit}) -> ${from}`
-      : `Installed ${ref.id} from ${from}`
-  );
-  for (const [index, file] of staged.entries()) {
-    console.log(`  ${file.to}  sha256 ${digests[index]}`);
-  }
-  console.log(`  This runs code published by ${ref.owner}.`);
+      : `Installed ${ref.id} from ${from}`,
+    ...staged.map((file, index) => `  ${file.to}  sha256 ${digests[index]}`),
+    `  This runs code published by ${ref.owner}.`,
+  ];
 }

@@ -52,9 +52,6 @@
       "src/commands/plugin-chat.test.ts"
     ],
     [
-      "src/commands/publish-plugin.test.ts"
-    ],
-    [
       "src/commands/plugin-mutation-lock.test.ts"
     ],
     [

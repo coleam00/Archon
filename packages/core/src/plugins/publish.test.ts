@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,7 @@ const {
   mutationWorkPath,
   PluginRecoveryError,
   settleInterruptedChange,
-} = await import('./publish-plugin');
+} = await import('./publish');
 
 const trackRoot = trackTempRoots();
 const platform = Object.getOwnPropertyDescriptor(process, 'platform');

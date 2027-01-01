@@ -9,10 +9,10 @@
  * pack also installs from a private repository that the operator's git can read.
  *
  * - `kind: forge`, `provider`, or `chat`: the executable comes from the release assets and lands in
- *   the plugins directory (`plugin-binary.ts`). No `@tag` means the latest release.
+ *   the plugins directory (`@archon/core/plugins/binary`). No `@tag` means the latest release.
  * - `kind: workflow-pack`: the tag, or the default branch head, is fetched with
  *   git at depth 1 and the plugin directory of that commit becomes one installed
- *   tree that workflow discovery reads (`plugin-pack.ts`).
+ *   tree that workflow discovery reads (`@archon/core/plugins/pack`).
  *
  * A workflow pack also installs from a folder on this machine, as it is at that moment. Its id is
  * `<owner>/<name>` from its manifest, and `update` reads the folder again.
@@ -20,40 +20,27 @@
 import { isAttachmentVerb } from '../attachment-commands';
 import { fail, unservedCommand } from '../routes/context';
 import { targetFolder } from '../utils/plugin-target';
+import { changePlugin, type PluginChange } from '@archon/core/plugins/change';
 import { parsePluginRef } from '@archon/core/plugins/source';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
-import { addFolderPack, installPlugin } from './plugin-install';
-import {
-  copyBundledPack,
-  copyPlugin,
-  listPlugins,
-  removePlugin,
-  type ListOptions,
-} from './plugin-installed';
+import { addFolderPack } from '@archon/core/plugins/install';
+import { copyBundledPack, copyPlugin, listPlugins, type ListOptions } from './plugin-installed';
 import { checkPlugin } from './plugin-check';
 import { searchPlugins, type SearchOptions } from './plugin-search';
-import { reportInstalled } from './plugin-telemetry';
-import { withPluginMutationLock } from './plugin-mutation-lock';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import type { PlainExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
 
-async function install(
-  action: 'add' | 'update',
+/** Adds, updates or removes the plugin `target` names; returns what was done, a line each. */
+async function change(
+  action: PluginChange,
   target: string,
   env: PluginCommandEnvironment
-): Promise<void> {
+): Promise<string[]> {
   const folder = action === 'add' ? await targetFolder(target, env.projectDir) : undefined;
-  if (folder !== undefined) {
-    await addFolderPack(folder, env);
-    return;
-  }
-  const ref = parsePluginRef(target);
-  const { kind, readAnonymously } = await installPlugin(
-    ref,
-    action === 'add' ? 'install' : 'update',
-    env
-  );
-  reportInstalled({ pluginId: ref.id, kind, action, readAnonymously }, env);
+  if (folder !== undefined)
+    return withPluginMutationLock(env.pluginsDir, () => addFolderPack(folder, env));
+  return (await changePlugin(action, target, env)).report;
 }
 
 /**
@@ -91,22 +78,13 @@ export async function pluginCommand(
       await withPluginMutationLock(env.pluginsDir, () => copyBundledPack(target, env));
       return 0;
     }
-    if (subcommand === 'add' || subcommand === 'update') {
-      await withPluginMutationLock(env.pluginsDir, () => install(subcommand, target, env));
+    if (subcommand === 'copy') {
+      const ref = parsePluginRef(target);
+      if (ref.tag) throw new Error(`copy takes a plugin id without @tag: ${ref.id}`);
+      await withPluginMutationLock(env.pluginsDir, () => copyPlugin(ref, env));
       return 0;
     }
-    const ref = parsePluginRef(target);
-    switch (subcommand) {
-      case 'remove':
-      case 'copy':
-        if (ref.tag) throw new Error(`${subcommand} takes a plugin id without @tag: ${ref.id}`);
-        await withPluginMutationLock(env.pluginsDir, () =>
-          subcommand === 'remove' ? removePlugin(ref, env) : copyPlugin(ref, env)
-        );
-        break;
-      default:
-        throw new Error(`Unhandled plugin subcommand: ${subcommand satisfies never}`);
-    }
+    for (const line of await change(subcommand, target, env)) console.log(line);
     return 0;
   } catch (error) {
     return await fail(options.json, `Error: ${(error as Error).message}`);

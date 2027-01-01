@@ -1,14 +1,9 @@
-/** `archon plugin remove | copy | list`: operations on plugins already installed, and copies of bundled packs. */
+/** `archon plugin copy | list`: operations on plugins already installed, and copies of bundled packs. */
 import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { retryWindowsHandles } from '@archon/paths/windows-handles';
-import {
-  isBinaryReceipt,
-  isFolderPackReceipt,
-  isPackReceipt,
-  packRevision,
-} from '@archon/plugin-manifest';
-import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
+import { isFolderPackReceipt, isPackReceipt, packRevision } from '@archon/plugin-manifest';
+import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { PluginRef } from '@archon/core/plugins/source';
 import {
   installedPlugins,
@@ -17,40 +12,13 @@ import {
 } from '@archon/core/plugins/installed';
 import type { CommitTarget, PluginUpdate } from '@archon/core/plugins/updates';
 import { writeJsonLine } from '../utils/stdout';
-import { filesLabel } from './plugin-pack';
-import { changeInstalledFiles } from './publish-plugin';
+import { filesLabel } from '@archon/core/plugins/pack';
 import {
   brokenReceiptNote,
   pathExists,
   type PluginCommandEnvironment,
-  type PluginEnvironment,
   stagingName,
 } from '@archon/core/plugins/common';
-
-export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
-  const { receipts, broken } = await scanReceipts(env.pluginsDir);
-  const brokenSelf = broken.find(entry => entry.id === ref.id);
-  if (brokenSelf) {
-    await rm(brokenSelf.file);
-    console.log(
-      `Removed the ${brokenSelf.unavailableReason ? 'unavailable' : 'unreadable'} receipt of ${ref.id}: ${brokenSelf.file}. File ownership could not be verified, so the files were left in place; look for its executable in ${env.pluginsDir} or its workflow pack under ${join(env.pluginsDir, 'packs', ...ref.id.split('/'))}.`
-    );
-    return;
-  }
-  const receipt = receipts.find(candidate => candidate.id === ref.id);
-  if (!receipt) throw new Error(`${ref.id} is not installed`);
-  const files = isBinaryReceipt(receipt)
-    ? receipt.files.map(file => file.path)
-    : [packTreePath(env.pluginsDir, receipt.id, packRevision(receipt))];
-  await changeInstalledFiles(env.pluginsDir, {
-    leaving: [
-      ...files.map(file => resolve(env.pluginsDir, file)),
-      receiptPath(env.pluginsDir, ref.id),
-    ],
-    staged: [],
-  });
-  console.log(`Removed ${ref.id}: ${files.join(', ')}`);
-}
 
 /** Makes an ordinary project copy of an installed pack; the copy is the project's from then on. */
 export async function copyPlugin(ref: PluginRef, env: PluginCommandEnvironment): Promise<void> {

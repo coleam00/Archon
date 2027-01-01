@@ -17,15 +17,10 @@ import {
   type WorkflowPackManifest,
 } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
-import {
-  fetchPack,
-  stageFolderUpdate,
-  stagePackTree,
-  type StagedFolderPack,
-} from '@archon/core/plugins/pack-source';
-import type { PluginRef, resolveSource } from '@archon/core/plugins/source';
-import { assertCompatible, stagingName, type PluginEnvironment } from '@archon/core/plugins/common';
-import { mutationWorkPath } from './publish-plugin';
+import { fetchPack, stageFolderUpdate, stagePackTree, type StagedFolderPack } from './pack-source';
+import type { PluginRef, resolveSource } from './source';
+import { assertCompatible, stagingName, type PluginEnvironment } from './common';
+import { mutationWorkPath } from './publish';
 
 /** Where an installed pack came from, as its receipt records it. */
 type PackOrigin = { commit: string; tag?: string } | { folder: PackFolder };
@@ -52,13 +47,13 @@ interface StagedPack {
  * `install` with a staging folder on the plugins directory's filesystem, so its tree can be renamed
  * into place. The plugin mutation lock removes it.
  */
-export async function withPackStaging(
+export async function withPackStaging<T>(
   env: PluginEnvironment,
-  install: (staging: string) => Promise<void>
-): Promise<void> {
+  install: (staging: string) => Promise<T>
+): Promise<T> {
   const staging = join(mutationWorkPath(env.pluginsDir), stagingName('pack'));
   await mkdir(staging);
-  await install(staging);
+  return await install(staging);
 }
 
 /**
@@ -134,35 +129,35 @@ async function placePack(
   }
 }
 
-function reportPlaced(
+/** What placing the pack did, a line each. */
+function placedReport(
   { id, owner, manifest, origin }: StagedPack,
   previous: WorkflowPackReceipt | undefined,
   { from, about }: { from: string; about: string }
-): void {
-  console.log(
+): string[] {
+  return [
     previous
       ? `Updated ${id}: ${describeOrigin(previous)} -> ${describeOrigin(origin)}`
-      : `Installed ${id} from ${from}${describeOrigin(origin)}`
-  );
-  for (const name of Object.keys(manifest.entrypoints)) {
-    console.log(`  ${owner}/${manifest.name}:${name}`);
-  }
-  console.log(`  ${about}`);
-  // Install writes nothing into a project; the operator adds the skill with a command.
-  if (manifest.skill) {
-    console.log(
-      `  Ships the agent skill ${manifest.skill.name}. Add it to a project: archon skill add --pack ${id}`
-    );
-  }
+      : `Installed ${id} from ${from}${describeOrigin(origin)}`,
+    ...Object.keys(manifest.entrypoints).map(name => `  ${owner}/${manifest.name}:${name}`),
+    `  ${about}`,
+    // Install writes nothing into a project; the operator adds the skill with a command.
+    ...(manifest.skill
+      ? [
+          `  Ships the agent skill ${manifest.skill.name}. Add it to a project: archon skill add --pack ${id}`,
+        ]
+      : []),
+  ];
 }
 
+/** Installs a pack from GitHub; returns what it did, a line each. */
 export async function installPack(
   ref: PluginRef,
   source: Extract<Awaited<ReturnType<typeof resolveSource>>, { kind: 'workflow-pack' }>,
   receipts: PluginReceipt[],
   previous: WorkflowPackReceipt | undefined,
   env: PluginEnvironment
-): Promise<void> {
+): Promise<string[]> {
   const { tag } = source;
 
   // The installed commit again: its tree already holds these bytes. Settled without a
@@ -173,29 +168,29 @@ export async function installPack(
   const settleSameCommit = async (
     commit: string,
     manifest: WorkflowPackManifest
-  ): Promise<boolean> => {
-    if (!previous || isFolderPackReceipt(previous) || previous.commit !== commit) return false;
+  ): Promise<string[] | undefined> => {
+    if (!previous || isFolderPackReceipt(previous) || previous.commit !== commit) return undefined;
     assertCompatible(`${ref.id}@${tag ?? commit}`, manifest, env.archonVersion);
     if (previous.tag === tag) {
-      console.log(`${ref.id} is already at ${tag ?? 'the default branch head'} (commit ${commit})`);
-      return true;
+      return [`${ref.id} is already at ${tag ?? 'the default branch head'} (commit ${commit})`];
     }
     await writeReceipt(env, previous.id, previous.manifest, { ...(tag ? { tag } : {}), commit });
-    console.log(
-      `Updated ${ref.id}: ${previous.tag ?? 'default branch'} -> ${tag ?? 'default branch'} (commit ${commit}); files unchanged`
-    );
-    return true;
+    return [
+      `Updated ${ref.id}: ${previous.tag ?? 'default branch'} -> ${tag ?? 'default branch'} (commit ${commit}); files unchanged`,
+    ];
   };
-  if (await settleSameCommit(source.commit, source.manifest)) return;
+  const settled = await settleSameCommit(source.commit, source.manifest);
+  if (settled) return settled;
 
-  await withPackStaging(env, async staging => {
+  return await withPackStaging(env, async staging => {
     const pack = await fetchPack(ref, tag, staging, env);
     const { commit, manifest } = pack;
     assertCompatible(`${ref.id}@${tag ?? commit}`, manifest, env.archonVersion);
     assertNoClash(ref.id, ref.owner, manifest.name, receipts);
     // The fetched commit is the one installed. If the ref moved back to the installed
     // commit between `ls-remote` and the fetch, the same rule applies.
-    if (await settleSameCommit(commit, manifest)) return;
+    const same = await settleSameCommit(commit, manifest);
+    if (same) return same;
     const staged = {
       id: ref.id,
       owner: ref.owner,
@@ -204,7 +199,7 @@ export async function installPack(
       origin: { ...(tag ? { tag } : {}), commit },
     };
     await placePack(staged, previous, env);
-    reportPlaced(staged, previous, {
+    return placedReport(staged, previous, {
       from: `github.com/${ref.owner}/${ref.repo} `,
       about: `These workflows and their scripts were published by ${ref.owner}.`,
     });
@@ -218,11 +213,11 @@ export async function placeFolderPack(
   receipts: readonly PluginReceipt[],
   previous: FolderPackReceipt | undefined,
   env: PluginEnvironment
-): Promise<void> {
+): Promise<string[]> {
   assertNoClash(pack.id, pack.owner, pack.manifest.name, receipts);
   const staged = { ...pack, origin: { folder: { path, digest: pack.digest } } };
   await placePack(staged, previous, env);
-  reportPlaced(staged, previous, {
+  return placedReport(staged, previous, {
     from: '',
     about: `The workflows keep these names when ${pack.owner} publishes the pack on GitHub. Its id is then its GitHub location, owner/repo[/path].`,
   });
@@ -233,14 +228,13 @@ export async function updateFolderPack(
   previous: FolderPackReceipt,
   receipts: readonly PluginReceipt[],
   env: PluginEnvironment
-): Promise<void> {
+): Promise<string[]> {
   const { path, digest } = previous.folder;
-  await withPackStaging(env, async staging => {
+  return await withPackStaging(env, async staging => {
     const pack = await stageFolderUpdate(previous, staging, env.archonVersion);
     if (pack.digest === digest) {
-      console.log(`${previous.id} is current: the files in ${path} are the installed ones`);
-      return;
+      return [`${previous.id} is current: the files in ${path} are the installed ones`];
     }
-    await placeFolderPack(pack, path, receipts, previous, env);
+    return await placeFolderPack(pack, path, receipts, previous, env);
   });
 }

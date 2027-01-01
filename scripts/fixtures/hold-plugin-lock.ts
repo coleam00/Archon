@@ -1,5 +1,5 @@
 /** Holds the plugin mutation lock on the folder it is given until something ends the process. */
-import { withPluginMutationLock } from '../../packages/cli/src/commands/plugin-mutation-lock';
+import { withPluginMutationLock } from '../../packages/core/src/plugins/mutation-lock';
 
 const [pluginsDir = ''] = process.argv.slice(2);
 await withPluginMutationLock(pluginsDir, async () => {

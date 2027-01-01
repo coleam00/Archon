@@ -1,5 +1,5 @@
 import { latestReleaseTag, releaseHasFile } from '@archon/core/plugins/github-release';
-import { replacePlugin } from '../packages/cli/src/commands/plugin-install';
+import { replacePlugin } from '../packages/core/src/plugins/install';
 import { IMAGE_SLACK_PLUGIN } from '../packages/cli/src/commands/image-chat-plugin';
 import { version } from '../package.json';
 
@@ -18,7 +18,8 @@ async function sourceRelease(): Promise<string> {
 }
 
 const tag = process.env.SLACK_PLUGIN_TAG || (await sourceRelease());
-await replacePlugin(`${IMAGE_SLACK_PLUGIN}@${tag}`, {
+const { report } = await replacePlugin(`${IMAGE_SLACK_PLUGIN}@${tag}`, {
   pluginsDir: '/opt/archon/image-plugins',
   archonVersion: version,
 });
+for (const line of report) console.log(line);

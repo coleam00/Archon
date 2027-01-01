@@ -40,16 +40,40 @@ export function stagingName(fileName: string): string {
   return `.${fileName}.${randomBytes(6).toString('hex')}.partial${fileName.endsWith('.exe') ? '.exe' : ''}`;
 }
 
-export function brokenReceiptNote(broken: BrokenReceipt): string {
-  if (!isPluginId(broken.id)) {
-    return `${broken.message}. It is not where archon plugin writes receipts; delete it by hand (${broken.file})`;
+/** The changes that can repair or clear a broken receipt. */
+export const RECEIPT_REPAIRS = ['update', 'remove'] as const;
+export type ReceiptRepair = (typeof RECEIPT_REPAIRS)[number];
+
+/** Why a receipt cannot be used, with the command that repairs it, and the changes offered as a repair. */
+export function brokenReceiptRepair(broken: BrokenReceipt): {
+  message: string;
+  repairs: ReceiptRepair[];
+} {
+  const { id, message } = broken;
+  if (!isPluginId(id)) {
+    return {
+      message: `${message}. It is not where archon plugin writes receipts; delete it by hand (${broken.file})`,
+      repairs: [],
+    };
   }
   if (broken.invalidLocation) {
-    return `${broken.message}. Remove this receipt: archon plugin remove ${broken.id}`;
+    return {
+      message: `${message}. Remove this receipt: archon plugin remove ${id}`,
+      repairs: ['remove'],
+    };
   }
-  if (broken.unavailableReason) return broken.message;
-  // The receipt is what said where the plugin came from, so `update` can only go to GitHub.
-  return `${broken.message}. To reinstall it from GitHub: archon plugin update ${broken.id}. If it is a pack from a folder: archon plugin remove ${broken.id}, then archon plugin add <folder>`;
+  if (broken.unavailableReason) {
+    return { message, repairs: broken.maintainedProvider ? ['remove'] : ['update', 'remove'] };
+  }
+  return {
+    // The receipt is what said where the plugin came from, so `update` can only go to GitHub.
+    message: `${message}. To reinstall it from GitHub: archon plugin update ${id}. If it is a pack from a folder: archon plugin remove ${id}, then archon plugin add <folder>`,
+    repairs: ['update', 'remove'],
+  };
+}
+
+export function brokenReceiptNote(broken: BrokenReceipt): string {
+  return brokenReceiptRepair(broken).message;
 }
 
 export async function pathExists(path: string): Promise<boolean> {

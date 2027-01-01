@@ -19,7 +19,7 @@ import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  for (const prefix of ['projects', 'board', 'pack-graph', 'runs', 'attention']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'packs', 'runs', 'attention']) invalidate(prefix);
 });
 
 const project = (id: string, itemPacks: string[]): Project => ({
