@@ -17,6 +17,8 @@ An agent in a run can read, write and execute whatever your operating system use
 - **A tool list is not a sandbox either.** `allowed_tools` and `denied_tools` remove tools. An agent that keeps a shell can still reach the network and any file. On Pi they do not cover the tools of extensions.
 - **Real limits:** a [container run](/guides/container-isolation/) for a folder project, with `network: none` if you want no network; Claude's own `sandbox:` option on a node; or a machine or user account of its own for Archon.
 
+A container run keeps changes out of your files, not an agent away from your services. On a Mac it can [reach an Archon server without web login](/guides/container-isolation/#what-it-does-not-protect-against).
+
 Before you run a workflow on a repository you do not trust, read what it brings along: `.archon/`, `.claude/` (its settings can define hooks), `.codex/`, `.pi/`, and the setup commands in its config. All of it runs as you. So does a plugin or pack you install.
 
 ## Who can reach it
