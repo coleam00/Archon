@@ -25,6 +25,7 @@ import type { RemovePath, RunPath } from './run-files';
 
 type RetentionStore = Pick<
   IWorkflowStore,
+  | 'canBeShared'
   | 'listRunFilesRetention'
   | 'retireRunFiles'
   | 'countRunEventsPastRetention'
@@ -42,7 +43,8 @@ const EVENT_BATCH_PAUSE_MS = 50;
 
 /**
  * Where an eligible run's files are, when all of them can be removed. Whether the run is
- * this install's at all is decided once per pass, by the database kind (`runRetentionPass`).
+ * this install's at all is decided once per pass, by whether the store can be shared
+ * (`runRetentionPass`).
  * A run whose project lookup or containment check fails goes in the report and is not
  * claimed, so the next pass tries it again. A run with a path that is not where its name
  * says (a run directory linked elsewhere, or a link of the run's that is not the engine's
@@ -163,13 +165,11 @@ export async function runRetentionPass(
   { days, apply, remove }: { days: number; apply: boolean; remove?: RemovePath }
 ): Promise<RetentionReport> {
   const { eligible, kept } = await store.listRunFilesRetention(days);
-  // On PostgreSQL several Archon homes may share the database, and nothing records which
-  // home ran a run, so no run is provably this install's: keep every one. A run a guard also
-  // holds is reported as shared_database too, since its files stay after the guard clears.
-  // A SQLite database and the file store live in this home, so every run in them is this
-  // install's. A home-owner record that lets PostgreSQL installs retire their own runs is a
-  // later item. Loaded here so a file-store wake does not load the database adapters.
-  const shared = (await import('../../db/connection')).getDatabaseType() === 'postgresql';
+  // Several Archon homes may share the database, and older runs do not record which home has
+  // their files (`workflow_source.home_id`), so keep every run. A run a guard also holds is
+  // reported as shared_database too, since its files stay after the guard clears. Retiring the
+  // runs that do record this home is a later item.
+  const shared = store.canBeShared();
   const report: RetentionReport = {
     days,
     applied: apply,

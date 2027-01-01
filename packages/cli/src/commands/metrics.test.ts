@@ -364,7 +364,13 @@ test('with --project, the item metrics a pack declares are reported over the win
       item.key,
       await Promise.all(
         (rounds[item.key] ?? []).map(workflow =>
-          store.createWorkflowRun({ workflow_name: workflow, user_message: '' })
+          store.createWorkflowRun({
+            workflow_name: workflow,
+            user_message: '',
+            metadata: {
+              dispatch: { base_branch: 'dev', pack: 'factory', pack_workflow: workflow },
+            },
+          })
         )
       )
     );

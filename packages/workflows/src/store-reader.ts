@@ -10,6 +10,7 @@ import type { IWorkflowStore } from './store';
  * once its implementation is read and found to write nothing.
  */
 export type WorkflowStoreReadMethod =
+  | 'canBeShared'
   | 'countRuns'
   | 'findAdoptingRuns'
   | 'findChildRuns'

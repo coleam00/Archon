@@ -14,7 +14,7 @@ import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
-import { sessionInputNames } from '@archon/workflows/workflow-inputs';
+import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import {
@@ -79,9 +79,8 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
  * Format workflow list for the orchestrator prompt.
  */
 export function formatWorkflowSection(workflows: readonly PromptWorkflow[]): string {
-  // A workflow with a session input runs only when another workflow includes it, and every
-  // launch of it is refused, so it is not offered as a workflow to launch.
-  const launchable = workflows.filter(w => sessionInputNames(w.inputs).size === 0);
+  // Every launch of an include-only workflow is refused, so it is not offered here.
+  const launchable = workflows.filter(w => !isIncludeOnly(w.inputs));
   if (launchable.length === 0) {
     return 'No workflows available. Users can create workflows in `.archon/workflows/` as YAML files.\n';
   }
