@@ -34,8 +34,9 @@ import {
   writeFile,
 } from 'fs/promises';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'path';
-import { execFileAsync, GitFailure, readObjects } from '@archon/git';
+import { execFileAsync, GitFailure } from '@archon/git';
 import { execFileBytes } from '@archon/git/exec';
+import { readObjects } from '@archon/git/read-objects';
 
 export type ViewEntry =
   | {

@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileAsync, GitFailure, readObjects } from './index';
+import { execFileAsync, GitFailure } from './index';
+import { readObjects } from './read-objects';
 
 const trackTempRoot = trackTempRoots();
 
