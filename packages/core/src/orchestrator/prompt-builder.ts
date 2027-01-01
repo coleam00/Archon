@@ -15,6 +15,7 @@ import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+import { getItemCommand } from '@archon/workflows/item-get-command';
 import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
@@ -599,7 +600,7 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 
 - \`archon workflow runs${codebaseId ? ` --project ${JSON.stringify(codebaseId)}` : ''} [--json]\` — recent runs of ALL statuses for this project, with their full ids (the \`${operatorDeclarations.runList.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`)
 - \`archon workflow get <run-id> [--json]\` — one run: why it failed and at which step, how a failed run goes on, what it waits for or needs, and what it returned; \`--verbose\` adds each node's output (the \`${operatorDeclarations.runGet.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`: it reads the run it names, so name only a run of this project). Read a run with it before you resume it
-- \`archon item get --project <project> --item <key> [--json]\` — one item whole: its runs, open questions, answers with the option chosen, and its rulings and links with their ids (the \`${operatorDeclarations.itemGet.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`). \`--run <run-id>\` in place of both reads the item that run is on
+- \`${getItemCommand({ project: null })} [--json]\` — one item whole: its runs, open questions, answers with the option chosen, and its rulings and links with their ids (the \`${operatorDeclarations.itemGet.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`). \`${getItemCommand({ run: '<run-id>' })}\` reads the item that run is on
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
 - \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
 - \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`scheduled\` a waker continues it, so do not resume; on \`not_scheduled\` (no waker runs on this install) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run stays stranded; on \`waker_unknown\` (whether a waker runs cannot be known), read the run first (\`${operatorDeclarations.runGet.name}\`, \`archon workflow get <run-id>\`) and run its \`continuation.resumeCommand\` only if it is still paused.

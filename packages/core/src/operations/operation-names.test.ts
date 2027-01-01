@@ -4,7 +4,11 @@
  * when the error it expects goes away.
  */
 import { expect, test } from 'bun:test';
-import { declareOperations, joinDeclarations } from './operation-names';
+import { parseArgs } from 'node:util';
+import { getItemCommand } from '@archon/workflows/item-get-command';
+import type { CliInputFlag } from './operation';
+import { declareOperations, joinDeclarations, kebab } from './operation-names';
+import { operatorDeclarations } from './operator-declarations';
 import { operatorOperations } from './operator-operations';
 
 const http = { method: 'post', summary: 'Echo', failure: 'Failed to echo' } as const;
@@ -149,4 +153,25 @@ test('every operation served by GET is a read', () => {
     .filter(operation => operation.http.method === 'get' && !operation.readOnly)
     .map(operation => operation.name);
   expect(writesByGet).toEqual([]);
+});
+
+// The type-check ties the helper's operation and command words to the declaration; this ties its
+// flags.
+test('the command that advice gives for reading an item takes only flags itemGet declares', () => {
+  const { command, input } = operatorDeclarations.itemGet.cli;
+  const declared = Object.fromEntries(
+    Object.entries<CliInputFlag>(input).map(([key, { flag }]) => [
+      flag ?? kebab(key),
+      { type: 'string' as const },
+    ])
+  );
+  for (const advised of [
+    getItemCommand({ item: { projectKey: 'acme', key: 'issue-1' }, project: null }),
+    getItemCommand({ run: 'run-1' }),
+  ]) {
+    const [, ...args] = advised.split(' ');
+    // Strict: a flag that is not declared throws.
+    const { positionals } = parseArgs({ args, options: declared, allowPositionals: true });
+    expect(positionals).toEqual([...command]);
+  }
 });

@@ -1,7 +1,8 @@
 /**
  * How Archon tells an operator to read one item: the operation (`itemGet`) and its CLI spelling.
  * The operation's declaration lives in core, which this package cannot import; core checks both
- * names against it at compile time (`operator-declarations/item.ts`).
+ * names against it at compile time (`operator-declarations/item.ts`), and the flags in a test
+ * (`operation-names.test.ts`).
  */
 import type { ProjectRef } from './project-ref';
 import { projectFlag } from './schemas/registered-project';
