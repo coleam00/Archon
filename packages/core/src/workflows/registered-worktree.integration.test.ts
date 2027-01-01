@@ -16,11 +16,7 @@ import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  assertResumeCheckoutExists,
-  deadlineWaitCursor,
-  WorkflowNotResumableError,
-} from '@archon/workflows/store';
+import { deadlineWaitCursor, WorkflowNotResumableError } from '@archon/workflows/store';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
 import { HeadlessPlatform } from './headless-platform';
 import type { WorkflowHost } from './host-store';
@@ -46,6 +42,8 @@ mock.module('../services/run-live-owner', () => ({
   ...realRunLiveOwner,
   startRunLiveOwner: async () => ({ close: async () => {} }),
 }));
+const realResumeAi = { ...(await import('./resume-ai')) };
+mock.module('./resume-ai', () => ({ ...realResumeAi, assertResumeAiReady: async () => {} }));
 mock.module('./resolve-run-workflow', () => ({
   resolveRunWorkflow: async () => ({ ok: true, workflow: { name: 'test', nodes: [] } }),
 }));
@@ -354,9 +352,8 @@ test.each([
       resumeAt: '2026-08-24T11:00:00Z',
     };
     const run = { ...runIn(workingPath, due ? 'paused' : 'failed'), metadata: due ? { wait } : {} };
-    // Checks the directory as the engine does, then refuses in place of executing.
+    // Refuses in place of executing.
     const resume = mock<IWorkflowEngine['resume']>(async input => {
-      assertResumeCheckoutExists(input.run);
       throw new WorkflowNotResumableError(input.run.id, 'running');
     });
     const admission = await resumeWorkflowContinuation(
@@ -381,14 +378,13 @@ test.each([
       async () => ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: run.id }),
       due ? deadlineWaitCursor(wait) : undefined
     );
+    expect(resume).toHaveBeenCalledTimes(expected === 'engine' ? 1 : 0);
     if (expected === 'engine' || expected === 'checkout_missing') {
-      expect(resume).toHaveBeenCalledTimes(1);
       expect(admission).toMatchObject({
         kind: 'refused',
         refusal: { kind: expected === 'engine' ? 'already_continuing' : expected },
       });
     } else {
-      expect(resume).not.toHaveBeenCalled();
       expect(admission).toMatchObject({
         kind: 'refused',
         refusal: { kind: 'checkout_unlinked', message: expect.stringContaining(expected) },

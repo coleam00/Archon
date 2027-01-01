@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
+const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
 const mockWarn = mock((_fields: unknown, _message: string) => undefined);
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -49,6 +51,7 @@ async function scanDueWorkflowContinuations(
       ? {
           kind: 'accepted',
           run,
+          workflow,
           settled: Promise.resolve({ success: true, workflowRunId: run.id }),
         }
       : { kind: 'unavailable', reason: 'test unavailable' }
@@ -303,6 +306,7 @@ test('reports deferral failure while admitting other rows', async () => {
       return {
         kind: 'accepted',
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true, workflowRunId: candidate.id }),
       };
     }
@@ -593,6 +597,7 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
       return {
         kind: 'accepted' as const,
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
       };
     });
@@ -663,6 +668,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };
@@ -807,6 +813,7 @@ test('blocked rows do not starve later continuations in the same database', asyn
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : {
@@ -873,6 +880,7 @@ test('a manually recovered run can wake at its next occurrence and warns only on
     return {
       kind: 'accepted' as const,
       run: resumed,
+      workflow,
       settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
     };
   });
@@ -943,6 +951,7 @@ async function discoveryRecoveryFixture(
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };

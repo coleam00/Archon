@@ -5,19 +5,17 @@ import {
   WorkflowExecutionHandoffError,
   type IWorkflowEngine,
   type WorkflowResumeAdmission,
-  type WorkflowRunSubscription,
 } from '@archon/workflows/engine-port';
 import { leasedResumeCursor } from '@archon/workflows/store';
 import { resumeRefusalOf } from '@archon/core/operations/workflow-operations';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { createCodebaseChildResolver } from '@archon/core/workflows/child-isolation-resolver';
 import {
   registerOwnedRunTermination,
   registerResumePreparationTermination,
 } from '../utils/owned-run-termination';
 import { cliResumeRefusalError, getLog } from './workflow-shared';
-import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
+import { presentRunResult, showRunProgress } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { PendingWaitContinuation } from './workflow-wait-continuation';
@@ -35,7 +33,7 @@ type OnExecutionClaimed = NonNullable<CommonRunOptions>['onExecutionClaimed'];
 /** What the foreground wait observed; the signal handler reads it while the run is live. */
 interface RunExecution {
   result: RunResult | undefined;
-  progress: WorkflowRunSubscription | undefined;
+  endProgress: (() => Promise<void>) | undefined;
   /** Set when a handoff passed the run to another execution, which owns its cleanup. */
   handedOff: boolean;
 }
@@ -49,7 +47,7 @@ function ownedContainer(
 }
 
 /**
- * Resume the run in this process, wait for it to settle, and report it.
+ * Resume the container run in this process, wait for it to settle, and report it.
  *
  * Graceful-termination guard rails (#1123) settle only THE run this process is
  * driving: the resumed run's own id, never a conversation-wide "active run" query,
@@ -63,11 +61,12 @@ export async function executeOwnedRun(
   const { request, admission, workspace } = launch;
   const { host, options } = request;
   const ownedRunId = launch.resumable.id;
-  const execution: RunExecution = { result: undefined, progress: undefined, handedOff: false };
+  const execution: RunExecution = { result: undefined, endProgress: undefined, handedOff: false };
   let ownedExecutionClaim: string | null | undefined;
   const onExecutionClaimed: OnExecutionClaimed = claim => {
     ownedExecutionClaim = claim;
   };
+  // Undefined until the container is prepared: a signal before that interrupts the preparation.
   let deregisterTermination: (() => void) | undefined;
   const registerTermination = (): void => {
     deregisterTermination = registerOwnedRunTermination({
@@ -88,10 +87,7 @@ export async function executeOwnedRun(
 
   // A successful run must not hide leaked resources behind CLI exit 0.
   let resourceCleanupError: Error | undefined;
-  const preparationTermination = launch.resumesInContainer
-    ? registerResumePreparationTermination()
-    : undefined;
-  if (!preparationTermination) registerTermination();
+  const preparationTermination = registerResumePreparationTermination();
   try {
     // One-time-per-version notice when the workflow uses unconfigured tier keywords.
     await maybePrintTierNotice(
@@ -103,9 +99,8 @@ export async function executeOwnedRun(
     );
     await announceDispatch(launch);
 
-    // Progress lines render from the run's committed rows, its sub-runs' included.
     // Subscribed before resume so the run's first row cannot be missed.
-    if (!options.quiet) execution.progress = await subscribeProgress(launch, ownedRunId);
+    execution.endProgress = await showRunProgress(host, ownedRunId);
     // Leased before resume admission: an attempt racing a live owner stops here,
     // before the engine claims the run or the container restarts.
     await lease.start(ownedRunId).catch((error: unknown) => {
@@ -113,23 +108,20 @@ export async function executeOwnedRun(
       const refusal = resumeRefusalOf(error);
       throw refusal ? cliResumeRefusalError(refusal, error, launch.request.workflowName) : error;
     });
-    preparationTermination?.signal.throwIfAborted();
-    const prepareExecution = preparationTermination
-      ? async (run: WorkflowRun) => {
-          preparationTermination.signal.throwIfAborted();
-          await provisionWorkspace(launch, run);
-          preparationTermination.signal.throwIfAborted();
-          await recordConversationLaunch(launch);
-          preparationTermination.signal.throwIfAborted();
-          registerTermination();
-          preparationTermination.dispose();
-          return {
-            cwd: workspace.workingCwd,
-            options: commonRunOptions(launch, onExecutionClaimed),
-          };
-        }
-      : undefined;
-    execution.result = await resumeRun(launch, lease, onExecutionClaimed, prepareExecution);
+    preparationTermination.signal.throwIfAborted();
+    execution.result = await resumeRun(launch, lease, async run => {
+      preparationTermination.signal.throwIfAborted();
+      await provisionWorkspace(launch, run);
+      preparationTermination.signal.throwIfAborted();
+      await recordConversationLaunch(launch);
+      preparationTermination.signal.throwIfAborted();
+      registerTermination();
+      preparationTermination.dispose();
+      return {
+        cwd: workspace.workingCwd,
+        options: commonRunOptions(launch, onExecutionClaimed),
+      };
+    });
   } catch (error) {
     if (error instanceof WorkflowExecutionHandoffError) execution.handedOff = true;
     throw error;
@@ -137,7 +129,7 @@ export async function executeOwnedRun(
     try {
       resourceCleanupError = await settleRun(launch, execution, ownedRunId, deregisterTermination);
     } finally {
-      preparationTermination?.dispose();
+      preparationTermination.dispose();
     }
   }
   const { result } = execution;
@@ -207,25 +199,6 @@ async function announceDispatch(launch: ForegroundLaunch): Promise<void> {
   }
 }
 
-async function subscribeProgress(
-  launch: ForegroundLaunch,
-  runId: string
-): Promise<WorkflowRunSubscription | undefined> {
-  const openToolCalls: OpenToolCalls = new Map();
-  try {
-    return await launch.request.host.engine.subscribe(runId, ({ event }) => {
-      const line = workflowEventLine(event, false, openToolCalls);
-      if (line !== undefined) process.stderr.write(`${line}\n`);
-    });
-  } catch (subscribeErr) {
-    getLog().warn({ err: subscribeErr as Error, runId }, 'cli.workflow_progress_subscribe_failed');
-    process.stderr.write(
-      `[workflow] Progress output unavailable: ${(subscribeErr as Error).message}\n`
-    );
-    return undefined;
-  }
-}
-
 function commonRunOptions(
   launch: ForegroundLaunch,
   onExecutionClaimed: OnExecutionClaimed
@@ -233,7 +206,7 @@ function commonRunOptions(
   const { request, admission, codebase, workspace, codebaseDefaultBranch } = launch;
   // Container run context for the engine: the write-back backend port +
   // env id + policy. The executor drives suspend-on-pause and the write-back gate
-  // through this. Absent for host/in-place runs.
+  // through this.
   const container = ownedContainer(workspace);
   const overlayMode = workspace.container?.overlayMode;
   const containerRunCtx = container
@@ -268,20 +241,13 @@ function commonRunOptions(
 async function resumeRun(
   launch: ForegroundLaunch,
   lease: OwnedRunLease,
-  onExecutionClaimed: OnExecutionClaimed,
-  prepareExecution: Parameters<IWorkflowEngine['resume']>[0]['prepareExecution']
+  prepareExecution: NonNullable<Parameters<IWorkflowEngine['resume']>[0]['prepareExecution']>
 ): Promise<RunResult> {
   const { request, admission, resumable } = launch;
   const { workflowName } = request;
   // The engine calls preparation only after it admits the run, and fails the run
   // when preparation throws.
   let admitted = false;
-  const prepareAdmitted =
-    prepareExecution &&
-    ((run: WorkflowRun) => {
-      admitted = true;
-      return prepareExecution(run);
-    });
   let resumeAdmission: WorkflowResumeAdmission;
   try {
     resumeAdmission = await request.host.engine.resume({
@@ -292,8 +258,10 @@ async function resumeRun(
       userMessage: request.userMessage,
       run: resumable,
       cursor: leasedResumeCursor(request.options.continuationCursor, lease.ownerLease()),
-      options: prepareAdmitted ? undefined : commonRunOptions(launch, onExecutionClaimed),
-      ...(prepareAdmitted ? { prepareExecution: prepareAdmitted } : {}),
+      prepareExecution: run => {
+        admitted = true;
+        return prepareExecution(run);
+      },
     });
   } catch (error) {
     // A refusal leaves the run unchanged, so it is no load or preparation failure.
@@ -361,12 +329,7 @@ async function settleRun(
       result && ('handedOff' in result || (result.success && 'paused' in result && result.paused))
     );
   if (relinquished) deregisterTermination?.();
-  await execution.progress?.close().catch((drainErr: unknown) => {
-    getLog().warn({ err: drainErr as Error, runId }, 'cli.workflow_progress_drain_failed');
-    process.stderr.write(
-      `[workflow] Progress output may be incomplete: ${(drainErr as Error).message}\n`
-    );
-  });
+  await execution.endProgress?.();
   deregisterTermination?.();
   return relinquished ? undefined : releaseRunResources(launch, runId);
 }

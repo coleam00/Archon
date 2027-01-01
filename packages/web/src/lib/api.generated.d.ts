@@ -4260,9 +4260,10 @@ export interface paths {
          *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_unlinked`: Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.
          *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.
+         *     - `ai_not_ready`: The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `requirement_unmet`: The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.
-         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
+         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. The run is unchanged. message says what to do: when the server answers this, resume the run on the host that runs it; when the CLI does, fix the cause and resume again, or start the run again.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
          */
         409: {
@@ -12061,6 +12062,7 @@ export interface components {
             | 'continuation_given_up'
             | 'requirement_unmet'
             | 'checkout_unlinked'
+            | 'ai_not_ready'
             | 'checkout_missing';
           detail: string;
         }
@@ -13484,7 +13486,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. With `ai_not_ready` the run's AI configuration or login cannot be used, and `cause` says why; a waker or a resume continues it once that is repaired. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13535,6 +13537,7 @@ export interface components {
         | 'continuation_given_up'
         | 'requirement_unmet'
         | 'checkout_unlinked'
+        | 'ai_not_ready'
         | 'checkout_missing';
       detail: string;
       cause?: string;
@@ -15390,7 +15393,7 @@ export interface components {
             runId: string;
             deferError?: string;
             /** @enum {string} */
-            kind: 'requirement_unmet' | 'checkout_unlinked' | 'checkout_missing';
+            kind: 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing';
             message: string;
           }
         | {
@@ -17581,6 +17584,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'ai_not_ready';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
           code: 'source_unavailable';
           message: string;
           /**
@@ -17865,6 +17878,16 @@ export interface components {
               | {
                   /** @enum {string} */
                   code: 'checkout_unverified';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'ai_not_ready';
                   message: string;
                   /**
                    * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host

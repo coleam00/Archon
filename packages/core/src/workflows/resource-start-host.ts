@@ -77,7 +77,8 @@ import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
+import type { OwnedRunHooks } from '../services/owned-run-hooks';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { recordHostDrain } from './host-drain-record';
 import { reportRefusedStart } from './refused-drain-start';
@@ -712,7 +713,7 @@ function queuedDrainResources(
   return [...new Set(queued.flatMap(request => ('error' in request ? [] : [request.resource])))];
 }
 
-export interface StartAdmittedResourceStartInput {
+export interface StartAdmittedResourceStartInput extends OwnedRunHooks {
   requestId: string;
   hostId: string;
   host: WorkflowHost;
@@ -725,23 +726,6 @@ export interface StartAdmittedResourceStartInput {
     run: WorkflowRun,
     fallbackConversationId: string
   ) => Promise<{ platform: IWorkflowPlatform; conversationId: string; run: WorkflowRun }>;
-  /**
-   * Called once this process holds the run's exact live-owner lock, before the engine
-   * claims the run. Returns the release called after the run settles. The CLI settles
-   * the owned run on a graceful signal here; the server omits it because one process
-   * hosts many runs and must not install process-wide handlers per run.
-   */
-  guardOwnedRun?: (owned: {
-    runId: string;
-    liveOwner: RunLiveOwner;
-    getExecutionClaim: () => string | null | undefined;
-  }) => () => void;
-  /**
-   * The PID of a detached process that executes only this run and leads its own process
-   * group. Registering it lets `archon workflow cancel` terminate that tree. The server
-   * omits it: its process hosts many runs and must never be the target of a stop.
-   */
-  detachedProcessPid?: number;
 }
 
 /**

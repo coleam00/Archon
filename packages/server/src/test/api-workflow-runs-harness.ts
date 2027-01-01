@@ -579,6 +579,7 @@ mock.module('@archon/core/db/messages', () => ({
 export const mockResolveRunWorkflow = mock<typeof resolveRunWorkflow>(async () => ({
   ok: true,
   workflow: makeTestResolvedWorkflow({ name: 'deploy' }),
+  source: undefined,
 }));
 // Capture the real class before mock.module replaces the module.
 export const realResolveRunWorkflow = resolveRunWorkflow;

@@ -473,6 +473,7 @@ export const CANNOT_CONTINUE_LABEL: Partial<
   requirement_unmet: 'GitHub not connected',
   checkout_unlinked: 'Worktree not linked',
   checkout_missing: 'Directory not found',
+  ai_not_ready: 'AI not ready',
 };
 
 /**

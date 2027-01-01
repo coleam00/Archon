@@ -13,7 +13,10 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
+import {
+  notContinuableOnServer,
+  resumeStateRefusal,
+} from '@archon/core/operations/run-resume-refusal';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WebAdapter } from '../adapters/web';
@@ -101,7 +104,7 @@ export function serverContinueRun(
     if (outcome.kind === 'refused')
       return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
     if (outcome.kind === 'unavailable')
-      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason) };
+      return { ok: false, refusal: notContinuableOnServer(run.id, outcome.reason) };
     log.info({ runId: run.id, workflowName: run.workflow_name }, 'workflow_run_resumed');
     const webChat = await startingWebChat(run);
     if (webChat !== undefined) {

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
 import {
   wakeLastPassPath,
@@ -53,6 +54,7 @@ function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun 
   };
 }
 
+const workflow = makeTestResolvedWorkflow({ name: 'test' });
 const output: unknown[] = [];
 const NOT_ACCEPTED = {
   kind: 'refused',
@@ -313,6 +315,7 @@ test('reports refusal, deferral and settlement failures instead of admission-onl
       runId: 'execute',
       kind: 'accepted',
       run: makeTestWorkflowRun(),
+      workflow,
       settled: Promise.resolve({ success: false, error: 'bash failed' }),
     },
   ]);
@@ -334,6 +337,7 @@ test('a handed-off continuation is reported with its observed status, not as com
       runId: 'live',
       kind: 'accepted',
       run: makeTestWorkflowRun(),
+      workflow,
       settled: Promise.resolve({
         success: true,
         handedOff: true,
@@ -345,6 +349,7 @@ test('a handed-off continuation is reported with its observed status, not as com
       runId: 'gone',
       kind: 'accepted',
       run: makeTestWorkflowRun(),
+      workflow,
       settled: Promise.resolve({
         success: false,
         handedOff: true,
@@ -370,6 +375,7 @@ test('a continuation ended by its own cancel node is reported as cancelled_by_no
       runId: 'halted',
       kind: 'accepted',
       run: makeTestWorkflowRun(),
+      workflow,
       settled: Promise.resolve({
         success: true,
         workflowRunId: 'halted',
@@ -424,7 +430,7 @@ test('watch drains accepted segments on shutdown', async () => {
   });
   scan.mockImplementationOnce(async () => {
     process.emit('SIGTERM');
-    return [{ runId: 'running', kind: 'accepted', run: makeTestWorkflowRun(), settled }];
+    return [{ runId: 'running', kind: 'accepted', run: makeTestWorkflowRun(), workflow, settled }];
   });
   let done = false;
   const command = workflowContinuationCommand(host, [], { json: true, watch: true }).then(
@@ -1305,6 +1311,7 @@ test.each([false, true])(
       return {
         kind: 'accepted',
         run: makeTestWorkflowRun(),
+        workflow,
         settled: Promise.resolve(
           failed
             ? { success: false, error: 'DAG failed', workflowRunId: 'run' }
@@ -1354,6 +1361,7 @@ test('a failed accepted report still drains cleanup and fails the wake', async (
     return {
       kind: 'accepted',
       run: makeTestWorkflowRun(),
+      workflow,
       settled: Promise.resolve({ success: true, workflowRunId: 'run' }),
     };
   });
@@ -1867,7 +1875,7 @@ test('watch keeps observing at its interval while a resumed run is still running
     finish = resolve;
   });
   scan.mockImplementationOnce(async () => [
-    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled },
+    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), workflow, settled },
   ]);
   const observed = observation([]);
   let passes = 0;
@@ -1904,7 +1912,7 @@ test('a watch passes again while a run it resumed goes on, and reports each star
   const started: { runId: string; hostId: string }[] = [];
   let done = false;
   const accepted = (runId: string, settled: typeof long.promise) => [
-    { runId, kind: 'accepted' as const, run: makeTestWorkflowRun(), settled },
+    { runId, kind: 'accepted' as const, run: makeTestWorkflowRun(), workflow, settled },
   ];
   scan
     .mockImplementationOnce(async () => {
@@ -1957,7 +1965,13 @@ test('a watch passes again while a run it resumed goes on, and reports each star
 test('a watch whose result cannot be written waits for its resumed runs, then fails', async () => {
   const long = Promise.withResolvers<{ success: true; workflowRunId: string }>();
   scan.mockImplementationOnce(async () => [
-    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled: long.promise },
+    {
+      runId: 'long',
+      kind: 'accepted',
+      run: makeTestWorkflowRun(),
+      workflow,
+      settled: long.promise,
+    },
   ]);
   // The empty second pass fails to write its result, and the failure that says so.
   const closed = async (): Promise<void> => {
@@ -2011,7 +2025,7 @@ test('an engine update stops observation too, while a resumed run is still runni
     finish = resolve;
   });
   scan.mockImplementationOnce(async () => [
-    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled },
+    { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), workflow, settled },
   ]);
   const observed = observation([]);
   let passes = 0;
@@ -2095,6 +2109,7 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
   resume.mockImplementationOnce(async () => ({
     kind: 'accepted',
     run: makeTestWorkflowRun(),
+    workflow,
     settled: new Promise(resolve => {
       finish = resolve;
     }),
@@ -2361,7 +2376,7 @@ test('a resumed run executing when the env file changes runs to its end before t
       finish = resolve;
     });
     scan.mockImplementationOnce(async () => [
-      { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled },
+      { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), workflow, settled },
     ]);
     const observed = observation([]);
     let passes = 0;

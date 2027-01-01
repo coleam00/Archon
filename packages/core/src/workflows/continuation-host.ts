@@ -1,7 +1,5 @@
 import type { WorkflowHost } from './host-store';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
-import { getArchonWorkspacesPath } from '@archon/paths';
-import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -9,6 +7,7 @@ import {
   type ContinuationAdmission,
   type ContinuationContext,
   type ResolveProject,
+  type ResumeExecutionOptions,
 } from './continuation-resume';
 import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
 import { verifyRunWorktree } from './run-worktree';
@@ -23,7 +22,7 @@ export async function resumeWorkflowContinuation(
   resolveContext: (run: WorkflowRun) => Promise<ContinuationContext>,
   cursor?: ResumeRequestCursor,
   actorUserId?: string,
-  executionOptions: Pick<WorkflowResumeOptions, 'deferScratchCleanup'> = {}
+  executionOptions: ResumeExecutionOptions = {}
 ): Promise<ContinuationAdmission> {
   const resolveProject: ResolveProject = async (run, resumer) => {
     const codebase = run.codebase_id
@@ -41,7 +40,7 @@ export async function resumeWorkflowContinuation(
     const baseBranch = codebase?.default_branch?.trim() || undefined;
     return {
       kind: 'ready',
-      sourceCwd: codebase?.default_cwd ?? getArchonWorkspacesPath(),
+      sourceCwd: codebase?.default_cwd,
       options: {
         codebaseId: run.codebase_id ?? undefined,
         baseBranch,

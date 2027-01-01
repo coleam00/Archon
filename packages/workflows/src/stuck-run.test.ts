@@ -35,6 +35,7 @@ const REASONS: Record<
   child_run_missing: { moves: [RESUME, ABANDON] },
   child_chain_too_deep: { moves: [RESUME, ABANDON] },
   checkout_unlinked: { moves: [RESUME, ABANDON] },
+  ai_not_ready: { moves: [RESUME, ABANDON] },
   checkout_missing: { moves: [ABANDON], cause: expect.stringContaining('(/runs/r1)') },
   requirement_unmet: {
     moves: [RESUME, ABANDON],

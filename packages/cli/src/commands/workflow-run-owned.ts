@@ -1,17 +1,14 @@
 import { OwnedRunLease } from '../utils/owned-run-lease';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  claimDetachedRunProcessOwner,
-  DETACHED_RUN_OWNER_ENV,
-} from '../utils/detached-run-control';
-import { getLog, type WorkflowRunOptions } from './workflow-shared';
-import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { takeDetachedRunOwnership } from '../utils/detached-run-control';
+import type { WorkflowRunOptions } from './workflow-shared';
 import { runDryRun } from './workflow-dry-run';
 import {
   type PendingWaitContinuation,
   type WaitResumeAttempt,
   awaitDurableWaitDeadline,
   buildWaitResumeAttempt,
+  reportTakenOver,
   supersedingRefusal,
 } from './workflow-wait-continuation';
 import {
@@ -19,11 +16,7 @@ import {
   selectRunWorkflow,
   type OwnedRunRequest,
 } from './workflow-run-admission';
-import {
-  prepareForegroundLaunch,
-  provisionWorkspace,
-  recordConversationLaunch,
-} from './workflow-run-launch';
+import { prepareForegroundLaunch } from './workflow-run-launch';
 import { executeOwnedRun } from './workflow-run-execution';
 import { dryRunDefinitions, pinnedInPlace } from './workflow-run-definitions';
 import { worktreeSettingFiles } from '@archon/core/workflows/run-pack-settings';
@@ -97,9 +90,9 @@ async function previewRun(request: OwnedRunRequest): Promise<PlainExit> {
 }
 
 /**
- * One attempt of a resumed run: select the workflow from the source the run froze, admit it,
- * then provision and execute it here. A container run's container is restarted only once
- * the engine admits the resume (`executeOwnedRun`).
+ * One attempt of a resumed container run: select the workflow from the source the run froze,
+ * admit it, then execute it here. Its container is restarted only once the engine admits the
+ * resume (`executeOwnedRun`).
  */
 async function runResumeAttempt(
   request: OwnedRunRequest
@@ -109,10 +102,6 @@ async function runResumeAttempt(
   const launch = await prepareForegroundLaunch(request, admission);
   const lease = new OwnedRunLease(request.detachedProcessOwner);
   try {
-    if (!launch.resumesInContainer) {
-      await provisionWorkspace(launch);
-      await recordConversationLaunch(launch);
-    }
     return await executeOwnedRun(launch, lease);
   } finally {
     await lease.close();
@@ -120,9 +109,8 @@ async function runResumeAttempt(
 }
 
 /**
- * Execute a resumed run in this process: the resume executor `continueResumedRun` calls it
- * with the run `runResume` admitted, and it re-executes that run's frozen graph, skipping its
- * completed nodes.
+ * Execute a resumed container run in this process. Every other run resumes through
+ * `ownResumedRun`; this one waits for core's resume to take a container (issue 9055).
  *
  * When the attempt pauses on a time, event or usage-limit wait, this command owns
  * waking the run: it sleeps until the wait is due (`awaitDurableWaitDeadline`) and
@@ -141,20 +129,13 @@ export async function executeResumedRun(
   /** Told the run's id once the engine admits the resume (`continueResumedRun`). */
   notifyResumeAccepted?: (runId: string) => void
 ): Promise<void> {
-  // Read the marker once, before any provider or bash subprocess can inherit it: every
-  // attempt in this process is the detached owner, and a resumed segment must keep its
-  // active-stop lease (`archon workflow cancel`) and detached failure exit code.
-  const detachedProcessOwner = process.env[DETACHED_RUN_OWNER_ENV] === '1';
-  if (detachedProcessOwner) Reflect.deleteProperty(process.env, DETACHED_RUN_OWNER_ENV);
-
-  const processClaim = detachedProcessOwner ? claimDetachedRunProcessOwner() : undefined;
+  const detachedProcessOwner = await takeDetachedRunOwnership();
   let attempt: WaitResumeAttempt = { cwd, workflowName, userMessage, options };
   // The run whose wait this loop is continuing; undefined on the first attempt.
   let resumingOwnWait: string | undefined;
   for (;;) {
     let pending: PendingWaitContinuation | undefined;
     try {
-      await processClaim;
       pending = await runResumeAttempt({
         host,
         ...attempt,
@@ -166,8 +147,11 @@ export async function executeResumedRun(
       // reaches the launcher's receipt through `continueResumedRun`.
       const superseded =
         resumingOwnWait === undefined ? undefined : supersedingRefusal(error, resumingOwnWait);
-      if (superseded) {
-        reportSupersededResume(attempt, superseded);
+      if (resumingOwnWait !== undefined && superseded) {
+        reportTakenOver(
+          { id: resumingOwnWait, workflow_name: attempt.workflowName },
+          superseded.message
+        );
         return;
       }
       throw error;
@@ -177,14 +161,4 @@ export async function executeResumedRun(
     attempt = await buildWaitResumeAttempt(host, pending.run, pending.wait);
     resumingOwnWait = pending.run.id;
   }
-}
-
-function reportSupersededResume(attempt: WaitResumeAttempt, refusal: ResumeRefusal): void {
-  getLog().info(
-    { runId: attempt.options.continuationRun?.id, workflowName: attempt.workflowName },
-    'cli.wait_continuation_superseded'
-  );
-  // Without this line a wait continuation that lost its run to another process (often
-  // `archon serve`) reads as a resume that stopped mid-dispatch.
-  console.log(refusal.message);
 }

@@ -13,6 +13,8 @@ import type { WorkflowEmitterEvent } from '@archon/workflows/event-emitter';
 import type { NodeExecutionMetadata } from '@archon/workflows/schemas/node-execution';
 import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { CliReaders } from '../utils/command-host';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { WorkflowRunSubscription } from '@archon/workflows/engine-port';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -169,6 +171,35 @@ export function workflowEventLine(
       // Workflow-level, loop, artifact, and cancelled events are intentionally not rendered.
       return undefined;
   }
+}
+
+/**
+ * Print the run's progress lines, its sub-runs' included, from its committed rows. Returns what
+ * prints the rows left once the run settled and stops. Neither can fail the run.
+ */
+export async function showRunProgress(
+  host: Pick<WorkflowHost, 'engine'>,
+  runId: string
+): Promise<() => Promise<void>> {
+  const openToolCalls: OpenToolCalls = new Map();
+  let progress: WorkflowRunSubscription;
+  try {
+    progress = await host.engine.subscribe(runId, ({ event }) => {
+      const line = workflowEventLine(event, false, openToolCalls);
+      if (line !== undefined) process.stderr.write(`${line}\n`);
+    });
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId }, 'cli.workflow_progress_subscribe_failed');
+    process.stderr.write(`[workflow] Progress output unavailable: ${(error as Error).message}\n`);
+    return async () => undefined;
+  }
+  return () =>
+    progress.close().catch((error: unknown) => {
+      getLog().warn({ err: error as Error, runId }, 'cli.workflow_progress_drain_failed');
+      process.stderr.write(
+        `[workflow] Progress output may be incomplete: ${(error as Error).message}\n`
+      );
+    });
 }
 
 /** What a settled foreground run reports, and where. */

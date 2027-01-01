@@ -1,7 +1,6 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { toPersistedMessageMetadata } from '@archon/core/types';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
@@ -22,6 +21,7 @@ import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
+import { runHistory } from './workflow-run-history';
 import { takeFollowWake } from '../utils/follow-wake';
 import { writeNdjsonLine } from '../utils/stdout';
 import {
@@ -61,37 +61,19 @@ async function admit(
     host,
     run.id,
     async freshRun => {
-      const historyConversationId = freshRun.conversation_id ?? freshRun.parent_conversation_id;
-      const conversation = historyConversationId
-        ? await host.records.conversations.getConversationById(historyConversationId)
-        : null;
-      if (historyConversationId && !conversation)
-        return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
-      if (
-        conversation &&
-        conversation.platform_type !== 'cli' &&
-        conversation.platform_type !== 'api'
-      ) {
+      const history = await runHistory(host, freshRun);
+      if (history.kind === 'unavailable') return history;
+      const origin =
+        history.kind === 'conversation' ? history.conversation.platform_type : undefined;
+      if (origin !== undefined && origin !== 'cli' && origin !== 'api') {
         return {
           kind: 'unavailable',
-          reason: `CLI cannot deliver results to '${conversation.platform_type}'; use its server host`,
+          reason: `CLI cannot deliver results to '${origin}'; use its server host`,
         };
       }
       return {
         kind: 'ready',
-        platform: new HeadlessPlatform(
-          historyConversationId
-            ? async (message, metadata): Promise<void> => {
-                await host.records.messages.addMessage(
-                  historyConversationId,
-                  'assistant',
-                  message,
-                  toPersistedMessageMetadata(metadata)
-                );
-              }
-            : undefined,
-          CLI_WORKFLOW_SURFACE
-        ),
+        platform: new HeadlessPlatform(history.record, CLI_WORKFLOW_SURFACE),
         conversationId: freshRun.conversation_id ?? freshRun.id,
       };
     },
