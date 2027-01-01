@@ -22,6 +22,8 @@ Attention is the list of everything on an install that needs someone. A program 
 
 On the CLI, add `--all` for the whole install or `--project` for one project, and `--label k=v` to filter. HTTP reads the whole install unless you pass `project`.
 
+Without `--json`, `--watch` prints [one line of text for each change](/getting-started/operate/#stream-the-queue). That text is for reading, and its wording can change. A program reads the JSON.
+
 ## Poll with a cursor
 
 ```bash

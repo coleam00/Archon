@@ -480,6 +480,7 @@ mock.module('../../services/cleanup/run-worktree', () => ({
   readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
+  assessChildWorktrees: mock(),
 }));
 mock.module('../../services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,

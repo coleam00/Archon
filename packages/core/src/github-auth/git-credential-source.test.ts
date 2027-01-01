@@ -20,9 +20,11 @@ mock.module('@archon/paths', () => ({ ...paths, createLogger: () => log }));
 
 const { createGitHubAppAuthProvider } = await import('./auth');
 const { OutsideTokenReachError } = await import('./errors');
+const { holdTurnGitCredential } = await import('./turn-git-credentials');
 const { createGitCredentialHandler, parseGitCredentialPath, startGitCredentialSource } =
   await import('./git-credential-source');
 type GitCredentialRun = import('./git-credential-source').GitCredentialRun;
+type GitCredentialTurn = import('./git-credential-source').GitCredentialTurn;
 type GitCredentialRunStore = import('./git-credential-source').GitCredentialRunStore;
 
 /** A store that holds no runs: the engine credential never reads one. */
@@ -34,9 +36,14 @@ const noRuns: GitCredentialRunStore = {
 const RUN_ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 const engine = newGitCredential('engine');
 const run = newGitCredential(RUN_ID);
+const turn = newGitCredential(`turn-${RUN_ID}`);
 const factory = { kind: 'repository' as const, owner: 'acme', repo: 'factory' };
 
-function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = null) {
+function serve(
+  webUrl = 'https://github.com',
+  runRow: GitCredentialRun | null = null,
+  turnRow: GitCredentialTurn | null = null
+) {
   const host = parseGitHubHost(webUrl);
   if (!host) throw new Error('bad fixture host');
   const getProjectToken = mock(
@@ -54,6 +61,7 @@ function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = 
     getProjectToken,
     github: host,
     readRun,
+    readTurn: async () => turnRow,
     engineCredentialHash: hashGitCredentialSecret(engine.secret),
   });
   const ask = (body: Record<string, unknown>) => handle(post(body));
@@ -164,6 +172,7 @@ describe('git credential source', () => {
         ...runRow('running'),
         project: { kind: 'folder', slug: 'services' },
       }),
+      readTurn: async () => null,
       engineCredentialHash: hashGitCredentialSecret(engine.secret),
     });
     const fetchSpy = spyOn(globalThis, 'fetch');
@@ -210,6 +219,19 @@ describe('git credential source', () => {
     // Only an outside-reach refusal says why: the others name nothing a caller could use.
     expect(await refused.json()).toEqual({ error: 'credential refused' });
     expect(getProjectToken).not.toHaveBeenCalled();
+  });
+
+  test('a live chat turn is refused for a wrong secret and logged without it', async () => {
+    log.warn.mockClear();
+    const { ask, getProjectToken } = serve(undefined, null, {
+      credentialHash: hashGitCredentialSecret(turn.secret),
+      project: factory,
+    });
+    const wrong = formatGitCredential({ ...turn, secret: run.secret });
+    expect((await ask(request('acme/factory', wrong))).status).toBe(403);
+    expect(getProjectToken).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalled();
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(run.secret);
   });
 
   test('a holder that is not a run id never reaches the run store', async () => {
@@ -315,6 +337,45 @@ describe('startGitCredentialSource', () => {
     } finally {
       source.stop();
       serveSpy.mockRestore();
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  });
+
+  test("a chat turn's credential reaches its project until the turn is released", async () => {
+    const keys = ['ARCHON_HOME', GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV, 'GITHUB_URL'];
+    const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    process.env.ARCHON_HOME = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-credsrc-turn-')));
+    delete process.env.GITHUB_URL;
+    const store: GitCredentialRunStore = {
+      ...noRuns,
+      getCodebase: async id => ({
+        id,
+        name: 'acme/factory',
+        repository_url: 'https://github.com/acme/factory',
+        default_cwd: '/tmp/factory',
+        storage_key: null,
+        kind: 'repo',
+      }),
+    };
+    const getProjectToken = mock(async (_project: GitHubTokenProject) => 'ghs_turn');
+    const source = startGitCredentialSource({ getProjectToken }, store);
+    const { credential, release } = holdTurnGitCredential('codebase-1');
+    const ask = () =>
+      fetch(`http://127.0.0.1:${source.port}/git-credential`, {
+        method: 'POST',
+        body: JSON.stringify(request('acme/widgets', credential)),
+      });
+    try {
+      expect(await (await ask()).json()).toEqual({ token: 'ghs_turn' });
+      expect(getProjectToken).toHaveBeenCalledWith(factory, { owner: 'acme', repo: 'widgets' });
+      release();
+      expect((await ask()).status).toBe(403);
+      expect(getProjectToken).toHaveBeenCalledTimes(1);
+    } finally {
+      source.stop();
       for (const key of keys) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];

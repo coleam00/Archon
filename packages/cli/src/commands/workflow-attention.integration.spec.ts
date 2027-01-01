@@ -950,9 +950,8 @@ test.each([true, false])(
           ],
         });
       } else {
-        const result = await streamedText(command, text =>
-          text.includes('Run healthy resumed (running).')
-        );
+        // Only the last line names the run.
+        const result = await streamedText(command, text => text.includes('healthy'));
         expect(result.code).toBe(0);
         expect(result.text).toContain('coverage may be incomplete');
       }
