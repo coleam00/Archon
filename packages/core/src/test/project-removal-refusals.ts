@@ -31,5 +31,8 @@ export const PROJECT_REMOVAL_REFUSAL_CASES: Record<ProjectRemovalRefusal['kind']
   registration_changed: () => new WorktreeRegistrationChangedError('env-1'),
   worktree_cleanup_failed: () => new ProjectWorktreeCleanupError('env-1', new Error('git refused')),
   workspace_retained: () =>
-    new ProjectWorkspaceRetainedError('/workspaces/acme/widget', new Error('EBUSY')),
+    new ProjectWorkspaceRetainedError(
+      { kind: 'clone', path: '/workspaces/acme/widget/source' },
+      new Error('EBUSY')
+    ),
 };

@@ -117,7 +117,7 @@ const mockRegisterFolder = mock(async (_path: string, _name?: unknown, _options?
 // registerRepository. Folder-fallback tests override this to resolve null.
 const mockFindRepoRoot = mock(async (p: string) => p as string | null);
 const mockListByCodebase = mock(async (_id: string) => [] as unknown[]);
-const mockRemoveWorktree = mock<typeof realRemoveWorktree>(async () => {});
+const mockRemoveWorktree = mock<typeof realRemoveWorktree>(async () => ({ kind: 'removed' }));
 /** Observes the registration a removal claim retires. */
 const mockMarkDestroyed = mock(async (_observed: Parameters<typeof withCheckoutRemoval>[0]) => {});
 const mockWithCheckoutRemoval = mock<typeof withCheckoutRemoval>(
@@ -294,6 +294,8 @@ mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   getCodebase: mockGetCodebase,
   deleteCodebase: mockDeleteCodebase,
+  withRegistrationLock: async (work: (registered: readonly MockCodebase[]) => Promise<unknown>) =>
+    work([]),
   renameCodebase: mockRenameCodebase,
   CodebaseNotFoundError,
   CodebaseNameTakenError,
@@ -367,6 +369,9 @@ const MOCK_CODEBASE = {
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
+
+/** A project whose own folder is there, as removing its worktrees needs. */
+const CODEBASE_ON_DISK = { ...MOCK_CODEBASE, default_cwd: tmpdir() };
 
 const MOCK_ENV = {
   provider: 'worktree',
@@ -673,7 +678,7 @@ describe('POST /api/project/remove', () => {
     mockDeleteCodebase.mockReset();
     mockListByCodebase.mockReset();
     mockRemoveWorktree.mockReset();
-    mockRemoveWorktree.mockResolvedValue(undefined);
+    mockRemoveWorktree.mockResolvedValue({ kind: 'removed' });
     mockMarkDestroyed.mockReset();
     mockMarkDestroyed.mockResolvedValue(undefined);
     mockReadCheckoutHolders.mockReset();
@@ -728,9 +733,10 @@ describe('POST /api/project/remove', () => {
   });
 
   test('removes worktrees and marks them destroyed before guarded database deletion', async () => {
+    mockListCodebaseClaims.mockResolvedValue([CODEBASE_ON_DISK]);
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     mockDeleteCodebase.mockImplementationOnce(async () => {
-      expect(mockRemoveWorktree).toHaveBeenCalledWith(MOCK_CODEBASE.default_cwd, process.cwd());
+      expect(mockRemoveWorktree).toHaveBeenCalledWith(CODEBASE_ON_DISK.default_cwd, process.cwd());
       expect(mockMarkDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: MOCK_ENV.id, working_path: expect.any(String) })
       );
@@ -741,6 +747,7 @@ describe('POST /api/project/remove', () => {
   });
 
   test('waits for the status write and keeps the project if it rejects', async () => {
+    mockListCodebaseClaims.mockResolvedValue([CODEBASE_ON_DISK]);
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     const started = Promise.withResolvers<void>();
     const write = Promise.withResolvers<void>();
@@ -784,8 +791,9 @@ describe('POST /api/project/remove', () => {
       mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: repo }]);
       mockListByCodebase.mockImplementationOnce(async () => [{ ...current }]);
       mockRemoveWorktree.mockImplementationOnce(async (...args) => {
-        await removeRealWorktree(...args);
+        const removal = await removeRealWorktree(...args);
         current = { ...current, working_path: replacement };
+        return removal;
       });
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
       mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
@@ -1205,9 +1213,12 @@ describe('POST /api/project/remove', () => {
   });
 
   test('a worktree stat permission error keeps its cleanup record and project', async () => {
-    mockStat.mockRejectedValueOnce(
-      Object.assign(new Error('permission denied'), { code: 'EACCES' })
-    );
+    mockListCodebaseClaims.mockResolvedValue([CODEBASE_ON_DISK]);
+    mockStat.mockImplementation((async path => {
+      if (path === MOCK_ENV.working_path)
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return realStat(path);
+    }) as typeof stat);
     mockListByCodebase.mockResolvedValueOnce([MOCK_ENV]);
     const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
@@ -1283,6 +1294,7 @@ describe('POST /api/project/remove', () => {
   test('finishes tracking an already removed worktree on retry', async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-delete-missing-'));
     try {
+      mockListCodebaseClaims.mockResolvedValue([CODEBASE_ON_DISK]);
       mockListByCodebase.mockResolvedValueOnce([
         { ...MOCK_ENV, working_path: join(root, 'missing') },
       ]);
