@@ -198,7 +198,7 @@ async function answerOf(
       };
     case 'queued':
       return {
-        note: `Start ${state.requestId} is queued; when it starts, ${CHECKOUT_NOTE}. Watch it with \`${inspectStartCommand({ startId: state.requestId })}\`.`,
+        note: `Start ${state.requestId} is queued. Watch it with \`${inspectStartCommand({ startId: state.requestId })}\`.`,
       };
     case 'admitted':
       if (run === null)
@@ -277,18 +277,9 @@ const repeatLines = (deliveryId: string | null): string[] =>
         `a repeat of delivery id '${deliveryId}' answers for this same start and starts nothing; to start a corrected trigger file, fire it with a new delivery id`,
       ];
 
-/**
- * Admission checks what it can before a slot is taken, but the checkout is prepared
- * when the run starts, in its own process. Say so, so an admitted receipt is not read
- * as a run that is ready and cannot fail before its first node.
- */
-const CHECKOUT_NOTE =
-  'its checkout is prepared when it starts, and that can still fail before its first node, for example on a base branch the remote does not have';
-
 /** Where the run of a start that is under way or did its work stands. */
 function runNote(run: WorkflowRun): string {
   const inspect = `Inspect it with \`archon workflow get ${run.id}\`.`;
-  if (run.status === 'pending') return `Run ${run.id} is admitted; ${CHECKOUT_NOTE}. ${inspect}`;
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode) return `Run ${run.id}: ${cancelledByNodeLabel(byNode)}`;
   const resume = pendingScheduledResume(run);

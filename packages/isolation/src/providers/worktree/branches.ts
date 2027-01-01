@@ -383,10 +383,30 @@ export async function createFromExistingBranch(
 }
 
 /** The explicit start point (`--from`, a hand-off commit) a request cuts its branch from. */
-export function requestedStartPoint(request: IsolationRequest): string | undefined {
+function requestedStartPoint(request: IsolationRequest): string | undefined {
   return request.workflowType === 'task' && request.taskBranch?.kind === 'new'
     ? request.taskBranch.fromBranch
     : undefined;
+}
+
+/**
+ * Refuse a start whose explicit start point names no commit, before it is admitted.
+ * `launchCheckout` can be another clone than the registered `repoPath`: the base was just
+ * fetched there, and creation may fetch it into `repoPath` before the cut. A name only that
+ * clone has, such as `origin/<base>`, is therefore left to the cut to decide.
+ */
+export async function refuseMissingStartPoint(
+  repoPath: RepoPath,
+  startPoint: string,
+  launchCheckout: RepoPath
+): Promise<void> {
+  if (await commitOf(repoPath, startPoint)) return;
+  if (await commitOf(launchCheckout, startPoint)) return;
+  throw new IsolationFailure(
+    'start_commit_missing',
+    `Start point '${startPoint}' does not exist in ${repoPath}. Create or fetch it there, or ` +
+      'start from an existing commit or branch (on the CLI: `--from <ref>`).'
+  );
 }
 
 /**

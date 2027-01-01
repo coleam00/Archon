@@ -295,7 +295,12 @@ describe('the lane a binding start is prepared with', () => {
     );
     try {
       await expect(
-        assertLaneStartable({ kind: 'container' }, FOLDER, { container: { image: 'mine:1' } })
+        assertLaneStartable(
+          { kind: 'container' },
+          FOLDER,
+          { container: { image: 'mine:1' } },
+          FOLDER.default_cwd
+        )
       ).rejects.toThrow('Cannot connect to the Docker daemon.');
       expect(preflight).toHaveBeenCalledWith('mine:1');
     } finally {
@@ -319,6 +324,41 @@ describe('the lane a binding start is prepared with', () => {
     expect(options.worktreeEnvId).toBeUndefined();
     expect(options.container).toEqual({ envId: 'env-1', writeBack: 'auto', backend });
     expect(options.execContext).toMatchObject({ kind: 'container' });
+  });
+});
+
+describe('the start point of a worktree lane', () => {
+  /** A repository with no remote and one commit, and a clone of it that also has `only-here`. */
+  function launchedFromClone() {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-start-point-'))));
+    const repo = join(root, 'repo');
+    const clone = join(root, 'clone');
+    git(root, 'init', '-q', '--initial-branch=main', repo);
+    git(
+      repo,
+      ...['-c', 'user.name=Test', '-c', 'user.email=test@example.com'],
+      ...['commit', '-q', '--allow-empty', '-m', 'a']
+    );
+    git(root, 'clone', '-q', repo, clone);
+    git(clone, 'branch', 'only-here');
+    return { codebase: { ...REPO, default_cwd: repo } as Codebase, clone };
+  }
+
+  test.each([
+    ['a generated branch', {}],
+    ['a named branch', { branch: 'fix' }],
+  ])('that names no commit is refused before admission on %s', async (_label, named) => {
+    const { codebase, clone } = launchedFromClone();
+    const lane = { kind: 'worktree' as const, ...named, fromBranch: 'missing' };
+    await expect(assertLaneStartable(lane, codebase, undefined, clone)).rejects.toMatchObject({
+      kind: 'start_commit_missing',
+    });
+  });
+
+  test('that only the clone it launches from has is not refused', async () => {
+    const { codebase, clone } = launchedFromClone();
+    const lane = { kind: 'worktree' as const, fromBranch: 'only-here' };
+    await assertLaneStartable(lane, codebase, undefined, clone);
   });
 });
 
@@ -368,27 +408,22 @@ describe("a conversation's checkout", () => {
       deps: { loadConfig: async () => ({}) },
       records: { conversations, isolation: { getById: async () => env } },
     } as unknown as WorkflowHost;
-    const startable = spyOn(isolation, 'checkWorktreeStartable').mockResolvedValue(undefined);
-    try {
-      expect(
-        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), codebase)
-      ).toEqual({ kind: 'worktree', branch: 'thread-c1' });
-      // On another project, or with a checkout the start names itself, the binding is not read.
-      const elsewhere = { ...codebase, id: 'other' } as Codebase;
-      expect(
-        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), elsewhere)
-      ).toEqual({ kind: 'worktree' });
-      expect(
-        await bindingIsolation(
-          host,
-          conversationStart('conv-1', { kind: 'worktree', branch: 'fix' } as never),
-          workflow({}),
-          codebase
-        )
-      ).toEqual({ kind: 'worktree', branch: 'fix' });
-    } finally {
-      startable.mockRestore();
-    }
+    expect(
+      await bindingIsolation(host, conversationStart('conv-1'), workflow({}), codebase)
+    ).toEqual({ kind: 'worktree', branch: 'thread-c1' });
+    // On another project, or with a checkout the start names itself, the binding is not read.
+    const elsewhere = { ...codebase, id: 'other' } as Codebase;
+    expect(
+      await bindingIsolation(host, conversationStart('conv-1'), workflow({}), elsewhere)
+    ).toEqual({ kind: 'worktree' });
+    expect(
+      await bindingIsolation(
+        host,
+        conversationStart('conv-1', { kind: 'worktree', branch: 'fix' } as never),
+        workflow({}),
+        codebase
+      )
+    ).toEqual({ kind: 'worktree', branch: 'fix' });
   });
 
   test('a named branch reuses the worktree on it whichever start created it', async () => {

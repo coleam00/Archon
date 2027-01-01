@@ -14,11 +14,11 @@ import {
 } from '@archon/git';
 import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
-  checkWorktreeStartable,
   dockerPreflight,
   getIsolationProvider,
   IsolationFailure,
   readWorktreeBaseBranch,
+  refuseMissingStartPoint,
   refuseUnappliedStartPoint,
   recordWorktreeAdoption,
   type TaskIsolationRequest,
@@ -118,7 +118,7 @@ export async function bindingIsolation(
     conversation !== undefined
       ? ((await conversationWorktree(host, conversation, codebase)) ?? resolved)
       : resolved;
-  await assertLaneStartable(isolation, codebase, config);
+  await assertLaneStartable(isolation, codebase, config, intent.launch.cwd);
   return isolation;
 }
 
@@ -192,22 +192,26 @@ export function assertWorktreeStart(
 /**
  * Refuse, before admission, a lane that is already known to fail, so it never takes a slot
  * or records a run: a container this host cannot run (no reachable Docker daemon, or no
- * runner image), or a worktree that cannot be cut. A named branch may reuse a checkout at
- * execution, so its cut is not checked; admission decides that checkout. With a remote the
- * base is not checked: creation fetches it, and the item's landing branch can replace it
- * when the run starts (`landingLane`).
+ * runner image), or a worktree whose start point names no commit, whether its branch is
+ * reused or cut. The remote and the base are settled already: the definitions read, which
+ * comes first, refused the start if either could not be used (`resolveDefinitionsBase`).
+ * Left to the run is what can change while it waits, such as who holds its branch, and its
+ * setup commands.
  */
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
   codebase: Codebase,
-  config: { container?: ContainerConfig } | undefined
+  config: { container?: ContainerConfig } | undefined,
+  launchCwd: string
 ): Promise<void> {
   if (lane.kind === 'container')
     return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
-  if (lane.kind !== 'worktree' || lane.branch) return;
-  ensureIsolationConfigured();
-  // Before admission there is no capture yet; the base is checked under the checkout's config.
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}, codebase.default_cwd));
+  if (lane.kind === 'worktree' && lane.fromBranch)
+    await refuseMissingStartPoint(
+      toRepoPath(codebase.default_cwd),
+      lane.fromBranch,
+      toRepoPath(launchCwd)
+    );
 }
 
 /**

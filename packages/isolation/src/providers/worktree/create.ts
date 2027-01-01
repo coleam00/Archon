@@ -46,7 +46,6 @@ import {
   createNewBranch,
   fetchPrHead,
   generateBranchName,
-  requestedStartPoint,
 } from './branches';
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
@@ -296,7 +295,7 @@ async function checkOutBranch(
   }
 
   // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
-  // a remote, `checkWorktreeStart` has already refused a head that is not here.
+  // a remote, the cut refuses a head that is not here.
   const prHead = request.workflowType === 'task' ? request.prHead : undefined;
   if (prHead && remote.kind === 'remote')
     await fetchPrHead(repoPath, remote.name, prHead, request.remoteEnv);
@@ -509,18 +508,14 @@ export type WorktreeStart = { kind: 'remote'; name: string } | { kind: 'none'; b
 
 /**
  * What a new worktree needs before anything is created: the remote to fetch from, or,
- * with no remote, a local base branch that has a commit and, when the request names
- * one, a start point that resolves to a commit. Creation calls this first, and trigger
- * preparation calls it before admission, so the two cannot disagree. With a remote the
- * base is left to creation, which fetches it; with none nothing is fetched, so local
- * refs are the whole answer, and an item's landing branch, the one thing that could
- * replace the base at run start, needs a remote.
+ * with no remote, a local base branch that has a commit. With a remote the base is left
+ * to the fetch that follows. A start point is left to the cut: that fetch can bring it.
  *
  * Remote resolution: explicit config (worktree.remote) > auto-detect via
  * chooseRemote() > none when the repository has no remote > actionable
  * error when several remotes leave the choice ambiguous.
  */
-export async function checkWorktreeStart(
+async function checkWorktreeStart(
   repoPath: RepoPath,
   worktreeConfig: WorktreeCreateConfig | null,
   request: IsolationRequest
@@ -528,14 +523,6 @@ export async function checkWorktreeStart(
   const remote = await resolveRemote(repoPath, worktreeConfig?.remote);
   if (remote.kind === 'remote') return remote;
   const baseBranch = await resolveLocalBase(repoPath, preferredBase(request, worktreeConfig));
-  const startPoint = requestedStartPoint(request);
-  if (startPoint !== undefined && !(await commitOf(repoPath, startPoint))) {
-    throw new IsolationFailure(
-      'no_local_base',
-      `Start point '${startPoint}' does not exist in ${repoPath}, which has no git remote. ` +
-        'Pass an existing commit or branch with `--from`.'
-    );
-  }
   return { kind: 'none', baseBranch };
 }
 
