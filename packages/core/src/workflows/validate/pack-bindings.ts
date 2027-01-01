@@ -4,7 +4,7 @@
  * the workflow files directly in a pack's folder, which are not workflows of the pack.
  */
 import { stat } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import {
@@ -53,11 +53,12 @@ export async function packBindingResults(
   const dirs = new Map<string, string | undefined>();
   for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
   if (manifestDir !== undefined && !dirs.has(manifestDir)) dirs.set(manifestDir, undefined);
+  // Discovery names a file of `root`'s own pack by its path in the pack, or in full.
   const reported = new Set(
     await Promise.all(
       loadErrors
         .filter(({ filename }) => basename(filename) === PLUGIN_MANIFEST_FILE)
-        .map(({ filename }) => canonicalPath(dirname(filename)))
+        .map(({ filename }) => canonicalPath(dirname(resolve(root, filename))))
     )
   );
   const results: WorkflowValidationResult[] = [];

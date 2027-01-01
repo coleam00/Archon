@@ -6,20 +6,14 @@ import type { WorkOrderStore } from '@archon/workflows/work-order';
 import { holdingItemEnd } from './item-ends';
 import { readItemLinks } from './item-links';
 import { readMerge } from './item-merges';
-import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
 
-/**
- * The reads through `query`. An end holds unless a start of a step waits on its item
- * (`readHoldingItemEnd`); only a queued start has that role, so the queued starts are all of an
- * item's starts that read can tell apart.
- */
+/** The reads through `query`. */
 export function workOrderStore(query: TransactionQuery): WorkOrderStore {
   return {
     listItemLinks: (itemId, filter) => readItemLinks(query, itemId, filter),
     getItemMerge: itemId => readMerge(query, itemId),
     getHoldingItemEnd: itemId => holdingItemEnd(query, itemId),
-    listItemStarts: itemId => queuedItemStarts(query, itemId),
   };
 }
 
@@ -40,6 +34,5 @@ export function workOrderStoreOnce(query: TransactionQuery): WorkOrderStore {
       filter?.active ? active(itemId) : store.listItemLinks(itemId),
     getItemMerge: once(store.getItemMerge),
     getHoldingItemEnd: once(store.getHoldingItemEnd),
-    listItemStarts: once(store.listItemStarts),
   };
 }

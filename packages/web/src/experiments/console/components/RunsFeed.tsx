@@ -3,8 +3,10 @@ import { ActiveRunCard } from './ActiveRunCard';
 import { ActiveRunRows } from './ActiveRunRows';
 import { DraftRunCard } from './DraftRunCard';
 import { RecentRunRow } from './RecentRunRow';
+import { StartEntry } from './StartEntry';
 import { CardResults, runCard, type KeepResult } from '../lib/action-results';
 import { isActive, type Run } from '../primitives/run';
+import type { ListedStart } from '../primitives/start';
 
 interface SectionHeaderProps {
   label: string;
@@ -29,11 +31,19 @@ function SectionHeader({ label, count }: SectionHeaderProps): ReactElement {
   );
 }
 
+/** A start an older binary recorded has no id; its receipt and binding name it. */
+const startKey = ({ id, receiptId, bindingId }: ListedStart): string =>
+  id ?? `${String(receiptId)}:${String(bindingId)}`;
+
 export const RUNS_VIEWS = ['cards', 'rows'] as const;
 export type RunsView = (typeof RUNS_VIEWS)[number];
 
 export interface RunsFeedProps {
   runs: Run[];
+  /** The starts that wait, above the active runs: there the run takes its start's place. */
+  waiting: readonly ListedStart[];
+  /** The refused starts, in a section of their own. */
+  refused: readonly ListedStart[];
   showProject: boolean;
   draftProject: { id: string; path: string } | null;
   selectedRunId: string | null;
@@ -49,6 +59,8 @@ export interface RunsFeedProps {
   keep: KeepResult;
   /** Under the active runs: their pager, when the ended ones below have their own. */
   afterActive?: ReactNode;
+  /** Under the refused starts. */
+  afterRefused?: ReactNode;
   /** Under the last run. */
   afterRecent?: ReactNode;
 }
@@ -68,6 +80,8 @@ export interface RunsFeedProps {
  */
 export function RunsFeed({
   runs,
+  waiting,
+  refused,
   showProject,
   draftProject,
   selectedRunId,
@@ -77,22 +91,30 @@ export function RunsFeed({
   notice,
   keep,
   afterActive,
+  afterRefused,
   afterRecent,
 }: RunsFeedProps): ReactElement {
   const active = runs.filter(isActive);
   const recent = runs.filter(run => !isActive(run));
 
-  const showActiveSection = active.length > 0 || draftProject !== null;
+  const showActiveSection = active.length + waiting.length > 0 || draftProject !== null;
+  const startEntry = (start: ListedStart): ReactElement => (
+    <StartEntry key={startKey(start)} start={start} showProject={showProject} />
+  );
 
   return (
     <div className={`flex flex-col gap-6.5 ${view === 'cards' ? 'max-w-280' : ''}`}>
       {showActiveSection ? (
         <section>
-          <SectionHeader label="Active" count={notice !== null ? null : active.length} />
+          <SectionHeader
+            label="Active"
+            count={notice !== null ? null : active.length + waiting.length}
+          />
           <div className="flex flex-col gap-2">
             {draftProject !== null ? (
               <DraftRunCard projectId={draftProject.id} projectCwd={draftProject.path} />
             ) : null}
+            {waiting.map(startEntry)}
             {view === 'rows' ? (
               <ActiveRunRows
                 runs={active}
@@ -119,6 +141,13 @@ export function RunsFeed({
       ) : null}
 
       {notice}
+      {refused.length > 0 ? (
+        <section>
+          <SectionHeader label="Refused starts" count={refused.length} />
+          <div className="flex flex-col gap-2">{refused.map(startEntry)}</div>
+          {afterRefused}
+        </section>
+      ) : null}
       {recent.length > 0 ? (
         <section>
           <SectionHeader label={recentLabel} count={recent.length} />

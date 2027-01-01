@@ -147,6 +147,11 @@ export function describeSqlAttentionSequenceConformance(makeHarness: () => Promi
       expect(await advanced()).toBe(false);
       await store.recordOwnerSeen(run.id);
       expect(await advanced()).toBe(false);
+      await db.query(
+        'UPDATE remote_agent_workflow_runs SET tracker_settled_end = $2, push_settled_end = $2 WHERE id = $1',
+        [run.id, '2027-01-01T00:00:00.000Z']
+      );
+      expect(await advanced()).toBe(false);
 
       await db.query('UPDATE remote_agent_codebases SET name = name WHERE id = $1', [
         CONFORMANCE_CODEBASE_ID,

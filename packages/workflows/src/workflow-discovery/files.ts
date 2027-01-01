@@ -30,3 +30,14 @@ export const liveFiles: WorkflowFiles = {
   readFile: path => readFile(path, 'utf-8'),
   access: path => access(path),
 };
+
+/** Whether `path` can be reached; throws like `fs.access` for any failure but an absent one. */
+export async function fileExists(files: WorkflowFiles, path: string): Promise<boolean> {
+  try {
+    await files.access(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}

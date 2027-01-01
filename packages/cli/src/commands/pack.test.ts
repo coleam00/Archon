@@ -2723,7 +2723,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
     await writeFile(manifestFile, JSON.stringify(manifest));
     await writeWorkflow(source, 'fixture-plan', 'name: fixture-plan\nnodes: [\n');
     await mkdir(cwd, { recursive: true });
-    const refusal = async (workflow: string, wakes: string): Promise<string[]> => {
+    const refusal = async (workflow: string, wakes: string): Promise<string> => {
       await writeFile(
         join(source, '.pack', 'pack.yaml'),
         `bindings:
@@ -2741,15 +2741,36 @@ describe('archon pack: a pack folder as the workflow source', () => {
         options({ workflowSource: source })
       ).catch((caught: unknown) => caught);
       if (!(error instanceof Error)) throw new Error('pack bindings did not refuse');
-      return error.message.split('\n');
+      return error.message;
     };
-    const unloaded = expect.not.stringContaining('does not provide');
 
-    expect(await refusal('fixture-plan', 'fixture-sweep')).toEqual([unloaded]);
-    expect(await refusal('fixture-plan', 'ghost')).toEqual([
-      "Binding 'one' names workflow 'ghost', which pack 'fixture' does not provide.",
-      unloaded,
-    ]);
+    const alone = await refusal('fixture-plan', 'fixture-sweep');
+    expect(alone).toContain("names workflow 'fixture-plan', which the archon-plugin.json");
+    expect(alone).toContain('fixture-plan.yaml');
+    expect(alone).not.toContain('does not provide');
+    const both = await refusal('fixture-plan', 'ghost');
+    expect(both).toStartWith(
+      "Binding 'one' names workflow 'ghost', which pack 'fixture' does not provide.\n"
+    );
+    expect(both).toContain(alone);
+  });
+
+  it('refuses a binding to a workflow Git ignores, which a run of the folder leaves out', async () => {
+    const source = await writePackFolder();
+    const ignored = join('fixture-sweep', 'fixture-sweep.yaml');
+    await writeWorkflow(
+      source,
+      'fixture-other',
+      'name: fixture-other\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
+    );
+    await writeFile(join(source, '.gitignore'), 'fixture-sweep/\n');
+    git(source, 'init', '-q');
+    await mkdir(cwd, { recursive: true });
+
+    await expect(
+      packCommand('bindings', ['fixture'], options({ workflowSource: source, only: 'sweep' }))
+    ).rejects.toThrow(join(source, ignored));
+    expect(existsSync(out)).toBe(false);
   });
 
   /**

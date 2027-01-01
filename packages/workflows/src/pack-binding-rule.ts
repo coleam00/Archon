@@ -154,7 +154,7 @@ export async function packBindingRefusals(
   return {
     key: packKey,
     refusals: [
-      ...unprovided.map(message => ({ message, hint: UNPROVIDED_BINDING_HINT })),
+      ...unprovided.map(({ message }) => ({ message, hint: UNPROVIDED_BINDING_HINT })),
       ...selfStartRefusals(bindings, bindableNames(entrypoints, stages)).map(message => ({
         message,
         hint: SELF_START_HINT,
@@ -199,7 +199,7 @@ export function bindingNameProblems(
   id: string,
   declared: readonly string[],
   { names, unloaded }: BindableWorkflows
-): string[] {
+): { name: string; message: string }[] {
   const missing = [...new Set(declared)].filter(
     name => packWorkflowName(names, name) === undefined
   );
@@ -207,16 +207,14 @@ export function bindingNameProblems(
   return [
     ...missing
       .filter(name => !isListed(name))
-      .map(
-        name =>
-          `Binding '${id}' names workflow '${name}', which pack '${packKey}' does not provide.`
-      ),
-    ...missing
-      .filter(isListed)
-      .map(
-        name =>
-          `Binding '${id}' names workflow '${name}', which the ${PLUGIN_MANIFEST_FILE} of pack '${packKey}' lists, but no workflow of that name loaded. Check that its file has that \`name:\`, and that it loads: run \`archon validate workflows --all\`, or with your --workflow-source in place of --all if you gave one.`
-      ),
+      .map(name => ({
+        name,
+        message: `Binding '${id}' names workflow '${name}', which pack '${packKey}' does not provide.`,
+      })),
+    ...missing.filter(isListed).map(name => ({
+      name,
+      message: `Binding '${id}' names workflow '${name}', which the ${PLUGIN_MANIFEST_FILE} of pack '${packKey}' lists, but no workflow of that name loaded. Check that its file has that \`name:\`, and that it loads: run \`archon validate workflows --all\`, or with your --workflow-source in place of --all if you gave one.`,
+    })),
   ];
 }
 

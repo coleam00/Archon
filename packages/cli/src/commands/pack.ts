@@ -51,7 +51,11 @@ import {
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
 import { onBindingOf } from '@archon/core/workflows/trigger-files';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import {
+  findWorkflowLoadError,
+  type ResolvedWorkflow,
+  type WorkflowLoadError,
+} from '@archon/workflows/schemas/workflow';
 import {
   asksSettledOptions,
   type KindedPackBinding,
@@ -78,6 +82,7 @@ import {
 } from '@archon/workflows/pack-binding-rule';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  explicitSourceRoots,
   listInstalledPacks,
   liveSourceRoots,
   looseFilesOfPack,
@@ -435,6 +440,8 @@ interface DeclaredPack {
   workflows: readonly ResolvedWorkflow[];
   /** Why a workflow file in the pack's folder is not one of its workflows (`looseFilesOfPack`). */
   looseFiles: readonly string[];
+  /** What discovery could not load: why a workflow a binding names is not there. */
+  loadErrors: readonly WorkflowLoadError[];
   /** The installed copy's commit; undefined for a pack read or installed from a folder. */
   version?: string;
 }
@@ -462,8 +469,9 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd, loadConfig);
-  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const explicit = explicitSource ? await explicitSourceRoots(cwd, loadConfig) : undefined;
+  const discovered = await loadWorkflows(cwd, loadConfig, explicit);
+  const roots = explicit ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const looseFiles = await looseFilesOfPack(roots, packKey);
   const workflows = packWorkflows(discovered, packKey, cwd, looseFiles);
   const copies = await packCopies(discovered, roots, packKey);
@@ -478,6 +486,7 @@ async function findPack(
     bindable: scope ?? { names: [], unloaded: [] },
     workflows: workflows.map(entry => entry.workflow),
     looseFiles,
+    loadErrors: discovered.errors,
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -495,10 +504,18 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
   return [...new Set(ids)];
 }
 
-/** Refuses a binding that names a workflow it cannot, with every such name in one error. */
+/**
+ * Refuses a binding that names a workflow it cannot, with every such name in one error, each
+ * followed by the load error of the workflow, if it has one.
+ */
 function assertBindable(pack: DeclaredPack, id: string, declared: readonly string[]): void {
   const problems = bindingNameProblems(pack.key, id, declared, pack.bindable);
-  if (problems.length > 0) throw new Error([...problems, ...pack.looseFiles].join('\n'));
+  if (problems.length === 0) return;
+  const lines = problems.flatMap(({ name, message }) => {
+    const loadError = findWorkflowLoadError(pack.loadErrors, name);
+    return loadError === undefined ? [message] : [message, loadError.error];
+  });
+  throw new Error([...lines, ...pack.looseFiles].join('\n'));
 }
 
 /** An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name. */

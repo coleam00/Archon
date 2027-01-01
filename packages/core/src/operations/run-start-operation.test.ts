@@ -103,6 +103,7 @@ const startOverridesAt019 = z.object({
 
 /** An operator start with every choice set, adopting a run's checkout on an item. */
 const written = operatorStart({
+  startId: crypto.randomUUID(),
   hostId: 'host-1',
   runAsUserId: 'user-1',
   cwd: '/repo',
@@ -146,6 +147,7 @@ describe('an operator start read by a binary that predates it', () => {
 test("a start's pull request is stored in its own column, as a pr-head binding's is", () => {
   const pr = { repo: { host: 'github.com', path: 'acme/app' }, number: 7 };
   const { bindings } = operatorStart({
+    startId: crypto.randomUUID(),
     hostId: 'host-1',
     runAsUserId: 'user-1',
     cwd: '/repo',

@@ -136,7 +136,7 @@ export async function validateCommandsCommand(
 
   const allScripts = await discoverAvailableScripts(cwd);
   const host = { cwd, envVars: config.envVars };
-  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
+  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, roots, host)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;
   const totalScriptErrors = scriptResults.filter(r => !r.valid).length;
