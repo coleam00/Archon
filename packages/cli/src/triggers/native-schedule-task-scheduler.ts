@@ -12,6 +12,7 @@ import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LoadedJob,
   type NativeScheduleOptions,
   type RunCommand,
   type ScheduleBackend,
@@ -179,13 +180,14 @@ export function taskSchedulerBackend(
   archonHome: string,
   options: NativeScheduleOptions
 ): ScheduleBackend {
-  const isRegistered = (label: string): Promise<boolean> =>
+  const loaded = (label: string): Promise<LoadedJob | undefined> =>
     run(SCHTASKS, ['/Query', '/TN', taskName(label)]).then(
-      () => true,
-      () => false
+      () => ({}),
+      () => undefined
     );
-  const deleteTask = (label: string): Promise<void> =>
-    run(SCHTASKS, ['/Delete', '/TN', taskName(label), '/F']);
+  const deleteTask = async (label: string): Promise<void> => {
+    await run(SCHTASKS, ['/Delete', '/TN', taskName(label), '/F']);
+  };
 
   const recorded = {
     path: (label: string) => wrapperPath(archonHome, label),
@@ -218,7 +220,7 @@ export function taskSchedulerBackend(
       },
       { path: wrapperPath(archonHome, job.label), contents: renderTaskWrapper(job) },
     ],
-    isRegistered,
+    loaded,
     register: async job => {
       const name = taskName(job.label);
       await run(SCHTASKS, [
@@ -239,7 +241,7 @@ export function taskSchedulerBackend(
       }
     },
     unregister: async label => {
-      if (await isRegistered(label)) await deleteTask(label);
+      if (await loaded(label)) await deleteTask(label);
     },
     installed: async () =>
       readInstalled(

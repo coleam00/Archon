@@ -71,7 +71,7 @@ async function ruleFixture() {
     return file;
   };
 
-  const runCommand: NativeScheduleOptions['runCommand'] = async () => undefined;
+  const runCommand: NativeScheduleOptions['runCommand'] = async () => '';
   const schedules: NativeScheduleOptions =
     process.platform === 'win32'
       ? { platform: 'win32', windowsUserId: 'me', runCommand }

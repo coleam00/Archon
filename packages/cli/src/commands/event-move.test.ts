@@ -240,7 +240,7 @@ describe('event move', () => {
     const schedules = {
       launchAgentsDirectory: join(root, 'LaunchAgents'),
       systemdUserDirectory: join(root, 'systemd'),
-      runCommand: async () => undefined,
+      runCommand: async () => '',
     };
     // Task Scheduler counts in whole minutes, and 120 is no platform's default.
     const job = workflowWakeScheduleConfig(120);

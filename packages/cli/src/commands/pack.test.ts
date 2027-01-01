@@ -1276,6 +1276,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const calls: string[][] = [];
     const runCommand: RunCommand = async (executable, args) => {
       calls.push([executable, ...args]);
+      return '';
     };
     if (process.platform === 'win32') {
       const schedules: NativeScheduleOptions = {
@@ -1460,7 +1461,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     schedules.runCommand = async (executable, args) => {
       if (args[0] === unregister && args.some(arg => arg.includes(nightlyLabel)))
         nightlyBootedOut.push(existsSync(nightly));
-      await recording?.(executable, args);
+      return (await recording?.(executable, args)) ?? '';
     };
     const applied = await appliedOf(() => apply(schedules, { json: true }));
 
@@ -1720,7 +1721,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const recording = schedules.runCommand;
     schedules.runCommand = async (executable, args) => {
       if (args[0] === register) throw new Error(`${executable} ${register} failed`);
-      await recording?.(executable, args);
+      return (await recording?.(executable, args)) ?? '';
     };
     await expect(apply(schedules)).rejects.toThrow('running the same command again replaces it');
     expect(await intervalFiring(schedules, sweep)).toBe(300);
@@ -1743,6 +1744,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const recording = schedules.runCommand;
     schedules.runCommand = async (_executable, args) => {
       if (args[0] === register) throw new Error('no scheduler here');
+      return '';
     };
     await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
 
@@ -2074,6 +2076,7 @@ ${more}`;
       const recording = schedules.runCommand;
       schedules.runCommand = async (_executable, args) => {
         if (args[0] === register) throw new Error('no scheduler here');
+        return '';
       };
       await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
       schedules.runCommand = recording;

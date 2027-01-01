@@ -49,7 +49,7 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = home;
   // Every scheduler command succeeds, so an installed job reads as loaded. The backend is the
   // host's: a job's paths are checked by its platform's rules, and the test's paths are the host's.
-  const runCommand = async (): Promise<void> => undefined;
+  const runCommand = async (): Promise<string> => '';
   scheduler =
     process.platform === 'win32'
       ? { platform: 'win32', windowsUserId: 'me', runCommand }
@@ -246,6 +246,33 @@ describe('status', () => {
     await writeFile(record(target), '{"at": 1}');
     expect(await text()).toContain('Its last-result record does not read');
   });
+
+  test.skipIf(process.platform === 'win32')(
+    'says the scheduler refused the last start, however good the last run was',
+    async () => {
+      await installHomeBackupSchedule(settings(), scheduler);
+      const target = homeBackupScheduleTarget();
+      const key = (await inspectInstalledSchedule(target, scheduler))?.job?.key ?? '';
+      await writeHomeBackupScheduleRecord(record(target), { key, at, ok: true, to, keep: 3 });
+      const healthy = await homeBackupScheduleStatus(scheduler);
+      expect(healthy.result).not.toHaveProperty('startFailure');
+
+      const refused = await homeBackupScheduleStatus({
+        ...scheduler,
+        runCommand: async () =>
+          '\tlast exit reason = OS_REASON_CODESIGNING\n\tjob state = spawn failed\n',
+      });
+      const startAgain = `/bin/launchctl kickstart gui/501/com.archon.trigger.${target.id}`;
+      expect(refused.result).toEqual({
+        ...healthy.result,
+        startFailure: { reason: 'OS_REASON_CODESIGNING', startAgain },
+      });
+      expect(refused.text).toContain('could not start its job the last time it tried');
+      expect(refused.text).toContain(`\`${startAgain}\``);
+      expect(refused.text).toContain(`Its last run, at ${at}, backed up`);
+      expect(refused.text).not.toContain('The home backup schedule is installed, backing up');
+    }
+  );
 
   test('remove deletes the definition and the record', async () => {
     await installHomeBackupSchedule(settings(), scheduler);

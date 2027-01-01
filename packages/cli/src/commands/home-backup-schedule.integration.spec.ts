@@ -76,7 +76,7 @@ function createFixture() {
   const scheduler: NativeScheduleOptions = {
     launchAgentsDirectory: join(user, 'Library', 'LaunchAgents'),
     systemdUserDirectory: join(user, '.config', 'systemd', 'user'),
-    runCommand: async () => undefined,
+    runCommand: async () => '',
   };
   /** The public CLI, as an operator runs it in that user home. */
   const cli = (...args: string[]) => cliWith({}, ...args);
