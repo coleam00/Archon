@@ -258,6 +258,22 @@ export function scheduledJob(
   };
 }
 
+/**
+ * The environment a native schedule starts its job with: `ARCHON_HOME`, the installing shell's
+ * `PATH`, and a keyed job's launch key as `SCHEDULE_KEY_ENV`. Each backend renders its
+ * scheduler's form of this one map, and the home backup schedule's install check builds the
+ * job's environment from it, so what a job runs with is declared once.
+ */
+export function scheduledJobEnvironment(
+  job: Pick<NativeScheduleConfig, 'archonHome' | 'path'> & { key?: string }
+): Record<string, string> {
+  return {
+    ARCHON_HOME: job.archonHome,
+    PATH: job.path,
+    ...(job.key === undefined ? {} : { [SCHEDULE_KEY_ENV]: job.key }),
+  };
+}
+
 function defaultRunCommand(): RunCommand {
   return async (executable, args) => (await execFileAsync(executable, [...args])).stdout;
 }

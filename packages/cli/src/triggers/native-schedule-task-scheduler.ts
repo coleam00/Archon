@@ -18,6 +18,7 @@ import {
   type ScheduleBackend,
   type ScheduledJob,
   SCHEDULE_KEY_ENV,
+  scheduledJobEnvironment,
 } from './native-schedule';
 
 const SCHTASKS = 'schtasks.exe';
@@ -68,9 +69,9 @@ export function renderTaskWrapper(job: ScheduledJob): string {
   return [
     '@echo off',
     'chcp 65001 >nul',
-    `set "ARCHON_HOME=${cmdValue(job.archonHome)}"`,
-    `set "PATH=${cmdValue(job.path)}"`,
-    ...(job.key === undefined ? [] : [`set "${SCHEDULE_KEY_ENV}=${cmdValue(job.key)}"`]),
+    ...Object.entries(scheduledJobEnvironment(job)).map(
+      ([name, value]) => `set "${name}=${cmdValue(value)}"`
+    ),
     `(cd /d ${cmdArgument(job.workingDirectory)} && ${command}) ${output}`,
     '',
   ].join('\r\n');
