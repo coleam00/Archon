@@ -775,7 +775,7 @@ describe('workflow get', () => {
   it("shows an installed pack's id, commit and tag once the run's stored source is gone", async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
-    const pack = { id: 'acme/kit', commit: 'c'.repeat(40), tag: 'v1.2.0' };
+    const pack = { id: 'acme/packs/kit', commit: 'c'.repeat(40), tag: 'v1.2.0' };
     const gone = resolve('/reclaimed/source');
     const run = await store.createWorkflowRun({
       workflow_name: 'acme/kit:hi',
