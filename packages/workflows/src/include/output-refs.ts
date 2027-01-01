@@ -105,8 +105,6 @@ export function rewriteNodeOutputRefs(
   const whenExpr = (text: string): string =>
     renameWhenNodeRefs(text, renameOutputRef, renameLoopPrevRef);
 
-  if (node.when !== undefined) node.when = whenExpr(node.when);
-
   // A loop_group body node carries the enclosing include's boundary too (markComposedNode
   // stamps it on every body node), and that boundary names outer-graph ids. When the
   // enclosing block is itself included one level further out, those ids are renamed

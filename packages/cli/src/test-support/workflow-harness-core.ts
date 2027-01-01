@@ -49,9 +49,6 @@ mock.module('@archon/core/workflows/definition-source', () => ({
   withBasePackSettings: async () => {
     throw new Error('withBasePackSettings is not mocked here');
   },
-  insideGit: async () => {
-    throw new Error('insideGit is not mocked here');
-  },
   readOnce: async () => {
     throw new Error('readOnce is not mocked here');
   },

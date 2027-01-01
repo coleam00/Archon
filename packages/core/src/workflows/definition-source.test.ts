@@ -847,7 +847,7 @@ describe("a run's definitions", () => {
     expect(found?.workflow.description).toBe('checkout');
   });
 
-  test('a check of a binding with an explicit source refuses settings its start cannot compose, unless it runs in place', async () => {
+  test('a check refuses settings its start cannot compose, from the base or beside an explicit source, unless it runs in place', async () => {
     const { checkout, upstream } = project();
     const source = join(dirname(checkout), 'source');
     write(source, '.archon/workflows/land.yaml', stage('land'));
@@ -862,11 +862,21 @@ describe("a run's definitions", () => {
     land(upstream, { '.archon/packs/kit.yaml': 'settings: {tone: theirs}\n' });
     write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: mine}\n');
 
-    const conflict = await refusedOf(check('land'));
-    expect(conflict.problem).toContain('.archon/packs/kit.yaml: uncommitted in');
-    expect(conflict.fix).toContain('bring the checkout up to date');
-    // Its settings come from the base whatever the source, so naming a source is no way out.
-    expect(conflict.fix).not.toMatch(/--source|discoveryCwd/);
+    const fromBase = registered('stage', {
+      cwd: checkout,
+      workflowName: 'build',
+      isolation: { kind: 'default' as const },
+    });
+    for (const read of [
+      check('land'),
+      discoverBindingWorkflows(fromBase, checkDeps(checkout, 'dev')),
+    ]) {
+      const conflict = await refusedOf(read);
+      expect(conflict.problem).toContain('.archon/packs/kit.yaml: uncommitted in');
+      expect(conflict.fix).toContain('bring the checkout up to date');
+      // Settings come from the base whatever the source, so naming a source is no way out.
+      expect(conflict.fix).not.toMatch(/--source|discoveryCwd|trigger remove/);
+    }
     expect(await names(await check('pinned'))).toContain('pinned');
     expect(await names(await check('land', 'in-place'))).toContain('land');
 

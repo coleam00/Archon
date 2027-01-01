@@ -17,7 +17,6 @@ import { join, resolve } from 'node:path';
 import {
   commitOf,
   ConfiguredBaseBranchNotFoundError,
-  execFileAsync,
   fetchBranch,
   getDefaultBranch,
   mergeBase,
@@ -38,7 +37,6 @@ import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import {
   baseRefName,
-  changedPaths,
   commitView,
   DefinitionViewError,
   PACK_SETTINGS_DIR,
@@ -51,13 +49,17 @@ import {
   type DefinitionView,
   type FrozenPackSettings,
 } from '@archon/workflows/workflow-source';
-import { readFile } from 'node:fs/promises';
-import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
-import { ConfigParseError, InvalidConfigError, isConfigRecord } from '../config/config-validation';
+import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
 import { type BindingRefusal, type IsKnownUser, refusalText } from './binding-acceptance';
 import { selectStartedWorkflow } from './binding-workflow';
+import {
+  belowPrefix,
+  readCommandFolder,
+  repositoryPlace,
+  uncommittedFiles,
+} from './checkout-definitions';
 import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
 import type { Codebase } from '../schemas/codebase';
 
@@ -121,20 +123,6 @@ export interface ComposedDefinitions {
   packSettings: FrozenPackSettings;
 }
 
-/** Reads only: no index refresh is written into the operator's checkout. */
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
-    timeout: FETCH_TIMEOUT_MS,
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-  });
-  return stdout;
-}
-
-function nulList(stdout: string): string[] {
-  return stdout.split('\0').filter(entry => entry.length > 0);
-}
-
 const short = (commit: string): string => commit.slice(0, 12);
 
 /** The base commit and the checkout's place on it, before any path is read. */
@@ -172,12 +160,7 @@ async function composeLayers<T>(
   pathsOf: (base: LayerBase) => Promise<string[]>,
   use: (composed: ComposedLayers) => Promise<T>
 ): Promise<T> {
-  // One line each; the prefix line is empty at the top of the repository.
-  const [top = '', prefix = ''] = (
-    await git(input.checkout, ['rev-parse', '--show-toplevel', '--show-prefix'])
-  )
-    .split('\n')
-    .map(line => line.trim());
+  const { top, prefix } = await repositoryPlace(input.checkout);
   const { remote, branch, commit } = await fetchBase(input);
   const head = await readHead(top, input.checkout);
   const ref = baseRefName({ remote, branch });
@@ -206,7 +189,7 @@ async function composeLayers<T>(
     const base = await viewAt(commit);
     const worktree = await readView(() => worktreeView(top, paths));
     const committed = await viewAt(head);
-    const local = changedPaths(committed, worktree);
+    const local = await uncommittedFiles(top, paths, committed, worktree);
     if (local.length > 0) {
       const mergeBaseView = await viewAt(meetingPoint);
       refuseConflicts(
@@ -219,15 +202,11 @@ async function composeLayers<T>(
     }
     await writeView(base, tree);
     for (const { path } of local) await writeEntry(tree, path, worktree.get(path));
-    const ignored = local.length > 0 ? await ignoredFiles(top, paths) : new Set<string>();
     return await use({
       ...at,
       root: join(tree, prefix),
       mergeBase: meetingPoint,
-      localFiles: local.map(({ path, change }) => ({
-        path: path.slice(prefix.length),
-        change: change === 'added' && ignored.has(path) ? 'ignored' : change,
-      })),
+      localFiles: belowPrefix(local, prefix),
     });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
@@ -359,33 +338,6 @@ export async function resolveDefinitionsBase(
   }
 }
 
-/**
- * The `commands.folder` one copy of the project config names, before composition. Values
- * are checked on the composed config, so a committed fault an uncommitted copy repairs does
- * not refuse the run. A copy that is not valid YAML names no folder here, and only here: if
- * the run composes that copy, `refuseInvalidConfig` refuses the run, naming it; if the
- * other copy replaces it, that copy's folder is the one read. Any other read error throws.
- */
-async function readCommandFolder(root: string): Promise<string | undefined> {
-  const path = join(root, PROJECT_CONFIG_FILE);
-  let content: string;
-  try {
-    content = await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-  let commands: unknown;
-  try {
-    commands = parseConfigMapping(content, path, 'repo').commands;
-  } catch (error) {
-    if (error instanceof ConfigParseError) return undefined;
-    throw error;
-  }
-  const folder = isConfigRecord(commands) ? commands.folder : undefined;
-  return typeof folder === 'string' ? folder : undefined;
-}
-
 /** The composed config is the one the run uses, so it is the one that must be valid. */
 async function refuseInvalidConfig(
   root: string,
@@ -498,23 +450,6 @@ async function readMergeBase(
         "binding's isolation: in-place",
     });
   return base;
-}
-
-/** The paths git reports ignored under `paths`, relative to `top`. */
-async function ignoredFiles(top: string, paths: readonly string[]): Promise<Set<string>> {
-  return new Set(
-    nulList(
-      await git(top, [
-        'ls-files',
-        '-z',
-        '--others',
-        '--ignored',
-        '--exclude-standard',
-        '--',
-        ...paths,
-      ])
-    )
-  );
 }
 
 /**
@@ -727,13 +662,4 @@ export function startsPinnedInPlace(
 ): boolean {
   const started = selectStartedWorkflow(launch, discovered);
   return 'workflow' in started && started.workflow.worktree?.enabled === false;
-}
-
-export async function insideGit(cwd: string): Promise<boolean> {
-  try {
-    return (await git(cwd, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true';
-  } catch {
-    // Not a repository: a folder project, which runs in place on what is there.
-    return false;
-  }
 }

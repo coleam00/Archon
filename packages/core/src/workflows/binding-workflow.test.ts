@@ -28,9 +28,7 @@ describe('selectStartedWorkflow', () => {
     const own = entry('build', 'project');
     expect(
       selectStartedWorkflow({ workflowName: 'build', discoveryCwd: SOURCE }, found(own))
-    ).toEqual({
-      workflow: own.workflow,
-    });
+    ).toEqual(own);
   });
 
   test.each(['global', 'bundled'] as const)(
@@ -85,9 +83,7 @@ describe('selectStartedWorkflow', () => {
 
   test('without a workflow source, the name resolves across every scope', () => {
     const global = entry('build', 'global');
-    expect(selectStartedWorkflow({ workflowName: 'build' }, found(global))).toEqual({
-      workflow: global.workflow,
-    });
+    expect(selectStartedWorkflow({ workflowName: 'build' }, found(global))).toEqual(global);
   });
 });
 

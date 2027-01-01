@@ -10,7 +10,6 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -197,7 +196,7 @@ describe('a fire refused before launch, retried', () => {
     const report = {
       file,
       reason: expect.stringContaining('missing-stage'),
-      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+      fix: expect.stringContaining(`name another workflow in ${file}`),
     };
     expect(JSON.parse(fired?.refusal ?? '{}').binding).toMatchObject(report);
 

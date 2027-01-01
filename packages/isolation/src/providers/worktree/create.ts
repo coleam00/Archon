@@ -498,7 +498,7 @@ export function baseBranchFix(
 ): string {
   switch (source) {
     case 'start':
-      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch). A trigger file names it as binding.launch.isolation.baseOverride: correct that in a copy and add it again (on the CLI: `archon trigger add <copy>`), or in the pack that wrote the file.";
+      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch). A trigger file names it in binding.launch.isolation.baseOverride.";
     case 'worktree_config':
       return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
     case 'project':

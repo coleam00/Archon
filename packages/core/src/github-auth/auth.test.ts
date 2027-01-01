@@ -564,6 +564,25 @@ describe('withApiToken', () => {
   });
 });
 
+describe('withRepositoryToken', () => {
+  test('mints for the repository only', async () => {
+    const provider = makeProvider({ defaultInstallationId: 555 });
+    expect(await provider.withRepositoryToken('o', 'r', callApi)).toBe('ghs_99_1');
+    expect(github.tokenRequests).toEqual([{ installation: 99, repositories: ['r'] }]);
+  });
+
+  test('after an uninstall, the 401 on the cached token ends in AppNotInstalledError', async () => {
+    const provider = makeProvider();
+    await provider.withRepositoryToken('o', 'r', callApi);
+    now += 10 * MINUTE;
+    github.refusesToken = () => true;
+    github.refuseLookups = [404];
+    await expect(provider.withRepositoryToken('o', 'r', callApi)).rejects.toBeInstanceOf(
+      AppNotInstalledError
+    );
+  });
+});
+
 test('no log line or error holds a token or a signed assertion', async () => {
   let logged = '';
   const previous = setLogSink(line => {

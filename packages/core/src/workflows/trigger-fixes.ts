@@ -5,7 +5,6 @@
  * (`trigger-files.ts`).
  */
 import { basename, dirname, resolve } from 'node:path';
-import { shellWord } from '@archon/paths/shell-word';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { getTriggersPath, isTriggerFileName, type OnBindingFile, packApply } from './trigger-files';
 
@@ -85,30 +84,18 @@ export function bindingReport(file: OnBindingFile, reason: string): TriggerFileR
 }
 
 /**
- * A registered trigger file as the source of the starts it makes. Its fix is read only when a
- * start is refused because the workflow it names is not there (`BindingStartsNothingError`).
+ * A rule's file as the source of the starts it makes, registered or fired from anywhere
+ * (`trigger fire --binding`). Its fix is read only when a start is refused because the workflow
+ * it names is not there (`BindingStartsNothingError`).
  */
-export function bindingSource(file: OnBindingFile): BindingSource {
-  return { file: file.file, fix: missingWorkflowFix(file, file.binding.launch.workflowName) };
+export function bindingSource(rule: OnBindingFile): BindingSource {
+  const file = resolve(rule.file);
+  const { workflowName } = rule.binding.launch;
+  return { file, fix: missingWorkflowFix({ ...rule, file }, workflowName) };
 }
 
 /** Whether `path` is a file `trigger add` and `trigger remove` reach: one of the triggers directory. */
 function isRegistration(path: string): boolean {
   const file = resolve(path);
   return dirname(file) === resolve(getTriggersPath()) && isTriggerFileName(basename(file));
-}
-
-/**
- * The file `trigger fire --binding` fired. A registration (`isRegistration`) is fixed as one
- * (`bindingSource`). Any other file, such as a timer's config, even one kept in that directory,
- * is fixed in place and fired again: `trigger remove` would reach a registration of the same
- * binding id instead.
- */
-export function firedSource(file: OnBindingFile): BindingSource {
-  const path = resolve(file.file);
-  if (isRegistration(path)) return bindingSource({ ...file, file: path });
-  return {
-    file: path,
-    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${shellWord(path)}`,
-  };
 }

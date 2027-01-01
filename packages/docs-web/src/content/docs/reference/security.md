@@ -92,7 +92,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 ## Secrets
 
 - **Archon's own secrets** belong in `~/.archon/.env`. Keep a repository's `.archon/.env` out of Git.
-- **A project's secrets for its runs** belong in its Environment variables in the console. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
+- **A project's secrets for its runs** belong in its Environment variables in the console. They are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
 - **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
@@ -111,7 +111,7 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
 - **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.

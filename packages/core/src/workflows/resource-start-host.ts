@@ -1,5 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
+import { preparedDispatchMetadata } from '@archon/workflows/schemas/dispatch-source';
 import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
 import { claimUnheld, passHolds, type PassHolds, type PendingStart } from './resource-start-holds';
 import type {
@@ -61,9 +62,9 @@ import {
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
 import type {
-  ResolvedWorkflow,
   WorkflowExecutionResult,
   WorkflowLoadResult,
+  WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
@@ -157,25 +158,25 @@ export async function findOrRegisterCodebase(
 function selectBindingWorkflow(
   launch: ResourceStartBindingIntent['launch'],
   discovered: WorkflowLoadResult
-): ResolvedWorkflow {
+): WorkflowWithSource {
   const started = selectStartedWorkflow(launch, discovered);
-  if ('workflow' in started) return started.workflow;
+  if ('workflow' in started) return started;
   throw new BindingStartsNothingError(started.refused);
 }
 
 function bindingRunMetadata(
-  workflow: ResolvedWorkflow,
+  { workflow, source }: WorkflowWithSource,
   sourceRecord: JsonValue,
-  origin: ResourceStartRunMetadata,
+  { receiptId, bindingId }: ResourceStartRunMetadata,
   startInputs: Record<string, JsonValue>,
   preparedAi: PreparedRunAiConfiguration,
-  lane: Pick<BindingLane, 'handoff' | 'prHead'>
+  { handoff, prHead }: Pick<BindingLane, 'handoff' | 'prHead'>
 ): Record<string, JsonValue> {
-  const { handoff, prHead } = lane;
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
-    [RESOURCE_START_METADATA_KEY]: { ...origin },
+    ...preparedDispatchMetadata(source),
+    [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId },
     ...admissionMetadata(workflow, preparedAi.requirements),
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
@@ -218,7 +219,8 @@ async function prepareBinding(
     let { source } = captured;
     owner.hold(source);
     const started = startLaunchFields(intent, source.runId);
-    const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
+    const selected = selectBindingWorkflow(intent.launch, captured.discovered);
+    const { workflow } = selected;
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     const restarted = replay?.aiConfigurationRun.metadata;
@@ -247,8 +249,6 @@ async function prepareBinding(
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
     owner.hold(source);
-    const { receiptId, bindingId } = identity;
-    const origin: ResourceStartRunMetadata = { receiptId, bindingId };
     const preparedAi = await prepareRunAiConfiguration(host.deps, workflow, cwd, {
       configRoot: preparedSourceConfigRoot(source, cwd),
       codebaseId: codebase.id,
@@ -276,9 +276,9 @@ async function prepareBinding(
         ...started.run,
         metadata: {
           ...bindingRunMetadata(
-            workflow,
+            selected,
             preparedWorkflowSourceRecord(source),
-            origin,
+            identity,
             startInputsMetadata(inputs, given),
             preparedAi,
             chosen
@@ -792,20 +792,19 @@ async function prepareAdmittedResourceSubmission(
     onPrepared: (prepared: LaunchMergeObserveContext) => void;
   }
 ): Promise<WorkflowEngineSubmitInput> {
-  const { onExecutionClaimed, onContainer, onPrepared } = hooks;
   const frozen = await frozenWorkflow(host, admitted, launch.execution.cwd);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
   if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
   const delivered = await createDelivery(admitted, launch.execution.conversationId);
   const { platform, run, conversationId } = delivered;
-  const { runConfig, preparedAi: preparedAiConfiguration } = await frozenAiConfiguration(
+  const { runConfig, preparedAi } = await frozenAiConfiguration(
     host,
     frozen.workflow,
     { metadata: run.metadata, userId: run.user_id ?? undefined, codebaseId: codebase.id },
     launch.execution.cwd
   );
-  onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
-  await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
+  hooks.onPrepared({ run, codebase, preparedAi, cwd: launch.execution.cwd });
+  await assertRunCredentials(host.deps, preparedAi, { cwd: launch.execution.cwd });
   const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {
     run,
@@ -814,9 +813,9 @@ async function prepareAdmittedResourceSubmission(
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),
-    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
+    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAi.config),
   });
-  if (execution.container) onContainer(execution.container);
+  if (execution.container) hooks.onContainer(execution.container);
   // The conversation a start named keeps its worktree (`isConversationCheckout`); a web worker does not.
   if (run.conversation_id && run.parent_conversation_id === null && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
@@ -834,9 +833,10 @@ async function prepareAdmittedResourceSubmission(
     origin: run.origin ?? undefined,
     options: {
       preCreatedRun: run,
+      source: frozen.source,
       parseWarnings: frozen.parseWarnings,
-      onExecutionClaimed,
-      preparedAiConfiguration,
+      onExecutionClaimed: hooks.onExecutionClaimed,
+      preparedAiConfiguration: preparedAi,
       codebaseId: codebase.id,
       baseBranch,
       ...executionLaneOptions(execution, frozen.workflow),

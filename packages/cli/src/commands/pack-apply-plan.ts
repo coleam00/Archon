@@ -3,11 +3,15 @@
  * refuses, whatever set they are in: the triggers directory, `--out` or the owned event files.
  *
  * A file belongs to the apply only by its `pack` provenance (key and repository), never by its
- * name. One without provenance was written by hand: no apply removes it, and one where the pack
+ * name. The pack's files for a repository this checkout was before it was renamed belong to it
+ * too (`pack-apply-former`): each is replaced by the file that takes its place.
+ *
+ * A file without provenance was written by hand: no apply removes it, and one where the pack
  * writes refuses the apply unless `--force` takes it over. The exception is a file whose
  * generated part equals the pack's, such as one written before files carried `pack` or carried
  * over by `event move`: it is rewritten with provenance. A file of the pack's that someone edited is
- * kept and reported, also with `--force`, and holds nothing else back.
+ * kept and reported, also with `--force`, and holds nothing else back. Only an active one from
+ * before a rename does: it would run beside its successor (`editedFormerRefusals`).
  */
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -42,7 +46,13 @@ export interface DesiredFile {
 
 /** A file as it is, read without its schema. */
 export interface PackFile {
+  /** What a desired file is matched by. */
   name: string;
+  /**
+   * Only on a file of the pack for a repository the checkout has moved from: the name it has.
+   * `name` is then that of the file which takes its place, when the pack still has one.
+   */
+  former?: string;
   file: string;
   /** The parsed JSON, or undefined when the file is not JSON. */
   value: unknown;
@@ -74,10 +84,10 @@ export interface ApplyPlan {
   unchanged: PlannedFile[];
   /**
    * This pack's files that someone edited, kept as they are: `desired` is what the pack writes
-   * there now, or undefined when it dropped the binding.
+   * there now, or beside a former one, and undefined when it dropped the binding.
    */
   edited: { present: RegisteredFile; desired: DesiredFile | undefined }[];
-  /** This pack's files for the repository that it no longer produces. */
+  /** This pack's files that it no longer produces, or that stand beside their successor. */
   remove: RegisteredFile[];
   /** Why the apply cannot run; it writes nothing while any is present. */
   refused: string[];
@@ -91,13 +101,26 @@ export const writes = ({ add, replace, takeOver, rewrite }: ApplyPlan): PlannedF
   ...rewrite,
 ];
 
+/** The name a file has in its set, whatever it is matched by. */
+export const ownName = ({ name, former }: Pick<PackFile, 'name' | 'former'>): string =>
+  former ?? name;
+
+/** The files a plan deletes: those it removes, and those of the former repository it replaces. */
+export const removals = ({ remove, replace }: ApplyPlan): RegisteredFile[] => [
+  ...remove,
+  ...replace.flatMap(({ present }) => (present?.former === undefined ? [] : [present])),
+];
+
 /** `pack` of a file, read apart from the rest: an own file that no longer validates stays own. */
 export function provenanceOf(value: unknown): TriggerProvenance | undefined {
   return triggerProvenanceSchema.safeParse(isRecord(value) ? value.pack : undefined).data;
 }
 
-export function ownedBy({ pack }: Pick<PackFile, 'pack'>, scope: ApplyScope): boolean {
-  return pack?.key === scope.key && pack.repository === scope.repository;
+export function ownedBy(
+  { pack, former }: Pick<PackFile, 'pack' | 'former'>,
+  scope: ApplyScope
+): boolean {
+  return pack?.key === scope.key && (former !== undefined || pack.repository === scope.repository);
 }
 
 /** One trigger or `--out` file; undefined when nothing is there. */
@@ -205,6 +228,17 @@ function withoutProvenance(item: DesiredFile, present: RegisteredFile, force: bo
   };
 }
 
+/** The files by `name`: a former one only where the file that takes its place is not there. */
+export function filesByName<File extends PackFile>(files: readonly File[]): Map<string, File> {
+  const isFormer = (file: File) => file.former !== undefined;
+  return new Map(
+    [...files.filter(isFormer), ...files.filter(file => !isFormer(file))].map(file => [
+      file.name,
+      file,
+    ])
+  );
+}
+
 /** What an apply of `desired` changes in a set holding `registered`. */
 export function planApply(
   desired: readonly DesiredFile[],
@@ -222,8 +256,11 @@ export function planApply(
     remove: [],
     refused: [],
   };
-  const byName = new Map(registered.map(file => [file.name, file]));
-  const wanted = new Set(desired.map(file => file.name));
+  // An edited former file is kept as it is, so the file that takes its place is added beside it.
+  const byName = filesByName(
+    registered.filter(({ former, edited }) => former === undefined || !edited)
+  );
+  const wanted = new Map(desired.map(file => [file.name, file]));
   for (const item of desired) {
     const present = byName.get(item.name);
     const verdict = fileAction(item, present, scope, force);
@@ -233,8 +270,10 @@ export function planApply(
     else if (present !== undefined) plan.edited.push({ present, desired: item });
   }
   for (const present of registered) {
-    if (!ownedBy(present, scope) || wanted.has(present.name)) continue;
-    if (present.edited) plan.edited.push({ present, desired: undefined });
+    const desired = wanted.get(present.name);
+    const planned = desired !== undefined && byName.get(present.name) === present;
+    if (planned || !ownedBy(present, scope)) continue;
+    if (present.edited) plan.edited.push({ present, desired });
     else plan.remove.push(present);
   }
   return plan;

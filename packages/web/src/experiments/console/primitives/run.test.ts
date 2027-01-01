@@ -15,7 +15,7 @@ import {
   listedRun,
   type ListedRun,
 } from './run.test-fixtures';
-import { runStatusLabel } from '../lib/run-status';
+import { operatorPauseHint, runStatusLabel } from '../lib/run-status';
 
 describe('runDetailPath', () => {
   test('uses the projectless route for unassigned runs, encoding the run id', () => {
@@ -272,6 +272,7 @@ describe('a run read from the server — operator pause', () => {
             fromRun: null,
           },
           pausedAt: '2026-10-05T10:01:00Z',
+          who: 'cli',
         },
         metadata: {
           wait: {
@@ -448,6 +449,7 @@ describe('a run read from the server — durable wait', () => {
       },
       expected: {
         nodeId: 'recover-ci.pause',
+        loopPath: [{ groupId: 'recover-ci', iteration: 14 }],
         kind: 'attention',
         waitingSince,
         message: 'Re-run CI, then resume.',
@@ -497,11 +499,46 @@ test('an operator pause reads as one, not as a wait for approval', () => {
       id: 'r1',
       workflow_name: 'durable-wait',
       status: 'paused',
-      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      operator_pause: {
+        state: 'paused',
+        requested,
+        who: 'cli',
+        pausedAt: '2026-08-25T09:01:00.000Z',
+      },
       attention: null,
     })
   );
   expect(runStatusLabel(r)).toBe('Paused by operator');
+});
+
+test('an operator pause names who the server says asked, and how to resume once paused', () => {
+  const hint = (state: 'requested' | 'paused'): string | null =>
+    operatorPauseHint(
+      toListedRun(
+        listedRun({
+          id: 'r1',
+          workflow_name: 'deliver',
+          status: state === 'paused' ? 'paused' : 'running',
+          operator_pause: {
+            state,
+            requested: {
+              by: { declared: 'alice' },
+              byProof: 'token',
+              via: 'cli',
+              at: '2026-08-25T09:00:00.000Z',
+              fromRun: null,
+            },
+            pausedAt: state === 'paused' ? '2026-08-25T09:01:00.000Z' : null,
+            who: 'the served name',
+          },
+        })
+      )
+    );
+  const resume = 'archon workflow resume --run r1';
+  expect(hint('requested')).toContain('the served name');
+  expect(hint('requested')).not.toContain(resume);
+  expect(hint('paused')).toContain('the served name');
+  expect(hint('paused')).toContain(resume);
 });
 
 describe('stop reason', () => {
@@ -606,7 +643,7 @@ test('running advisories are normalized through API metadata and disappear for t
     runStatusLabel({
       ...live,
       ownerObservation: 'unreachable',
-      operatorPause: { state: 'requested', requested, pausedAt: null },
+      operatorPause: { state: 'requested', requested, who: 'cli', pausedAt: null },
     })
   ).toBe('Running · owner not answering');
   expect(

@@ -6,13 +6,13 @@ import { redactKnownSecrets } from '@archon/paths/credential-redaction';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import { type BindingRefusal, bindingRefusal, refusalText } from './binding-acceptance';
+import { insideGit } from './checkout-definitions';
 import {
   type BindingDefinitionsDeps,
   bindingDefinitionsPlan,
   type BindingLaunch,
   DefinitionSourceError,
   type DefinitionsProject,
-  insideGit,
   isConfigFault,
   readBindingDefinitions,
   readOnce,
