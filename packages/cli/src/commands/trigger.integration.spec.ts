@@ -764,7 +764,7 @@ describe('trigger durable execution', () => {
     expect(requests()).toHaveLength(2);
     const runs = readRows<RunRow>(
       archonHome,
-      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
+      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
     );
     expect(runs.map(run => run.status)).toEqual(['completed', 'completed']);
     for (const run of runs) {
