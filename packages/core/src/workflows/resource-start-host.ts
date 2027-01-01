@@ -94,7 +94,8 @@ import {
 } from './returned-queued-starts';
 import { frozenAiConfiguration, frozenWorkflow, launchableHere } from './launch-load';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
-import { bindingSource, type StartFiles } from './trigger-files';
+import type { StartFiles } from './trigger-files';
+import { bindingSource } from './trigger-fixes';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import {

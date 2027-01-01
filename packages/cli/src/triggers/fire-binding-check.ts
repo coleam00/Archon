@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   selectStartedWorkflow,
-  startedWorkflowInputProblems,
+  startedWorkflowRefusals,
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
 import { unregisteredCheckout } from '@archon/core/workflows/attention-rules';
@@ -16,11 +16,13 @@ import { fireConfig } from '@archon/core/workflows/fire-binding';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
 import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
-import { type BindingCheck, missingCheckout } from '@archon/core/workflows/binding-acceptance';
 import {
-  discoverBindingWorkflows,
-  type BindingDefinitionsDeps,
-} from '@archon/core/workflows/definition-source';
+  type BindingRefusal,
+  checkReport,
+  missingCheckout,
+} from '@archon/core/workflows/binding-acceptance';
+import { discoverBindingWorkflows } from '@archon/core/workflows/checked-binding-workflows';
+import type { BindingDefinitionsDeps } from '@archon/core/workflows/definition-source';
 import { installedTimers } from './installed-timers';
 import type { InstalledSchedule, NativeScheduleOptions } from './native-schedule';
 
@@ -42,22 +44,20 @@ export interface CheckedFireBinding {
   timer: string | null;
   problems: string[];
   /**
-   * With problems, what fixes this file: for a file in the triggers directory the command a
-   * binding with `on` gets, for a readable timer config elsewhere fixing it or removing its
-   * timer, and for a problem with a remedy of its own (an unreadable remote, an unknown run-as
-   * user, a timer whose file has no `schedule`) that remedy. A config that is gone or does not
-   * read names its fix in its problem.
+   * With problems, what fixes them: for a file that reads, the remedy each problem carries
+   * (`checkReport`). A timer's config that is gone, or does not read and is not in the triggers
+   * directory, names its fix in its problem.
    */
   fix?: string;
 }
 
 /**
  * A file in the triggers directory or a timer's config: its binding, or what is wrong with it or
- * its timer, and its fix. A problem has `config` when the file reads and only its timer is wrong.
+ * its timer, and its fix. What is wrong with a binding that reads is the check's. A problem has `config` when the file reads and only its timer is wrong.
  */
-type FireBindingFile = { file: string; timer: string | null; fix?: string } & (
+type FireBindingFile = { file: string; timer: string | null } & (
   | { config: TriggerConfig }
-  | { problem: string; config?: TriggerConfig }
+  | { problem: string; fix?: string; config?: TriggerConfig }
 );
 
 function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: string } {
@@ -74,11 +74,12 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
  * and one with `clock` or `attention` that does not read.
  */
 async function readDirectoryBindings(unread: ReadonlySet<string>): Promise<FireBindingFile[]> {
-  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) =>
-    unread.has(file) || (value !== null && typeof value === 'object' && 'on' in value)
-      ? []
-      : [{ file: resolve(file), timer: null, fix, ...readFireConfig(value) }]
-  );
+  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) => {
+    if (unread.has(file) || (value !== null && typeof value === 'object' && 'on' in value))
+      return [];
+    const read = readFireConfig(value);
+    return [{ file: resolve(file), timer: null, ...read, ...('problem' in read && { fix }) }];
+  });
 }
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */
@@ -107,16 +108,9 @@ async function readTimerConfig(
     );
   }
   const read = readFireConfig(json);
-  // A config outside the triggers directory is no registration `trigger remove` reaches: it
-  // is fixed in place, or its timer is removed.
   return 'problem' in read
     ? broken(`is invalid: ${read.problem}`)
-    : {
-        file: configPath,
-        timer: job.definition,
-        fix: `fix ${configPath}, or remove its timer by hand: ${job.removeByHand}`,
-        ...read,
-      };
+    : { file: configPath, timer: job.definition, ...read };
 }
 
 /** An installed timer whose file has no `schedule`: it fires the file until it is removed. */
@@ -173,24 +167,17 @@ async function fireBindingCheck(
   deps: BindingDefinitionsDeps,
   file: OnBindingFile,
   config: TriggerConfig
-): Promise<BindingCheck> {
+): Promise<BindingRefusal[]> {
   const { launch } = file.binding;
   const missing = await missingCheckout(file, deps.isKnownUser);
   if (missing !== null) return missing;
-  if (config.attention !== undefined && (await deps.projectOf(launch.cwd)) === null) {
-    const { problem, fix } = unregisteredCheckout(launch.cwd);
-    return { problems: [problem], fix };
-  }
+  if (config.attention !== undefined && (await deps.projectOf(launch.cwd)) === null)
+    return [unregisteredCheckout(launch.cwd)];
   // The definitions a start would read, as the run-ended and asks-settled checks judge them.
   const read = await discoverBindingWorkflows(file, deps);
-  if ('refused' in read) return read.refused;
-  return {
-    problems: startedWorkflowInputProblems(
-      selectStartedWorkflow(launch, read.discovered),
-      launch.inputs,
-      suppliedAtStart(config)
-    ),
-  };
+  if ('refused' in read) return [read.refused];
+  const started = selectStartedWorkflow(launch, read.discovered);
+  return startedWorkflowRefusals(file, started, suppliedAtStart(config));
 }
 
 /** What a start of `config` brings beside its own inputs. */
@@ -228,10 +215,9 @@ export async function checkFireBindings(
       attention: config?.attention ?? null,
       timer: entry.timer,
     };
-    const fixed = ({ problems, fix = entry.fix }: BindingCheck): BindingCheck =>
-      problems.length > 0 && fix !== undefined ? { problems, fix } : { problems };
     if ('problem' in entry) {
-      checked.push({ ...listed, ...fixed({ problems: [entry.problem] }) });
+      const { problem, fix } = entry;
+      checked.push({ ...listed, problems: [problem], ...(fix !== undefined && { fix }) });
       continue;
     }
     const { sourceInstanceId, binding, pack } = entry.config;
@@ -239,7 +225,7 @@ export async function checkFireBindings(
     readable.push(file);
     checked.push({
       ...listed,
-      ...fixed(await fireBindingCheck(deps, file, entry.config)),
+      ...checkReport(await fireBindingCheck(deps, file, entry.config)),
     });
   }
   return { checked, readable };

@@ -349,7 +349,7 @@ bindings:
           binding: {
             file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
             reason: expect.stringContaining('/missing'),
-            fix: 'archon trigger remove build-after-plan',
+            fix: expect.stringContaining('then archon trigger add <copy>'),
           },
         },
       ],
@@ -371,7 +371,10 @@ bindings:
     const diagnostic = {
       file: gone,
       reason: "workflow 'missing-stage' is not in this project",
-      fix: 'archon trigger remove gone-after-plan',
+      // The repair first; the removal only as a choice.
+      fix: expect.stringMatching(
+        /^make workflow 'missing-stage' load .*; when nobody wants this rule any more, archon trigger remove gone-after-plan$/
+      ),
     };
 
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
@@ -428,10 +431,8 @@ bindings:
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(stop);
 
-    // The fix the report printed removes the binding, past the files beside it that do not read.
-    const [command, ...args] = diagnostic.fix.split(' ');
-    expect(command).toBe('archon');
-    await fixture.cli(route.trigger, args);
+    // The removal the fix offers works past the files beside it that do not read.
+    await fixture.cli(route.trigger, ['trigger', 'remove', 'gone-after-plan']);
     expect(readdirSync(triggers).sort()).toEqual(['broken.json', 'opaque.json']);
   });
 

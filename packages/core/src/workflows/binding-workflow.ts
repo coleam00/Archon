@@ -30,7 +30,10 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
+import type { BindingRefusal } from './binding-acceptance';
 import { worktreeSettingFiles } from './run-pack-settings';
+import type { OnBindingFile } from './trigger-files';
+import { missingWorkflowFix, ruleFix } from './trigger-fixes';
 
 export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
 
@@ -295,4 +298,21 @@ export function startedWorkflowInputProblems(
     if (supplied === 'at-fire' && error instanceof BindingMissingInputsError) return [];
     return [(error as Error).message];
   }
+}
+
+/**
+ * What a check refuses about the workflow `file` starts, each with its fix: the workflow is not
+ * there, or the inputs the file gives it are wrong (`startedWorkflowInputProblems`).
+ */
+export function startedWorkflowRefusals(
+  file: Pick<OnBindingFile, 'file' | 'pack' | 'binding'>,
+  started: StartedWorkflow,
+  supplied: SuppliedAtStart
+): BindingRefusal[] {
+  const { launch } = file.binding;
+  const fix = 'refused' in started ? missingWorkflowFix(file, launch.workflowName) : ruleFix(file);
+  return startedWorkflowInputProblems(started, launch.inputs, supplied).map(problem => ({
+    problem,
+    fix,
+  }));
 }

@@ -393,6 +393,7 @@ mock.module('../db/messages', () => ({
 const {
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -400,6 +401,7 @@ const {
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
+  MissingLocalBaseError,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,

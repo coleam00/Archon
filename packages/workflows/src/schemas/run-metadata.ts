@@ -298,7 +298,7 @@ export const storedRefusalReasonSchema = z.string().min(1);
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
  * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
  * that reads but cannot start, such as one naming a workflow its project no longer has
- * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ * (`binding` on a refusal). `trigger-files.ts` and `trigger-fixes.ts` in core write every one.
  */
 export const triggerFileReportSchema = z.object({
   file: z.string(),
@@ -308,8 +308,8 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
- * The file that made a start and the command that fixes it: a refusal of that start reports
- * this file and never another.
+ * The file that made a start, and its fix for a start whose workflow is not there: that refusal
+ * reports this file and never another.
  */
 export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
 export type BindingSource = z.infer<typeof bindingSourceSchema>;

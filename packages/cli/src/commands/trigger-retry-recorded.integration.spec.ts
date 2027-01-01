@@ -321,7 +321,9 @@ describe('a trigger whose workflow is gone, removed as its refusal says', () => 
       fixture.rows<{ id: string }>('SELECT id FROM remote_agent_start_receipts ORDER BY rowid');
     await fire(install());
     const [refused] = receipts();
-    expect(await attention()).toContain('fix: archon trigger remove nightly');
+    expect(await attention()).toMatch(
+      /fix: make workflow 'gone' load .*archon trigger remove nightly/
+    );
 
     await fixture.cli(route.trigger, ['trigger', 'remove', 'nightly']);
     const printed = `archon start withdraw --start ${startIdOf(fixture, refused?.id)}`;

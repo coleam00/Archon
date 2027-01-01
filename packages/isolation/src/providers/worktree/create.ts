@@ -28,7 +28,11 @@ import type { BranchName, RepoPath } from '@archon/git';
 import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { settingsBase, validateWorktreeConfig, type SettingsBase } from '../../worktree-config';
-import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
+import {
+  IsolationFailure,
+  MissingLocalBaseError,
+  MissingProjectDirectoryError,
+} from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';
 import { assertLinkFilesSupported, linkWorktreeFiles } from '../../worktree-link';
 import type {
@@ -494,7 +498,7 @@ export function baseBranchFix(
 ): string {
   switch (source) {
     case 'start':
-      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch).";
+      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch). A trigger file names it as binding.launch.isolation.baseOverride: correct that in a copy and add it again (on the CLI: `archon trigger add <copy>`), or in the pack that wrote the file.";
     case 'worktree_config':
       return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
     case 'project':
@@ -572,9 +576,10 @@ async function resolveRemote(
 async function resolveLocalBase(repoPath: RepoPath, preferred?: PreferredBase): Promise<string> {
   if (preferred) {
     if (!(await commitOf(repoPath, `refs/heads/${preferred.branch}`))) {
-      throw new IsolationFailure(
-        'configured_branch_missing',
-        `Base branch '${preferred.branch}' does not exist in ${repoPath}, which has no git remote. ${baseBranchFix(preferred.source)}`
+      throw new MissingLocalBaseError(
+        `Base branch '${preferred.branch}' does not exist in ${repoPath}, which has no git remote`,
+        preferred.source,
+        baseBranchFix(preferred.source)
       );
     }
     return preferred.branch;

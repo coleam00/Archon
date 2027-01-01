@@ -52,8 +52,11 @@ mock.module('@archon/core/workflows/definition-source', () => ({
   insideGit: async () => {
     throw new Error('insideGit is not mocked here');
   },
-  discoverBindingWorkflows: async () => {
-    throw new Error('discoverBindingWorkflows is not mocked here');
+  readOnce: async () => {
+    throw new Error('readOnce is not mocked here');
+  },
+  isConfigFault: () => {
+    throw new Error('isConfigFault is not mocked here');
   },
   bindingDefinitionsPlan: () => {
     throw new Error('bindingDefinitionsPlan is not mocked here');
