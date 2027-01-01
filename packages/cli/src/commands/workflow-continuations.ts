@@ -294,6 +294,8 @@ async function observePass(
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
+  // Asked on every pass, so a port that was taken is listened on once it is free.
+  observation.webhookAddress?.ensure();
   // First and apart from the sources: a failure here does not stop them.
   let ok = await oweOwnStarts(host.deps.store, observation, owed, json, errors);
   const reports = await observation.observer.pass(new Date());

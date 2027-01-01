@@ -16940,6 +16940,9 @@ export interface components {
           observed: boolean | null;
           everySeconds: number | null;
           delivered: boolean | null;
+          /** @enum {string|null} */
+          addressTakes: 'all' | 'some' | 'none' | 'refused' | null;
+          addressNote: string | null;
           keptBy: string[];
           reason: string | null;
           lastRead: string | null;
@@ -17027,6 +17030,14 @@ export interface components {
         at: string;
         record: string;
         differences: string[];
+        webhookAddress: {
+          url?: string;
+          problem?: {
+            file: string;
+            reason: string;
+            fix: string;
+          };
+        } | null;
       }[];
       faults: {
         file: string;
