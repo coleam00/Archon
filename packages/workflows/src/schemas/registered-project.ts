@@ -6,6 +6,8 @@
  * keeps the key.
  */
 import { z } from 'zod';
+import { shellWord } from '@archon/paths/shell-word';
+import type { ProjectRef } from '../project-ref';
 
 /** The registered project that has a key now. */
 export const registeredProjectSchema = z.object({ id: z.string(), name: z.string() });
@@ -22,4 +24,19 @@ export function projectLabel(projectKey: string, project: RegisteredProject | nu
  */
 export function projectSelector(projectKey: string, project: RegisteredProject | null): string {
   return project?.id ?? projectKey;
+}
+
+/**
+ * The `--project` of a command an attention entry offers, by the rule of `projectSelector`. An
+ * entry with neither a registered project nor an item leaves it to the reader.
+ */
+export function projectFlag({
+  item,
+  project,
+}: {
+  item?: { projectKey: string };
+  project: Pick<ProjectRef, 'codebaseId'> | null;
+}): string {
+  const selector = project?.codebaseId ?? item?.projectKey;
+  return `--project ${selector === undefined ? '<project>' : shellWord(selector)}`;
 }

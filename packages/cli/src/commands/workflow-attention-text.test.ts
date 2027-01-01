@@ -665,7 +665,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain('archon workflow runs --item-of run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
-    `archon workflow run --workflow <workflow> --project <project> --item ${release}`
+    `archon workflow run --workflow <workflow> --project acme/web --item ${release}`
   );
   // `workflow run` takes its project from `--project`; a `--cwd` would decide nothing.
   expect(block).not.toContain('--cwd');
@@ -709,7 +709,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
   expect(failed).toContain('archon workflow restart --run run-9');
   expect(failed).toContain(
-    'archon workflow run --workflow check --project <project> --supersedes run-9 --input'
+    'archon workflow run --workflow check --project acme/web --supersedes run-9 --input'
   );
   expect(failed).toContain(
     "or end the item, which closes this: archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
@@ -753,7 +753,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(limited).toContain('archon start retry --start r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain(
-    `archon workflow run --workflow build --project <project> --item ${release}`
+    `archon workflow run --workflow build --project acme/web --item ${release}`
   );
 
   // A refused start says what was refused, never that nothing started: a sibling may have.

@@ -1,5 +1,6 @@
 /** How Archon spells `item end` for an operator to run next. */
 import type { ProjectRef } from './project-ref';
+import { projectFlag } from './schemas/registered-project';
 import { shellWord } from '@archon/paths/shell-word';
 
 /**
@@ -11,5 +12,5 @@ export function endItemCommand(
   item: { projectKey: string; key: string },
   project: Pick<ProjectRef, 'codebaseId'> | null
 ): string {
-  return `archon item end --project ${shellWord(project?.codebaseId ?? item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
+  return `archon item end ${projectFlag({ item, project })} --item ${shellWord(item.key)} --reason <why> --as <name>`;
 }

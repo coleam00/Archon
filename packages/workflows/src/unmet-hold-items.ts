@@ -15,6 +15,7 @@ import {
   type HoldUntil,
   type UnmetHold,
 } from './schemas/hold';
+import { projectFlag } from './schemas/registered-project';
 import type { IWorkflowStore } from './store';
 import { readMemberState, type WorkOrderStore } from './work-order';
 import { shellWord } from '@archon/paths/shell-word';
@@ -81,7 +82,7 @@ export function unmetHoldLines(item: UnmetHoldQueueItem): string[] {
  * held work, so where the wait itself may be a mistake, the correction comes before it.
  */
 function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string[] {
-  const inProject = `--project ${shellWord(project?.codebaseId ?? item.projectKey)}`;
+  const inProject = projectFlag({ item, project });
   const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
   const stopWaiting = `stop waiting, which starts the held work: ${withdrawHoldCommand(hold)}`;
   switch (cause.kind) {
