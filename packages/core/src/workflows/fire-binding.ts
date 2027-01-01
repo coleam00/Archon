@@ -46,7 +46,8 @@ import { findOrRegisterCodebase } from './resource-start-host';
 import type { ClockTime } from './clock-times';
 import { triggerRevision, type BindingInputSource } from './run-ended';
 import { deliveryReceiptId } from './seen-markers';
-import { firedSource, onBindingOf, type OnBinding } from './trigger-files';
+import { onBindingOf, type OnBinding } from './trigger-files';
+import { bindingSource } from './trigger-fixes';
 
 /**
  * Why a fire was refused: the binding cannot start as asked, its delivery id was used with other
@@ -442,7 +443,7 @@ export async function fireBinding(
       ...(priority ? { priority: true as const } : {}),
       // Stored with the receipt, so a refusal names this file whichever process drains it.
       // A replay writes nothing and keeps the file of its first acceptance.
-      firedSource: firedSource({ file, ...config }),
+      firedSource: bindingSource({ file, ...config }),
     },
     outcome: 'matched',
     bindings: [

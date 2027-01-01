@@ -42,6 +42,10 @@ export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
       path: ['bindings'],
     }
   )
+  .refine(acceptance => acceptance.startIds === undefined, {
+    message: 'a source plugin cannot choose the id of a start or its run',
+    path: ['startIds'],
+  })
   .transform(
     (acceptance): SourceReceiptAcceptance =>
       acceptance.evaluatedBindings === undefined

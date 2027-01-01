@@ -1,11 +1,11 @@
 import { tellOperator } from '@archon/paths/operator-warning';
-import { randomUUID } from 'node:crypto';
 import {
   evaluatedBindingRefusal,
   maskedAcceptance,
   refusalRedelivers,
 } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
+import { newStartIds, type StartIds } from '@archon/workflows/start-ids';
 import {
   ItemStartsMovedError,
   RefusedStartReplacedError,
@@ -29,13 +29,7 @@ import { foreignRepo } from '../services/registration-remote';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
-import {
-  openWaitingRuns,
-  resolveWakes,
-  type PreparedWake,
-  type StartIds,
-  type WakeMapping,
-} from './item-waits';
+import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
 import {
   causingRun,
@@ -494,21 +488,6 @@ export async function insertStartReceipt(
   await insertEvaluatedBindings(query, recorded, startIds, projectId);
   await keepRefusedMessage(query, recorded, keep);
   return { receiptId: recorded.receipt.id, replay: false };
-}
-
-/**
- * An id for the start of each of a receipt's bindings, which it keeps until its run ends. Made
- * before its wakes are resolved: a refused one is recorded on the run that waits, by this id.
- */
-function newStartIds({ bindings, evaluatedBindings = [] }: SourceReceiptAcceptance): StartIds {
-  const ids = new Map(
-    [...bindings, ...evaluatedBindings].map(({ bindingId }) => [bindingId, randomUUID()])
-  );
-  return bindingId => {
-    const id = ids.get(bindingId);
-    if (id === undefined) throw new Error(`Binding '${bindingId}' is not one of this receipt's`);
-    return id;
-  };
 }
 
 /** Keep the message an acceptance is of, when it has one and a binding needs it to start. */

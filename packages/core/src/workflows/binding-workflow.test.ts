@@ -147,7 +147,7 @@ describe('trigger check refuses what a fire refuses', () => {
                 },
                 deps
               )
-            ).problems
+            ).refusals.map(({ problem }) => problem)
           : (
               await onBindingCheck(
                 {
@@ -159,7 +159,7 @@ describe('trigger check refuses what a fire refuses', () => {
                 },
                 deps
               )
-            ).problems;
+            ).refusals.map(({ problem }) => problem);
       expect(problems).toContainEqual(expect.stringContaining(workflowsDir));
       if (state === 'cannot load')
         expect(problems).toContainEqual(
@@ -200,7 +200,7 @@ describe('trigger check refuses what a fire refuses', () => {
           },
           deps
         )
-      ).problems;
+      ).refusals.map(({ problem }) => problem);
 
     expect(await check({ issue: '1', stale: 'x' }, ['plan'])).toContainEqual(
       expect.stringContaining("does not declare input 'stale'")
@@ -246,7 +246,7 @@ describe('trigger check refuses what a fire refuses', () => {
           },
           deps
         )
-      ).problems;
+      ).refusals.map(({ problem }) => problem);
 
     await writeFile(
       join(workflowsDir, 'plan.yaml'),
