@@ -431,7 +431,7 @@ function mcpCatalog(host: ConformanceHost): void {
     // Each reference is a small read and carries its operation's result schema, or names the
     // second file that does.
     const schemaIn = (text: string) =>
-      JSON.parse(/^```json\n(.*)\n```$/m.exec(text)?.[1] ?? 'null') as ResultSchema;
+      JSON.parse(/^```json\n(.*)\n```$/m.exec(text)?.[1] ?? 'null') as unknown;
     const resultOf = (text: string) => text.slice(text.indexOf('\n## Result\n'));
     const expectedNames = ['SKILL.md'];
     for (const name of operated) {
@@ -451,7 +451,7 @@ function mcpCatalog(host: ConformanceHost): void {
 
     // The fields the skill tells an agent to act on are in the reference itself, where it says.
     const inline = async (name: string) =>
-      schemaIn(resultOf(await read(`references/operations/${name}.md`)));
+      schemaIn(resultOf(await read(`references/operations/${name}.md`))) as ResultSchema;
     const set = (await inline('holdSet')).properties;
     expect(set).toHaveProperty('alreadySet');
     expect(set?.hold?.properties).toHaveProperty('setId');
