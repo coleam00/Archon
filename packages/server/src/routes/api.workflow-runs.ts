@@ -196,14 +196,13 @@ export function registerDashboardRunsRoute(
 async function failedRunFields(
   store: RouteStores['store'],
   run: WorkflowRun,
-  events: readonly WorkflowEventRow[],
-  hasOpenRestart: boolean
+  events: readonly WorkflowEventRow[]
 ): Promise<{ resume_refusal?: FailedResumeRefusal | null; refused_resume: RefusedResume | null }> {
   if (run.status !== 'failed') return { refused_resume: null };
   const resume = await readFailedResume(store, run, events);
   return {
     resume_refusal: resume.resumeRefusal,
-    refused_resume: await readRefusedResume(store, run, resume, hasOpenRestart),
+    refused_resume: await readRefusedResume(store, run, resume),
   };
 }
 
@@ -345,11 +344,10 @@ export function registerWorkflowRunReadRoutes(
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => adopter.id);
       const owner = await observeRunOwner(store, run);
-      const openRestart = (await readOpenRestarts(store, [run.id])).get(run.id);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
-          ...(await failedRunFields(store, run, events, openRestart !== undefined)),
+          ...(await failedRunFields(store, run, events)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
@@ -374,7 +372,7 @@ export function registerWorkflowRunReadRoutes(
                   })),
                 },
           adopted_by: adoptedBy,
-          open_restart: openRestart,
+          open_restart: (await readOpenRestarts(store, [run.id])).get(run.id),
           usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own. It is the
           // engine fold over the stored events, not the terminal record's saved copy: a

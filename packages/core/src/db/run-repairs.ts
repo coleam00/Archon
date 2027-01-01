@@ -23,7 +23,7 @@ import {
   readContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
 import { startIdOf } from '@archon/workflows/resource-start-store';
-import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
+import type { OpenRestart, RunRepair } from '@archon/workflows/schemas/start-acceptance';
 import { getDatabase } from './connection';
 import { recordedText, storedStartCause } from './item-step';
 import type { TransactionQuery } from './resource-slots';
@@ -180,11 +180,12 @@ function linkedTo(
 
 /**
  * The runs that are one failure (`runsOfOneFailure`) with a run that is live or has an open restart
- * (`readOpenRestarts`), less the live ones: a repair of each waits or runs now. A failed run among
+ * (`readOpenRestarts`), less the live ones, each with what repairs it now: its own open restart
+ * first, then a live run, then the open restart of another of them. A failed run among
  * them is held back from attention, not ended: a repair that is cancelled or withdrawn leaves it
  * listed again. Read from the few repairs under way, never from the failures.
  */
-export async function runsUnderRepair(): Promise<ReadonlySet<string>> {
+export async function runsUnderRepair(): Promise<ReadonlyMap<string, RunRepair>> {
   const query: TransactionQuery = (sql, params) => getDatabase().query(sql, params);
   // Restarts first: one whose run starts in between is then live in the second read.
   const restarted = await readOpenRestarts(query);
@@ -194,7 +195,16 @@ export async function runsUnderRepair(): Promise<ReadonlySet<string>> {
   );
   const live = new Set(rows.map(row => row.id));
   const failures = await runsOfOneFailure(query, [...new Set([...live, ...restarted.keys()])]);
-  return new Set([...failures.values()].flatMap(ids => [...ids].filter(id => !live.has(id))));
+  const repairs = new Map<string, RunRepair>();
+  const repair = (ids: Iterable<string>, by: RunRepair): void => {
+    for (const id of ids) if (!live.has(id)) repairs.set(id, by);
+  };
+  // The last one set stands.
+  for (const [of, restart] of restarted)
+    repair(failures.get(of) ?? [], { by: 'restart', of, restart });
+  for (const runId of live) repair(failures.get(runId) ?? [], { by: 'run', runId });
+  for (const [of, restart] of restarted) repair([of], { by: 'restart', of, restart });
+  return repairs;
 }
 
 /** The run a store creates, as far as its creation metadata reads it. */

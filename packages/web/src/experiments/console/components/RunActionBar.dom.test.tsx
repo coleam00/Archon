@@ -697,6 +697,7 @@ const refusedRun = (restartable: boolean): Run =>
       workflow_name: 'deliver',
       codebase_id: 'project-1',
       status: 'failed',
+      attention: { kind: 'terminal', runId: 'failed-run', status: 'failed', at: null },
       resume_refusal: 'max_iterations',
       refused_resume: { lines: ['why it cannot', 'the way on'], restartable },
     })

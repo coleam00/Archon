@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { RunFailureVisibilityStore } from './run-failure-visibility';
 import { failedRunAdvice, type FailedResume } from './run-failed-text';
-import { readRefusedResume } from './refused-resume';
+import { readRefusedResume, type RefusedResumeStore } from './refused-resume';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
+import type { RunRepair } from './schemas/start-acceptance';
 import { PR_HEAD_METADATA_KEY } from './schemas/start-checkout';
 import { failedResumeRefusalSchema, type WorkflowRun } from './schemas/workflow-run';
 
@@ -14,7 +14,8 @@ const merge = {
   via: 'engine' as const,
   fromRun: null,
 };
-const storeWith = (merged: boolean): RunFailureVisibilityStore => ({
+const storeWith = (merged: boolean, repair: RunRepair | null): RefusedResumeStore => ({
+  readRunRepair: async () => repair,
   getItemMerge: async () => (merged ? merge : null),
   getHoldingItemEnd: async () => null,
   listItemLinks: async () => [],
@@ -54,9 +55,13 @@ const WHY =
   'it cannot be resumed: a loop_group in it used all its max_iterations, and a resume starts no other round';
 const read = (
   run: WorkflowRun,
-  { resume = iterations, merged = false, restarting = false } = {}
+  {
+    resume = iterations,
+    merged = false,
+    repair = null,
+  }: { resume?: FailedResume; merged?: boolean; repair?: RunRepair | null } = {}
 ): ReturnType<typeof readRefusedResume> =>
-  readRefusedResume(storeWith(merged), run, resume, restarting);
+  readRefusedResume(storeWith(merged, repair), run, resume);
 
 describe('what a failed run that cannot be resumed says on its page', () => {
   test.each(failedResumeRefusalSchema.options)(
@@ -114,8 +119,22 @@ describe('what a failed run that cannot be resumed says on its page', () => {
     });
   });
 
-  test('an open restart leaves only the reason', async () => {
-    expect(await read(failedRun(), { restarting: true })).toEqual({
+  test('work that is already being done again is named in place of a restart', async () => {
+    const restart = { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-1' } as const;
+    const said = (repair: RunRepair) => read(failedRun(), { repair });
+    expect(await said({ by: 'run', runId: 'run-10' })).toEqual({
+      lines: [WHY, 'run run-10 is already doing its work again: archon workflow get run-10'],
+      restartable: false,
+    });
+    expect(await said({ by: 'restart', of: 'run-10', restart })).toEqual({
+      lines: [
+        WHY,
+        'a later restart does its work again, and is queued as s-1: archon workflow get s-1',
+      ],
+      restartable: false,
+    });
+    // The page names the run's own restart beside these lines (`open_restart`).
+    expect(await said({ by: 'restart', of: 'run-9', restart })).toEqual({
       lines: [WHY],
       restartable: false,
     });

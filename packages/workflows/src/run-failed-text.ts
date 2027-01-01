@@ -9,7 +9,7 @@ import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
 import type { RestartFrom } from './schemas/restart-from';
-import type { OpenRestart } from './schemas/start-acceptance';
+import type { OpenRestart, RunRepair } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -182,12 +182,23 @@ export type RefusedResumeWay =
   | { way: 'unknown_outcome' }
   /** A `workflow:` sub-run; `parentRunId` is null once its parent was deleted. */
   | { way: 'sub_run'; parentRunId: string | null }
-  /** A restart of it is open, and whoever shows this names that restart. */
-  | { way: 'restarting' }
+  /** Something does its work again now. */
+  | { way: 'repaired'; repair: RunRepair }
   /** Its failure ended, or its item is done. */
   | { way: 'closed' }
   /** `separate` as `failedRunAdvice` takes it. */
   | { way: 'start_again'; restart: RestartFrom; separate: boolean };
+
+/** What does the work of failed run `runId` again; whoever shows its own restart names that one. */
+function repairLines(runId: string, repair: RunRepair): string[] {
+  if (repair.by === 'run')
+    return [
+      `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`,
+    ];
+  if (repair.of === runId) return [];
+  const { standing, inspect } = describeOpenRestart(repair.restart);
+  return [`a later restart does its work again, and is ${standing}: ${inspect}`];
+}
 
 /** What a failed run that cannot be resumed says of itself: why, and the way on. */
 export function refusedResumeLines(
@@ -203,8 +214,8 @@ export function refusedResumeLines(
         ...limitsAndRefusal(resume),
         `${raiseFirst(resume)}go on from the run that started it, since a sub-run is not restarted alone${on.parentRunId === null ? '' : `: ${command(`get ${on.parentRunId}`)}`}`,
       ];
-    case 'restarting':
-      return limitsAndRefusal(resume);
+    case 'repaired':
+      return [...limitsAndRefusal(resume), ...repairLines(runId, on.repair)];
     case 'closed':
       return [
         ...limitsAndRefusal(resume),
