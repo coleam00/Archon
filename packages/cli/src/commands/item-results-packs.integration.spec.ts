@@ -4,10 +4,11 @@
  * a project's pack settings; with no item and no value it is refused.
  * Real SQLite, every command and every start in this process through its CLI route.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import * as forgeAccess from '@archon/workflows/run-forge-access';
 import {
   readRunDispatchMetadata,
   readSubrunMetadata,
@@ -16,6 +17,7 @@ import { installPack } from '../test-support/installed-pack';
 import {
   AGAIN,
   detail,
+  type Fixture,
   itemRuns,
   makeFixture,
   historyReader,
@@ -109,15 +111,21 @@ test('a reader with no item starts when its project pack settings supply the val
   });
 });
 
-test('each run of a superseding chain keeps what the first was given, and no setting or default', async () => {
-  const fixture = await makeFixture(track, 'supersede-chain', {});
+const metadataOf = (fixture: Fixture) =>
+  fixture.rows().map(row => JSON.parse(row.metadata) as Record<string, unknown>);
+
+/** Declare pack `kit`; the returned function writes its project settings and its `kit-build`. */
+function kitPack(
+  fixture: Fixture,
+  declaration: string
+): (settings: string, ...defaulted: string[]) => void {
   const pack = join(fixture.projectRoot, '.archon', 'workflows', 'kit');
-  const settings = join(fixture.projectRoot, '.archon', 'packs');
-  for (const dir of [join(pack, 'kit-build'), join(pack, '.pack'), settings])
+  const settingsDir = join(fixture.projectRoot, '.archon', 'packs');
+  for (const dir of [join(pack, 'kit-build'), join(pack, '.pack'), settingsDir])
     mkdirSync(dir, { recursive: true });
-  writeFileSync(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  strict: { type: bool }\n');
-  const setUp = (strict: boolean, ...defaulted: string[]): void => {
-    writeFileSync(join(settings, 'kit.yaml'), `settings:\n  strict: ${String(strict)}\n`);
+  writeFileSync(join(pack, '.pack', 'pack.yaml'), declaration);
+  return (settings, ...defaulted) => {
+    writeFileSync(join(settingsDir, 'kit.yaml'), `settings:\n${settings}`);
     writeFileSync(
       join(pack, 'kit-build', 'kit-build.yaml'),
       STAGE_B.replace('stage-b', 'kit-build').replace(
@@ -126,21 +134,52 @@ test('each run of a superseding chain keeps what the first was given, and no set
       )
     );
   };
-  const metadata = () =>
-    fixture.rows().map(row => JSON.parse(row.metadata) as Record<string, unknown>);
+}
 
-  setUp(false, '  target: { default: staging }');
+test('each run of a superseding chain keeps what the first was given, and no setting or default', async () => {
+  const fixture = await makeFixture(track, 'supersede-chain', {});
+  const setUp = kitPack(fixture, 'inputs:\n  strict: { type: bool }\n');
+  setUp('  strict: false\n', '  target: { default: staging }');
   await fixture.start(run('kit-build', 'issue=7'));
-  for (const strict of [true, false]) {
-    setUp(strict);
+  for (const strict of ['true', 'false']) {
+    setUp(`  strict: ${strict}\n`);
     await fixture.start([...run('kit-build'), '--supersedes', String(fixture.rows().at(-1)?.id)]);
   }
-  expect(metadata().map(row => readSubrunMetadata(row).inputs)).toEqual([
+  expect(metadataOf(fixture).map(row => readSubrunMetadata(row).inputs)).toEqual([
     { issue: '7', strict: 'false', target: 'staging' },
     { issue: '7', strict: 'true' },
     { issue: '7', strict: 'false' },
   ]);
-  expect(metadata().map(row => readRunDispatchMetadata(row)?.supplied_inputs)).toEqual(
+  expect(metadataOf(fixture).map(row => readRunDispatchMetadata(row)?.supplied_inputs)).toEqual(
     Array(3).fill(['issue'])
   );
+});
+
+test('a superseding run acts on the forge repository the settings name now, or the one it was given', async () => {
+  const fixture = await makeFixture(track, 'supersede-forge', {});
+  const setUp = kitPack(
+    fixture,
+    'inputs:\n  host: {}\n  path: {}\nforge:\n  operations: [pr.create]\n  repository: { host: host, path: path }\n'
+  );
+  const realAssert = forgeAccess.assertRunForgeAccess;
+  const spy = spyOn(forgeAccess, 'assertRunForgeAccess').mockImplementation(
+    (deps, workflow, prepared, site) =>
+      realAssert(deps, workflow, prepared, site, async () => undefined)
+  );
+  try {
+    for (const given of [[], ['host=forge.example', 'path=o/given']]) {
+      setUp('  host: forge.example\n  path: o/wrong\n');
+      await fixture.start(run('kit-build', 'issue=7', ...given));
+      setUp('  host: forge.example\n  path: o/right\n');
+      await fixture.start([...run('kit-build'), '--supersedes', String(fixture.rows().at(-1)?.id)]);
+    }
+  } finally {
+    spy.mockRestore();
+  }
+  expect(metadataOf(fixture).map(row => readSubrunMetadata(row).inputs?.path)).toEqual([
+    'o/wrong',
+    'o/right',
+    'o/given',
+    'o/given',
+  ]);
 });

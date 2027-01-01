@@ -20,6 +20,7 @@ import {
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
+import { givenInputNames } from '@archon/workflows/schemas/given-inputs';
 import {
   readRunDispatchMetadata,
   readSubrunMetadata,
@@ -359,17 +360,16 @@ async function runAsUser(
 }
 
 /**
- * The inputs a start takes over from the run it supersedes: those that run was supplied with,
- * with their types. A run that did not resolve its inputs, such as one that ended before
- * dispatch, recorded only what it was supplied. One that did and names none was supplied none,
- * or predates `supplied_inputs`; the two look alike, so neither passes a default on as given.
+ * The inputs a start takes over from the run it supersedes: those that run was given, with their
+ * types. A row from before the names were recorded passes on everything when the run ended before
+ * dispatch, since it holds no default yet, and nothing when its defaults can't be told apart.
  */
 export function takenOverInputs(metadata: WorkflowRun['metadata']): Record<string, JsonValue> {
   const { inputs = {} } = readSubrunMetadata(metadata);
-  const dispatch = readRunDispatchMetadata(metadata);
-  if (dispatch?.inputs_resolved !== true) return inputs;
-  const supplied = dispatch.supplied_inputs ?? [];
-  return Object.fromEntries(Object.entries(inputs).filter(([name]) => supplied.includes(name)));
+  const given = givenInputNames(metadata);
+  if (given === undefined)
+    return readRunDispatchMetadata(metadata)?.inputs_resolved === true ? {} : inputs;
+  return Object.fromEntries(Object.entries(inputs).filter(([name]) => given.includes(name)));
 }
 
 /**

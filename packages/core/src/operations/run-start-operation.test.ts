@@ -27,26 +27,28 @@ describe('startIsolation', () => {
   });
 });
 
-// A row with resolved inputs and no list was supplied none, or is from before the list.
+const dispatched = { base_branch: 'dev', inputs_resolved: true };
+// The last three rows are from before a start recorded the names it was given.
 test.each([
+  ['those its preparation recorded', { given_inputs: ['issue'] }, { issue: 7 }],
   [
-    'the run was supplied with',
-    { inputs_resolved: true, supplied_inputs: ['issue'] },
+    'those its preparation recorded, whatever its dispatch lists',
+    { given_inputs: [], dispatch: { ...dispatched, supplied_inputs: ['strict'] } },
+    {},
+  ],
+  [
+    'those its dispatch lists',
+    { dispatch: { ...dispatched, supplied_inputs: ['issue'] } },
     { issue: 7 },
   ],
-  ['none when a dispatched run names none', { inputs_resolved: true }, {}],
-  ['all when the run was never dispatched', undefined, { issue: 7, strict: false }],
-])('the inputs a superseding start takes over: %s', (_case, dispatch, expected) => {
+  ['none when a dispatched run lists none', { dispatch: dispatched }, {}],
+  ['all when the run was never dispatched', {}, { issue: 7, strict: false }],
+])('the inputs a superseding start takes over: %s', (_case, recorded, expected) => {
   const inputs = {
     inputs: { issue: '7', strict: 'false' },
     inputs_values: { issue: 7, strict: false },
   };
-  expect(
-    takenOverInputs({
-      ...inputs,
-      ...(dispatch && { dispatch: { base_branch: 'dev', ...dispatch } }),
-    })
-  ).toEqual(expected);
+  expect(takenOverInputs({ ...inputs, ...recorded })).toEqual(expected);
 });
 
 describe('the runStart input', () => {

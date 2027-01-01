@@ -35,11 +35,12 @@ import type {
 } from './schemas';
 import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { SUBRUN_METADATA_KEYS, runInputsMetadata } from './schemas';
+import { SUBRUN_METADATA_KEYS } from './schemas';
+import { startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
-import { resolveCallerInputs } from './workflow-inputs';
+import { resolveCallerInputs, suppliedWithMessage } from './workflow-inputs';
 import {
   WorkflowSourceUnavailableError,
   isSourceReadFailure,
@@ -177,7 +178,7 @@ export async function runChildWorkflow(
     const prepared = await prepareChildAiConfiguration(
       launch,
       workflow,
-      inputs.value,
+      inputs.value.resolved,
       source.value
     );
     if (prepared.stopped) return prepared.outcome;
@@ -188,6 +189,7 @@ export async function runChildWorkflow(
       workflow,
       parseWarnings,
       inputs: prepared.value.inputs,
+      given: inputs.value.given,
       prepared: prepared.value.config,
       placement: placement.value,
     });
@@ -409,17 +411,24 @@ async function guardChildAncestry(
 function resolveChildInputs(
   { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
-): ChildPhase<Record<string, JsonValue> | undefined> {
+): ChildPhase<{ resolved: Record<string, JsonValue> | undefined; given: string[] }> {
+  const supplied = inputs ?? {};
+  const context = `Node '${nodeId}'`;
+  // A fan-out item is always the child's message, also when `fan_out.as` names its input.
+  const message = { text: input, implied: childIndex !== undefined };
   try {
     const resolved = resolveCallerInputs(
-      inputs ?? {},
+      supplied,
       childWorkflow,
-      `Node '${nodeId}'`,
+      context,
       `sub-run workflow '${childWorkflow.name}'`,
-      // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-      { text: input, implied: childIndex !== undefined }
+      message
     );
-    return proceed(Object.keys(resolved).length > 0 ? resolved : undefined);
+    return proceed({
+      resolved: Object.keys(resolved).length > 0 ? resolved : undefined,
+      // `resolved` also holds the declared defaults.
+      given: Object.keys(suppliedWithMessage(supplied, childWorkflow.inputs, message, context)),
+    });
   } catch (err) {
     return refuse((err as Error).message);
   }
@@ -563,6 +572,8 @@ async function isolatedChildPlacement(
 interface ChildRunPlan extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
   readonly source: PreparedWorkflowSource;
   readonly inputs: Record<string, JsonValue> | undefined;
+  /** The names in `inputs` that the parent gave, by `with:` or as the message. */
+  readonly given: readonly string[];
   readonly prepared: PreparedRunAiConfiguration;
   readonly placement: ChildPlacement;
 }
@@ -678,7 +689,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
 
 function childRunMetadata(
   { nodeId, childIndex, itemHash }: RunChildWorkflowArgs,
-  { prepared, inputs, placement }: ChildRunPlan
+  { prepared, inputs, given, placement }: ChildRunPlan
 ): Record<string, unknown> {
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: prepared.aiConfigurationSnapshot,
@@ -693,7 +704,7 @@ function childRunMetadata(
     // Named inputs (#2470): the CONTRACT-RESOLVED `with:` map (declared defaults
     // applied), stamped at spawn. The child's own run start layers its pack's settings
     // under it and rewrites the row's inputs with the result, which a cold resume reads.
-    ...(inputs !== undefined ? runInputsMetadata(inputs) : {}),
+    ...startInputsMetadata(inputs ?? {}, given),
     ...(placement.isolationEnv ? childIsolationMetadata(placement.isolationEnv) : {}),
   };
 }

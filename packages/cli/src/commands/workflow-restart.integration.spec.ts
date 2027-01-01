@@ -441,12 +441,13 @@ mutates_checkout: false
 inputs:
   count: { required: true }
   flag: { required: true }
+  mode: { default: fast }
 nodes:
   - id: hold
     wait: { attention: hold, form: approval }
 `;
 
-test("a restart keeps the numbers and booleans a binding recorded as the run's inputs", async () => {
+test("a restart keeps the numbers and booleans a binding recorded as the run's inputs, and which were given", async () => {
   const setup = await setUp();
   const { repo, project, source, archonHome, rows } = setup;
   writeFileSync(join(source, '.archon', 'workflows', 'typed.yaml'), TYPED);
@@ -459,15 +460,16 @@ test("a restart keeps the numbers and booleans a binding recorded as the run's i
   // A binding start records the logical values beside the text map. The extra key stands
   // for one a newer binary writes: the restart must read past it.
   failBeforeCheckout(archonHome, started.id, {
-    inputs_values: { count: 7, flag: true },
+    inputs_values: { count: 7, flag: true, mode: 'fast' },
     written_by_a_newer_binary: { any: 'shape' },
   });
 
   const next = await restartFromSh(setup, restartCommand(started.id));
   expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
   expect(JSON.parse(next?.metadata ?? '{}')).toMatchObject({
-    inputs: { count: '7', flag: 'true' },
-    inputs_values: { count: 7, flag: true },
+    inputs: { count: '7', flag: 'true', mode: 'fast' },
+    inputs_values: { count: 7, flag: true, mode: 'fast' },
+    dispatch: { supplied_inputs: ['count', 'flag'] },
   });
 });
 

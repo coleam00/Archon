@@ -66,10 +66,8 @@ import type {
   WorkflowLoadResult,
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  runInputsMetadata,
-  WORKFLOW_SOURCE_METADATA_KEY,
-} from '@archon/workflows/schemas/workflow-run';
+import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
+import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
@@ -167,7 +165,7 @@ function bindingRunMetadata(
   workflow: ResolvedWorkflow,
   sourceRecord: JsonValue,
   origin: ResourceStartRunMetadata,
-  inputs: Record<string, JsonValue>,
+  startInputs: Record<string, JsonValue>,
   preparedAi: PreparedRunAiConfiguration,
   lane: Pick<BindingLane, 'handoff' | 'prHead'>
 ): Record<string, JsonValue> {
@@ -182,7 +180,7 @@ function bindingRunMetadata(
     ...observesItemMetadata(workflow),
     // The authored inputs and those naming the judged repository. The run fixes its
     // settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
-    ...(Object.keys(inputs).length > 0 ? runInputsMetadata(inputs) : {}),
+    ...startInputs,
     ...(preparedAi.runConfigMetadata
       ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAi.runConfigMetadata }
       : {}),
@@ -221,6 +219,8 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
     const bindingInputs = resolveBindingInputs(intent, workflow);
+    const restarted = replay?.aiConfigurationRun.metadata;
+    const given = givenInputNames(restarted) ?? Object.keys(bindingInputs);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
 
     // A pull request's head is read below, once the run's forge credential is known; its
@@ -277,7 +277,7 @@ async function prepareBinding(
             workflow,
             preparedWorkflowSourceRecord(source),
             origin,
-            inputs,
+            startInputsMetadata(inputs, given),
             preparedAi,
             chosen
           ),
