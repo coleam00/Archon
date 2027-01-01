@@ -30,7 +30,7 @@ import { LandingBranchRefusedError } from './item-landing';
 import { landingLane } from './resource-start-landing';
 import { executionLane } from './resource-start-lanes';
 import { createSqlWorkflowHost } from './sql-host';
-import { registerGitHubAppAuthProvider } from './store-adapter';
+import { registerGitHubAppAuthProvider } from '../github-auth/process-app';
 
 // Per-user GitHub mode. The host's own token can read the remote, so a read made with it
 // instead of the run user's credential succeeds where it must be refused.

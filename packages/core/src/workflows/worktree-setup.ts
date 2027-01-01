@@ -75,7 +75,7 @@ async function standaloneSetupGitEnvironment(
   environment: WorkflowEnvironment
 ): Promise<WorkflowEnvironment> {
   // Loaded on call, so importing setup does not load the store adapter and its database modules.
-  const { registeredGitHubAppAuth } = await import('./store-adapter');
+  const { registeredGitHubAppAuth } = await import('../github-auth/process-app');
   if (!registeredGitHubAppAuth()) return environment;
   const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
     ...process.env,

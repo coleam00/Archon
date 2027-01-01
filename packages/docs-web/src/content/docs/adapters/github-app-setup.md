@@ -60,12 +60,20 @@ Restart `archon serve`, then check:
 
 ```bash
 archon doctor        # the key and the id fit together
-archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"operations":["pr.view"]}'
 ```
 
-The first is checked locally only. The second asks GitHub. For comments, continue with [how to use the bot](/adapters/github/).
+This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. `archon forge` in your own shell does not test the App: it uses your `gh` login. For comments, continue with [how to use the bot](/adapters/github/).
 
 If you had webhooks per repository from a token setup, you can remove them. While both exist, the bot still answers once.
+
+## What works without a `gh` login
+
+Runs always use the App. Outside a run, event sources, waits for checks and reviews, the item tracker and the console's reads use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed.
+
+- **A `gh` login wins, even an expired one.** Archon then reports the failed login and does not switch to the App. To use the App, log out with `gh auth logout` as the user Archon runs as.
+- A repository the App is not installed on gives an error that names the App.
+- Archon asks `gh` whether there is a login. That needs `gh` 2.81 or later, or no `gh` at all.
+- The tracker's comments then come from the bot.
 
 ## What a run's token reaches
 
