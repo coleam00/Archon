@@ -174,6 +174,8 @@ export function cliResumeRefusalError(
     case 'run_files_retired':
     case 'checkout_released':
     case 'checkout_missing':
+    case 'checkout_unlinked':
+    case 'checkout_unverified':
     case 'outcome_unknown':
     case 'source_unavailable':
     case 'requirement_unmet':

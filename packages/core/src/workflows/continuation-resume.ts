@@ -2,7 +2,7 @@ import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
 } from '@archon/workflows/schemas/continuation-give-up';
-import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
+import { continuationRefusal, needsOperator } from '@archon/workflows/schemas/continuation-refusal';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -91,16 +91,30 @@ export type ContinuationContext =
     }
   | { kind: 'unavailable'; reason: string };
 
-/** The project a run belongs to: where its workflow source resolves and what the engine needs. */
-export interface ResolvedProject {
-  sourceCwd: string;
-  options: Pick<WorkflowResumeOptions, 'codebaseId' | 'baseBranch' | 'resolveChildIsolation'>;
-}
-/** Resolves a run's registered project from host-owned records (codebases, child isolation). */
+/**
+ * The project a run belongs to: where its workflow source resolves and what the engine needs,
+ * or why the run cannot continue in it here.
+ */
+export type ResolvedProject =
+  | {
+      kind: 'ready';
+      sourceCwd: string;
+      options: Pick<WorkflowResumeOptions, 'codebaseId' | 'baseBranch' | 'resolveChildIsolation'>;
+    }
+  | Exclude<ContinuationAdmission, { kind: 'accepted' }>;
+/** Resolves a run's registered project from host-owned records (codebases, isolation). */
 export type ResolveProject = (
   run: WorkflowRun,
   resumer: { platform: IWorkflowPlatform; userId: string | undefined }
 ) => Promise<ResolvedProject>;
+
+const resolveWithoutRecords: ResolveProject = async run =>
+  run.codebase_id
+    ? {
+        kind: 'unavailable',
+        reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
+      }
+    : { kind: 'ready', sourceCwd: getArchonWorkspacesPath(), options: {} };
 
 /**
  * Why the workflow source a run recorded cannot be read, if it cannot. A source that is gone
@@ -163,19 +177,12 @@ export async function resumeRunContinuation(
   if (isContainerRun(run)) {
     return { kind: 'unavailable', reason: 'container isolation requires manual workflow resume' };
   }
-  const { resolveProject, actorUserId, ...executionOptions } = options;
-  if (run.codebase_id && !resolveProject) {
-    return {
-      kind: 'unavailable',
-      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
-    };
-  }
+  const { resolveProject = resolveWithoutRecords, actorUserId, ...executionOptions } = options;
   const context = await resolveContext(run);
   if (context.kind === 'unavailable') return context;
   const userId = actorUserId ?? run.user_id ?? undefined;
-  const project: ResolvedProject = resolveProject
-    ? await resolveProject(run, { platform: context.platform, userId })
-    : { sourceCwd: getArchonWorkspacesPath(), options: {} };
+  const project = await resolveProject(run, { platform: context.platform, userId });
+  if (project.kind !== 'ready') return project;
   const source = await resolveRunWorkflow(host.deps, run, project.sourceCwd, context.platform);
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
@@ -299,6 +306,8 @@ export type WakeAdmission =
   | { kind: 'run_limit_full'; message: string }
   /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries a paused one. */
   | { kind: 'requirement_unmet'; message: string }
+  /** Git does not link the run's worktree to its project; attention shows it and a later wake retries a paused one. */
+  | { kind: 'checkout_unlinked'; message: string }
   | { kind: 'failed'; error: unknown };
 
 /** The wake pass's projection of an admission. */
@@ -318,7 +327,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'run_limit_full':
       return { kind: 'run_limit_full', message: refusal.message };
     case 'requirement_unmet':
-      return { kind: 'requirement_unmet', message: refusal.message };
+    case 'checkout_unlinked':
+      return { kind: refusal.kind, message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
     // Missing on this host only: no record says which host's disk holds the checkout, so the
@@ -328,6 +338,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     // Reported failed. A wake pass retries it while a removal holds the checkout, and records
     // a give-up once the checkout is gone (`recordCheckoutGone`).
     case 'checkout_released':
+    // Reported failed, and retried by a later pass.
+    case 'checkout_unverified':
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
     // Reported failed: the resume already failed the run, or dropped its schedule.
@@ -461,8 +473,7 @@ async function deferRefused(
   const delay = outcome.kind === 'waiting_for_capacity' ? 0 : CONTINUATION_RETRY_MS;
   try {
     const retryAt = new Date(now.getTime() + delay).toISOString();
-    const refused =
-      outcome.kind === 'requirement_unmet' ? continuationRefusal(run.metadata, outcome) : undefined;
+    const refused = needsOperator(outcome) ? continuationRefusal(run.metadata, outcome) : undefined;
     await store.deferWorkflowContinuation(runId, retryAt, cursor, refused);
   } catch (error) {
     log.error({ err: error, runId }, 'workflow_continuation_defer_failed');
@@ -472,8 +483,8 @@ async function deferRefused(
 
 /**
  * Settle a refusal instead of deferring it: a gone checkout is given up on, a run holding an
- * unknown outcome is ended, and a failed run whose user lacks a required connection stands as
- * failed. False when the refusal is one to retry, or settling the run failed and the wake must
+ * unknown outcome is ended, and a failed run refused for what only an operator can clear stands
+ * as failed. False when the refusal is one to retry, or settling the run failed and the wake must
  * defer it as before.
  */
 async function endsWithoutRetry(
@@ -488,11 +499,7 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
-  if (
-    run.status === 'failed' &&
-    admission.kind === 'refused' &&
-    admission.refusal.kind === 'requirement_unmet'
-  )
+  if (run.status === 'failed' && admission.kind === 'refused' && needsOperator(admission.refusal))
     return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
   if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;
@@ -551,7 +558,7 @@ async function stopOnUnknownOutcome(
 }
 
 /**
- * Drop the scheduled resume of a failed run whose user lacks a required connection, so attention,
+ * Drop the scheduled resume of a failed run that only an operator can unblock, so attention,
  * which hides a failed run while it has a schedule, lists it as failed. A resume then says why it
  * cannot continue. Only an older version schedules a failed run; a paused one records the refusal
  * instead (`deferRefused`). False when the write failed, so the pass defers the run.

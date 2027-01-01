@@ -180,7 +180,9 @@ export function decisionReason(
   if (gone !== undefined) return gone;
   const [cannotContinue] = read.questions.flatMap(question =>
     question.kind === 'unreadable' &&
-    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
+    (question.reason === 'continuation_given_up' ||
+      question.reason === 'requirement_unmet' ||
+      question.reason === 'checkout_unlinked')
       ? [question]
       : []
   );

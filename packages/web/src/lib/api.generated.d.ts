@@ -4258,6 +4258,8 @@ export interface paths {
          *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
          *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
+         *     - `checkout_unlinked`: Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.
+         *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `requirement_unmet`: The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.
          *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
@@ -11994,7 +11996,8 @@ export interface components {
             | 'child_chain_too_deep'
             | 'source_release_not_continued'
             | 'continuation_given_up'
-            | 'requirement_unmet';
+            | 'requirement_unmet'
+            | 'checkout_unlinked';
           detail: string;
         }
       | {
@@ -13417,7 +13420,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13466,7 +13469,8 @@ export interface components {
         | 'child_chain_too_deep'
         | 'source_release_not_continued'
         | 'continuation_given_up'
-        | 'requirement_unmet';
+        | 'requirement_unmet'
+        | 'checkout_unlinked';
       detail: string;
       cause?: string;
       moves?: components['schemas']['RunMove'][];
@@ -15322,6 +15326,13 @@ export interface components {
             deferError?: string;
             /** @enum {string} */
             kind: 'requirement_unmet';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'checkout_unlinked';
             message: string;
           }
         | {
@@ -17469,6 +17480,26 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'checkout_unlinked';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_unverified';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
           code: 'source_unavailable';
           message: string;
           /**
@@ -17739,6 +17770,26 @@ export interface components {
                   final: true;
                   path: string;
                   restartCommand?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_unlinked';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_unverified';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: false;
                 }
               | {
                   /** @enum {string} */

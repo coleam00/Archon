@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { runPackKey } from './run-pack';
 import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
 import type { WindowItem } from './item-read';
+import { isContinuationRefusalReason } from './schemas/continuation-refusal';
 import { pendingScheduledResume } from './schemas/run-wait';
 import { waitsOn, type ItemDependency } from './item-depends-on';
 import { observesItemRecorded, startMovesItem, type QueuedItemRole } from './schemas/item-role';
@@ -270,7 +271,7 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
 /** What `question` says about its item: its kind's placement, but for the reasons that decide. */
 function saysOfItem(question: StandingQuestion): SaysOfItem {
   return question.kind === 'unreadable' &&
-    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
+    (question.reason === 'continuation_given_up' || isContinuationRefusalReason(question.reason))
     ? 'lost'
     : SAYS_OF_ITEM[question.kind];
 }

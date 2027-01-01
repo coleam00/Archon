@@ -451,7 +451,11 @@ describe('what one attention entry says about its item', () => {
   });
 
   test('an unreadable run the continuation host gave up on or was refused stops the item, a running run beside it or not', () => {
-    for (const reason of ['continuation_given_up', 'requirement_unmet'] as const) {
+    for (const reason of [
+      'continuation_given_up',
+      'requirement_unmet',
+      'checkout_unlinked',
+    ] as const) {
       expect(stands({ kind: 'unreadable', reason }, 'completed')).toBe('stopped');
       expect(stands({ kind: 'unreadable', reason }, 'running')).toBe('stopped');
     }
