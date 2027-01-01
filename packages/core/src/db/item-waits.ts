@@ -46,6 +46,7 @@ interface WaitRow {
   /** See `waitAboutOf`: `commit` on rows written before the column existed. */
   about_kind: string;
   since_commit: string | null;
+  cannot_end_reason: string | null;
   subject_kind: string | null;
   subject_number: number | string | null;
   created_at: string | Date;
@@ -105,6 +106,7 @@ function readWait(row: WaitRow): StoredItemWait {
     sinceCommit: row.since_commit,
     openedAt: toIsoTimestamp(row.created_at),
     deadlineAt: toIsoTimestamp(row.deadline_at),
+    cannotEndReason: row.closed_as === null ? row.cannot_end_reason : null,
     closed: closure(row),
   };
 }
@@ -176,6 +178,13 @@ export async function listOpenItemWaits(itemId?: string): Promise<StoredItemWait
     itemId === undefined ? [] : [itemId]
   );
   return result.rows.map(readWait);
+}
+
+export async function recordItemWaitReason(waitId: string, reason: string | null): Promise<void> {
+  await pool.query(
+    'UPDATE remote_agent_item_waits SET cannot_end_reason = $2 WHERE id = $1 AND closed_as IS NULL',
+    [waitId, reason]
+  );
 }
 
 export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult> {

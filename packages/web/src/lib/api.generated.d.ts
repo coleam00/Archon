@@ -13846,6 +13846,7 @@ export interface components {
               /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
               branch: string;
             };
+        cannotEndReason?: string;
       }[];
       /** Format: date-time */
       deadline: string;
@@ -26812,6 +26813,7 @@ export interface components {
         /** Format: date-time */
         deadline: string;
         overdue: boolean;
+        cannotEndReason?: string;
       }[];
       questions: components['schemas']['AttentionQueueItem'][];
       answers: (
@@ -27942,6 +27944,7 @@ export interface components {
         /** Format: date-time */
         deadline: string;
         overdue: boolean;
+        cannotEndReason?: string;
       }[];
       questions: components['schemas']['AttentionQueueItem'][];
       answers: (

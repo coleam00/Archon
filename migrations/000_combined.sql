@@ -1610,6 +1610,10 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT
 -- only a green head does, as for a wait that names none and rows written before the column. An
 -- older binary ignores the column and waits for a green head, which is later, never wrong.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS since_commit TEXT;
+-- Why the wait cannot end at the moment, as the event sources last read it. NULL when it can,
+-- when no source has read it yet, and on rows written before the column. It means something only
+-- while the wait is open.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS cannot_end_reason TEXT;
 
 -- Bells: what a verified delivery says may have changed, for the source's observer, in
 -- whichever process it runs, to read now. One row per thing; ringing it again gives it a new

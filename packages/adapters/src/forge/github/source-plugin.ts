@@ -416,8 +416,8 @@ async function plannedTarget(
 }
 
 /**
- * Each read the waits need, with the waits and bindings it serves; the waits it cannot serve;
- * and those whose project's repositories could not be told.
+ * Each read the waits need, with the waits and bindings it serves; the waits no binding can
+ * serve; and those whose project's repositories could not be told.
  */
 async function planTargets(
   config: GitHubSourceConfig,
@@ -465,7 +465,10 @@ async function planTargets(
       targets.set(key, entry);
     }
   }
-  return { targets: [...targets.values()], ...notRead };
+  // A wait one binding reads is not unserved because another cannot read it.
+  const read = new Set([...targets.values()].flatMap(({ served }) => served.map(s => s.wait)));
+  const unserved = notRead.unserved.filter(({ wait }) => !read.has(wait));
+  return { targets: [...targets.values()], ...notRead, unserved };
 }
 
 /** The acceptances one binding makes for one wait from what its target read, or why none. */

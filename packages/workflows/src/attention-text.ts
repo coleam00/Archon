@@ -152,10 +152,18 @@ function refItemLines(item: Ask): string[] {
   return lines;
 }
 
-/** What an overdue wait says: what the item waits for, since when, and how it closes. */
+/** Why a wait cannot end at the moment, on one line; none for a wait with no reason. */
+export function cannotEndLines(wait: { event: string; cannotEndReason?: string }): string[] {
+  return wait.cannotEndReason === undefined
+    ? []
+    : [`'${wait.event}' cannot end at the moment: ${oneLine(wait.cannotEndReason)}`];
+}
+
+/** What an overdue wait says: what it is for, since when, why it cannot end, and how it closes. */
 function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wait' }>): string[] {
   return [
     `waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}`,
+    ...item.waits.flatMap(cannotEndLines),
     `left by run ${item.waitingIn.runId} (${item.waitingIn.workflow}), which completed; nothing is held while it waits`,
     `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`withdraw --ref ${item.ref}`)}`,
   ];

@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * A wait about a branch, end to end: a run's persisted wait, observed through the engine with
+ * Waits for a branch and for a pull request's checks, end to end: a run's persisted wait, observed through the engine with
  * this GitHub source plugin and a fixture forge, admitted into a real SQLite store. The
  * source tests stop at the acceptance and the store tests supply their own; this proves the
  * two meet, and that a wait is read only in the repositories its own project owns.
@@ -19,6 +19,7 @@ import {
   pushedBranchGitHub,
   running,
 } from './pushed-branch.test-fixture';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
 import { makeSqlConformanceHarness } from '@archon/core/db/workflow-store.conformance-harness';
@@ -30,6 +31,9 @@ import {
   writeEventFiles,
 } from '@archon/core/workflows/event-files.test-fixture';
 import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
+import { overdueWaitItems } from '@archon/workflows/queue-items-without-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import type { ConfiguredBinding, SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
@@ -130,8 +134,14 @@ async function eventFiles(root: string, bindings: ConfiguredBinding['binding'][]
   return directory;
 }
 
-/** A real store, and an observer of it for `land` waiting on `dev` of a project at REMOTE. */
-async function landObserver(forge: SourceForgeReader) {
+/**
+ * A real store, and an observer of it for `land` waiting on a project at REMOTE: for its `dev`,
+ * or for what `bindings`, given the project's checkout, wake.
+ */
+async function landObserver(
+  forge: SourceForgeReader,
+  bindings = (cwd: string): ConfiguredBinding['binding'][] => [devGreen('dev-green', cwd)]
+) {
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-branch-wait-')));
   const db = new SqliteAdapter(join(root, 'store.db'));
   const harness = {
@@ -147,7 +157,7 @@ async function landObserver(forge: SourceForgeReader) {
   await mkdir(checkout);
   execFileSync('git', ['-C', checkout, 'init', '-q']);
   execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
-  const directory = await eventFiles(root, [devGreen('dev-green', checkout)]);
+  const directory = await eventFiles(root, bindings(checkout));
   const sources = await loadTestSourceHost(directory, {
     acceptReceipt: input =>
       acceptStartReceipt(input, async () => ({
@@ -262,6 +272,129 @@ test('a wait that counts from a red commit is met once, by a newer green commit 
     // The next commit settles green too, and starts nothing more.
     pushes = pushes.map(push => (push.commit === moving ? { ...push, runs: green } : push));
     expect(await passAt(30)).toEqual([]);
+  } finally {
+    await harness.close();
+  }
+});
+
+/** A binding launched in `cwd` that the settled checks of a pull request wake, for wait `wait`. */
+const checksSettled = (wait: string, cwd: string) => ({
+  ...devGreen(wait, cwd),
+  selector: { kind: 'checks.settled', actions: ['settled'] },
+  inputMapping: { head: { source: 'field', field: 'checks.revision' } },
+  wake: { workflow: 'land', wait, about: { field: 'checks.revision' }, input: 'waited' },
+});
+
+const PR_CHECKS = {
+  ...DEV_GREEN,
+  event: 'checks',
+  about: HEAD,
+  subject: { kind: 'pr', number: 7 },
+} as const;
+
+/** A forge whose pull request 7 has one check; what is required of it is unknown when `now.unknown` says why. */
+function pullRequestChecks(now: { state: 'pending' | 'green'; unknown?: string }) {
+  return {
+    ...greenDev([]),
+    prChecks: async ({ number, revision }) => {
+      const green = now.state === 'green';
+      const units = [
+        {
+          unit: { kind: 'check' as const, id: '1', name: 'test' },
+          nativeState: green ? 'completed' : 'in_progress',
+          phase: green ? ('completed' as const) : ('running' as const),
+          nativeResult: green ? 'success' : null,
+          result: green ? ('success' as const) : null,
+          state: now.state,
+        },
+      ];
+      return {
+        ref: { repo: { host: 'github.com', path: 'acme/widgets' }, number },
+        revision,
+        units,
+        summary: summarizeChecks(units),
+        ...(now.unknown === undefined
+          ? { required: { units: [], summary: summarizeChecks([]) } }
+          : { required: null, requiredUnknownReason: now.unknown }),
+        runsPending: false,
+      };
+    },
+  } satisfies SourceForgeReader;
+}
+
+/** Why each wait on `pr-7` cannot end, by event, as the item read and overdue attention show it. */
+async function shownReasons(harness: Awaited<ReturnType<typeof landObserver>>['harness']) {
+  await harness.db.query('UPDATE remote_agent_item_waits SET deadline_at = $1', [
+    '2026-06-01T00:00:00.000Z',
+  ]);
+  const { store } = harness;
+  const source = {
+    store,
+    branchOf: async () => null,
+    itemsWithoutRun: () => overdueWaitItems(store),
+  };
+  const item = await readItem(source, await projectKey(harness), 'pr-7');
+  const overdue = (await listAttentionQueue(source)).flatMap(entry =>
+    'kind' in entry && entry.kind === 'overdue_wait' ? entry.waits : []
+  );
+  const byEvent = (waits: readonly { event: string; cannotEndReason?: string }[] = []) =>
+    Object.fromEntries(waits.map(wait => [wait.event, wait.cannotEndReason]));
+  return { item: byEvent(item?.waits), attention: byEvent(overdue) };
+}
+
+test('a wait for checks shows why it cannot end, in the item and in attention, until a read succeeds', async () => {
+  const secret = 'fixture-secret-6501';
+  registerSecret(secret);
+  const now: Parameters<typeof pullRequestChecks>[0] = {
+    state: 'pending',
+    unknown: `HTTP 403 for ${secret}`,
+  };
+  const { harness, passAt } = await landObserver(pullRequestChecks(now), cwd => [
+    checksSettled('checks', cwd),
+    checksSettled('no-pr', cwd),
+  ]);
+  try {
+    await completeWithWaits(harness, [PR_CHECKS, { ...PR_CHECKS, event: 'no-pr', subject: null }], {
+      workflow: 'land',
+    });
+    await passAt(0);
+    const noPr = expect.stringContaining('names no pull request');
+    const stuck = { checks: expect.stringContaining('HTTP 403'), 'no-pr': noPr };
+    const shown = await shownReasons(harness);
+    expect(shown).toEqual({ item: stuck, attention: stuck });
+    expect(JSON.stringify(shown)).not.toContain(secret);
+
+    // The required checks can be read again, and the check still runs: the wait stays open.
+    now.unknown = undefined;
+    await passAt(15);
+    const readable = { checks: undefined, 'no-pr': noPr };
+    expect(await shownReasons(harness)).toEqual({ item: readable, attention: readable });
+
+    now.state = 'green';
+    expect(await passAt(30)).toMatchObject([{ receipts: [expect.any(String)] }]);
+    expect(await harness.store.listOpenItemWaits()).toEqual([]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('a wait for checks that settles normally never shows a reason', async () => {
+  const now: Parameters<typeof pullRequestChecks>[0] = { state: 'pending' };
+  const { harness, passAt } = await landObserver(pullRequestChecks(now), cwd => [
+    checksSettled('checks', cwd),
+  ]);
+  try {
+    const run = await completeWithWaits(harness, [PR_CHECKS], { workflow: 'land' });
+    await passAt(0);
+    const none = { checks: undefined };
+    expect(await shownReasons(harness)).toEqual({ item: none, attention: none });
+    now.state = 'green';
+    await passAt(15);
+    const met = await harness.db.query(
+      'SELECT closed_as, cannot_end_reason FROM remote_agent_item_waits WHERE run_id = $1',
+      [run]
+    );
+    expect(met.rows).toEqual([{ closed_as: 'met', cannot_end_reason: null }]);
   } finally {
     await harness.close();
   }

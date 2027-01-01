@@ -35,7 +35,7 @@ The types and schemas are in [`webhook-source-plugin.ts`](https://github.com/col
 - `kept`, if you can map a verified message again later: `{ headers, map }`. Archon then keeps a message that a binding refused, and [one command starts it](/guides/event-sources/#when-a-message-does-not-fit-its-binding) after the binding is fixed. Without `kept`, only the system sending the message again starts it.
   - `headers` names the request headers that the mapping reads, in lower case. Archon stores those and the body. Leave out every signature.
   - `map(message)` gets `{ body, headers, receivedAt }` and returns the acceptance that `receive` returned for it, by the bindings as they are now, with the same `deliveryId` and `contentDigest`. Archon calls it only for a message that `receive` verified, so do not check the signature or require the secret. It is also called when `observingOnly` is true.
-- `observe(input)`, if the system can be polled, reads through the forge reader it is given.
+- `observe(input)`, if the system can be polled, reads through the forge reader it is given. Return each wait that it binds but cannot read or settle in `unserved`, with a `reason`. Archon shows the reason to the operator on that wait until a read succeeds.
 - `bindings` describes every binding you were given. Archon learns what a binding starts only from here:
   - A binding you cannot run: `{ bindingId, refused: [{ path, message }] }`, where `path` names the field.
   - Any other: `{ bindingId, event, repo?, workflow, cwd, reads, delivered, unserved?, wake? }`. `reads` lists the reads that serve it. `delivered` says whether a delivery starts it. When `reads` is empty, `unserved` says why.

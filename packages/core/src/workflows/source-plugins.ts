@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { createLogger } from '@archon/paths';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
 import { causeChain } from './config-problems';
@@ -49,6 +50,7 @@ import {
   type OpenWait,
   readOpenWaits,
 } from './open-waits';
+import { createWaitReasons } from './wait-reasons';
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
@@ -69,7 +71,10 @@ const observes = (source: LoadedSource): source is ObservingSource =>
 export interface SourceObservationAdmitted {
   admitted: { receiptId: string; replay: boolean }[];
   conflicts: number;
+  /** Each reason with its credentials masked: it is logged, reported and stored on the wait. */
   unserved: SourceObservation['unserved'];
+  /** The waits whose read failed, also named in `failures`. */
+  failedWaits: SourceObservation['failed'][number]['wait'][];
   failures: ObserveFailure[];
 }
 
@@ -224,7 +229,11 @@ export function createWebhookSourceHost(
       const result: SourceObservationAdmitted = {
         admitted: [],
         conflicts: 0,
-        unserved: observation.unserved,
+        unserved: observation.unserved.map(({ wait, reason }) => ({
+          wait,
+          reason: redactCredentialText(reason),
+        })),
+        failedWaits: observation.failed.map(({ wait }) => wait),
         failures: [
           ...observation.failed.map(({ wait, reason }) => ({
             bindingIds: bindingsWaking(source, wait),
@@ -423,6 +432,7 @@ export function createItemWaitObserver(input: {
   // Each unserved wait is logged once per process, not on every pass.
   const warned = new Set<string>();
   const seenOverdue = new Set<string>();
+  const waitReasons = createWaitReasons(store);
   const backoff = new Map<string, { failures: number; retryAt: number }>();
   let running = false;
   const events = createEventReads({
@@ -449,6 +459,7 @@ export function createItemWaitObserver(input: {
     const ids = new Set(sources.observing.map(source => source.sourceInstanceId));
     for (const remembered of [lastObserved, backoff])
       for (const id of [...remembered.keys()]) if (!ids.has(id)) remembered.delete(id);
+    waitReasons.forgetGone(ids);
     events.forgetGone();
   };
 
@@ -493,10 +504,14 @@ export function createItemWaitObserver(input: {
       remote: string,
       names: (wait: ObservedItemWait) => boolean,
       subject: string
-    ): void => {
-      if (!waits.some(wait => names(wait) && repos.admits(wait, remote)))
+    ): ObservedItemWait[] => {
+      const named = waits.filter(wait => names(wait) && repos.admits(wait, remote));
+      if (named.length === 0)
         throw new Error(`No open wait ${subject} of '${maskRemoteCredentials(remote)}'`);
+      return named;
     };
+    // The waits a forge read that succeeded was about: what shows that a wait can be read.
+    const covered = new Set<ObservedItemWait>();
     // A label list must be one a declared read names, and a label-added read must be of an
     // issue or pull request such a list returned in this pass, as the kind it was listed as.
     const labelReads = new Set(
@@ -511,11 +526,17 @@ export function createItemWaitObserver(input: {
       JSON.stringify([source.sourceInstanceId, host, path, label]);
     let stopped = false;
     let temporary = false;
-    const call = async <T>(key: string, run: () => Promise<T>): Promise<T> => {
+    const call = async <T>(
+      about: readonly unknown[],
+      run: () => Promise<T>,
+      named: readonly ObservedItemWait[] = []
+    ): Promise<T> => {
       if (stopped) throw new Error('forge reads paused after a temporary failure');
-      read.add(key);
+      read.add(JSON.stringify(about));
       try {
-        return await run();
+        const answer = await run();
+        for (const wait of named) covered.add(wait);
+        return answer;
       } catch (error) {
         if (isTemporaryForgeFailure(error)) {
           stopped = true;
@@ -526,36 +547,31 @@ export function createItemWaitObserver(input: {
     };
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
-        const key = JSON.stringify(['commit', request.remote, request.revision]);
-        requireNamed(
-          request.remote,
-          aboutIs(request.revision),
-          `names commit '${request.revision}'`
-        );
-        return call(key, () => forge.commitChecks(request));
+        const { remote, revision } = request;
+        const named = requireNamed(remote, aboutIs(revision), `names commit '${revision}'`);
+        return call(['commit', remote, revision], () => forge.commitChecks(request), named);
       },
       branchChecks: async request => {
         const { remote, branch, sinceCommit } = request;
         const since = sinceCommit === undefined ? '' : ` since '${sinceCommit}'`;
-        requireNamed(remote, onBranch(branch, sinceCommit), `is about branch '${branch}'${since}`);
-        const key = JSON.stringify(['branch', remote, branch, sinceCommit]);
-        return call(key, () => forge.branchChecks(request));
+        const on = `is about branch '${branch}'${since}`;
+        const named = requireNamed(remote, onBranch(branch, sinceCommit), on);
+        const key = ['branch', remote, branch, sinceCommit];
+        return call(key, () => forge.branchChecks(request), named);
       },
       prReviews: async request => {
-        const key = JSON.stringify(['pr', request.remote, String(request.number)]);
-        requireNamed(
-          request.remote,
-          onPullRequest(request.number),
-          `is on pull request ${String(request.number)}`
-        );
-        return call(key, () => forge.prReviews(request));
+        const { remote, number } = request;
+        const on = `is on pull request ${String(number)}`;
+        const named = requireNamed(remote, onPullRequest(number), on);
+        return call(['pr', remote, String(number)], () => forge.prReviews(request), named);
       },
       prChecks: async request => {
         const { remote, number, revision } = request;
-        const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
-        requireNamed(remote, onPullRequest(number), `is on pull request ${String(number)}`);
+        const on = `is on pull request ${String(number)}`;
+        const onPr = requireNamed(remote, onPullRequest(number), on);
         requireNamed(remote, aboutIs(revision), `names commit '${revision}'`);
-        return call(key, () => forge.prChecks(request));
+        const key = ['pr-checks', remote, String(number), revision];
+        return call(key, () => forge.prChecks(request), onPr.filter(aboutIs(revision)));
       },
       issuesWithLabel: async request => {
         const { host, path } = request.repo;
@@ -564,7 +580,7 @@ export function createItemWaitObserver(input: {
           throw new Error(
             `No binding of this source names label '${request.label}' in '${host}/${path}'`
           );
-        const result = await call(JSON.stringify(['label', host, path, request.label]), () =>
+        const result = await call(['label', host, path, request.label], () =>
           forge.issuesWithLabel({ repo: { host, path }, label: request.label })
         );
         const key = listKey(host, path, request.label);
@@ -592,15 +608,13 @@ export function createItemWaitObserver(input: {
         const remembered = labelAddedMemo.get(key)?.get(item);
         if (updatedAt !== undefined && remembered?.updatedAt === updatedAt)
           return remembered.answer;
-        const answer = await call(
-          JSON.stringify(['label-added', host, path, request.label, item]),
-          () =>
-            forge.labelAdded({
-              repo: { host, path },
-              kind: request.kind,
-              number: request.number,
-              label: request.label,
-            })
+        const answer = await call(['label-added', host, path, request.label, item], () =>
+          forge.labelAdded({
+            repo: { host, path },
+            kind: request.kind,
+            number: request.number,
+            label: request.label,
+          })
         );
         // An answer that names no add is not kept: the event can become readable after the
         // label shows in the list, with no change to `updatedAt` to say so.
@@ -638,6 +652,7 @@ export function createItemWaitObserver(input: {
     let result: ObservedSourceReport;
     try {
       const admitted = await sources.observe(source, reads, guarded, repos.pinnedRead);
+      waitReasons.heard(source, { waits, covered, ...admitted });
       result = report(
         admitted,
         admitted.failures.length === 0
@@ -799,6 +814,8 @@ export function createItemWaitObserver(input: {
         const report = await read(source, open, repos, now);
         if (report !== undefined) reports.push(report);
       }
+    // After every source of the pass: one that can read a wait outweighs one that cannot.
+    await waitReasons.settle(open);
     return reports;
   };
 

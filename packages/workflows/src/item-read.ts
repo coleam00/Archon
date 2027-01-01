@@ -231,6 +231,8 @@ export const itemOpenWaitSchema = z.object({
   waitingSince: z.string().datetime(),
   deadline: z.string().datetime(),
   overdue: z.boolean(),
+  /** Why the wait cannot end at the moment; absent when no source reported a reason. */
+  cannotEndReason: z.string().optional(),
 });
 
 /**
@@ -267,10 +269,11 @@ export const itemOpenWaitSchema = z.object({
  * `endId`). `workOrder`: see `WorkOrder`; null when nothing is `part_of` the item, and a member
  * part that could not be read is `member_unreadable`. `dependsOn`: see `ItemDependency`. `waits`
  * are what the item waits for outside Archon: the open waits completed runs left on it
- * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
- * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
- * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
+ * (`returns.waits`), each with when it opened and fell due, `overdue` once that time has
+ * passed, and `cannotEndReason` while no event source can read or settle it. An overdue
+ * set is also among `questions`. `startLimits` are the start limits bindings counted on the item,
+ * each with its count (`startLimitStanding`) and the trigger files under it; at `left: 0` the next
+ * start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
@@ -690,6 +693,7 @@ export async function placeItem(
     waitingSince: wait.openedAt,
     deadline: wait.deadlineAt,
     overdue: Date.parse(wait.deadlineAt) <= Date.now(),
+    ...(wait.cannotEndReason === null ? {} : { cannotEndReason: wait.cannotEndReason }),
   }));
   const { cut, parts } = await readParts(
     source.store,
