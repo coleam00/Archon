@@ -3,7 +3,11 @@
  * catalog; add and update resolve from GitHub, so they work when archon.diy does not.
  */
 import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
-import { marketplacePlugins, matchingPlugins } from '@archon/core/plugins/catalog';
+import {
+  marketplacePlugins,
+  matchingPlugins,
+  type MarketplacePlugin,
+} from '@archon/core/plugins/catalog';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -20,6 +24,22 @@ export interface SearchOptions {
  */
 function oneLine(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+}
+
+/** A result: what `add` would need and who vouches for it, then the description and any problem. */
+function resultLines(plugin: MarketplacePlugin): string[] {
+  const { id, kind, official, archived, compatible, archon, description, problems = [] } = plugin;
+  const notes = [
+    official ? 'official' : 'unvetted',
+    ...(archived ? ['archived'] : []),
+    ...(compatible ? [] : [`needs Archon ${archon}`]),
+    ...(problems.length > 0 ? ["can't be installed"] : []),
+  ];
+  // A problem quotes the publisher's own release and manifest.
+  return [
+    `${id}  ${kind}  ${notes.join(', ')}`,
+    ...[description, ...problems].map(text => `  ${oneLine(text)}`),
+  ];
 }
 
 export async function searchPlugins(
@@ -43,19 +63,7 @@ export async function searchPlugins(
     console.log('No plugin matches.');
     return;
   }
-  for (const plugin of found) {
-    const notes = [
-      plugin.official ? 'official' : 'unvetted',
-      ...(plugin.archived ? ['archived'] : []),
-      ...(plugin.compatible ? [] : [`needs Archon ${plugin.archon}`]),
-      ...(plugin.problems?.length ? ["can't be installed"] : []),
-    ];
-    console.log(
-      `${plugin.id}  ${plugin.kind}  ${notes.join(', ')}\n  ${oneLine(plugin.description)}`
-    );
-    // A problem quotes the publisher's own release and manifest.
-    for (const problem of plugin.problems ?? []) console.log(`  ${oneLine(problem)}`);
-  }
+  for (const plugin of found) for (const line of resultLines(plugin)) console.log(line);
   console.log('\nInstall one with: archon plugin add <id>');
   if (found.some(plugin => !plugin.official)) {
     console.log(UNVETTED_PLUGIN_NOTICE);
