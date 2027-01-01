@@ -8,6 +8,7 @@ import type { ResultOf } from '@archon/core/operations/operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runsProject, scopedToCwdProject } from './cwd-project-scope';
 import type { OperationCall, OperationHost, OperationTextStore } from './operator-operations';
+import { pullRequestText } from './workflow-item-text';
 import { listedThroughputLines, type ListedThroughputLines } from './workflow-throughput';
 
 const SUBJECT_MAX_LENGTH = 60;
@@ -57,6 +58,12 @@ function runLines(runs: readonly RunSummary[], open: boolean): (run: RunSummary)
   };
 }
 
+/** The line under a run with its item's pull request; none when none is recorded. */
+const pullRequestLines = ({ item }: RunSummary): string[] =>
+  item?.pullRequest == null
+    ? []
+    : [`            pull request ${pullRequestText(item.pullRequest)}`];
+
 /** The line that names the runs a list could not read; none when it read them all. */
 export const unreadableRunLines = (degraded: readonly AttentionDegraded[]): string[] =>
   degraded.length === 0
@@ -105,7 +112,11 @@ export async function runListText(
     '',
     heading,
     '',
-    ...runs.flatMap(run => [...(throughput?.of(run.id) ?? []), line(run)]),
+    ...runs.flatMap(run => [
+      ...(throughput?.of(run.id) ?? []),
+      line(run),
+      ...pullRequestLines(run),
+    ]),
     ...unreadableRunLines(degraded),
     ...(throughput?.after ?? []),
     '',

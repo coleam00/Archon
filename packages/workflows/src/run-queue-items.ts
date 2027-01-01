@@ -27,6 +27,7 @@ import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
 import { limitFields } from './attention-queue-item';
 import { unreadableAnswer } from './stuck-run';
+import type { RunRecord } from './schemas/restart-from';
 import type { LimitFailure } from './node-record-reader';
 
 /**
@@ -60,6 +61,8 @@ export interface AttentionQueueItemSources {
   priority: boolean;
   /** For a usage-limit wait, what its node's failure record names, when it names a provider. */
   limit?: LimitFailure;
+  /** For an unreadable sub-run, its parent's record, when it was read (`readParentRecord`). */
+  parent?: RunRecord;
 }
 
 /** The fan-out position a child run records at spawn, or null when it is not a fan-out child. */
@@ -191,7 +194,7 @@ function pausedRunItem(
         run: held,
         reason: attention.reason,
         detail: attention.detail,
-        ...unreadableAnswer(run, attention),
+        ...unreadableAnswer(run, attention, sources.parent),
       };
   }
 }

@@ -210,7 +210,8 @@ const triggerCommands: HelpEntry[] = [
     command: 'trigger',
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
-    description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
+    description:
+      'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy; a file that\ndoes not read is not placed, and the command fails',
     prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule and attention: { minIntervalSeconds } for an attention rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },
@@ -425,7 +426,7 @@ export const operatorHelp: HelpGroup = {
       prints:
         'the values it defaulted, the files it wrote, with --apply each change to triggers, events\nand timers, and what to do next; with --json, { pack, defaulted, written, applied, ... }',
       deletes:
-        'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
+        'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped and of the name the repository had before a rename, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {

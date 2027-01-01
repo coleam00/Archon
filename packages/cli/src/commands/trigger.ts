@@ -32,7 +32,7 @@ import {
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { unservedCommand } from '../routes/context';
-import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { writeJsonLine } from '../utils/stdout';
 import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
@@ -335,14 +335,12 @@ async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   await writeJsonLine({ added, ...(await addedRule(added)) });
 }
 
-/** When a file just added starts, if it is a clock or attention rule; one that does not read says why. */
+/** When a file just added starts, if it is a clock or attention rule. */
 async function addedRule(added: string): Promise<{
   clock?: { next: string; timeZone: string };
   attention?: { minIntervalSeconds: number };
 }> {
-  const { clock, attention, unread } = await readWatchedBindings(getTriggersPath());
-  for (const { file, reason, fix } of unread)
-    if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
+  const { clock, attention } = await readWatchedBindings(getTriggersPath());
   const timed = clock.find(({ file }) => file === added);
   if (timed !== undefined) {
     const { next } = clockTimes(timed.clock, new Date());
@@ -372,8 +370,10 @@ export interface TriggerDependencies {
 }
 
 /**
- * `archon trigger` from its route, on a workflow host of its own that executes workflows: each
- * admitted run starts in its own detached `start execute` process.
+ * `archon trigger` from its route, on a workflow host of its own. `fire` and `drain` start work,
+ * each admitted run in its own detached `start execute` process, so their host prepares the item
+ * tracker first and this process makes its pass at exit. Every other action only reads, or edits
+ * rules and timers, so its host leaves the tracker alone.
  *
  * A fire from code a dry run executes gets no host: the install's store is not its run's, and
  * nothing may start.
@@ -390,7 +390,11 @@ export async function cliTriggerCommand(
     return simulateFire(simulation.storeRoot, options, process.env).catch(rethrowFireRefusal);
   }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost({ forgeTrustedEnv: context.forgeTrustedEnv });
+  const startsWork = action === 'fire' || action === 'drain';
+  const host = await createCliWorkflowHost({
+    forgeTrustedEnv: context.forgeTrustedEnv,
+    ...(startsWork ? {} : { preparesOnly: true as const }),
+  });
   return triggerCommand(host, action, args, options, {
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
   });

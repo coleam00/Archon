@@ -137,6 +137,18 @@ describe('resolveClaudeBinaryPath (binary mode)', () => {
     await expect(promise).rejects.toThrow('Claude Code not found');
   });
 
+  // The file exists, so only its being a batch file can refuse it.
+  test.each(['/npm/claude.cmd', '/npm/CLAUDE.BAT'])('a pin to %s is refused', async path => {
+    kinds({ [path]: 'file' });
+    await expect(resolver.resolveClaudeBinaryPath(path)).rejects.toBeInstanceOf(
+      ClassifiedProviderError
+    );
+    process.env.CLAUDE_BIN_PATH = path;
+    await expect(resolver.resolveClaudeBinaryPath()).rejects.toBeInstanceOf(
+      ClassifiedProviderError
+    );
+  });
+
   // The npm-distributed package nests the native binary inside a platform-specific
   // directory, which Windows users naturally configure; the resolver expands it so the
   // SDK's spawn does not ENOENT on a directory.

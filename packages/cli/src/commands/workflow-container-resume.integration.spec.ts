@@ -27,11 +27,9 @@ import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import * as routeLoader from '../routes/route-loader';
 import { CLIAdapter } from '../adapters/cli-adapter';
-import { executeResumedRun } from './workflow-run-owned';
+import { ownResumedRun } from './workflow-resume-owner';
 import { operatorOperationCommand } from './operator-operations';
 import { continueResumedRun } from './workflow-control';
-import * as launch from './workflow-run-launch';
-import { OwnedRunLease } from '../utils/owned-run-lease';
 
 const NO_NOTES: RunPreflightNotes = { credentials: [], modelListings: [] };
 
@@ -253,14 +251,9 @@ async function prepare(root: string, home: string) {
   const accepted = mock((_runId: string) => {});
   /** The resume executor, as `continueResumedRun` calls it, on a paused candidate. */
   const command = (run: WorkflowRun) =>
-    executeResumedRun(
-      host,
-      cwd,
-      'resume',
-      '',
-      { continuationRun: run, codebaseId: codebase.id, quiet: true },
-      accepted
-    );
+    ownResumedRun(host, run, outcome => {
+      if (outcome.ok) accepted(run.id);
+    });
   return {
     accepted,
     releaseImages,
@@ -654,13 +647,11 @@ test('a restart failure allows failed nodes to execute on ordinary resume', asyn
 });
 
 // One signal per stage, alternating: both signals install the same handler, so each
-// stage needs one interruption and each signal still runs in two stages.
+// stage needs one interruption and each signal runs at least once.
 const alternatingSignal = (index: number): 'SIGINT' | 'SIGTERM' =>
   index % 2 === 0 ? 'SIGINT' : 'SIGTERM';
 
-for (const [index, stage] of (
-  ['admission', 'restart', 'credentials', 'conversation'] as const
-).entries()) {
+for (const [index, stage] of (['admission', 'restart', 'credentials'] as const).entries()) {
   test.each([alternatingSignal(index)])(
     `resume interruption during ${stage} fails the admitted run on %s`,
     async signal => {
@@ -685,13 +676,13 @@ for (const [index, stage] of (
             await block();
             return restart(id);
           });
-        } else if (stage === 'credentials') {
+        } else {
           f.auth.mockImplementation(async (...args) => {
             if (typeof args[2] === 'object' && args[2]?.execContext?.kind === 'container')
               await block();
             return NO_NOTES;
           });
-        } else watch(spyOn(launch, 'recordConversationLaunch')).mockImplementationOnce(block);
+        }
         const pending = f.command(candidate).catch(error => error);
         try {
           await entered.promise;
@@ -703,8 +694,7 @@ for (const [index, stage] of (
         }
         const error = await pending;
         expect(error).toBeInstanceOf(Error);
-        const interruption = { message: `Resume preparation interrupted (${signal})` };
-        expect(error).toMatchObject({ cause: interruption });
+        expect((error as Error).message).toContain(`Resume interrupted (${signal})`);
         expect(f.resume).toHaveBeenCalledTimes(stage === 'admission' ? 0 : 1);
         const failed = await f.store.getWorkflowRun(candidate.id);
         expect(failed?.status).toBe('failed');
@@ -727,73 +717,53 @@ for (const [index, stage] of (
   );
 }
 
-test.each(['SIGINT', 'SIGTERM'] as const)(
-  'resume interruption while taking the lease leaves the run paused on %s',
-  async signal => {
+test.each(['before its first node', 'during a node'] as const)(
+  'a signal %s fails the admitted run under its claim',
+  async moment => {
     await fixture(async f => {
-      const candidate = await f.paused('approved');
-      const baseline = process.listeners(signal);
-      const entered = Promise.withResolvers<void>();
-      const finish = Promise.withResolvers<void>();
-      const start = OwnedRunLease.prototype.start;
-      watch(spyOn(OwnedRunLease.prototype, 'start')).mockImplementationOnce(async function (
-        this: OwnedRunLease,
-        runId
-      ) {
-        entered.resolve();
-        await finish.promise;
-        return start.call(this, runId);
-      });
-      const pending = f.command(candidate).catch(error => error);
-      try {
-        await entered.promise;
-        const handlers = process.listeners(signal).filter(handler => !baseline.includes(handler));
+      const candidate = await f.paused();
+      const baseline = process.listeners('SIGTERM');
+      const exited = Promise.withResolvers<void>();
+      watch(spyOn(process, 'exit')).mockImplementation((() => exited.resolve()) as never);
+      const fail = watch(spyOn(f.store, 'failWorkflowRun'));
+      const interrupt = async () => {
+        const handlers = process
+          .listeners('SIGTERM')
+          .filter(handler => !baseline.includes(handler));
         expect(handlers).toHaveLength(1);
-        handlers[0]?.(signal);
-      } finally {
-        finish.resolve();
+        handlers[0]?.('SIGTERM');
+        await exited.promise;
+      };
+      if (moment === 'during a node') {
+        const execute = f.execute.getMockImplementation()!;
+        f.execute.mockImplementationOnce(async (...args) => {
+          await interrupt();
+          return execute(...args);
+        });
+      } else {
+        const resume = f.host.engine.resume.bind(f.host.engine);
+        watch(spyOn(f.host.engine, 'resume')).mockImplementationOnce(input =>
+          resume({
+            ...input,
+            prepareExecution: async run => {
+              const prepared = await input.prepareExecution!(run);
+              await interrupt();
+              return prepared;
+            },
+          })
+        );
       }
-      expect(await pending).toMatchObject({
-        message: `Resume preparation interrupted (${signal})`,
-      });
-      const untouched = await f.store.getWorkflowRun(candidate.id);
-      expect(untouched?.status).toBe('paused');
-      expect(untouched?.metadata).toEqual(candidate.metadata);
-      expect(f.resume).not.toHaveBeenCalled();
-      expect(f.execute).not.toHaveBeenCalled();
-      expect(f.destroy).not.toHaveBeenCalled();
-      expect(process.listeners(signal)).toEqual(baseline);
-      await f.command(candidate);
-      expect(f.apply).toHaveBeenCalledTimes(1);
+      // The process exits before the execution settles, so nothing waits for the command.
+      void f.command(candidate).catch(() => undefined);
+      await exited.promise;
+      const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
+      expect(typeof claim).toBe('string');
+      expect(claim).not.toBe(executionClaim(candidate.metadata));
+      expect(fail.mock.calls[0]?.[2]).toMatchObject({ exitReason: 'process_terminated' });
+      expect((await f.store.getWorkflowRun(candidate.id))?.status).toBe('failed');
     });
   }
 );
-
-test('a signal during an admitted container resume fails the run under its claim', async () => {
-  await fixture(async f => {
-    const candidate = await f.paused();
-    const baseline = process.listeners('SIGTERM');
-    const exited = Promise.withResolvers<void>();
-    watch(spyOn(process, 'exit')).mockImplementation((() => exited.resolve()) as never);
-    const fail = watch(spyOn(f.store, 'failWorkflowRun'));
-    const execute = f.execute.getMockImplementation()!;
-    f.execute.mockImplementationOnce(async (...args) => {
-      const handlers = process.listeners('SIGTERM').filter(handler => !baseline.includes(handler));
-      expect(handlers).toHaveLength(1);
-      handlers[0]?.('SIGTERM');
-      await exited.promise;
-      return execute(...args);
-    });
-    // The signal keeps the execution unsettled until the process exits, so the command never returns.
-    void f.command(candidate).catch(() => undefined);
-    await exited.promise;
-    const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
-    expect(typeof claim).toBe('string');
-    expect(claim).not.toBe(executionClaim(candidate.metadata));
-    expect(fail.mock.calls[0]?.[2]).toMatchObject({ exitReason: 'process_terminated' });
-    expect((await f.store.getWorkflowRun(candidate.id))?.status).toBe('failed');
-  });
-});
 
 test('a held write-back claim with no recorded outcome fails the run and keeps the overlay', async () => {
   await fixture(async f => {

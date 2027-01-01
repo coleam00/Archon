@@ -60,14 +60,12 @@ function markComposedNode(node: DagNode, patch: ComposedNodeMeta): void {
     attachComposedMeta(node, {
       ...patch,
       includes: [...patch.includes],
-      ...(patch.boundaries !== undefined ? { boundaries: cloneBoundaries(patch.boundaries) } : {}),
+      boundaries: cloneBoundaries(patch.boundaries),
     });
   } else {
     if (patch.blockSessionStart === true) existing.blockSessionStart = true;
     existing.includes = [...patch.includes, ...existing.includes];
-    if (patch.boundaries !== undefined) {
-      existing.boundaries = [...cloneBoundaries(patch.boundaries), ...(existing.boundaries ?? [])];
-    }
+    existing.boundaries = [...cloneBoundaries(patch.boundaries), ...existing.boundaries];
   }
   narrowForwarded(node, existing, patch.forwarded);
   // A loop_group body node was authored in the same file and reads the same inputs, so
@@ -119,7 +117,7 @@ function bodyComposedMeta(patch: ComposedNodeMeta, body: DagNode): ComposedNodeM
     ...(patch.pack !== undefined ? { pack: patch.pack } : {}),
     ...(patch.inputs !== undefined ? { inputs: patch.inputs } : {}),
     ...(patch.forwarded !== undefined ? { forwarded: patch.forwarded } : {}),
-    ...(patch.boundaries !== undefined ? { boundaries: patch.boundaries.map(bodyBoundary) } : {}),
+    boundaries: patch.boundaries.map(bodyBoundary),
   };
 }
 
@@ -147,7 +145,6 @@ interface InlineScope {
   rename: (id: string) => string;
   parentDeps: string[];
   entryTriggerRules: ComposedBlockBoundary['entryTriggerRules'];
-  hasActivationBoundary: boolean;
   resolvedInputs: Record<string, JsonValue>;
   resumeInputs: ReadonlyMap<string, string>;
   /** Names in `resolvedInputs` forwarded implicitly from the includer's `$INPUTS`. */
@@ -357,7 +354,6 @@ function inlineScope(
     rename: id => (childTopLevelIds.has(id) ? prefix + id : id),
     parentDeps,
     entryTriggerRules: [firstEntryTriggerRule, ...remainingEntryTriggerRules],
-    hasActivationBoundary: parentDeps.length > 0 || includeNode.when !== undefined,
     resolvedInputs: valueInputs,
     resumeInputs,
     forwarded,
@@ -454,7 +450,7 @@ function composedMeta(scope: InlineScope, cn: DagNode, wasEntry: boolean): Compo
     ...(Object.keys(resolvedInputs).length > 0 ? { inputs: { ...resolvedInputs } } : {}),
     ...(scope.forwarded.length > 0 ? { forwarded: [...scope.forwarded] } : {}),
     ...(scope.sessionColdIds.has(cn.id) ? { blockSessionStart: true as const } : {}),
-    ...(scope.hasActivationBoundary ? { boundaries: [blockBoundary(scope, cn, wasEntry)] } : {}),
+    boundaries: [blockBoundary(scope, cn, wasEntry)],
   };
 }
 

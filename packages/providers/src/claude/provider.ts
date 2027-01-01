@@ -69,7 +69,7 @@ import {
   readClaudePluginInventory,
   withPluginScopeCheck,
 } from './plugins';
-import type { SETTING_SOURCES } from '@archon/paths/skills';
+import type { SettingSource } from '@archon/paths/skills';
 import { ClaudeFirstEventTimeoutError, thrownErrorChunks } from './failure';
 import { applyNodeConfig, isWorkflowNode } from './node-config';
 import { requireMcpConnections } from '../mcp/readiness';
@@ -307,7 +307,7 @@ function buildBaseClaudeOptions(
   run: QueryRun,
   env: NodeJS.ProcessEnv,
   cliPath: string | undefined,
-  settingSources: (typeof SETTING_SOURCES)[number][]
+  settingSources: SettingSource[]
 ): Options {
   const isJsExecutable = shouldPassNoEnvFile(cliPath);
   getLog().debug({ cliPath: cliPath ?? null, isJsExecutable }, 'claude.subprocess_env_file_flag');

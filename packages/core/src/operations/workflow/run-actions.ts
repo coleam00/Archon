@@ -9,6 +9,7 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { startAgainOf } from '@archon/workflows/schemas/restart-from';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
   capturedSourceFailureMessage,
@@ -21,7 +22,6 @@ import {
   type IWorkflowStore,
 } from '@archon/workflows/store';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { restartRefusalOf } from '../../workflows/run-restart';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
@@ -192,13 +192,13 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 
 /**
  * The command that starts a run again from its record (`archon workflow restart`), fresh,
- * without its completed nodes, or none when its record refuses a restart (`restartRefusalOf`):
+ * without its completed nodes, or none when its record refuses a restart (`startAgainOf`):
  * a `workflow:` sub-run, a run on a pull request's head, or an unreadable source record.
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return restartRefusalOf(run) === undefined
+  return startAgainOf(run).from === 'record'
     ? spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)
     : undefined;
 }

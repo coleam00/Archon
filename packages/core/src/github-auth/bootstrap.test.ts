@@ -24,11 +24,8 @@ const github = Bun.serve({
 });
 afterAll(() => github.stop(true));
 import { loadGitHubAppConfig } from './config';
-import {
-  initializeWorkflowGitHubAppAuth,
-  registerGitHubAppAuthProvider,
-  createWorkflowDeps,
-} from '../workflows/store-adapter';
+import { initializeWorkflowGitHubAppAuth, registerGitHubAppAuthProvider } from './process-app';
+import { createWorkflowDeps } from '../workflows/store-adapter';
 
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
   .privateKey.export({

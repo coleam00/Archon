@@ -807,9 +807,7 @@
     ],
     "packages/core/src/workflows/store-adapter.ts": [
       "completedRunWorktreeDeps",
-      "createWorkflowStore",
-      "initializeWorkflowGitHubAppAuth",
-      "registerGitHubAppAuthProvider"
+      "createWorkflowStore"
     ],
     "packages/git/src/index.ts": [
       "CanonicalRepoPathUnavailableError",
@@ -977,12 +975,10 @@
       "isWSL",
       "loadArchonEnv",
       "logArchonPaths",
-      "markTierNoticeShown",
       "parseLatestRelease",
       "parseOwnerRepo",
       "projectKeyForCodebase",
       "projectKeyForStorageRoot",
-      "readTierNoticeState",
       "refreshCompiledInstallManifest",
       "resetTelemetryId",
       "resolveProjectStorageKey",

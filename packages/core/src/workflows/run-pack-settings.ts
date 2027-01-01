@@ -8,11 +8,11 @@ import {
   frozenPackSettingsSource,
   type FrozenPackSettings,
 } from '@archon/workflows/workflow-source';
+import { insideGit } from './checkout-definitions';
 import {
   type BindingDefinitionsDeps,
   bindingDefinitionsPlan,
   DefinitionSourceError,
-  insideGit,
   withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';

@@ -238,6 +238,7 @@ const read: ItemRead = {
   },
   workOrder: null,
   dependsOn: [],
+  pullRequest: null,
   merged: {
     change: 'https://github.com/acme/web/pull/12',
     commit: null,

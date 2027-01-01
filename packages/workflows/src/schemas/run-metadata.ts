@@ -627,8 +627,8 @@ export function readSourceRelease(
 export const RUN_DISPATCH_METADATA_KEY = 'dispatch';
 
 export const runDispatchMetadataSchema = z.object({
-  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and
-   *  repos where auto-detection failed), which is why absence is carried by the key. */
+  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and repos
+   *  where auto-detection failed); only a prepared start's record lacks it (`dispatch-source`). */
   base_branch: z.string(),
   /** Discovery source, for run attribution and telemetry categorization. */
   source: workflowSourceSchema.optional(),
@@ -652,9 +652,9 @@ export const runDispatchMetadataSchema = z.object({
   inputs_resolved: z.literal(true).optional(),
   /**
    * Names of the inputs the run was supplied with (`--input`, `runStart`'s `inputs`, a
-   * parent's `with:`), as opposed to the pack settings and declared defaults `inputs` also
-   * holds. A re-run restores only these, so an unsupplied input keeps taking its default.
-   * Absent on rows from older builds.
+   * parent's `with:`, the superseded run's), as opposed to the pack settings and declared
+   * defaults `inputs` also holds. A re-run and a superseding run restore only these, so an
+   * unsupplied input keeps taking its default. Absent when there are none, and on older rows.
    */
   supplied_inputs: z.array(z.string()).optional(),
 });

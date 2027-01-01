@@ -7,7 +7,7 @@ export async function GET(): Promise<Response> {
   const catalog: PluginCatalog = {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
-    plugins: plugins.map(({ id, manifest, official, archived, pushedAt }) => ({
+    plugins: plugins.map(({ id, manifest, official, archived, pushedAt, published }) => ({
       id,
       kind: manifest.kind,
       name: manifest.name,
@@ -15,6 +15,7 @@ export async function GET(): Promise<Response> {
       official,
       archived,
       archon: manifest.compatibility?.archon ?? null,
+      problems: published.problems,
       pushedAt,
     })),
   };

@@ -11,6 +11,11 @@ type RawMessage = Pick<
 
 import type { ProviderEvent } from '../lib/provider-events';
 
+type MessageAttachments = components['schemas']['MessageAttachments'];
+
+/** A file sent with a user message, as the chat shows it. */
+export type MessageFile = Pick<MessageAttachments['files'][number], 'name' | 'size'>;
+
 export type MessageRole = components['schemas']['Message']['role'];
 
 export interface InlineToolCall
@@ -75,6 +80,8 @@ export interface Message {
   timestamp: RawMessage['created_at'];
   toolCalls: InlineToolCall[];
   error: InlineError | null;
+  /** Files sent with a user message; empty when there are none. */
+  files: MessageFile[];
   /** Framework category from metadata (e.g. workflow_dispatch_status, workflow_result). */
   category: string | null;
   /** Parsed workflowDispatch payload, if present on this message. */
@@ -94,7 +101,7 @@ export interface Message {
   engineNotice: boolean;
 }
 
-interface ParsedMetadata {
+interface ParsedMetadata extends Partial<Record<keyof MessageAttachments, unknown>> {
   error?: { message: string; classification?: string };
   toolCalls?: {
     name: string;
@@ -180,12 +187,25 @@ export function toMessage(raw: RawMessage): Message {
     timestamp: raw.created_at,
     toolCalls,
     error,
+    files: readFiles(meta.files),
     category: meta.category ?? null,
     dispatch,
     workflowResult,
     nodeText: readNodeText(meta.nodeText),
     engineNotice: meta.engineNotice === true,
   };
+}
+
+function readFiles(value: unknown): MessageFile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown): MessageFile[] => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    if (!('name' in entry) || !('size' in entry)) return [];
+    const { name, size } = entry;
+    return typeof name === 'string' && name.length > 0 && typeof size === 'number'
+      ? [{ name, size }]
+      : [];
+  });
 }
 
 function readNodeText(value: unknown): Message['nodeText'] {

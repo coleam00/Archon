@@ -6,6 +6,7 @@ name remains in place to avoid a mechanical move.
 ## Routes
 
 - `/console` → all runs
+- `/console/chat` → operator chat that belongs to no project
 - `/console/metrics` → overview cards declared by packs, over `?window=7d|30d|90d`
 - `/console/metrics/details` → one row per metric, with calibration boxes
 - `/console/plugins` → installed plugins with their updates, and the marketplace; an
@@ -20,6 +21,11 @@ name remains in place to avoid a mechanical move.
   when the forge plugin that claims the project's remote declares `repo.overview`
 - `/console/p/:projectId/r/:runId` → project-scoped run detail
 
+The run detail keeps its selection in the URL: `view`, `node` (empty for all nodes) and the
+chosen round of a loop, as one `loop` and one `round` parameter per loop, outermost first
+(`loop=outer&round=2&loop=inner&round=1`). The graph and the log both show that round; without
+it each loop shows its current round and the log shows the whole run.
+
 ## Ownership
 
 - Console API calls live in `skills/`.
@@ -30,12 +36,18 @@ name remains in place to avoid a mechanical move.
 
 ## Chat behavior
 
-The composer accepts up to five files of 10 MB each. A new conversation must be
-created with a text-only first message because conversation creation uses JSON;
-the UI asks the operator to attach files on the next turn.
+Attach files with the paperclip, by dropping them on the composer or by pasting
+them into it. All three apply the same limits: up to five files of 10 MB each.
+A sent message shows the name and size of each of its files. A new conversation
+must be created with a text-only first message because conversation creation uses
+JSON; the UI asks the operator to attach files on the next turn.
 
-On authenticated installations, the console requests the signed-in user's
-project conversation and sends the active identity with each turn. Solo
+The chat at `/console/chat` belongs to no project: it answers across projects, and
+starting a run from it leaves it there, while the run belongs to the project it names.
+Only `/setproject` moves it into a project, whose chat then lists it.
+
+On authenticated installations, the console requests only the signed-in user's
+conversations and sends the active identity with each turn. Solo
 installations operate without an identity.
 
 ## Persisted view preferences

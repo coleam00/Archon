@@ -74,7 +74,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
     rejectOptions(input.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
     // Every surface resumes through here, so a run whose checkout is gone is refused once,
     // before anything claims it.
-    assertResumeCheckoutExists(input.run);
+    await assertResumeCheckoutExists(this.deps.store, input.run);
     const continuation = await resolveContinuationWorkflow(this.deps, input.run, input.cwd);
     let workflow = continuation?.workflow;
     if (!workflow) {

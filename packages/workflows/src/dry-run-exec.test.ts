@@ -11,6 +11,7 @@ import { dryRunResultSchema, formatDryRunTrace } from './dry-run';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
+import * as execution from './dry-run/execution';
 import { processHasExited } from '@archon/paths/test-utils';
 import { nodeArtifactsListingSchema } from './schemas/node-artifact';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
@@ -55,6 +56,37 @@ describe('dry-run code execution', () => {
     });
     expect(result.outcome).toBe('completed');
     expect(String(run('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  test('gives executed code the commit the simulation started from', async () => {
+    const repo = temporaryDirectory();
+    const git = (...args: string[]) =>
+      String(
+        execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
+      );
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const start = git('rev-parse', 'HEAD').trim();
+    const result = await dryRunWorkflow({
+      cwd: repo,
+      execCode: true,
+      workflow: makeTestWorkflow({
+        name: 'start-commit',
+        nodes: [
+          {
+            id: 'change',
+            bash: 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work',
+          },
+          {
+            id: 'later',
+            bash: 'echo "$RUN_START_COMMIT|${RUN_START_COMMIT}"',
+            depends_on: ['change'],
+          },
+        ],
+      }),
+    });
+    expect(git('rev-parse', 'HEAD').trim()).not.toBe(start);
+    expect(result.trace.find(entry => entry.nodeId === 'later')?.output).toBe(`${start}|${start}`);
   });
 
   test('refuses a stubbed script whose resolved file disagrees with its runtime', async () => {
@@ -590,9 +622,20 @@ process.exit(9);`,
       expect(listing.first_failed_node).toBe('rounds.work');
     });
 
+    /** Bash that waits until `condition` holds, or gives up so that a regression fails its test. */
+    const waitUntil = (condition: string) =>
+      `while ! { ${condition}; } && [ $SECONDS -lt 10 ]; do sleep 0.05; done`;
+
+    /** Bash that lets a peer wait with `hasEnded` until the node `id` it runs for has ended. */
+    const announce = (id: string) => `printf %s "$NODE_SCRATCH_DIR" > "$STATE_DIR/${id}.scratch"`;
+
+    /** A node's scratch directory is removed only after its end is traced and a failure recorded. */
+    const hasEnded = (id: string) =>
+      `[ -s "$STATE_DIR/${id}.scratch" ] && [ ! -e "$(cat "$STATE_DIR/${id}.scratch")" ]`;
+
     const steps = [
-      { id: 'slow', bash: 'sleep 0.2; exit 1' },
-      { id: 'fast', bash: 'exit 1' },
+      { id: 'slow', bash: `${waitUntil(hasEnded('fast'))}; exit 1` },
+      { id: 'fast', bash: `${announce('fast')}; exit 1` },
     ];
 
     test.each([false, true])('names the first parallel failure (in loop: %s)', async inLoop => {
@@ -619,20 +662,33 @@ process.exit(9);`,
     });
 
     test('a wait in the same layer keeps checkout-guarded steps sequential', async () => {
-      const cwd = temporaryDirectory();
-      const guarded = steps.map(step => ({ ...step, mutates_checkout: false }));
-      await dryRunWorkflow({
-        cwd,
-        execCode: true,
-        workflow: makeTestWorkflow({
-          name: 'mixed-guards',
-          nodes: [
-            rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }]),
-            { ...reads, depends_on: ['rounds'] },
-          ],
-        }),
-      });
-      expect(listingAt(cwd).first_failed_node).toBe('rounds.slow');
+      const guarded = ['first', 'second'].map(id => ({
+        id,
+        bash: 'exit 1',
+        mutates_checkout: false,
+      }));
+      // Read as `second` is admitted, before anything is awaited: in parallel nothing has failed yet.
+      const failedBeforeSecond: (string | null)[] = [];
+      const original = execution.simulatedExecution;
+      const admitted = spyOn(execution, 'simulatedExecution').mockImplementation(
+        (node, ctx, invocation) => {
+          if (node.id === 'second') failedBeforeSecond.push(ctx.nodeOutcomes.firstFailedNode);
+          return original(node, ctx, invocation);
+        }
+      );
+      try {
+        await dryRunWorkflow({
+          cwd: temporaryDirectory(),
+          execCode: true,
+          workflow: makeTestWorkflow({
+            name: 'mixed-guards',
+            nodes: [rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }])],
+          }),
+        });
+      } finally {
+        admitted.mockRestore();
+      }
+      expect(failedBeforeSecond).toEqual(['rounds.first']);
     });
 
     test('keeps the first simulated failure after an all_done join accepts it', async () => {
@@ -672,7 +728,10 @@ process.exit(9);`,
             retry: { max_attempts: 1, on_error: 'all' },
             bash: 'printf x >> "$STATE_DIR/flaky.ran"; test "$(cat "$STATE_DIR/flaky.ran")" = xx && echo recovered',
           },
-          { id: 'slow-fail', bash: 'sleep 0.15; exit 1' },
+          {
+            id: 'slow-fail',
+            bash: `${waitUntil('[ "$(cat "$STATE_DIR/flaky.ran")" = xx ]')}; exit 1`,
+          },
           { ...reads, depends_on: ['flaky', 'slow-fail'] },
         ],
       });
@@ -686,9 +745,12 @@ process.exit(9);`,
           {
             id: 'retrying',
             retry: { max_attempts: 1, on_error: 'all' },
-            bash: 'printf x >> "$STATE_DIR/retry.ran"; if [ "$(cat "$STATE_DIR/retry.ran")" = xx ]; then sleep 0.25; fi; exit 1',
+            bash: `printf x >> "$STATE_DIR/retry.ran"; if [ "$(cat "$STATE_DIR/retry.ran")" = xx ]; then ${waitUntil(hasEnded('peer'))}; fi; exit 1`,
           },
-          { id: 'peer', bash: 'sleep 0.08; exit 1' },
+          {
+            id: 'peer',
+            bash: `${waitUntil('[ "$(cat "$STATE_DIR/retry.ran")" = xx ]')}; ${announce('peer')}; exit 1`,
+          },
           { ...reads, depends_on: ['retrying', 'peer'] },
         ],
       });
@@ -717,8 +779,16 @@ process.exit(9);`,
         workflow: makeTestWorkflow({
           name: 'guarded-parallel-sibling',
           nodes: [
-            { id: 'reader', bash: 'sleep 0.25; echo ok', mutates_checkout: false },
-            { id: 'writer', bash: 'sleep 0.05; echo x > stray.txt', mutates_checkout: false },
+            {
+              id: 'reader',
+              bash: `touch "$STATE_DIR/reading"; ${waitUntil('[ -e stray.txt ]')}; echo ok`,
+              mutates_checkout: false,
+            },
+            {
+              id: 'writer',
+              bash: `${waitUntil('[ -e "$STATE_DIR/reading" ]')}; echo x > stray.txt`,
+              mutates_checkout: false,
+            },
             { ...reads, depends_on: ['reader', 'writer'] },
           ],
         }),
@@ -798,8 +868,8 @@ process.exit(9);`,
       'reports a failing loop-group body before a slower failing sibling (group %s slow)',
       async (_order, groupFirst) => {
         const cwd = temporaryDirectory();
-        const failingGroup = rounds([{ id: 'work', bash: 'exit 1' }]);
-        const slowStep = { id: 'slow', bash: 'sleep 0.25; exit 1' };
+        const failingGroup = rounds([{ id: 'work', bash: `${announce('work')}; exit 1` }]);
+        const slowStep = { id: 'slow', bash: `${waitUntil(hasEnded('work'))}; exit 1` };
         const layer = groupFirst ? [failingGroup, slowStep] : [slowStep, failingGroup];
         await dryRunWorkflow({
           cwd,
@@ -819,42 +889,90 @@ process.exit(9);`,
       }
     );
 
-    test('keeps file order in the listing when two concurrent loop groups finish in reverse order', async () => {
+    const sharedIds = { first: ['a', 'b'], second: ['b', 'a'] };
+    const withWaits = { first: ['work', 'hold'], second: ['work', 'hold'] };
+    const firstWaits = { first: ['a', 'hold'], second: ['a', 'b'] };
+    test.each([
+      ['at the top level', 'first', sharedIds],
+      ['at the top level', 'second', sharedIds],
+      ['nested', 'first', sharedIds],
+      ['nested', 'second', sharedIds],
+      ['nested, each with a wait', 'first', withWaits],
+      ['nested, each with a wait', 'second', withWaits],
+      // `second` cannot end last here: a group with a wait starts after its peers without one.
+      ['nested, the first with a wait', 'first', firstWaits],
+    ] as const)(
+      'lists two loop groups %s in file order when %s ends last',
+      async (place, last, bodies) => {
+        const cwd = temporaryDirectory();
+        const nested = place !== 'at the top level';
+        const early = last === 'first' ? 'second' : 'first';
+        // The steps of the group that ends last wait for their namesakes in the other, and its
+        // completion check waits until the other group has ended.
+        const group = (id: 'first' | 'second') => ({
+          id,
+          loop_group: {
+            max_iterations: 1,
+            until_bash: id === last ? waitUntil(hasEnded(early)) : announce(id),
+            nodes: bodies[id].map(step => {
+              if (step === 'hold') return { id: step, wait: { attention: 'Continue?' } };
+              const ran = `"$STATE_DIR/${step}.ran"`;
+              return { id: step, bash: id === last ? waitUntil(`[ -e ${ran} ]`) : `touch ${ran}` };
+            }),
+          },
+        });
+        const groups = [group('first'), group('second')];
+        const result = await dryRunWorkflow({
+          cwd,
+          execCode: true,
+          stubs: bodies === sharedIds ? {} : { hold: { text: 'ok' } },
+          workflow: makeTestWorkflow({
+            name: 'two-concurrent-loop-groups',
+            nodes: nested
+              ? [rounds(groups), { ...reads, depends_on: ['rounds'] }]
+              : [...groups, { ...reads, depends_on: ['first', 'second'] }],
+          }),
+        });
+        const ended = result.trace.map(({ nodeId }) => nodeId);
+        expect(ended.filter(id => id === 'first' || id === 'second')).toEqual([early, last]);
+
+        const prefix = nested ? 'rounds.' : '';
+        const groupIds = [`${prefix}first`, `${prefix}second`];
+        const listed = listingAt(cwd).nodes.map(node => node.node_id);
+        expect(listed.filter(id => groupIds.includes(id))).toEqual(groupIds);
+        expect(listed.filter(id => groupIds.some(groupId => id.startsWith(`${groupId}.`)))).toEqual(
+          [
+            ...bodies.first.map(step => `${prefix}first.${step}`),
+            ...bodies.second.map(step => `${prefix}second.${step}`),
+          ]
+        );
+      }
+    );
+
+    test('lists a wait in a loop group in file order between the steps that run before it', async () => {
       const cwd = temporaryDirectory();
       await dryRunWorkflow({
         cwd,
         execCode: true,
+        stubs: { hold: { text: 'ok' } },
         workflow: makeTestWorkflow({
-          name: 'two-concurrent-loop-groups',
+          name: 'wait-between-steps',
           nodes: [
-            {
-              id: 'first',
-              loop_group: {
-                max_iterations: 1,
-                until_bash: 'true',
-                nodes: [{ id: 'work', bash: 'sleep 0.2; echo first' }],
-              },
-            },
-            {
-              id: 'second',
-              loop_group: {
-                max_iterations: 1,
-                until_bash: 'true',
-                nodes: [{ id: 'work', bash: 'echo second' }],
-              },
-            },
-            { ...reads, depends_on: ['first', 'second'] },
+            rounds([
+              { id: 'one', bash: 'true' },
+              { id: 'hold', wait: { attention: 'Continue?' } },
+              { id: 'two', bash: 'true' },
+            ]),
+            { ...reads, depends_on: ['rounds'] },
           ],
         }),
       });
-      const listing = listingAt(cwd);
-      expect(listing.first_failed_node).toBeNull();
-      expect(listing.nodes.map(node => node.node_id)).toEqual([
-        'first',
-        'second',
+      expect(listingAt(cwd).nodes.map(node => node.node_id)).toEqual([
+        'rounds',
         'reads',
-        'first.work',
-        'second.work',
+        'rounds.one',
+        'rounds.hold',
+        'rounds.two',
       ]);
     });
 

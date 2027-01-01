@@ -35,7 +35,8 @@ import type {
 } from './schemas';
 import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { SUBRUN_METADATA_KEYS, runInputsMetadata } from './schemas';
+import { SUBRUN_METADATA_KEYS } from './schemas';
+import { startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
@@ -177,7 +178,7 @@ export async function runChildWorkflow(
     const prepared = await prepareChildAiConfiguration(
       launch,
       workflow,
-      inputs.value,
+      inputs.value.inputs,
       source.value
     );
     if (prepared.stopped) return prepared.outcome;
@@ -188,6 +189,7 @@ export async function runChildWorkflow(
       workflow,
       parseWarnings,
       inputs: prepared.value.inputs,
+      given: inputs.value.given,
       prepared: prepared.value.config,
       placement: placement.value,
     });
@@ -409,17 +411,18 @@ async function guardChildAncestry(
 function resolveChildInputs(
   { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
-): ChildPhase<Record<string, JsonValue> | undefined> {
+): ChildPhase<ReturnType<typeof resolveCallerInputs>> {
   try {
-    const resolved = resolveCallerInputs(
-      inputs ?? {},
-      childWorkflow,
-      `Node '${nodeId}'`,
-      `sub-run workflow '${childWorkflow.name}'`,
-      // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-      { text: input, implied: childIndex !== undefined }
+    return proceed(
+      resolveCallerInputs(
+        inputs ?? {},
+        childWorkflow,
+        `Node '${nodeId}'`,
+        `sub-run workflow '${childWorkflow.name}'`,
+        // A fan-out item is always the child's message, also when `fan_out.as` names its input.
+        { text: input, implied: childIndex !== undefined }
+      )
     );
-    return proceed(Object.keys(resolved).length > 0 ? resolved : undefined);
   } catch (err) {
     return refuse((err as Error).message);
   }
@@ -428,12 +431,12 @@ function resolveChildInputs(
 async function prepareChildAiConfiguration(
   { deps, args, resolvedModelOverrides, runConfig }: ChildLaunch,
   childWorkflow: ResolvedWorkflow,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: Record<string, JsonValue>,
   childSource: PreparedWorkflowSource
 ): Promise<
   ChildPhase<{
     config: PreparedRunAiConfiguration;
-    inputs: Record<string, JsonValue> | undefined;
+    inputs: Record<string, JsonValue>;
   }>
 > {
   const { resumeChild } = args;
@@ -562,7 +565,9 @@ async function isolatedChildPlacement(
 
 interface ChildRunPlan extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
   readonly source: PreparedWorkflowSource;
-  readonly inputs: Record<string, JsonValue> | undefined;
+  readonly inputs: Record<string, JsonValue>;
+  /** The names in `inputs` that the parent gave, by `with:` or as the message. */
+  readonly given: readonly string[];
   readonly prepared: PreparedRunAiConfiguration;
   readonly placement: ChildPlacement;
 }
@@ -678,7 +683,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
 
 function childRunMetadata(
   { nodeId, childIndex, itemHash }: RunChildWorkflowArgs,
-  { prepared, inputs, placement }: ChildRunPlan
+  { prepared, inputs, given, placement }: ChildRunPlan
 ): Record<string, unknown> {
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: prepared.aiConfigurationSnapshot,
@@ -693,7 +698,7 @@ function childRunMetadata(
     // Named inputs (#2470): the CONTRACT-RESOLVED `with:` map (declared defaults
     // applied), stamped at spawn. The child's own run start layers its pack's settings
     // under it and rewrites the row's inputs with the result, which a cold resume reads.
-    ...(inputs !== undefined ? runInputsMetadata(inputs) : {}),
+    ...startInputsMetadata(inputs, given),
     ...(placement.isolationEnv ? childIsolationMetadata(placement.isolationEnv) : {}),
   };
 }

@@ -138,6 +138,7 @@ assert.deepEqual(
     official: false,
     archived: true,
     archon: null,
+    problems: [],
     pushedAt: '2024-02-01T00:00:00Z',
   }
 );

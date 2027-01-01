@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { dryRunResultSchema, type DryRunResult } from '@archon/workflows/dry-run';
-import { workflowDryRunCommand } from './workflow-run-owned';
+import { workflowDryRunCommand } from './workflow-dry-run';
 import { captureWorkflowCommand } from '../test-support/command';
 
 const roots: string[] = [];

@@ -60,9 +60,8 @@ export async function createCliWorkflowHost(
       await afterRunEnded(() => host, executorHost, execution?.onRunEndStarts)
     );
   };
-  const { createWorkflowDeps, initializeWorkflowGitHubAppAuth } = await import(
-    '@archon/core/workflows/store-adapter'
-  );
+  const { createWorkflowDeps } = await import('@archon/core/workflows/store-adapter');
+  const { initializeWorkflowGitHubAppAuth } = await import('@archon/core/github-auth/process-app');
   // Only a process that executes runs brings the App up, and so serves their credentials below;
   // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;

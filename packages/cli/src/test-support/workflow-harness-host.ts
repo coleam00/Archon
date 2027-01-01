@@ -113,6 +113,7 @@ export const listedRow = (run: WorkflowRun): ListedRunRow => ({
   codebase_name: null,
   item_key: null,
   item_project_key: null,
+  item_pull_request: null,
   item_title: null,
   platform_type: null,
   worker_platform_id: null,

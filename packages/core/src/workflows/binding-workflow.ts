@@ -18,6 +18,7 @@ import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
 import {
   messageInput,
+  messageText,
   missingInputsText,
   WorkflowInputContractError,
   type StartMessage,
@@ -26,12 +27,14 @@ import {
   findWorkflowLoadError,
   type ResolvedWorkflow,
   type WorkflowLoadResult,
+  type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 import { worktreeSettingFiles } from './run-pack-settings';
 
-export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
+/** The discovery entry a start runs, or why it starts nothing. */
+export type StartedWorkflow = WorkflowWithSource | { refused: string };
 
 /**
  * Without `discoveryCwd` the name resolves across every scope. With it, the workflow must
@@ -50,8 +53,8 @@ export function selectStartedWorkflow(
     workflowName,
     discovered.workflows.map(entry => entry.workflow)
   );
-  const scope = discovered.workflows.find(entry => entry.workflow === workflow)?.source;
-  if (workflow && (discoveryCwd === undefined || scope === 'project')) return { workflow };
+  const found = discovered.workflows.find(entry => entry.workflow === workflow);
+  if (found && (discoveryCwd === undefined || found.source === 'project')) return found;
   const loadError = findWorkflowLoadError(discovered.errors, workflowName);
   const failedToLoad = loadError && `workflow '${workflowName}' failed to load: ${loadError.error}`;
   if (discoveryCwd === undefined)
@@ -62,7 +65,7 @@ export function selectStartedWorkflow(
     refused:
       `workflow '${workflowName}' is not in the workflow source ${root}: Archon looked in ` +
       `${join(root, '.archon', 'workflows')}` +
-      (scope ? ` and found it only in the ${scope} scope` : '') +
+      (found ? ` and found it only in the ${found.source} scope` : '') +
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''
@@ -183,8 +186,29 @@ function startMessage(
 }
 
 /**
- * The binding's authored and event inputs, with the start's message in the input that takes
- * it, checked against the workflow's declared inputs and its pack's settings.
+ * The inputs this start takes over from the run it supersedes, without those it reads anew: the
+ * ones its item fills, and the one its own message fills.
+ */
+function inheritedInputs(
+  overrides: ResourceStartBindingIntent['startOverrides'],
+  workflow: Pick<ResolvedWorkflow, 'inputs'>
+): Record<string, JsonValue> {
+  const itemInputs = unsuppliedItemInputs(workflow, undefined);
+  const fromMessage =
+    messageText(startMessage(overrides)) === undefined
+      ? undefined
+      : messageInput(workflow.inputs)?.name;
+  return Object.fromEntries(
+    Object.entries(overrides?.takenOverInputs ?? {}).filter(
+      ([name]) => name !== fromMessage && !itemInputs.has(name)
+    )
+  );
+}
+
+/**
+ * The binding's authored and event inputs, over those it takes over, with the start's message
+ * in the input that takes it, checked against the workflow's declared inputs and its pack's
+ * settings.
  */
 export function resolveBindingInputs(
   intent: Pick<ResourceStartBindingIntent, 'eventInputs' | 'startOverrides'> & {
@@ -213,7 +237,11 @@ export function resolveBindingInputs(
     // checked against their declared types.
     return resolveInvocationInputs(
       workflow,
-      { ...intent.launch.inputs, ...intent.eventInputs },
+      {
+        ...inheritedInputs(intent.startOverrides, workflow),
+        ...intent.launch.inputs,
+        ...intent.eventInputs,
+      },
       startMessage(intent.startOverrides)
     );
   } catch (error) {

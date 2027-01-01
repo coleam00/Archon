@@ -114,7 +114,12 @@ describe('the run list as text', () => {
 
   it('prints each run its own whole item key and keeps later columns aligned', async () => {
     const LONG_KEY = 'acme/a-repository-name-longer-than-forty-chars#138';
-    const item = (key: string) => ({ project: 'acme', key, title: 'Not in the text' });
+    const item = (key: string) => ({
+      project: 'acme',
+      key,
+      title: 'Not in the text',
+      pullRequest: null,
+    });
     const listed = await text([
       run('run-long', { item: item(LONG_KEY) }),
       run('run-shrt', { item: item('acme/web#7') }),

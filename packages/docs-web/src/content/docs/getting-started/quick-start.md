@@ -11,7 +11,10 @@ This page takes you from nothing to a finished run in a git repository. The firs
 
 ## 1. Install an agent and Archon
 
-Install at least one agent and sign in: Claude Code (`curl -fsSL https://claude.ai/install.sh | bash`, then `claude /login`) or Codex (`npm install -g @openai/codex`, then `codex login`).
+Install at least one agent and sign in:
+
+- **Claude Code:** `curl -fsSL https://claude.ai/install.sh | bash`, then `claude /login`.
+- **Codex:** `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, or on Windows `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`. Then `codex login`.
 
 Then install Archon and the provider that connects it to that agent:
 

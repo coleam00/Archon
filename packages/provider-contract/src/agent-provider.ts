@@ -24,7 +24,7 @@ export const agentDefinitionSchema = z.object({
 
 export type AgentDefinition = z.infer<typeof agentDefinitionSchema>;
 
-export const settingSourcesSchema = z.array(z.enum(['project', 'user']));
+export const settingSourcesSchema = z.array(z.enum(['project', 'user', 'local']));
 
 export interface PiExtensionPosture {
   /** Load Pi's native user and project extensions. Enabled by default; extension
@@ -366,7 +366,7 @@ export interface NodeConfig {
   /**
    * Per-node override for Claude Code settingSources — which filesystem
    * setting sources the SDK loads (CLAUDE.md, skills, commands, agents).
-   * Overrides the assistant-level default; falls back to ['project', 'user']
+   * Overrides the assistant-level default; every source loads
    * when neither is set. Claude-only; other providers ignore it (the
    * dag-executor warns via the settingSources capability axis).
    */

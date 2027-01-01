@@ -1,4 +1,5 @@
 import { resumeOwned } from '../test-support/resume-owned';
+import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import {
   recordCapturedSourceCalls,
   CAPTURED_SOURCE_ROOTS,
@@ -7,6 +8,7 @@ import {
 } from '../test-support/workflow-command-harness';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { tmpdir } from 'node:os';
 
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 
@@ -67,6 +69,7 @@ describe('ownResumedRun — continuation and capture ownership (#2646)', () => {
       });
       const frozenContinuation = {
         workflow: frozen,
+        source: 'project' as const,
         roots: CAPTURED_SOURCE_ROOTS,
         workflows: [{ workflow: frozen, source: 'project' as const }],
         errors: [],
@@ -75,7 +78,12 @@ describe('ownResumedRun — continuation and capture ownership (#2646)', () => {
         .mockResolvedValueOnce(frozenContinuation)
         .mockResolvedValueOnce(frozenContinuation);
       (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        preCreatedRun: { id: 'run-prior', workflow_name: 'review-block' },
+        preCreatedRun: makeContinuationRun({
+          id: 'run-prior',
+          workflow_name: 'review-block',
+          status: 'running',
+          working_path: tmpdir(),
+        }),
         priorCompletedNodes: new Map([['node-a', 'done']]),
       });
       (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({

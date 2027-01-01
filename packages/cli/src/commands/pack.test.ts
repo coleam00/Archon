@@ -2,6 +2,7 @@
  * `archon pack bindings` against a minimal fixture pack, discovered from a real project
  * folder: what it writes is read back with the schemas of the loaders that consume it.
  */
+import * as codebaseDb from '@archon/core/db/codebases';
 import { closeDatabase } from '@archon/core/db/connection';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -22,11 +23,18 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
 import { getEventsPath } from '@archon/core/workflows/event-files';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { readOrderBindings } from '@archon/core/workflows/trigger-files';
-import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
+import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
+import {
+  readAsksSettledBindings,
+  readOnBindings,
+  runEndStarts,
+} from '@archon/core/workflows/run-ended';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 /** The run-ended bindings that read in `directory`. */
 const runEndedIn = async (directory: string) =>
@@ -43,7 +51,10 @@ import { packCommand, type PackBindingsOptions } from './pack';
 import { appliedJson } from './pack-apply';
 import { fileText } from './pack-generated';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
-import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  type SourceReceiptAcceptance,
+  triggerConfigSchema,
+} from '@archon/workflows/schemas/resource-start';
 import {
   installedScheduleInterval,
   listNativeSchedules,
@@ -1060,20 +1071,31 @@ ${extra}`;
     });
   });
 
-  it('leaves another repository of the same pack alone', async () => {
-    await asKnownUser();
-    await writePack(RUN_ENDED_DECLARATION);
-    await packCommand(
-      'bindings',
-      ['fixture'],
-      options({ apply: true, repo: 'git.example.com/acme/other' })
-    );
-    const other = await registered();
-    await packCommand('bindings', ['fixture'], options({ apply: true }));
-    const both = await registered();
-    expect(both).toHaveLength(4);
-    for (const name of other) expect(both).toContain(name);
-  });
+  it.each([
+    ['has a remote for each', true],
+    ['has no remotes that can be read', false],
+  ])(
+    'leaves another repository of the same pack alone when the checkout %s',
+    async (_case, readable) => {
+      await asKnownUser();
+      await writePack(RUN_ENDED_DECLARATION);
+      if (readable) {
+        git(root, 'init', '-q', cwd);
+        git(cwd, 'remote', 'add', 'origin', 'https://git.example.com/acme/widgets');
+        git(cwd, 'remote', 'add', 'upstream', 'https://git.example.com/acme/other');
+      }
+      await packCommand(
+        'bindings',
+        ['fixture'],
+        options({ apply: true, repo: 'git.example.com/acme/other' })
+      );
+      const other = await registered();
+      await packCommand('bindings', ['fixture'], options({ apply: true }));
+      const both = await registered();
+      expect(both).toHaveLength(4);
+      for (const name of other) expect(both).toContain(name);
+    }
+  );
 
   it('refuses a hand-written file at a path it writes, writing nothing, and takes it over with --force', async () => {
     await asKnownUser();
@@ -2116,6 +2138,83 @@ ${more}`;
     });
   });
 
+  it('keeps what the operator chose when the repository was renamed', async () => {
+    const { schedules } = scheduler();
+    git(root, 'init', '-q', cwd);
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/widgets');
+    await writePack(`${PACK}  labelled:
+    workflow: fixture-sweep
+    resource: labelled
+    overlap: queue
+    event: { kind: label.changed, actions: [added] }
+`);
+    await apply(schedules, { out: undefined, schedule: true, labellers: 'alice' });
+    expect(await firedFiles(schedules)).toHaveLength(2);
+    const [drain] = await readdir(join(root, 'home', 'triggers'));
+    await captureCli(['trigger', 'remove', basename(drain ?? '', '.json'), '--cwd', cwd]);
+
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/new-owner/widgets');
+    const result = await appliedOf(() =>
+      apply(schedules, { repo: 'github.com/new-owner/widgets', out: undefined, json: true })
+    );
+
+    expect(result.left.map(({ name }) => name)).toEqual([
+      expect.stringContaining('new-owner-widgets-follow-up'),
+    ]);
+    expect(await readdir(join(root, 'home', 'triggers'))).toEqual([]);
+    const folder = join(root, 'home', 'bindings', 'new-owner', 'widgets');
+    expect((await firedFiles(schedules)).map(file => dirname(file))).toEqual([folder, folder]);
+    const events = Object.entries(await tree(join(getEventsPath(), 'bindings')));
+    expect(events.map(([name]) => name)).toEqual([
+      expect.stringContaining('new-owner-widgets-labelled'),
+      expect.stringContaining('new-owner-widgets-opened'),
+    ]);
+    expect(JSON.parse(events[0]?.[1].toString() ?? '')).toMatchObject({
+      settings: { labellers: ['alice'] },
+    });
+  });
+
+  it('refuses while a timer fires an edited file of the old name, until that timer is removed', async () => {
+    const { schedules } = scheduler();
+    git(root, 'init', '-q', cwd);
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/widgets');
+    await writePack(UPDATED);
+    await apply(schedules, { out: undefined, schedule: true });
+    const [old = ''] = await firedFiles(schedules);
+    const document = JSON.parse(await readFile(old, 'utf8')) as { schedule: object };
+    const edited = fileText({
+      ...document,
+      schedule: { ...document.schedule, intervalSeconds: 86400 },
+    });
+    await writeFile(old, edited);
+    await apply(schedules, { out: undefined });
+
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/new-owner/widgets');
+    const applyRenamed = () =>
+      appliedOf(() =>
+        apply(schedules, { repo: 'github.com/new-owner/widgets', out: undefined, json: true })
+      );
+    await expect(applyRenamed()).rejects.toThrow(
+      `archon trigger schedule remove --config ${shellWord(old)}`
+    );
+    expect(await intervalFiring(schedules, old)).toBe(86400);
+
+    await captureCommand({}, async () =>
+      scheduleTimer({
+        operation: 'remove',
+        config: triggerConfigSchema.parse(JSON.parse(edited)),
+        configPath: old,
+        schedules,
+        assertKnownRunAsUser: async () => {},
+      })
+    );
+    const { timers, out: copies } = await applyRenamed();
+    // Nothing runs at the pack's own rate until the operator schedules the new file.
+    expect(await firedFiles(schedules)).toEqual([]);
+    expect(timers.left).toHaveLength(1);
+    expect(copies.edited.map(({ file }) => file)).toEqual([old]);
+  });
+
   it('reports a new timer without --schedule and installs nothing', async () => {
     const { calls, definitions, schedules } = scheduler();
     await writePack(UPDATED);
@@ -2125,6 +2224,145 @@ ${more}`;
     expect(logSpy.mock.calls.flat().join('\n')).toContain(
       `new timer, not scheduled: archon trigger schedule install --config ${shellWord(join(out, await fileFor('sweep')))}`
     );
+  });
+});
+
+describe('archon pack bindings --apply after the repository was renamed', () => {
+  const triggers = () => join(root, 'home', 'triggers');
+  const NEW_REPO = 'git.example.com/new-owner/widgets';
+
+  /** The checkout registered as acme/widgets, with the pack's rules applied for it. */
+  async function applied(extra: Partial<PackBindingsOptions> = {}) {
+    await asKnownUser();
+    await writePack(RUN_ENDED_DECLARATION);
+    git(root, 'init', '-q', cwd);
+    const url = 'https://git.example.com/acme/widgets';
+    git(cwd, 'remote', 'add', 'origin', url);
+    const project = await codebaseDb.createCodebase({
+      name: 'acme/widgets',
+      repository_url: url,
+      default_cwd: cwd,
+    });
+    await packCommand('bindings', ['fixture'], options({ apply: true, ...extra }));
+    return project;
+  }
+  const rename = ({ id }: { id: string }) =>
+    codebaseDb.renameCodebase(id, 'new-owner/widgets', 'new-owner/widgets');
+  const applyRenamed = (extra: Partial<PackBindingsOptions> = {}) =>
+    appliedOf(() =>
+      packCommand(
+        'bindings',
+        ['fixture'],
+        options({ apply: true, json: true, repo: NEW_REPO, ...extra })
+      )
+    );
+
+  /** The starts the end of `fixture-plan` makes on an item of the project, by the rules there now. */
+  async function endStage(runId: string) {
+    const projectKeyOf = (path: string) => registeredProjectKeyForPath(path, codebaseDb);
+    const projectKey = await projectKeyOf(cwd);
+    const { bindings } = await readOnBindings(triggers());
+    const { receipts } = await runEndStarts(
+      bindings,
+      {
+        run: { id: runId, item_id: 'item-1', workflow_name: 'fixture-plan' } as WorkflowRun,
+        declaredInputs: ['issue'],
+        outcomeForm: { kind: 'enum', values: ['planned', 'blocked'] },
+        outcome: { kind: 'enum', value: 'planned' },
+        result: { plan: 'p' },
+        inputs: { issue: 'i' },
+      },
+      {
+        triggersDirectory: triggers,
+        getItem: async id => ({ id, key: 'issue-1', projectKey }) as WorkflowItem,
+        projectKeyOf,
+        endedCheckout: () => Promise.reject(new Error('no checkout here')),
+        readItemAnswers: () => Promise.reject(new Error('no answers here')),
+      }
+    );
+    return receipts;
+  }
+  const resourceOf = ({ bindings }: SourceReceiptAcceptance) =>
+    bindings.map(({ resource }) => resource);
+
+  it('the end of a stage starts the next one once, and the plan lists the old rules before anything changes', async () => {
+    // The default --out holds the repository's name, so the new set goes to another folder.
+    const project = await applied({ out: undefined });
+    const old = (await readdir(triggers())).sort();
+    expect((await endStage('run-1')).map(resourceOf)).toEqual([
+      ['fixture:git.example.com/acme/widgets:build'],
+    ]);
+    await rename(project);
+
+    const home = join(root, 'home');
+    const files = async () =>
+      (await readdir(home, { recursive: true })).filter(name => name.endsWith('.json')).sort();
+    const before = await files();
+    const planned = await applyRenamed({ out: undefined, dryRun: true });
+    expect(planned.renamed.map(({ from }) => from).sort()).toEqual(old);
+    expect(planned.unchecked).toContain('waitingStarts');
+    expect(await files()).toEqual(before);
+
+    const { renamed, out: copies } = await applyRenamed({ out: undefined });
+    expect(renamed).toEqual(planned.renamed);
+    expect((await readdir(triggers())).sort()).toEqual(renamed.map(({ to }) => to).sort());
+    expect(copies.renamed).toEqual(renamed);
+    expect(await readdir(join(home, 'bindings', 'acme', 'widgets'))).toEqual([]);
+    expect((await endStage('run-2')).map(resourceOf)).toEqual([
+      ['fixture:git.example.com/new-owner/widgets:build'],
+    ]);
+  });
+
+  it('changes no active rule without --apply', async () => {
+    const project = await applied({ out: undefined });
+    const rules = async () =>
+      Promise.all(
+        (await readdir(triggers()))
+          .sort()
+          .map(async name => [name, await readFile(join(triggers(), name), 'utf8')])
+      );
+    const before = await rules();
+    await rename(project);
+    await packCommand('bindings', ['fixture'], options({ repo: NEW_REPO, out: undefined }));
+    expect(await rules()).toEqual(before);
+    expect((await endStage('run-1')).map(resourceOf)).toEqual([
+      ['fixture:git.example.com/acme/widgets:build'],
+    ]);
+  });
+
+  it('removes the old rules of an install that already applied under the new name', async () => {
+    const project = await applied();
+    const old = new Map<string, string>();
+    for (const name of await readdir(triggers()))
+      old.set(name, await readFile(join(triggers(), name), 'utf8'));
+    await rename(project);
+    await applyRenamed();
+    for (const [name, text] of old) await writeFile(join(triggers(), name), text);
+
+    const { removed, unchanged } = await applyRenamed();
+    expect(removed.sort()).toEqual([...old.keys()].sort());
+    expect((await readdir(triggers())).sort()).toEqual([...unchanged].sort());
+  });
+
+  it('names a start that still waits under an old rule', async () => {
+    const project = await applied();
+    const [receipt] = await endStage('run-1');
+    if (receipt === undefined) throw new Error('no start matched');
+    const store = createWorkflowStore();
+    await store.acceptStartReceipt(receipt);
+    const [waiting] = await store.listHeldStarts();
+    await rename(project);
+
+    const result = await applyRenamed();
+    const [bindingId] = receipt.bindings.map(binding => binding.bindingId);
+    expect(result.waiting).toEqual([
+      {
+        startId: waiting?.startId ?? '',
+        workflow: 'fixture-build',
+        item: 'issue-1',
+        rule: `${bindingId ?? ''}.json`,
+      },
+    ]);
   });
 });
 

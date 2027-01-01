@@ -93,13 +93,14 @@ export async function dispatchAgentNode(
   );
   const resumeSessionId = session.resumeSessionId;
 
-  // Execute with retry for transient failures. AI nodes get the
-  // default 2 transient retries; the shared loop applies the same
-  // backoff + FATAL-never-retried semantics as deterministic nodes.
+  // Execute with retry. AI nodes get a default without `retry:` (2 transient
+  // retries, one fresh attempt after an answer that missed its format); the shared loop
+  // applies the same backoff + FATAL-never-retried semantics as deterministic nodes.
   // `mutates_checkout: false` (#2771) is asserted OUTSIDE the retry loop:
   // the snapshot covers every attempt, and a violation fails the node
   // without offering retry another chance to mutate. A failed attempt's change
-  // that the retry put back is not a violation: it is no longer in the checkout.
+  // that the retry put back is not a violation: it is no longer in the checkout. A change
+  // the retry kept, as after an answer that missed its format, is one.
   const checkoutExcludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
   const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
   const checkout = await AttemptCheckout.note(ctx, ctx.stepNamePrefix + node.id);

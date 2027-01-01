@@ -6,37 +6,7 @@ import { makeContinuationRun } from '../test-support/workflow-continuation-fixtu
 import { resumeOwned } from '../test-support/resume-owned';
 import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
 import { WorkflowNotResumableError, WorkflowResourceBusyError } from '@archon/workflows/store';
-import { supersedingRefusal, pendingDurableWait } from './workflow-wait-continuation';
-
-describe('supersedingRefusal', () => {
-  it("counts a collision on the loop's own run, directly or as a cause, and no other run's", () => {
-    const collision = new RunLiveOwnerAlreadyOwnedError('run-wait', '/run.sock');
-    expect(supersedingRefusal(collision, 'run-wait')?.kind).toBe('live_owner');
-    expect(
-      supersedingRefusal(new Error('Cannot resume workflow', { cause: collision }), 'run-wait')
-        ?.kind
-    ).toBe('live_owner');
-    expect(supersedingRefusal(collision, 'run-other')).toBeUndefined();
-  });
-
-  it('counts a claim lost to a running row', () => {
-    const lost = new Error('Cannot resume workflow', {
-      cause: new WorkflowNotResumableError('run-wait', 'running'),
-    });
-    expect(supersedingRefusal(lost, 'run-wait')?.kind).toBe('already_continuing');
-  });
-
-  it.each(['cancelled', 'failed', 'completed'] as const)(
-    "treats a lost claim on the loop's own wait as superseded at any status (%s)",
-    status => {
-      const lost = new Error('Cannot resume workflow', {
-        cause: new WorkflowNotResumableError('run-wait', status),
-      });
-      expect(supersedingRefusal(lost, 'run-wait')?.kind).toBe('not_resumable');
-      expect(supersedingRefusal(lost, 'run-other')).toBeUndefined();
-    }
-  );
-});
+import { pendingDurableWait } from './workflow-wait-continuation';
 
 describe("ownResumedRun — a lost claim on the loop's own wait", () => {
   // A waker (`workflow wake`, a server) admits and completes the run between this loop's

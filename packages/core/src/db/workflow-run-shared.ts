@@ -4,6 +4,7 @@
  */
 import { createLogger } from '@archon/paths';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
+import type { RunRecord } from '@archon/workflows/schemas/restart-from';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
@@ -220,11 +221,13 @@ export async function checkoutRefusal(
 ): Promise<ResumeCheckoutReleasedError | undefined> {
   const { rows } = await query<{
     status: string;
+    workflow_name: string;
+    codebase_id: string | null;
     parent_run_id: string | null;
     metadata: unknown;
     released: 'gone' | 'removing' | null;
   }>(
-    `SELECT status, parent_run_id, metadata, ${checkoutRelease()} AS released
+    `SELECT status, workflow_name, codebase_id, parent_run_id, metadata, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, fallbackPath]
   );
@@ -234,11 +237,24 @@ export async function checkoutRefusal(
     {
       id,
       status: readWorkflowRunStatus(id, row.status),
+      workflow_name: row.workflow_name,
+      codebase_id: row.codebase_id,
       parent_run_id: row.parent_run_id,
       metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
     },
+    row.parent_run_id === null ? undefined : await readRunRecord(query, row.parent_run_id),
     row.released === 'gone'
   );
+}
+
+/** The record of run `id`, read without a lock: it only words a refusal. */
+async function readRunRecord(query: TransactionQuery, id: string): Promise<RunRecord | undefined> {
+  const { rows } = await query<Omit<RunRecord, 'metadata'> & { metadata: unknown }>(
+    'SELECT id, workflow_name, codebase_id, parent_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
+    [id]
+  );
+  const row = rows[0];
+  return row && { ...row, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) };
 }
 
 /**
