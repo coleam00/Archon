@@ -806,6 +806,8 @@ export interface paths {
         query?: {
           platform?: string;
           codebaseId?: string;
+          /** @description `true` lists only conversations that belong to no project. Not with `codebaseId`. */
+          withoutProject?: 'true' | 'false';
           mine?: 'true' | 'false';
         };
         header?: never;
@@ -821,6 +823,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['ConversationListResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
