@@ -44,7 +44,7 @@ import { loadWorkflowCommands } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
-import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
+import { answerGitHttp, basicLogin, loginRequired } from '@archon/git/test-utils';
 import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set

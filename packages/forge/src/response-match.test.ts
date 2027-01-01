@@ -396,3 +396,50 @@ describe('body-write receipts', () => {
     expect(storedBody(titleOnly, edited())).toBeUndefined();
   });
 });
+
+test('a push is answered only by the open pull request at the pushed commit', () => {
+  const commit = 'b'.repeat(40);
+  const ref = { repo: { host: 'forge.example', path: 'a/b' }, number: 7 };
+  const answers = (pr: { head_revision?: string; state?: 'closed' }) =>
+    matchesForgeOperationResponse(
+      {
+        operationId: 'push',
+        op: 'pr.push',
+        ref,
+        checkout: '/work/app',
+        commit,
+        expectedHead: 'a'.repeat(40),
+      },
+      {
+        operationId: 'push',
+        ok: true,
+        result: {
+          op: 'pr.push',
+          value: {
+            target: ref,
+            outcome: 'applied',
+            changed: true,
+            pr: {
+              schemaVersion: 1,
+              ...ref,
+              url: 'https://forge.example/a/b/pull/7',
+              head: 'feature',
+              base: 'dev',
+              is_draft: false,
+              state: 'open',
+              head_repo: ref.repo,
+              head_revision: commit,
+              base_revision: null,
+              maintainer_can_modify: null,
+              ...pr,
+            },
+          },
+        },
+      },
+      metadata,
+      forgeHosts
+    );
+  expect(answers({})).toBe(true);
+  expect(answers({ head_revision: 'a'.repeat(40) })).toBe(false);
+  expect(answers({ state: 'closed' })).toBe(false);
+});
