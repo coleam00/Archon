@@ -110,8 +110,8 @@ export const ATTENTION_SEQUENCE_READ_SQL: Record<IDatabase['dialect'], string> =
 
 /**
  * The one statement that advances the sequence outside the triggers, per dialect: a host's
- * observer runs it in the transaction that records a changed observation, so its owner gone,
- * `no_waker` and unread trigger files wake waiters as a counted write does. PostgreSQL
+ * observer runs it in the transaction that records a changed observation, so the kinds
+ * it probes (`../attention-wakes.ts`) wake waiters as a counted write does. PostgreSQL
  * announces it as the trigger function does; NOTIFY is delivered only if the writer commits.
  */
 export const ATTENTION_SEQUENCE_ADVANCE_SQL: Record<IDatabase['dialect'], string> = {
