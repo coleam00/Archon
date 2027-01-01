@@ -187,7 +187,9 @@ After environment cleanup: `sessionDb.deleteOldSessions(30)` (session retention)
 
 ### How cleanup decides a branch is merged
 
-`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for both cleanups by age (through `judgeSweptBranch()`) and the merged cleanup above. It first checks base-branch ancestry and `git cherry` patch equivalence, requiring Git integration to cover both the worktree HEAD and local branch ref where they exist.
+`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for both cleanups by age (through `judgeSweptBranch()`), the merged cleanup above and `archon isolation complete` (`completion-checks.ts`). It fetches the remote, then asks the Git half in `git-landing.ts`, which `/status` also uses. `landingBases()` picks the bases: the one the worktree was cut from, then the project's. `landedByCommits()` checks ancestry and `git cherry` patch equivalence, and one base must cover both the worktree HEAD and local branch ref where they exist.
+
+Only when no merged PR exists does `landedByContent()` ask whether merging the branch into a base would change nothing (`readContentLanding` in `packages/git/src/content-landing.ts`, Git 2.38 or newer), which sees a squash of several commits.
 
 An open PR, or a PR lookup that could not run, keeps the worktree even when Git proves integration (`readBranchPrEvidence`). Every remote is asked through the forge plugin that serves its host, by the reader the host sets (`services/branch-pull-requests.ts`, implemented in `packages/adapters/src/pull-request-reader.ts`). With no plugin for the host only Git decides, except on a GitHub host, where the worktree is kept and the reason says how to install or map the plugin.
 

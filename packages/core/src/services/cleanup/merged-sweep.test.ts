@@ -29,6 +29,7 @@ import {
   mockIsRevCoveredBy,
   mockDestroy,
   mockCommitOf,
+  mockReadContentLanding,
   mockReadBranchPullRequests,
   mockExecFileAsync,
   mockLiveRunOwner,
@@ -128,6 +129,27 @@ describe('cleanupMergedWorktrees', () => {
       expect(mockDestroy).not.toHaveBeenCalled();
     }
   );
+
+  // A merged pull request says exactly which commits landed, so content may not add to it.
+  test.each<{ pr: BranchPullRequests; removed: string[] }>([
+    { pr: NO_PR, removed: ['squashed'] },
+    { pr: prAt('merged'), removed: [] },
+  ])('landed content removes a worktree only when no merged PR exists: $removed', async one => {
+    mergedSweepFinds(worktreeEnv('squashed'));
+    mockReadContentLanding.mockResolvedValue('landed');
+    mockIsRevCoveredBy.mockResolvedValue(false);
+    mockReadBranchPullRequests.mockResolvedValue(one.pr);
+    expect((await sweepMerged('codebase-1', '/workspace/repo')).removed).toEqual(one.removed);
+    expect(mockReadContentLanding).toHaveBeenCalledTimes(one.removed.length);
+  });
+
+  test('a Git that cannot compare content keeps the worktree and says so', async () => {
+    mergedSweepFinds(worktreeEnv('old-git'));
+    mockReadContentLanding.mockResolvedValue('unsupported');
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+    expect(result.removed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('merge-tree');
+  });
 
   test('uses the configured base and remote for Git integration', async () => {
     mergedSweepFinds(worktreeEnv('integrated'));

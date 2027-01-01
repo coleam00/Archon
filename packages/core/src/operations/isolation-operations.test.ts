@@ -419,7 +419,12 @@ describe('sweepStaleCleanup', () => {
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([stale]);
     mockJudgeSweptBranch.mockReset();
-    mockJudgeSweptBranch.mockResolvedValue({ kind: 'unmerged' });
+    mockJudgeSweptBranch.mockResolvedValue({
+      kind: 'unmerged',
+      bases: [],
+      unread: [],
+      unlanded: [],
+    });
     mockJudgeStaleness.mockReset();
     mockJudgeStaleness.mockResolvedValue({ kind: 'stale' });
     mockCheckRemoval.mockReset();

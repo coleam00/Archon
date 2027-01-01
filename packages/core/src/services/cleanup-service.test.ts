@@ -39,6 +39,7 @@ import {
   mockExecFileAsync,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
+  mockReadContentLanding,
   mockLocalBranchExists,
   mockIsWorktreeRegistered,
   mockGetLastCommitDate,
@@ -819,29 +820,19 @@ describe('getWorktreeStatusBreakdown', () => {
     );
   });
 
-  test.each(['ancestry', 'patch'])(
-    'reports incomplete inspection when only %s fails',
-    async check => {
-      mockListByCodebaseWithAge.mockResolvedValue([
-        makeEnvironmentWithAge({ days_since_activity: 30 }),
-      ]);
-      if (check === 'ancestry') mockIsBranchMerged.mockRejectedValueOnce(new Error('unavailable'));
-      else mockIsPatchEquivalent.mockRejectedValueOnce('unavailable');
+  test('reports a failed inspection instead of calling the worktree stale', async () => {
+    mockListByCodebaseWithAge.mockResolvedValue([
+      makeEnvironmentWithAge({ days_since_activity: 30 }),
+    ]);
+    mockIsPatchEquivalent.mockRejectedValueOnce(new Error('unavailable'));
 
-      const breakdown = await getWorktreeStatusBreakdown('codebase-1', '/workspace/repo');
+    const breakdown = await getWorktreeStatusBreakdown('codebase-1', '/workspace/repo');
 
-      expect(breakdown.staleEnvs).toEqual([]);
-      expect(breakdown.inspectionFailedEnvs).toEqual([
-        {
-          id: 'env-1',
-          branchName: 'task-1',
-          errors: [
-            `${check === 'ancestry' ? 'Ancestry' : 'Patch equivalence'}: Operation failed (unstructured diagnostic omitted to protect credentials)`,
-          ],
-        },
-      ]);
-    }
-  );
+    expect(breakdown.staleEnvs).toEqual([]);
+    expect(breakdown.inspectionFailedEnvs).toEqual([
+      { id: 'env-1', branchName: 'task-1', errors: [expect.any(String)] },
+    ]);
+  });
 
   test('reports an empty codebase against the default branch of the configured worktree.remote', async () => {
     mockLoadRepoConfig.mockResolvedValue({ worktree: { remote: 'upstream' } });
@@ -861,23 +852,15 @@ describe('getWorktreeStatusBreakdown', () => {
     });
   });
 
-  test.each([false, true])('detects squash merges when ancestry fails=%s', async ancestryFails => {
+  test('counts a squash merge that only its content shows as merged', async () => {
     mockListByCodebaseWithAge.mockResolvedValue([
       makeEnvironmentWithAge({ branch_name: 'squash-branch', days_since_activity: 5 }),
     ]);
-    if (ancestryFails) mockIsBranchMerged.mockRejectedValueOnce(new Error('ancestry unavailable'));
-    mockIsPatchEquivalent.mockResolvedValueOnce(true);
+    mockReadContentLanding.mockResolvedValueOnce('landed');
 
     const breakdown = await getWorktreeStatusBreakdown('codebase-1', '/workspace/repo');
 
-    expect(breakdown.merged).toBe(1);
-    expect(breakdown.inspectionFailedEnvs).toEqual([]);
-    expect(mockIsPatchEquivalent).toHaveBeenCalledWith(
-      '/workspace/repo',
-      'squash-branch',
-      'origin/main',
-      { throwOnExpectedError: true }
-    );
+    expect(breakdown.mergedEnvs).toEqual([{ id: 'env-1', branchName: 'squash-branch' }]);
   });
 });
 

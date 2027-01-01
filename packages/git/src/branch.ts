@@ -285,10 +285,11 @@ export async function isBranchMerged(
 }
 
 /**
- * Check if a branch is patch-equivalent to the upstream (e.g. squash-merged).
+ * Check if a branch is patch-equivalent to the upstream, commit by commit. A squash of
+ * several commits is not; `readContentLanding` sees that one.
  *
  * Uses `git cherry <upstream> <branch>` which lists branch commits not in upstream:
- *   - `- <sha>` means the patch IS already in upstream (squash-merged / cherry-picked)
+ *   - `- <sha>` means the patch IS already in upstream (cherry-picked, or a squash of one commit)
  *   - `+ <sha>` means the patch is NOT in upstream (genuinely unmerged)
  *
  * Returns true if every reported commit is patch-equivalent and no merge commit

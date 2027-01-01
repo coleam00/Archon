@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import { GIT_TIMEOUT_MS } from './git-timeouts';
+import { readContentLanding } from './content-landing';
 import { clearLogger, output, branch, git, mockLogger, repo } from './test-fixtures/git-harness';
 
 describe('git utilities', () => {
@@ -392,5 +393,18 @@ describe('git utilities', () => {
       execSpy.mockRejectedValue(failure);
       expect(await answer().catch((error: unknown) => error)).toBe(failure);
     });
+  });
+
+  // Real exit codes of `merge-tree --write-tree --no-messages`: 129 before Git 2.38.
+  test.each([
+    { code: 129, landing: 'unsupported' },
+    { code: 1, landing: 'conflict' },
+  ] as const)('readContentLanding reads merge-tree exit $code as $landing', async expected => {
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('merge-tree'))
+        throw Object.assign(new Error('merge-tree'), { code: expected.code });
+      return output(args.includes('merge-base') ? 'fork\n' : `${args.at(-1)}\n`);
+    });
+    expect(await readContentLanding(repo('/repo'), 'feature', 'origin/dev')).toBe(expected.landing);
   });
 });

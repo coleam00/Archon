@@ -1,3 +1,8 @@
+/**
+ * Whether a worktree's work has landed, and so whether cleanup may remove its branch. This is
+ * the one decision, counting pull requests, for the merged sweep, the sweeps by age and
+ * `archon isolation complete`. What Git alone shows is in `git-landing.ts`.
+ */
 import type {
   BranchPullRequests,
   EndedPullRequest,
@@ -10,20 +15,28 @@ import {
   getDefaultBranch,
   getDefaultRemote,
   isRevCoveredBy,
-  isBranchMerged,
-  isPatchEquivalent,
-  localBranchExists,
-  toBranchName,
-  worktreeExists,
+  toWorktreePath,
 } from '@archon/git';
-import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
+import type { RepoPath, WorktreePath } from '@archon/git';
+import { settingsBase } from '@archon/isolation/worktree-config';
 import { loadRepoConfig } from '../../config/config-loader';
+import { getCodebase } from '../../db/codebases';
+import {
+  landedByCommits,
+  landedByContent,
+  landingBases,
+  readLocalTips,
+  type JudgedEnvironment,
+  type LandingBases,
+  type LocalTips,
+} from './git-landing';
 import { getLog } from './log';
+import type { RemoteTipsReader } from './run-lock';
 
 /** Git context for a repo's cleanup operations, resolved from repo config. */
 export interface RepoGitContext {
-  /** Remote-qualified base ref (e.g. "origin/main"), kept current via `git fetch`. */
-  remoteMainRef: BranchName;
+  /** The project's base branch on `remote` (projectBaseBranch). */
+  projectBase: string;
   /** worktree.remote, else origin; with neither, resolveRepoGitContext throws NoMergeRemoteError. */
   remote: string;
 }
@@ -40,31 +53,38 @@ export class NoMergeRemoteError extends Error {
   }
 }
 
-// Resolve the base branch and remote for a repo, preferring worktree.baseBranch /
-// worktree.remote from .archon/config.yaml before falling back to runtime git
-// detection. A reachable remote with a known symbolic HEAD is required unless
-// worktree.baseBranch is configured. A repository with no merge remote throws
-// NoMergeRemoteError.
-// A missing config falls back to git detection; a config that fails to load
-// throws, and cleanup surfaces that rather than working around it.
+/**
+ * The remote a project's merges are judged against, and the project's base on it. A repository
+ * with no merge remote throws NoMergeRemoteError. A config that fails to load throws, and
+ * cleanup surfaces that rather than working around it.
+ */
 export async function resolveRepoGitContext(
-  repoPath: RepoPath,
-  cwd: string
+  codebaseId: string,
+  repoPath: RepoPath
 ): Promise<RepoGitContext> {
-  const repoConfig = await loadRepoConfig(cwd);
-  const remote = await resolveMergeRemote(repoPath, repoConfig);
+  const remote = await resolveMergeRemote(repoPath, await loadRepoConfig(repoPath));
   if (!remote) throw new NoMergeRemoteError();
-  return { remoteMainRef: await remoteBaseRef(repoPath, repoConfig, remote), remote };
+  return { projectBase: await projectBaseBranch(codebaseId, repoPath, remote), remote };
 }
 
-/** The remote-qualified base ref on an already selected remote. */
-async function remoteBaseRef(
+/** The base branch the project's settings name; undefined when they name none. */
+export async function readSettingsBase(
+  codebaseId: string,
+  repoPath: RepoPath
+): Promise<string | undefined> {
+  const configured = (await loadRepoConfig(repoPath)).worktree?.baseBranch;
+  return settingsBase(configured, (await getCodebase(codebaseId))?.default_branch)?.branch;
+}
+
+/** The base branch the project's settings name, else the default branch `remote` advertises. */
+async function projectBaseBranch(
+  codebaseId: string,
   repoPath: RepoPath,
-  repoConfig: Awaited<ReturnType<typeof loadRepoConfig>>,
   remote: string
-): Promise<BranchName> {
-  const branch = repoConfig.worktree?.baseBranch ?? (await getDefaultBranch(repoPath, remote));
-  return toBranchName(`${remote}/${branch}`);
+): Promise<string> {
+  return (
+    (await readSettingsBase(codebaseId, repoPath)) ?? (await getDefaultBranch(repoPath, remote))
+  );
 }
 
 /**
@@ -82,43 +102,47 @@ export async function resolveMergeRemote(
   return (await getDefaultRemote(repoPath)) === 'origin' ? 'origin' : null;
 }
 
+/** What was compared for work that was not shown to have landed. */
+export interface UnlandedWork {
+  /** The base refs looked at. */
+  bases: string[];
+  /** What could not be read, so a landing only it would show is not seen. */
+  unread: string[];
+  /** `<short id> <subject>` of each commit on neither a base nor a merged pull request. */
+  unlanded: string[];
+}
+
 /**
- * What the evidence says about a branch. For `merged` and `pr-closed`, Git integration or one
- * eligible PR head covers every existing local tip. `unmerged` is ordinary unmerged work: every
- * tip was found and no open PR was seen. `kept` and `unjudgeable` carry the reason the operator
- * reads; `unjudgeable` alone means that the branch ref is gone and no PR was found. `unread` says
- * that the forge plugin could not be asked about the commits, so a merge only it knows is not seen.
+ * What the evidence says about a branch. For `merged` and `pr-closed`, one base or one eligible
+ * PR head covers every existing local tip; `proof` says which. `unmerged` is ordinary unmerged
+ * work: every tip was found and no open PR was seen. `kept` and `unjudgeable` carry the reason
+ * the operator reads; `unjudgeable` alone means that the branch ref is gone and no PR was found.
  */
 export type MergeVerdict =
-  | { kind: 'merged' }
+  | { kind: 'merged'; proof: string }
   | { kind: 'pr-closed' }
-  | { kind: 'unmerged'; unread?: string }
+  | ({ kind: 'unmerged' } & UnlandedWork)
   | { kind: 'unjudgeable'; reason: string }
-  | { kind: 'kept'; reason: string };
+  | { kind: 'kept'; cause: 'open_pr' | 'pr_unverified'; reason: string }
+  /** The forge does not know a local commit. */
+  | ({ kind: 'kept'; cause: 'unknown_commit'; reason: string } & UnlandedWork);
+
+interface BranchPrEvidenceInput {
+  /** The environment's record. Its project's credential is the one the forge read takes. */
+  env: JudgedEnvironment;
+  repoPath: RepoPath;
+  remote: string;
+  readBranchPullRequests: ReadBranchPullRequests;
+}
 
 export interface MergeJudgmentInput extends BranchPrEvidenceInput {
+  /** Fetches the remote, so the bases are current, and lists what it advertises. */
+  remoteTips: RemoteTipsReader;
   includeClosed?: boolean;
 }
 
-/** Which local tips of the branch still exist; removal deletes every one of them. */
-export interface LocalTips {
-  refExists: boolean;
-  hasWorktree: boolean;
-}
-
-export async function readLocalTips(
-  repoPath: RepoPath,
-  branchName: BranchName,
-  worktreePath: WorktreePath
-): Promise<LocalTips> {
-  return {
-    refExists: await localBranchExists(repoPath, branchName),
-    hasWorktree: await worktreeExists(worktreePath),
-  };
-}
-
 /** What the forge says about the branch and its local tips. Only NO_OPEN permits removal. */
-export type BranchPrEvidence =
+type BranchPrEvidence =
   | { state: 'UNAVAILABLE'; reason: string }
   | { state: 'OPEN' }
   | {
@@ -129,23 +153,12 @@ export type BranchPrEvidence =
       commits: Extract<BranchPullRequests, { state: 'none_open' }>['commits'] | null;
     };
 
-interface BranchPrEvidenceInput {
-  repoPath: RepoPath;
-  branchName: BranchName;
-  remote: string;
-  worktreePath: WorktreePath;
-  /** The project whose credential the forge read takes. */
-  codebaseId: string;
-  readBranchPullRequests: ReadBranchPullRequests;
-}
-
 /**
  * Asks the forge on `remote` about the branch and every local tip, through the forge plugin that
  * serves it. An open PR on any of them keeps the environment, whatever proves the work merged,
  * because its review may still need the checkout. A lookup that cannot run keeps it too: it
- * cannot rule an open PR out. Cleanup's verdict and `archon isolation complete` both apply this
- * rule. A tip that cannot be resolved throws. The scheduler drops its report, so the log line is
- * what a server's operator reads.
+ * cannot rule an open PR out. The scheduler drops its report, so the log line is what a
+ * server's operator reads.
  *
  * A plugin that cannot look up a commit is asked only for an open PR of the branch, so only Git
  * can prove a merge there. With no plugin for the remote's host nobody is asked, and Git alone
@@ -158,11 +171,12 @@ interface BranchPrEvidenceInput {
  * that PR needs. A search-based lookup was rejected: its index lags, it is rate-limited, and
  * a standing promotion PR would keep every merged branch.
  */
-export async function readBranchPrEvidence(
+async function readBranchPrEvidence(
   input: BranchPrEvidenceInput,
-  tips: LocalTips
+  commits: ReadonlySet<string>
 ): Promise<BranchPrEvidence> {
-  const { repoPath, branchName, remote, codebaseId } = input;
+  const { repoPath, remote } = input;
+  const { branch_name: branchName, codebase_id: codebaseId } = input.env;
   let remoteUrl: string;
   try {
     const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote', 'get-url', remote], {
@@ -178,7 +192,7 @@ export async function readBranchPrEvidence(
   const answer = await input.readBranchPullRequests({
     remote: remoteUrl,
     branch: branchName,
-    commits: [...(await resolveTips(input, tips))],
+    commits: [...commits],
     codebaseId,
   });
   if ('failure' in answer) {
@@ -201,106 +215,167 @@ export async function readBranchPrEvidence(
 }
 
 /**
- * PR evidence (readBranchPrEvidence) is weighed first: an open PR or a lookup that cannot
- * run keeps the worktree whatever else proves it merged. Only then do Git integration and a
- * covering merged (or included closed) PR settle it.
+ * Judges a worktree's branch. An open PR or a lookup that cannot run (readBranchPrEvidence)
+ * keeps the worktree whatever else proves it merged. Then a base that has the commits, or a
+ * covering merged (or included closed) PR, settles it. Landed content is asked last, and only
+ * when no merged PR exists: one that does not cover the tips says which commits did not land.
+ *
+ * A remote that cannot be fetched or listed throws, like every check that could not run.
  */
 export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<MergeVerdict> {
-  const tips = await readLocalTips(input.repoPath, input.branchName, input.worktreePath);
-  let gitMerged: boolean;
-  try {
-    gitMerged = await gitProvesMerged(input, tips);
-  } catch {
-    throw new Error('Git integration check failed');
-  }
-  const { repoPath, branchName, remote, worktreePath } = input;
-  // One pull request must cover both tips by itself. Two that cover one tip each do not add up:
-  // neither merge proves the other tip's commits landed.
-  async function candidateVerdict(
-    candidate: EndedPullRequest
-  ): Promise<'merged' | 'pr-closed' | null> {
-    if (candidate.state === 'closed' && !input.includeClosed) return null;
-    try {
-      if (
-        tips.hasWorktree &&
-        !(await isRevCoveredBy(worktreePath, 'HEAD', candidate.headSha, remote))
-      )
-        return null;
-      if (
-        tips.refExists &&
-        !(await isRevCoveredBy(repoPath, `refs/heads/${branchName}`, candidate.headSha, remote))
-      )
-        return null;
-      return candidate.state === 'closed' ? 'pr-closed' : 'merged';
-    } catch (error) {
-      throw coverageError(error);
-    }
-  }
-  const evidence = await readBranchPrEvidence(input, tips);
+  const { env, repoPath, remote } = input;
+  const liveTips = await input.remoteTips(repoPath);
+  const tips = await readLocalTips(repoPath, env);
+  const { bases, base } = await gitCheck(async () => {
+    const projectBase = await projectBaseBranch(env.codebase_id, repoPath, remote);
+    const bases = await landingBases(env, repoPath, { remote, projectBase, liveTips });
+    return { bases, base: await landedByCommits(env, repoPath, tips, bases) };
+  });
+  const commits = await resolveTips(input, tips);
+  const evidence = await readBranchPrEvidence(input, commits);
   if (evidence.state === 'UNAVAILABLE')
     return {
       kind: 'kept',
+      cause: 'pr_unverified',
       reason: `PR state lookup failed (${evidence.reason}) — merge state unverifiable`,
     };
-  if (evidence.state === 'OPEN') return { kind: 'kept', reason: 'PR is open (active review)' };
-  if (gitMerged) return { kind: 'merged' };
+  if (evidence.state === 'OPEN')
+    return { kind: 'kept', cause: 'open_pr', reason: 'PR is open (active review)' };
+  if (base !== null) return landedOn(base);
   for (const candidate of evidence.candidates) {
-    const kind = await candidateVerdict(candidate);
-    if (kind) return { kind };
+    if (candidate.state === 'closed' && !input.includeClosed) continue;
+    if (!(await candidateCovers(input, tips, candidate))) continue;
+    return candidate.state === 'closed'
+      ? { kind: 'pr-closed' }
+      : { kind: 'merged', proof: 'a merged pull request has every commit' };
   }
-  return unprovenVerdict(input, tips, evidence);
+  const mergedHeads = evidence.candidates.flatMap(({ state, headSha }) =>
+    state === 'merged' ? [headSha] : []
+  );
+  return gitCheck(async () => {
+    const landing =
+      mergedHeads.length === 0
+        ? await landedByContent(env, repoPath, tips, bases)
+        : { base: null, unread: bases.unread };
+    if (landing.base !== null) return landedOn(landing.base);
+    const unlanded = await unlandedCommits(repoPath, [...commits], bases, mergedHeads);
+    return unprovenVerdict(env, tips, evidence, {
+      bases: bases.refs,
+      unread: landing.unread,
+      unlanded,
+    });
+  });
+}
+
+function landedOn(base: string): MergeVerdict {
+  return { kind: 'merged', proof: `its work is on ${base}` };
+}
+
+/** Runs a Git step of the judgment. What Git said may hold a remote's address, so it is dropped. */
+async function gitCheck<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    // Archon words this one itself, and it names the setting that fixes it.
+    if (error instanceof GitFailure && error.kind === 'default_branch_missing') throw error;
+    throw new Error('Git integration check failed');
+  }
+}
+
+/**
+ * Whether one pull request covers every local tip by itself. Two that cover one tip each do not
+ * add up: neither merge proves the other tip's commits landed.
+ */
+async function candidateCovers(
+  { env, repoPath, remote }: MergeJudgmentInput,
+  tips: LocalTips,
+  { headSha }: EndedPullRequest
+): Promise<boolean> {
+  try {
+    return (
+      (!tips.hasWorktree ||
+        (await isRevCoveredBy(toWorktreePath(env.working_path), 'HEAD', headSha, remote))) &&
+      (!tips.refExists ||
+        (await isRevCoveredBy(repoPath, `refs/heads/${env.branch_name}`, headSha, remote)))
+    );
+  } catch (error) {
+    throw coverageError(error);
+  }
+}
+
+/**
+ * The commits of the local tips on no base and not in the merged pull request that leaves the
+ * fewest. The coverage check has fetched every merged head by now.
+ */
+async function unlandedCommits(
+  repoPath: RepoPath,
+  tips: readonly string[],
+  bases: LandingBases,
+  mergedHeads: readonly string[]
+): Promise<string[]> {
+  if (tips.length === 0) return [];
+  const without = async (landed: readonly string[]): Promise<string[]> => {
+    const { stdout } = await execFileAsync(
+      'git',
+      [
+        '-C',
+        repoPath,
+        'log',
+        '--no-show-signature',
+        '--format=%h %s',
+        ...tips,
+        '--not',
+        ...landed,
+        '--',
+      ],
+      { maxBuffer: 64 * 1024 * 1024 }
+    );
+    return stdout.split('\n').filter(Boolean);
+  };
+  const heads = mergedHeads.length > 0 ? mergedHeads.map(head => [head]) : [[]];
+  const lists = await Promise.all(heads.map(head => without([...bases.refs, ...head])));
+  return lists.reduce((fewest, list) => (list.length < fewest.length ? list : fewest));
 }
 
 /** The verdict when neither Git nor one PR covers every local tip. */
 function unprovenVerdict(
-  { codebaseId, branchName }: MergeJudgmentInput,
+  { codebase_id: codebaseId, branch_name: branchName }: JudgedEnvironment,
   tips: LocalTips,
-  { candidates, commits }: Extract<BranchPrEvidence, { state: 'NO_OPEN' }>
+  { candidates, commits }: Extract<BranchPrEvidence, { state: 'NO_OPEN' }>,
+  work: UnlandedWork
 ): MergeVerdict {
   if (commits?.kind === 'answered' && commits.unknown)
     return {
       kind: 'kept',
+      cause: 'unknown_commit',
       reason:
         'no pull request covers all local work — a local commit was not found in the configured repository',
+      ...work,
     };
-  const unread = commits?.kind === 'unsupported' ? commits.reason : undefined;
-  if (unread !== undefined)
-    getLog().info({ codebaseId, branchName, reason: unread }, 'cleanup.commit_prs_unread');
-  if (candidates.length > 0 || tips.refExists)
-    return { kind: 'unmerged', ...(unread === undefined ? {} : { unread }) };
+  if (commits?.kind === 'unsupported')
+    getLog().info({ codebaseId, branchName, reason: commits.reason }, 'cleanup.commit_prs_unread');
+  const unread = [...work.unread, ...(commits?.kind === 'unsupported' ? [commits.reason] : [])];
+  if (candidates.length > 0 || tips.refExists) return { kind: 'unmerged', ...work, unread };
   return {
     kind: 'unjudgeable',
-    reason: `branch ref is gone and no PR was found — merge state unverifiable${unread === undefined ? '' : `; ${unread}`}`,
+    reason: ['branch ref is gone and no PR was found — merge state unverifiable', ...unread].join(
+      '; '
+    ),
   };
 }
 
-async function gitProvesMerged(input: MergeJudgmentInput, tips: LocalTips): Promise<boolean> {
-  if (!tips.refExists) return false;
-  const { repoPath, branchName, worktreePath, remote } = input;
-  const remoteMainRef = await remoteBaseRef(repoPath, await loadRepoConfig(repoPath), remote);
-  const branchMerged =
-    (await isBranchMerged(repoPath, branchName, remoteMainRef)) ||
-    (await isPatchEquivalent(repoPath, branchName, remoteMainRef));
-  if (!branchMerged) return false;
-  return (
-    !tips.hasWorktree ||
-    (await isPatchEquivalent(worktreePath, 'HEAD', remoteMainRef, { throwOnExpectedError: true }))
-  );
-}
-
 async function resolveTips(
-  input: Pick<BranchPrEvidenceInput, 'repoPath' | 'branchName' | 'worktreePath'>,
+  { env, repoPath }: MergeJudgmentInput,
   tips: LocalTips
 ): Promise<Set<string>> {
   const revisions: { path: RepoPath | WorktreePath; rev: string }[] = [];
-  if (tips.hasWorktree) revisions.push({ path: input.worktreePath, rev: 'HEAD' });
-  if (tips.refExists)
-    revisions.push({ path: input.repoPath, rev: `refs/heads/${input.branchName}` });
+  if (tips.hasWorktree) revisions.push({ path: toWorktreePath(env.working_path), rev: 'HEAD' });
+  if (tips.refExists) revisions.push({ path: repoPath, rev: `refs/heads/${env.branch_name}` });
   const shas = await Promise.all(
     revisions.map(async ({ path, rev }) => {
       const commit = await commitOf(path, rev);
       if (commit === undefined)
-        throw new Error(`${rev} of branch '${input.branchName}' names no commit in ${path}`);
+        throw new Error(`${rev} of branch '${env.branch_name}' names no commit in ${path}`);
       return commit;
     })
   );
