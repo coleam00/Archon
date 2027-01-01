@@ -25,9 +25,8 @@ import {
   isWorkflowNode,
 } from './schemas';
 import {
-  COMPILED_LOOP_COMMAND,
   cloneNodeWithEngineMetadata,
-  type LoopWithCompiledCommand,
+  readCompiledLoopCommand,
   readComposedBindings,
   readComposedMeta,
 } from './compiled-command';
@@ -300,7 +299,7 @@ function walkLoop(node: LoopNode, emit: SlotEmitter): void {
       node.loop.until_bash,
       value => (node.loop.until_bash = value)
     );
-  const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
+  const compiled = readCompiledLoopCommand(node);
   if (compiled?.prompt !== undefined)
     emit.slot(
       'loop.compiled_prompt',

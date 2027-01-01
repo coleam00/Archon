@@ -32,11 +32,10 @@ import {
 import { retiredVariableProblem } from '../workflow-variables';
 import { visitNodeTemplateSlots, type TemplateSurface } from '../template-walker';
 import {
-  COMPILED_LOOP_COMMAND,
+  readCompiledLoopCommand,
   readComposedMeta,
   resolveIncludeOutputAliases,
   type IncludeCommandContent,
-  type LoopWithCompiledCommand,
 } from '../compiled-command';
 import { z } from 'zod';
 import { isRecord } from '@archon/paths/record';
@@ -436,7 +435,7 @@ function commandBodySource(
   } else if (
     isLoopNode(node) &&
     typeof node.loop.command === 'string' &&
-    (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND] === undefined
+    readCompiledLoopCommand(node) === undefined
   ) {
     field = 'loop.command';
     name = node.loop.command;

@@ -8,7 +8,7 @@ import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
+import { readCompiledLoopCommand } from './compiled-command';
 import { isLoopGroupNode, isLoopNode } from './schemas';
 import type { DagNode } from './schemas';
 
@@ -254,9 +254,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
       | DagNode
       | undefined;
     const repeat = repeatNode && isLoopNode(repeatNode) ? repeatNode : undefined;
-    const compiled = repeat?.loop
-      ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
-      : undefined;
+    const compiled = repeat ? readCompiledLoopCommand(repeat) : undefined;
     expect(compiled?.prompt).toBe('Read $inc__seed.output and continue.');
     expect(repeat?.loop?.command).toBe('nested-command');
   });
@@ -520,7 +518,7 @@ describe('INTEG-8 packaged command resolution', () => {
         const loop = get('loop-caller').workflow.nodes[0];
         expect(loop?.kind).toBe('loop');
         if (!loop || !isLoopNode(loop)) throw new Error(`Expected compiled loop in ${cwd}`);
-        expect((loop.loop as LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]).toEqual({
+        expect(readCompiledLoopCommand(loop)).toEqual({
           prompt: 'shared prompt',
         });
       };

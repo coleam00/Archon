@@ -1,14 +1,12 @@
 import { dagNodeSchema } from './schemas';
 import type { WorkflowDefinition, WorkflowPack, ResolvedWorkflow, DagNode } from './schemas';
 import {
-  COMPILED_LOOP_COMMAND,
-  COMPOSED_NODE,
+  readCompiledLoopCommand,
   readComposedBindings,
+  readComposedMeta,
   type ComposedBindings,
   type ComposedBlockBoundary,
   type ComposedNodeMeta,
-  type LoopWithCompiledCommand,
-  type NodeWithComposedMeta,
 } from './compiled-command';
 
 export function wf(
@@ -40,7 +38,7 @@ export function nodeById(w: ResolvedWorkflow, id: string): DagNode | undefined {
 }
 
 function composedMeta(node: DagNode | undefined): ComposedNodeMeta | undefined {
-  return node === undefined ? undefined : (node as DagNode & NodeWithComposedMeta)[COMPOSED_NODE];
+  return node === undefined ? undefined : readComposedMeta(node);
 }
 
 export function composedInputs(node: DagNode | undefined): Record<string, unknown> | undefined {
@@ -60,8 +58,7 @@ export function composedBindings(node: DagNode | undefined): ComposedBindings | 
 }
 
 export function compiledLoopPrompt(node: DagNode | undefined): string | undefined {
-  if (!node || !('loop' in node)) return undefined;
-  return (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]?.prompt;
+  return node === undefined ? undefined : readCompiledLoopCommand(node)?.prompt;
 }
 
 export function loopGroupOf(

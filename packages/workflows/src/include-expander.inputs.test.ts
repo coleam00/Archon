@@ -836,15 +836,17 @@ describe('expandWorkflowIncludes — a block included from its own pack reads it
       mapOf(
         reader('block', 'p'),
         wf('middle', [fanOut], { pack: packOf('p') }),
+        wf('same', [{ id: 'mid', include: 'middle' }], { pack: packOf('p') }),
         wf('silent', [{ id: 'mid', include: 'middle' }], { pack: packOf('q') }),
         wf('explicit', [{ id: 'mid', include: 'middle', with: { tone: '$INPUTS.tone' } }], {
           pack: packOf('q'),
         })
       )
     );
-    expect(
-      readForwardedFanOutWith(nodeById(result.workflows.get('explicit')!, 'mid__fan')!)
-    ).toEqual([]);
+    const forwardedIn = (name: string) =>
+      readForwardedFanOutWith(nodeById(result.workflows.get(name)!, 'mid__fan')!);
+    expect(forwardedIn('same')).toEqual(['tone']);
+    expect(forwardedIn('explicit')).toEqual([]);
     const fan = nodeById(result.workflows.get('middle')!, 'fan') as { with?: unknown };
     expect(fan.with).toEqual({ tone: '$INPUTS.tone' });
     expect(readForwardedFanOutWith(fan)).toEqual(['tone']);

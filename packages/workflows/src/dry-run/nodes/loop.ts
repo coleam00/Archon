@@ -1,4 +1,4 @@
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from '../../compiled-command';
+import { readCompiledLoopCommand } from '../../compiled-command';
 import type { LoopNode, NodeOutput } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
@@ -20,7 +20,7 @@ import { nodeTypeName } from '../../node-type-name';
 async function loadLoopTemplate(node: LoopNode, ctx: DryRunContext): Promise<string> {
   if (node.loop.prompt !== undefined) return node.loop.prompt;
   const command = node.loop.command ?? '';
-  const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
+  const compiled = readCompiledLoopCommand(node);
   const hasCompiledError = compiled !== undefined && typeof compiled.error === 'string';
   const hasCompiledPrompt = compiled !== undefined && typeof compiled.prompt === 'string';
   if (hasCompiledError && !hasCompiledPrompt) throw new Error(compiled.error);

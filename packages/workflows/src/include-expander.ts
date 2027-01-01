@@ -21,10 +21,11 @@
  * Targets are resolved recursively (a target may itself `include:` others),
  * depth-capped and cycle-detected. Because expansion runs BEFORE any
  * WorkflowDefinition reaches the executor, the executor receives a flat DAG with no
- * include nodes. Included command-backed loops additionally carry symbol-keyed compiled
- * prompt/error metadata so a resumed run can prefer its persisted prompt snapshot even
- * when the source command has disappeared. Every execution path re-discovers → re-expands
- * deterministically, so resume matches the persisted namespaced step names byte-for-byte.
+ * include nodes. Included command-backed loops additionally carry their compiled
+ * prompt or error as engine metadata on the step, so a resumed run can prefer its persisted
+ * prompt snapshot even when the source command has disappeared. Every execution path
+ * re-discovers → re-expands deterministically, so resume matches the persisted namespaced
+ * step names byte-for-byte.
  *
  * Delimiter note: the namespace joiner is `__` (double underscore), NOT `.`. The
  * output-ref substitution regex forbids dots in a node id, so a dotted id would

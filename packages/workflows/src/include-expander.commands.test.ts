@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDefinition } from './schemas';
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
+import { readCompiledLoopCommand } from './compiled-command';
 import {
   wf,
   mapOf,
@@ -349,12 +349,10 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       commandBodies([['empty-loop-cmd', '  \n\t']])
     );
     expect(errors).toHaveLength(0);
-    const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
-    const compiled =
-      repeat && 'loop' in repeat
-        ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
-        : undefined;
-    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
+    const repeat = nodeById(workflows.get('parent')!, 'inc__repeat')!;
+    expect(readCompiledLoopCommand(repeat)?.error).toContain(
+      'Command file is empty: empty-loop-cmd.md'
+    );
   });
 
   test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {
