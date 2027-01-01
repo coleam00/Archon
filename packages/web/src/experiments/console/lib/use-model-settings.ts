@@ -8,7 +8,7 @@ import type {
   SettingsScope,
   UserAiPrefs,
 } from '../skills';
-import { useProviders } from './use-providers';
+import { useProviderKeys, useProviders } from './use-providers';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { useModelSettingsAccess } from './use-may-administer';
@@ -37,10 +37,7 @@ export function useModelSettings(): ModelSettings {
     skill.getUserAiPrefs
   );
   // Shares the AgentsPanel cache key (one fetch).
-  const { data: keyData } = useEntity<ProviderKeyList>(
-    K.providerConnections,
-    skill.listProviderKeys
-  );
+  const { data: keyData } = useProviderKeys();
 
   const userScope = userScopeStatus(userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
