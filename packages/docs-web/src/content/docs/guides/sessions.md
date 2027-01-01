@@ -123,9 +123,10 @@ Such a workflow runs only through `include:`, and not with `fan_out`.
 
 A provider can lose a session, for example when its files were deleted or the run continues on another machine.
 
-- **Claude and Pi:** the node starts new and the run shows a warning.
-- **Codex:** the node fails, and fails again on every try.
+- **Claude, Codex and Pi:** the node starts new and the run shows a warning.
 - **`{ resume: <node> }`:** the node fails, on every provider.
+
+An archived Codex conversation is not lost: the node fails until you run `codex unarchive <id>`.
 
 To forget the saved sessions of `same` and `persist_session`, so that the next run starts new:
 

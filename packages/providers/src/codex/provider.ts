@@ -107,6 +107,8 @@ const FINAL_ANSWER_INSTRUCTION =
 interface CodexRun {
   connection: AppServerConnection | undefined;
   threadId: string | undefined;
+  /** Codex no longer has the thread a turn asked to continue. */
+  threadGone: boolean;
   turnId: string | undefined;
   /** The context window Codex last reported for the thread's model. */
   contextWindow: number | undefined;
@@ -235,6 +237,9 @@ async function* stoppedCallChunks(
     threadId: run.threadId,
     catalogId: stop.catalogId,
   });
+  // A split call's final turn continues the call's own thread, after model work: a fresh
+  // retry would repeat that work, so losing the thread there stays a plain failure.
+  if (run.threadGone && !call.toolTurnResult) result.sessionNotFound = true;
   yield withToolTurnOf(result, call.toolTurnResult);
 }
 
@@ -413,6 +418,7 @@ export class CodexProvider implements IAgentProvider {
     const run: CodexRun = {
       connection: undefined,
       threadId: undefined,
+      threadGone: false,
       turnId: undefined,
       contextWindow: undefined,
     };
@@ -764,6 +770,9 @@ function turnRequestOf(
     model,
     onThread: id => {
       run.threadId = id;
+    },
+    onThreadGone: () => {
+      run.threadGone = true;
     },
     onTurn: id => {
       run.turnId = id;

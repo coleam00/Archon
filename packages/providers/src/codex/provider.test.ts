@@ -1389,21 +1389,55 @@ describe('CodexProvider', () => {
       expect(new Set(['existing-thread', ...ids]).size).toBe(3);
     });
 
-    test.each(['thread/fork', 'thread/resume'] as const)(
-      'a thread that %s refuses fails the turn with Codex’s words, without trying another way',
-      async method => {
+    describe.each(['thread/fork', 'thread/resume'] as const)('when Codex refuses %s', method => {
+      const refusal = { code: -32600, message: 'no rollout found for thread id x' };
+      const refused = async (script: FakeTurnScript) => {
         const { provider, server } = providerWith({
-          errors: { [method]: { code: -32600, message: 'no rollout found for thread id x' } },
+          ...script,
+          errors: { [method]: refusal, ...script.errors },
         });
         const result = resultOf(
           await run(provider, { forkSession: method === 'thread/fork' }, 'x')
         );
+        return { result, requests: server.processes[0].requests };
+      };
+
+      test('a thread in no list is reported gone, with Codex’s refusal as the failure', async () => {
+        const { result, requests } = await refused({});
+        expect(result.sessionNotFound).toBe(true);
         expect(result.failure?.class).toBe('unknown');
-        expect(result.failure?.evidence).toContain('no rollout found for thread id x');
+        expect(result.failure?.evidence).toContain(refusal.message);
         expect(result.resumed).toBeUndefined();
-        expect(server.processes[0].methods).toEqual(['initialize', method]);
-      }
-    );
+        expect(requests.map(r => r.method)).toEqual([
+          'initialize',
+          method,
+          'thread/list',
+          'thread/list',
+        ]);
+        // Codex's default filters leave out other sources, model providers and archived threads.
+        const lists = requests.slice(2).map(r => r.params);
+        expect(lists.map(params => params.archived)).toEqual([false, true]);
+        for (const params of lists) {
+          expect(params).toMatchObject({ includedThreadIds: ['x'], modelProviders: [] });
+          expect(params.sourceKinds).toContain('exec');
+        }
+      });
+
+      test.each<[string, FakeTurnScript]>([
+        ['is listed', { listedThreads: ['x'] }],
+        ['is archived', { archivedThreads: ['x'] }],
+        ['cannot be looked up', { errors: { 'thread/list': { code: -32602, message: 'no' } } }],
+        // Codex's store was unreadable, so its empty lists say nothing.
+        [
+          'was refused as an internal error',
+          { errors: { [method]: { ...refusal, code: -32603 } } },
+        ],
+      ])('a thread that %s is not reported gone', async (_label, script) => {
+        const { result } = await refused(script);
+        expect(result.failure?.evidence).toContain(refusal.message);
+        expect(result).not.toHaveProperty('sessionNotFound');
+      });
+    });
 
     test('the request env is laid over the process env, and CODEX_HOME is left as the user set it', async () => {
       const { provider, server } = providerWith();
@@ -2020,6 +2054,17 @@ describe('CodexProvider', () => {
         expect(server.processes).toHaveLength(2);
         expect(result.failure).toBeDefined();
         expect(result.tokens).toMatchObject({ input: 100, output: 10 });
+      });
+
+      // The engine would answer `sessionNotFound` by running the finished tool work again.
+      test('a final turn whose thread is gone does not report the session gone', async () => {
+        const { provider, server } = providerWith(
+          scripted(toolTurn, { errors: { 'thread/resume': { code: -32600, message: 'gone' } } })
+        );
+        const result = resultOf(await run(provider, options('glm-5.3')));
+        expect(server.processes[1].methods).toContain('thread/list');
+        expect(result.failure).toBeDefined();
+        expect(result).not.toHaveProperty('sessionNotFound');
       });
 
       test('a tool turn process that exited abnormally never settles, even when the final turn then fails', async () => {
