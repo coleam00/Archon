@@ -372,7 +372,7 @@ test('a plugin without the comment operation is reported once and nothing is wri
  */
 function hostForge(): { forge: ItemTrackerForge; checks: () => number } {
   let checks = 0;
-  const forge = hostItemTrackerForge({
+  const forge = hostItemTrackerForge(undefined, {
     HOME: root,
     ARCHON_HOME: root,
     PATH: '',

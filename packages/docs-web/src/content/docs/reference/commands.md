@@ -15,7 +15,7 @@ On Slack and GitHub, put the command after the mention, in the thread it is for:
 
 | Command | What it does |
 |---|---|
-| `/setproject <id\|name\|key>` | Makes this conversation work on a registered project, with a fresh agent session |
+| `/setproject <id\|name\|key>` | Makes this conversation work on a registered project, with a fresh agent session. The console's chat for all projects moves into that project's chats |
 | `/detach-project <id\|name\|key>` | Undoes that, for the project the conversation is on. The project stays registered. Refused while a run or worktree of the conversation is left |
 | `/status` | Shows the conversation's project and folder |
 | `/reset` | Starts fresh: a new agent session, and the end of this conversation's paused and failed runs |
@@ -25,6 +25,6 @@ On Slack and GitHub, put the command after the mention, in the thread it is for:
 
 No command starts, lists, resumes, cancels or answers a run. Ask the assistant to do it, use the run's buttons in the console or Slack, or use the [CLI](/getting-started/operate/).
 
-No command removes a project. Ask the assistant to do it, or run `archon project remove`. **It removes the project for everyone**, with its worktrees. If Archon cloned the project, the whole clone goes too, with uncommitted files and unpushed commits. Only the operator and admins may do it, and it is refused while work uses the project. `archon project remove --help` lists all that it deletes.
+No command removes a project. Ask the assistant to do it, or run `archon project remove`. **It removes the project for everyone**, with its worktrees. If Archon cloned the project, the whole clone goes too, with uncommitted files and unpushed commits. Logs, artifacts and state stay. Only the operator and admins may do it, and it is refused while work uses the project. `archon project remove --help` lists all that it deletes.
 
 In `archon chat` each call is a new conversation. Choose the project with `--project`, not `/setproject`.

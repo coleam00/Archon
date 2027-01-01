@@ -36,7 +36,8 @@ export { neededCapabilities } from './needed-capabilities';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { withTextMasked } from './authored-text';
-import { selectCredential } from './credentials';
+import { callAsApp, type GitHubAppForHost, selectCredential } from './credentials';
+export type { GitHubAppCredential, GitHubAppForHost } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
@@ -158,6 +159,11 @@ interface DispatchOptions {
    * `credentialEnv`, and that layer must not pick the executable or the App's port.
    */
   appRefreshInCredentialEnv?: boolean;
+  /**
+   * The install's GitHub App, used when the machine has no `gh` login for the host. It reaches
+   * every repository the App serves, so a caller that can be a run never gives it.
+   */
+  githubApp?: GitHubAppForHost;
   discovery?: PluginDiscovery;
   /** Passed to `discoverPlugins`; the host owns where installed plugins live. */
   pluginsDir?: string;
@@ -260,7 +266,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   const credential: OperationCredential =
     request.op === 'resolve'
       ? { kind: 'none' }
-      : await pluginCredential(plugin, discovery, hosts.selected, options);
+      : await pluginCredential(plugin, discovery, hosts, options);
   if (credential.kind === 'failed' || credential.kind === 'missing') {
     const response = errorResponse(request, credentialFailure(credential));
     return {
@@ -269,11 +275,16 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
       remedy: credentialRemedy(response, plugin, discovery, hosts.selected),
     };
   }
-  const selected = credential.kind === 'selected' ? credential : undefined;
-  // After the credential is selected, so its own token is one of the secrets masked.
+  // After the credential is selected, so its own token is one of the secrets masked. An App
+  // token is masked from its mint on.
   const { sent, textMasked } = withTextMasked(request);
-  const run = (operation: ForgeRequest): Promise<ForgeResponse> =>
-    runOperation(operation, plugin, selected?.token, hosts, options);
+  const run = async (operation: ForgeRequest): Promise<ForgeResponse> => {
+    const call = (token?: string) => runOperation(operation, plugin, token, hosts, options);
+    if (credential.kind !== 'app' || operation.op === 'resolve')
+      return call(credential.kind === 'selected' ? credential.token : undefined);
+    const answer = await callAsApp(credential, requestRepo(operation), call);
+    return 'error' in answer ? errorResponse(operation, answer.error) : answer.response;
+  };
   // A mutation runs once: a temporary failure can arrive after the forge applied it.
   const outcome = isMutationRequest(request)
     ? { response: await run(sent) }
@@ -283,7 +294,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     bodyStored: storedBody(sent, outcome.response),
     textMasked,
     plugin: identity,
-    credentialSource: selected?.source,
+    credentialSource: 'source' in credential ? credential.source : undefined,
     // A plugin that reads its own login answers `no_credential` itself.
     remedy: credentialRemedy(outcome.response, plugin, discovery, hosts.selected),
   };
@@ -356,18 +367,20 @@ function refuseBeforeRun(request: ForgeRequest, metadata: PluginMetadata): Forge
 function pluginCredential(
   plugin: DiscoveredPlugin,
   discovery: PluginDiscovery,
-  selectedHost: string,
+  hosts: Pick<DispatchHosts, 'repository' | 'selected'>,
   options: DispatchOptions
 ): Promise<OperationCredential> {
   const env = options.env ?? process.env;
-  const { names, github } = credentialEnvNames(plugin, discovery, selectedHost);
+  const { names, github } = credentialEnvNames(plugin, discovery, hosts.selected);
   return selectCredential(
     names,
     github,
-    selectedHost,
+    hosts.selected,
     options.credentialEnv ?? env,
     env,
-    options.appRefreshInCredentialEnv
+    options.appRefreshInCredentialEnv,
+    // By the repository's own host: where a credential is sent depends on it, not on the claim.
+    () => options.githubApp?.(hosts.repository)
   );
 }
 
@@ -453,7 +466,9 @@ const ACCESS_READ_HEAD = 'archon-forge-check';
  * repository), so a rejected or blind credential is refused. The read lists pull requests,
  * so on GitHub it needs pull-request read on the repository: a credential without it is
  * refused, even when the run's own operations would not need it. Without `pr.view` the
- * check stops after the credential resolves. A `host` check names no repository and runs no plugin operation.
+ * check stops after the credential resolves. A `host` check names no repository and runs no
+ * plugin operation; where the GitHub App is the credential, it does not show that the App is
+ * installed on any repository.
  * No check proves what the credential may write. A refusal the operator can fix carries
  * their next step.
  */
@@ -496,7 +511,12 @@ export async function checkForgeAccess(
       unsupported,
     };
   }
-  const credential = await pluginCredential(plugin, discovery, host, options);
+  const credential = await pluginCredential(
+    plugin,
+    discovery,
+    { repository: own, selected: host },
+    options
+  );
   if (credential.kind === 'failed') return { ok: false, error: credentialFailure(credential) };
   if (credential.kind === 'missing') {
     return refused(
@@ -509,7 +529,7 @@ export async function checkForgeAccess(
     ok: true as const,
     host,
     plugin: { name, version },
-    ...(credential.kind === 'selected' ? { credentialSource: credential.source } : {}),
+    ...('source' in credential ? { credentialSource: credential.source } : {}),
   };
   // A `host` check names no repository, and a plugin without `pr.view` has no read to
   // serve: both stop at the credential.

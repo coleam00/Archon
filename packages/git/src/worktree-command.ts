@@ -99,6 +99,11 @@ export function removalStoppedPartway(error: unknown): boolean {
   return exitedUnclassified(error, [255]);
 }
 
+/** Whether Git refused a `remove` before it changed anything (see `removalStoppedPartway`). */
+export function removalRefused(error: unknown): boolean {
+  return exitedUnclassified(error, [128]);
+}
+
 function runnerFor(repo: HostRepo | RepoWithRunner): RepoWithRunner {
   if (typeof repo === 'object' && 'git' in repo) return repo;
   const [path, ...location] =
@@ -165,6 +170,6 @@ function timeoutFor(command: WorktreeCommand): number {
 }
 
 /** A path that cannot be read counts as taken, and so does a dangling link. */
-async function nothingAt(path: string): Promise<boolean> {
+export async function nothingAt(path: string): Promise<boolean> {
   return lstat(path).then(() => false, isMissingPathError);
 }

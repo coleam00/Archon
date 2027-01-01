@@ -78,6 +78,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
     questions: [],
     answers: [],
     links: [],
+    pullRequest: null,
     merged:
       runs.length === 0
         ? null

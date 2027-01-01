@@ -1,7 +1,7 @@
 import { GitFailure, toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { shellWord } from '@archon/paths/shell-word';
-import { missingResumeCheckout } from '@archon/workflows/store';
+import { isResumeCheckoutMissing } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
@@ -58,7 +58,7 @@ export async function verifyRunWorktree(
   run: WorkflowRun,
   project: RunProject
 ): Promise<IsolationEnvironmentRow | undefined> {
-  if (missingResumeCheckout(run)) return undefined;
+  if (isResumeCheckoutMissing(run)) return undefined;
   const environments = await isolation.listByCodebase(project.id);
   const environment = environments.find(env => env.working_path === run.working_path);
   if (environment?.provider !== 'worktree') return environment;

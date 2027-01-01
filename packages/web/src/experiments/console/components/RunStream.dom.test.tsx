@@ -44,6 +44,8 @@ function transition(
     nodeName: nodeId,
     transition: type,
     durationMs,
+    attemptId: null,
+    loopPath: [],
     skipReason: null,
     skipExpr: null,
     binding: null,
@@ -68,6 +70,8 @@ const input: Omit<RunLogInput, 'filter'> = {
     transition('implement', 'completed', '2026-10-02T10:01:02.000Z', 60_000),
   ],
   nodes: [{ node_id: 'implement', state: 'completed' }],
+  loopRounds: [],
+  round: null,
   providerEvents: new Map([
     [
       'implement',
@@ -366,6 +370,8 @@ test('the toolbar filter selects what the log shows', async () => {
       nodeOptions={[]}
       selectedNodeId={null}
       onSelectNode={() => undefined}
+      round={null}
+      onClearRound={() => undefined}
     />
   );
   await act(async () => button(mounted?.container as HTMLElement, 'What it said').click());

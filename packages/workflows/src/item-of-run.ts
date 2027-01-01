@@ -1,3 +1,5 @@
+import { createLogger } from '@archon/paths';
+import type { RunRecord } from './schemas/restart-from';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
@@ -15,6 +17,33 @@ export async function readRootRun(
     run = await store.getWorkflowRun(run.parent_run_id);
   }
   return run;
+}
+
+/**
+ * The record of sub-run `run`'s parent, for advice that depends on how the parent is started again
+ * (`startAgainOf`). Undefined, without a read, when it has no parent. A parent that is missing or
+ * does not read is undefined too, on purpose: what the caller says is about `run`, and a broken
+ * parent row must not hide it. The advice then names no restart.
+ */
+export async function readParentRecord(
+  store: Pick<IWorkflowStore, 'getWorkflowRun'>,
+  run: Pick<WorkflowRun, 'id' | 'parent_run_id'>
+): Promise<RunRecord | undefined> {
+  if (run.parent_run_id === null) return undefined;
+  try {
+    return (await store.getWorkflowRun(run.parent_run_id)) ?? undefined;
+  } catch (error) {
+    // Not the error itself: that of a row that does not parse can quote what it stores.
+    createLogger('workflow.item_of_run').warn(
+      {
+        runId: run.id,
+        parentRunId: run.parent_run_id,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      'workflow.parent_record_unreadable'
+    );
+    return undefined;
+  }
 }
 
 /**

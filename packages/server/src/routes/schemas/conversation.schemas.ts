@@ -19,14 +19,22 @@ export const conversationSchema = conversationRowSchema
   .openapi('Conversation');
 
 /** GET /api/conversations query params. */
-export const listConversationsQuerySchema = z.object({
-  platform: z.string().optional(),
-  codebaseId: z.string().optional(),
-  // 'true' narrows every platform to the caller's own conversations when an
-  // identity resolves (always, where conversations are private). Enum makes the
-  // boolean contract explicit (the handler treats only 'true' as on).
-  mine: z.enum(['true', 'false']).optional(),
-});
+export const listConversationsQuerySchema = z
+  .object({
+    platform: z.string().optional(),
+    codebaseId: z.string().optional(),
+    withoutProject: z.enum(['true', 'false']).optional().openapi({
+      description:
+        '`true` lists only conversations that belong to no project. Not with `codebaseId`.',
+    }),
+    // 'true' narrows every platform to the caller's own conversations when an
+    // identity resolves (always, where conversations are private). Enum makes the
+    // boolean contract explicit (the handler treats only 'true' as on).
+    mine: z.enum(['true', 'false']).optional(),
+  })
+  .refine(q => q.withoutProject !== 'true' || q.codebaseId === undefined, {
+    message: 'withoutProject and codebaseId exclude each other',
+  });
 
 /** GET /api/conversations response. */
 export const conversationListResponseSchema = z

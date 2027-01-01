@@ -102,7 +102,11 @@ export function createFileRunList(
           position,
           run: isAttentionDegraded(run)
             ? run
-            : await listed({ ...(await joinedRun(run, getCodebase)), item_project_key: null }),
+            : await listed({
+                ...(await joinedRun(run, getCodebase)),
+                item_project_key: null,
+                item_pull_request: null,
+              }),
         }))
       );
     },

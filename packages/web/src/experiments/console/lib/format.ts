@@ -30,7 +30,7 @@ export function ensureUtc(timestamp: string): string {
 }
 
 /** UTC epoch ms for a timestamp, tolerant of naive DB strings (see ensureUtc). */
-function toUtcMs(timestamp: string): number {
+export function toUtcMs(timestamp: string): number {
   return new Date(ensureUtc(timestamp)).getTime();
 }
 

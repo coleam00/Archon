@@ -431,6 +431,7 @@ describe('archon project add, rename, set and remove through the CLI', () => {
           ok: true,
           removed: { id, name: expect.any(String) },
           keptCheckout: (added.body as { project: { path: string } }).project.path,
+          keptStorage: expect.stringContaining('workspaces'),
         },
       });
       expect(remove.mock.calls.map(([, options]) => options)).toEqual([

@@ -64,4 +64,6 @@ Each project has a folder, such as `workspaces/acme/widgets/`:
 - `logs/<run-id>.jsonl`: the log of a run
 - `workflow-source/`: the workflow files of runs, read-only
 
+`archon project remove` removes the clone or the link, and the worktrees. It keeps the folder with the logs, artifacts and state, and names it. A project added again under the same name uses that folder.
+
 Do not delete these by hand. `archon workflow cleanup` and `archon isolation cleanup` know what is still in use. See [storage](/reference/storage/).
