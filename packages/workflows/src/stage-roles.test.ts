@@ -4,6 +4,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { WorkflowConfig } from './deps';
 import { expandWorkflowIncludes } from './include-expander';
 import { mapOf, wf } from './include-expander.fixtures';
+import type { DagNode } from './schemas';
 import type { ModelBindingLayer, RawAliasesConfig } from './schemas/model-binding';
 import { resolveStageRoles, stageRoles } from './stage-roles';
 
@@ -40,14 +41,6 @@ describe('the roles of a stage', () => {
         node('plain', 'small'),
         { id: 'list', bash: 'echo []' },
         {
-          id: 'rounds',
-          loop_group: {
-            nodes: [node('write', ['@reviewer', '@writer', 'large'])],
-            until_bash: 'true',
-            max_iterations: 2,
-          },
-        },
-        {
           id: 'fan',
           include: 'body',
           depends_on: ['list'],
@@ -57,10 +50,22 @@ describe('the roles of a stage', () => {
       body
     );
 
-    expect(stageRoles(nodes)).toEqual([
+    // A loop as the loader resolves it, which is what the walk reads.
+    const rounds: DagNode = {
+      id: 'rounds',
+      kind: 'loop_group',
+      loop_group: {
+        nodes: stage([node('write', ['@reviewer', '@writer', 'large'])]).nodes,
+        until_bash: 'true',
+        max_iterations: 2,
+        fresh_context: true,
+      },
+    };
+
+    expect(stageRoles([...nodes, rounds])).toEqual([
       { names: ['@judge'], fallback: 'medium' },
-      { names: ['@reviewer', '@writer'], fallback: 'large' },
       { names: ['@lens'], fallback: null },
+      { names: ['@reviewer', '@writer'], fallback: 'large' },
     ]);
   });
 
