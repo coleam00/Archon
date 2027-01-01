@@ -52,8 +52,9 @@ export interface CheckedFireBinding {
 }
 
 /**
- * A file in the triggers directory or a timer's config: its binding, or what is wrong with it or
- * its timer, and its fix. What is wrong with a binding that reads is the check's. A problem has `config` when the file reads and only its timer is wrong.
+ * A file in the triggers directory or a timer's config: its binding, which the check judges, or
+ * what is wrong with the file or its timer, and the fix. A problem has `config` when the file
+ * reads and only its timer is wrong.
  */
 type FireBindingFile = { file: string; timer: string | null } & (
   | { config: TriggerConfig }
