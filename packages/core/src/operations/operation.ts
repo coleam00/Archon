@@ -350,7 +350,7 @@ export interface Operation<
    * `input_invalid` comes before `run`, from `parseOperationInput`.
    */
   refusals: { set: RefusalSet<R>; codes: readonly Code[] };
-  cli: CliAddress<NoInfer<Input>>;
+  cli: CliAddress<Input>;
   http: OperationHttp;
   /**
    * Whether `actor` may use the operation, checked before its input is read: the
@@ -487,9 +487,9 @@ export function operationOver<Deps>() {
   >(
     // A generic `D` gets no excess-property check, so a flag that is not an input key is
     // refused explicitly. `Input` is bare here: wrapped in `NoInfer`, a union input's keys
-    // do not distribute, and every flag would be refused.
+    // do not distribute, and every flag or word that only some variants take would be refused.
     declaration: D & {
-      cli: CliAddress<NoInfer<Input>> & {
+      cli: CliAddress<Input> & {
         input: {
           readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
         } & {
