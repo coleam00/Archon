@@ -74,3 +74,6 @@ export const KIND_GLYPH = {
   workflow: '↳',
   compose_fan_out: '⋔',
 } satisfies Record<WorkflowNodeKind, string>;
+
+/** The word an author writes for a kind: a `loop_group` is a `loop:` in the YAML. */
+export const kindWord = (kind: WorkflowNodeKind): string => (kind === 'loop_group' ? 'loop' : kind);
