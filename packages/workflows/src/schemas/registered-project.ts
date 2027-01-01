@@ -22,7 +22,10 @@ export function projectLabel(projectKey: string, project: RegisteredProject | nu
  * What a command's `--project` takes: the id, since a key can also be another project's name,
  * which is refused as ambiguous. The key when no registered project has it.
  */
-export function projectSelector(projectKey: string, project: RegisteredProject | null): string {
+export function projectSelector<Key extends string | undefined>(
+  projectKey: Key,
+  project: { id: string | null } | null
+): string | Key {
   return project?.id ?? projectKey;
 }
 
@@ -37,6 +40,6 @@ export function projectFlag({
   item?: { projectKey: string };
   project: Pick<ProjectRef, 'codebaseId'> | null;
 }): string {
-  const selector = project?.codebaseId ?? item?.projectKey;
+  const selector = projectSelector(item?.projectKey, project && { id: project.codebaseId });
   return `--project ${selector === undefined ? '<project>' : shellWord(selector)}`;
 }
