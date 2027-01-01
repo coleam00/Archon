@@ -16,6 +16,8 @@ export { toRepoPath, toBranchName, toWorktreePath } from './types';
 // Process and filesystem wrappers
 export { execFileAsync, mkdirAsync, resolveBashPath } from './exec';
 
+export { readObjects } from './read-objects';
+
 // Worktree operations
 export {
   getWorktreeBase,

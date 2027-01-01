@@ -83,6 +83,9 @@
       "src/repository.test.ts"
     ],
     [
+      "src/read-objects.test.ts"
+    ],
+    [
       "src/safe-directory.test.ts"
     ],
     [

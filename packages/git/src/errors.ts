@@ -9,7 +9,8 @@ export type GitFailureKind =
   | 'adoption_refused'
   | 'different_clone'
   | 'ownership_unverified'
-  | 'default_branch_missing';
+  | 'default_branch_missing'
+  | 'stale_pack_table';
 
 export class GitFailure extends Error {
   readonly code?: string | number;

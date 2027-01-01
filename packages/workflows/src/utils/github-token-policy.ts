@@ -32,11 +32,8 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveGitHubHost } from '@archon/git';
-import {
-  appendGitConfigParameters,
-  GH_TOKEN_HELPER,
-  gitConfigParameter,
-} from '@archon/git/credential-helper-env';
+import { GH_TOKEN_HELPER } from '@archon/git/credential-helper-env';
+import { appendGitConfigParameters, gitConfigParameter } from '@archon/paths/git-config-env';
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,

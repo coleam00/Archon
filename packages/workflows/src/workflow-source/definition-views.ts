@@ -34,7 +34,7 @@ import {
   writeFile,
 } from 'fs/promises';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'path';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GitFailure, readObjects } from '@archon/git';
 import { execFileBytes } from '@archon/git/exec';
 
 export type ViewEntry =
@@ -102,7 +102,11 @@ async function lsTree(
 ): Promise<TreeEntry[]> {
   if (paths.length === 0) return [];
   const listed = nulList(
-    await git(repo, ['ls-tree', '-z', ...(recursive ? ['-r'] : []), commit, '--', ...paths])
+    await readObjects(
+      repo,
+      ['ls-tree', '-z', ...(recursive ? ['-r'] : []), commit, '--', ...paths],
+      gitOptions()
+    )
   );
   return listed.map(line => {
     const tab = line.indexOf('\t');
@@ -126,7 +130,11 @@ export async function readBlobs(
   while (at < data.length) {
     const end = data.indexOf(0x0a, at);
     const [oid, type, size] = data.subarray(at, end).toString('utf8').split(' ');
-    if (type === 'missing' || size === undefined) throw new Error(`git object ${oid} is missing`);
+    if (type === 'missing' || size === undefined) {
+      // `--batch` exits 0 for an object it cannot find; asked alone, git fails and says why.
+      await readObjects(repo, ['cat-file', '-s', oid], gitOptions());
+      throw new Error(`git object ${oid} is missing`);
+    }
     const start = end + 1;
     blobs.set(oid, data.subarray(start, start + Number(size)));
     at = start + Number(size) + 1;
@@ -158,8 +166,10 @@ async function submoduleRepo(
   }
   if (resolve(subTop) === resolve(top)) return undefined;
   try {
-    await git(sub, ['cat-file', '-e', `${commit}^{commit}`]);
+    await readObjects(sub, ['cat-file', '-e', `${commit}^{commit}`], gitOptions());
   } catch (error) {
+    // The submodule has the commit; its clone needs the repair this failure names.
+    if (error instanceof GitFailure && error.kind === 'stale_pack_table') throw error;
     throw new DefinitionViewError(
       `The submodule at ${path} lacks commit ${commit.slice(0, 12)}, which this run's definitions ` +
         'need. Fetch it in the submodule (git submodule update), then start again.',

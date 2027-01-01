@@ -151,6 +151,22 @@ archon project set --project <id|name|key> --clear-base-branch
 
 An older registration or a manual change can leave a worktree of another clone at the path Archon wants. Look at `git worktree list` in both clones. Save what is in it, and remove it from the clone that owns it. Archon does not take it over.
 
+### Git cannot read objects that are there
+
+A start is refused because git's pack table is out of date, or a git command in a run says `error: Could not read <tree>`. Git starts its own housekeeping after a commit or a fetch. In git 2.54 that work lets go of its lock when it moves to the background, so two worktrees can repack one clone at the same time. The table (`multi-pack-index`) can then name packs that are gone. Delete it in the clone, then start again:
+
+```bash
+rm -f "$(git rev-parse --git-path objects/pack/multi-pack-index)"
+```
+
+The table holds no objects. Git reads the packs without it, and writes a new one when it next packs the clone. If the read still fails, objects are really missing: run `git fsck --connectivity-only`.
+
+Git that Archon or a run starts does this work in the foreground, where git keeps its lock. So a commit or fetch in a run can sometimes wait for a repack. Archon does not change your clone's settings. When you also commit or fetch by hand in a clone that runs share, set the same there:
+
+```bash
+git config maintenance.autoDetach false
+```
+
 ## A repository was renamed or transferred
 
 GitHub redirects the old address, so most things go on working. But the project still records the old one: an event under the new name matches no project. `archon doctor` finds this and prints a command such as:
