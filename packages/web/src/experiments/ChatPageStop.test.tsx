@@ -57,8 +57,8 @@ const requests: string[] = [];
 const cancelBodies: unknown[] = [];
 /** What a read of the conversation's messages returns. */
 let storedMessages: object[] = [];
-/** The message and file names of each send the page made. */
-const sends: { message: unknown; files: string[] }[] = [];
+/** The message and file parts of each send the page made. */
+const sends: { message: unknown; files: unknown[] }[] = [];
 /** How the server answers a send. */
 let answerSend: () => Promise<Response>;
 
@@ -105,10 +105,7 @@ beforeEach(() => {
         const body = init?.body;
         sends.push(
           body instanceof FormData
-            ? {
-                message: body.get('message'),
-                files: body.getAll('files').map(f => (f instanceof File ? f.name : f)),
-              }
+            ? { message: body.get('message'), files: body.getAll('files') }
             : { message: JSON.parse(String(body)).message, files: [] }
         );
         return answerSend();
@@ -168,10 +165,10 @@ async function type(text: string): Promise<void> {
   });
 }
 
-async function attach(file: File): Promise<void> {
+async function attach(files: File[]): Promise<void> {
   const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
   if (fileInput === null) throw new Error('Missing composer');
-  Object.defineProperty(fileInput, 'files', { value: [file] });
+  Object.defineProperty(fileInput, 'files', { value: files });
   await act(async () => fileInput.dispatchEvent(event('change')));
 }
 
@@ -235,35 +232,64 @@ test('a stream that closes for good no longer holds the composer busy', async ()
   expect(stopButton()).toBeUndefined();
 });
 
-const brief = new File(['brief'], 'brief.txt', { type: 'text/plain' });
+const brief = new File(['the brief'], 'brief.txt', { type: 'text/plain' });
+const notes = new File(['the notes'], 'notes.md', { type: 'text/markdown' });
+
+/** What each send carried: a file part as its name and contents, anything else as it is. */
+const carried = (): Promise<unknown[]> =>
+  Promise.all(
+    sends.map(async ({ message, files }) => ({
+      message,
+      files: await Promise.all(
+        files.map(async f => (f instanceof File ? { name: f.name, contents: await f.text() } : f))
+      ),
+    }))
+  );
 
 test.each([
-  ['with a file', [brief]],
-  ['without a file', []],
-])('a refused send %s stays in the composer, to be sent again as it is', async (_, files) => {
-  const detail = `refused: ${'x'.repeat(300)} DETAIL-TAIL`;
-  answerSend = async () => Response.json({ error: 'Send refused', detail }, { status: 400 });
+  ['with files', [brief, notes], ['the brief', 'the notes']],
+  ['without a file', [], []],
+])(
+  'a refused send %s stays in the composer, to be sent again as it is',
+  async (_, files, contents) => {
+    const detail = `refused: ${'x'.repeat(300)} DETAIL-TAIL`;
+    answerSend = async () => Response.json({ error: 'Send refused', detail }, { status: 400 });
+    await openChat();
+    if (files.length > 0) await attach(files);
+    const attached = files.map(file => `Remove ${file.name}`);
+    const typed = '  Read the brief\nand answer  ';
+    await send(typed);
+
+    expect(composer().value).toBe(typed);
+    expect(chips()).toEqual(attached);
+    const shown = container.textContent ?? '';
+    expect(shown).toContain('Send refused');
+    expect(shown).toContain('DETAIL-TAIL');
+    expect(shown).not.toContain('{"error"');
+    const request = {
+      message: typed.trim(),
+      files: files.map((file, i) => ({ name: file.name, contents: contents[i] })),
+    };
+    expect(await carried()).toEqual([request]);
+
+    answerSend = async () => Response.json({ accepted: true, status: 'started', turnId: 'turn-2' });
+    await clickSend();
+    expect(await carried()).toEqual([request, request]);
+    expect(composer().value).toBe('');
+    expect(chips()).toEqual([]);
+    expect(container.textContent).not.toContain('Send refused');
+  }
+);
+
+test('the reason a send failed replaces the error of a Stop pressed during it', async () => {
   await openChat();
-  for (const file of files) await attach(file);
-  const attached = files.map(file => `Remove ${file.name}`);
-  const typed = '  Read the brief\nand answer  ';
-  await send(typed);
-
-  expect(composer().value).toBe(typed);
-  expect(chips()).toEqual(attached);
-  const shown = container.textContent ?? '';
-  expect(shown).toContain('Send refused');
-  expect(shown).toContain('DETAIL-TAIL');
-  expect(shown).not.toContain('{"error"');
-  const request = { message: typed.trim(), files: files.map(file => file.name) };
-  expect(sends).toEqual([request]);
-
-  answerSend = async () => Response.json({ accepted: true, status: 'started', turnId: 'turn-2' });
-  await clickSend();
-  expect(sends).toEqual([request, request]);
-  expect(composer().value).toBe('');
-  expect(chips()).toEqual([]);
-  expect(container.textContent).not.toContain('Send refused');
+  const answer = Promise.withResolvers<Response>();
+  answerSend = () => answer.promise;
+  await send('The long brief');
+  await act(async () => stopButton()?.click());
+  expect(container.textContent).toContain('Stop failed');
+  await act(async () => answer.resolve(Response.json({ error: 'Send refused' }, { status: 400 })));
+  expect(container.textContent).toContain('Send refused');
 });
 
 test('a failed message comes back above what was typed during the send', async () => {

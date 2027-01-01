@@ -254,8 +254,9 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
         }
       } catch (e: unknown) {
         giveBack(chat, sent, e instanceof Error ? e.message : 'Send failed.');
-        // After a switch, the turn state below is about the chat that is open now.
+        // After a switch, the Stop error and turn state below are about the chat that is open now.
         if (openChatRef.current !== chat) return;
+        setError(null); // a Stop that failed during the send must not hide why the send failed
         setBusy(false); // unblock so the user can retry
         // No turn started, so the server's earlier word holds unless it has spoken since.
         if (serverTurnRef.current === 'unknown') serverTurnRef.current = turnBeforeSend;
