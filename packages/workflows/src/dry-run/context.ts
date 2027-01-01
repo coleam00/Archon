@@ -134,6 +134,8 @@ export interface DryRunContext
   toleratedMissingStubs: Set<string>;
   halted?: 'paused' | 'cancelled';
   interactionAdmission?: InteractionAdmission;
+  /** Shared across concurrent peers in one layer so checkout-guard failures name siblings. */
+  guardedLayerSnapshots?: Set<string>;
   /** Workflow-level provider/model fallbacks, for the per-node resolution report. */
   scope: WorkflowModelScope;
   assistantModels: Readonly<Record<string, string | undefined>>;

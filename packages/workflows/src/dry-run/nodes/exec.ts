@@ -196,7 +196,7 @@ export async function executeStep(
   let result: NodeOutput;
   try {
     result = await settleExecNode(node, {
-      guard: { cwd: ctx.execWorkspace },
+      guard: { cwd: ctx.execWorkspace, guardedLayerSnapshots: ctx.guardedLayerSnapshots },
       excludes: checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir),
       attempt,
       // No code starts once the simulation is known to have failed.

@@ -8,14 +8,7 @@ import {
   skipReasonForCause,
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
-import {
-  canSuspend,
-  isAgentNode,
-  isExecNode,
-  type DagNode,
-  type GraphPlan,
-  type NodeOutput,
-} from '../schemas';
+import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
 import {
   DRY_RUN_ID,
   executesCode,
@@ -226,41 +219,63 @@ async function simulatePhase(
     return;
   }
 
-  const batches = parallelCode ? simulationBatches(phase, ctx) : phase.map(node => [node]);
-  for (const batch of batches) {
+  for (const segment of phaseSegments(phase)) {
     if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-    if (batch.length === 1) {
-      await simulateLayerNode(batch[0], outputs, ctx, iteration);
+    if (!parallelCode || segment.filter(node => executesCode(node, ctx)).length <= 1) {
+      for (const node of segment) {
+        if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
+        await simulateLayerNode(node, outputs, ctx, iteration);
+      }
       continue;
     }
+    // Reserve loop-body listing slots in file order before running concurrent peers, then
+    // run any non-halting loop groups on `ctx` without racing on its swapped scope fields.
+    if (ctx.loopGroupPath.length > 0) {
+      for (const node of segment) recordNodeOutcome(node, undefined, ctx);
+    }
+    const peers = segment.filter(node => node.kind !== 'loop_group');
+    const loopGroups = segment.filter(node => node.kind === 'loop_group');
+    const guardedLayerSnapshots = new Set<string>();
     // All peers settle before the simulation can release their shared scratch.
     const results = await Promise.allSettled(
-      batch.map(node => {
-        if (ctx.loopGroupPath.length > 0) recordNodeOutcome(node, undefined, ctx);
-        return simulateLayerNode(node, outputs, ctx, iteration);
+      peers.map(async node => {
+        const peerCtx: DryRunContext = { ...ctx, guardedLayerSnapshots };
+        try {
+          await simulateLayerNode(node, outputs, peerCtx, iteration);
+        } finally {
+          if (peerCtx.survivingProbeTree) ctx.survivingProbeTree = true;
+        }
       })
     );
     settledValuesOrThrow(results, DRY_RUN_ID);
+    for (const group of loopGroups) {
+      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
+      await simulateLayerNode(group, outputs, ctx, iteration);
+    }
   }
 }
 
-/** Execute sibling commands together, keeping stops and loop scope changes sequential. */
-function simulationBatches(phase: readonly DagNode[], ctx: DryRunContext): DagNode[][] {
-  const batches: DagNode[][] = [];
-  let peers: DagNode[] = [];
+/** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
+function canStopDryRun(node: DagNode): boolean {
+  if (node.kind === 'wait' || node.kind === 'halt') return true;
+  return node.kind === 'loop_group' && node.loop_group.nodes.some(canStopDryRun);
+}
+
+/** Split a phase only at nodes that can halt the dry-run walk; other peers share a segment. */
+function phaseSegments(phase: readonly DagNode[]): DagNode[][] {
+  const segments: DagNode[][] = [];
+  let current: DagNode[] = [];
   for (const node of phase) {
-    if (isExecNode(node) || isAgentNode(node)) {
-      peers.push(node);
+    if (canStopDryRun(node)) {
+      if (current.length) segments.push(current);
+      current = [];
+      segments.push([node]);
     } else {
-      if (peers.length) batches.push(peers);
-      peers = [];
-      batches.push([node]);
+      current.push(node);
     }
   }
-  if (peers.length) batches.push(peers);
-  return batches.flatMap(batch =>
-    batch.filter(node => executesCode(node, ctx)).length > 1 ? [batch] : batch.map(node => [node])
-  );
+  if (current.length) segments.push(current);
+  return segments;
 }
 
 async function simulateLayerNode(

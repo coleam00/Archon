@@ -696,6 +696,100 @@ process.exit(9);`,
       expect(listingAt(exhaustedCwd).first_failed_node).toBe('peer');
     });
 
+    test('names a guarded parallel sibling when one mutates_checkout: false step writes', async () => {
+      const repo = temporaryDirectory();
+      const run = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
+      run('init', '-q');
+      run(
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'init'
+      );
+      const result = await dryRunWorkflow({
+        cwd: repo,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'guarded-parallel-sibling',
+          nodes: [
+            { id: 'reader', bash: 'sleep 0.25; echo ok', mutates_checkout: false },
+            { id: 'writer', bash: 'sleep 0.05; echo x > stray.txt', mutates_checkout: false },
+            { ...reads, depends_on: ['reader', 'writer'] },
+          ],
+        }),
+      });
+      const readerTrace = result.trace.find(({ nodeId }) => nodeId === 'reader');
+      const writerTrace = result.trace.find(({ nodeId }) => nodeId === 'writer');
+      expect(writerTrace?.state).toBe('failed');
+      expect(readerTrace?.state).toBe('failed');
+      expect(readerTrace?.reason).toContain('`stray.txt`');
+      expect(readerTrace?.reason).toContain('a guarded sibling in its parallel layer (`writer`)');
+      const readerOutcome = listingAt(repo).nodes.find(({ node_id }) => node_id === 'reader');
+      expect(readerOutcome?.state).toBe('failed');
+      if (readerOutcome?.state === 'failed') {
+        expect(readerOutcome.error).toContain('a guarded sibling in its parallel layer (`writer`)');
+      }
+    });
+
+    test('runs parallel steps concurrently across a non-halting loop group and keeps file order', async () => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'parallel-across-loop-group',
+          nodes: [
+            steps[0],
+            {
+              id: 'mid',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'work', bash: 'echo ok' }],
+              },
+            },
+            steps[1],
+            { ...reads, depends_on: ['slow', 'mid', 'fast'] },
+          ],
+        }),
+      });
+      const listing = listingAt(cwd);
+      expect(listing.first_failed_node).toBe('fast');
+      expect(listing.nodes.map(node => node.node_id)).toEqual([
+        'slow',
+        'mid',
+        'fast',
+        'reads',
+        'mid.work',
+      ]);
+    });
+
+    test('runs parallel steps concurrently across a stubbed child workflow and keeps file order', async () => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        stubs: { child: 'child ok' },
+        workflow: makeTestWorkflow({
+          name: 'parallel-across-child-workflow',
+          nodes: [
+            steps[0],
+            { id: 'child', workflow: 'child-wf' },
+            steps[1],
+            { ...reads, depends_on: ['slow', 'child', 'fast'] },
+          ],
+        }),
+      });
+      const listing = listingAt(cwd);
+      expect(listing.first_failed_node).toBe('fast');
+      expect(listing.nodes.map(node => node.node_id)).toEqual(['slow', 'child', 'fast', 'reads']);
+    });
+
     test('hold stubbed, failed and executed steps, in its text and its environment', async () => {
       const cwd = temporaryDirectory();
       const result = await dryRunWorkflow({
