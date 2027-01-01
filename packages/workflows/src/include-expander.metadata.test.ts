@@ -283,7 +283,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     expect(errors).toEqual([]);
     const staticOwner = composedBoundaries(
       nodeById(workflows.get('top')!, 'batch__item-a__review__work')
-    )?.[0]?.boundary.includeId;
+    )?.at(-1)?.boundary.includeId;
     const owners = [staticOwner];
     for (const [id, identity] of [
       ['batch', 'item-a'],
@@ -308,7 +308,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
         undefined
       );
       if ('error' in expanded) throw new Error(expanded.error);
-      owners.push(composedBoundaries(expanded.nodes[1])?.[0]?.boundary.includeId);
+      owners.push(composedBoundaries(expanded.nodes[1])?.at(-1)?.boundary.includeId);
     }
     expect(owners).toEqual([
       'batch%5F%5Fitem-a__review',
@@ -347,7 +347,10 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
         composedBoundaries(
           expanded.nodes.find(n => n.id === `batch__${identity}__review__work`)
         )?.map(b => b.boundary)
-      ).toEqual([{ includeId: `${includeId}__review`, workflow: 'leaf' }]);
+      ).toEqual([
+        { includeId, workflow: 'middle' },
+        { includeId: `${includeId}__review`, workflow: 'leaf' },
+      ]);
     }
   });
 

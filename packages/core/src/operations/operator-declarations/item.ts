@@ -203,7 +203,16 @@ export const itemDeclarations = declareOperations({
     readOnly: false,
     deletes: null,
     cli: {
-      input: { ...ITEM_TARGET, change: CHANGE },
+      input: {
+        ...ITEM_TARGET,
+        change: CHANGE,
+        number: {
+          kind: 'integer',
+          value: '<n>',
+          description:
+            "The forge's number for the change, shown with it by the reads of runs and items; without it they show none",
+        },
+      },
       noProjectScope: ITEM_SCOPE,
     },
     http: {
@@ -246,7 +255,7 @@ export const itemDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first",
+        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it",
       failure: "Failed to record the item's merge",
     },
   },

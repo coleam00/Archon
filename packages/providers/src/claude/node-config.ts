@@ -183,8 +183,8 @@ async function applyWorkflowPluginScope(
 }
 
 /**
- * Workflow nodes are declared-only capability boundaries. Keep normal
- * project/user settings (CLAUDE.md, hooks, permissions), but exclude ambient
+ * Workflow nodes are declared-only capability boundaries. Keep Claude's
+ * native settings (CLAUDE.md, hooks, permissions), but exclude ambient
  * skills and MCP unless the workflow names them explicitly; plugins are scoped
  * by {@link applyWorkflowPluginScope}.
  */
@@ -240,7 +240,7 @@ function unreachableSkillsError(
   const installLocation =
     enabledRoots.length > 0
       ? enabledRoots.join(' or ')
-      : 'an enabled Claude setting source (effective settingSources currently enables none)';
+      : 'the project or user Claude setting source (effective settingSources currently enables neither)';
   const containerNote = skillSearch.isContainer
     ? ' Container workflows cannot use host user-global skills.'
     : '';

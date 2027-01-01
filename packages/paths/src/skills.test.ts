@@ -153,7 +153,7 @@ describe('parseSettingSources', () => {
   });
 
   test('keeps recognized entries in order', () => {
-    expect(parseSettingSources(['user', 'project'])).toEqual(['user', 'project']);
+    expect(parseSettingSources(['local', 'user', 'project'])).toEqual(['local', 'user', 'project']);
   });
 
   test('preserves an explicitly empty list', () => {
@@ -161,7 +161,7 @@ describe('parseSettingSources', () => {
   });
 
   test('drops unrecognized entries, narrowing rather than widening', () => {
-    expect(parseSettingSources(['project', 'local', { nope: 1 }])).toEqual(['project']);
+    expect(parseSettingSources(['project', 'global', { nope: 1 }])).toEqual(['project']);
     expect(parseSettingSources(['projct'])).toEqual([]);
   });
 });

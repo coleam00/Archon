@@ -1,12 +1,6 @@
 /** `archon validate workflows`: a project's pack settings, in this checkout and as a run reads them. */
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { loadConfig } from '@archon/core';
-import type { BindingDefinitionsDeps } from '@archon/core/workflows/definition-source';
-import {
-  type RunPackSettingsView,
-  withRunPackSettings,
-} from '@archon/core/workflows/run-pack-settings';
 import {
   misnamedPackSettingsFiles,
   packSettingsFile,
@@ -23,6 +17,11 @@ import {
   type WorkflowValidationResult,
 } from '@archon/workflows/validator';
 import { PACK_SETTINGS_DIR } from '@archon/workflows/workflow-source';
+import type { BindingDefinitionsDeps } from '../definition-source';
+import { type RunPackSettingsView, withRunPackSettings } from '../run-pack-settings';
+
+/** What reading the settings a run would use needs: the config loader and the project at a path. */
+export type RunSettingsDeps = Pick<BindingDefinitionsDeps, 'loadConfig' | 'projectOf'>;
 
 /**
  * Run start's checks of the pack's settings as this checkout has them, and a warning when
@@ -49,13 +48,13 @@ export async function packSettingsIssues(
 export async function packSettingsResults(
   cwd: string,
   source: string | undefined,
-  projectOf: BindingDefinitionsDeps['projectOf'],
+  deps: RunSettingsDeps,
   groups: ReadonlyMap<string, readonly WorkflowWithSource[]>,
   unreported: readonly WorkflowWithSource[],
   carried: ReadonlySet<string>
 ): Promise<WorkflowValidationResult[]> {
   const byFile = await unreportedSettingsIssues(cwd, unreported, carried);
-  for (const { workflowName, issues } of await runSettingsResults(cwd, source, projectOf, groups))
+  for (const { workflowName, issues } of await runSettingsResults(cwd, source, deps, groups))
     byFile.set(workflowName, [...(byFile.get(workflowName) ?? []), ...issues]);
   return [...byFile].map(([file, issues]) => makeWorkflowResult(file, issues));
 }
@@ -97,7 +96,7 @@ async function unreportedSettingsIssues(
 async function runSettingsResults(
   cwd: string,
   source: string | undefined,
-  projectOf: BindingDefinitionsDeps['projectOf'],
+  deps: RunSettingsDeps,
   groups: ReadonlyMap<string, readonly WorkflowWithSource[]>
 ): Promise<WorkflowValidationResult[]> {
   const packs = [...groups.values()].flatMap(workflows => {
@@ -117,16 +116,21 @@ async function runSettingsResults(
             messages.map(message => ({ level: 'warning', field: 'pack_settings', message }))
           ),
         ];
-  const read = await withRunPackSettings(cwd, source, { loadConfig, projectOf }, async view => {
-    // A run that reads this checkout is already checked by `packSettingsIssues`.
-    if (view.settings.origin === undefined) return [];
-    const results: WorkflowValidationResult[] = [];
-    for (const { pack, names } of packs)
-      results.push(
-        ...result(packSettingsFile(pack), await runSettingsWarnings(cwd, view, pack, names))
-      );
-    return results;
-  });
+  const read = await withRunPackSettings(
+    cwd,
+    source,
+    { loadConfig: deps.loadConfig, projectOf: deps.projectOf },
+    async view => {
+      // A run that reads this checkout is already checked by `packSettingsIssues`.
+      if (view.settings.origin === undefined) return [];
+      const results: WorkflowValidationResult[] = [];
+      for (const { pack, names } of packs)
+        results.push(
+          ...result(packSettingsFile(pack), await runSettingsWarnings(cwd, view, pack, names))
+        );
+      return results;
+    }
+  );
   return 'value' in read
     ? read.value
     : result(PACK_SETTINGS_DIR, [`the settings a run would use cannot be read: ${read.refused}`]);

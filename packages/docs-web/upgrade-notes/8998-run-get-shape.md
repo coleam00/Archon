@@ -3,8 +3,8 @@
 **What breaks.** Scripts and workflows that read `archon workflow get <run-id> --json`. It
 printed the stored row of the run. It now prints the document that the new operation `runGet`
 returns over HTTP, MCP and chat. Without `--json` the command prints what it did, with the
-same exit codes, for a queued start also the usage limit that holds it, and for a failed run
-also how to go on.
+same exit codes, for a queued start also the usage limit that holds it, for a failed run also
+how to go on, and for a run that started others also those sub-runs.
 
 **A `jq` filter for an old name gives `null` and does not fail.** A node that read a result
 this way goes on with an empty one.
@@ -41,7 +41,7 @@ Each run has the fields that `workflow runs --json` gives it, under the same nam
 | `metadata.scheduled_resume` | `waits.resume`: `{ resumeAt, deadlineAt, attempt, maxAttempts }`, or null |
 | `adopted_from_run_id`, `leave_behind.adopted_from` | `links.continues`, or null |
 | `leave_behind.adopted_by` | `links.continuedBy`: the ids of every run that took this one over, newest first |
-| | `links.unfinishedSubRuns`: `{ id, workflow, status, parentRunId }` of each |
+| | `links.subRuns`: `{ id, workflow, status, nodeId, index }` of every run it started directly, finished or not. `nodeId` is the step that started it, `index` its place in a fan-out, from 0, or null |
 | `working_path`, `leave_behind.worktree` | `checkout.path`, or null |
 | `leave_behind.worktreeLive` | `checkout.exists` |
 | `leave_behind.branch` | `checkout.branch`, or null |

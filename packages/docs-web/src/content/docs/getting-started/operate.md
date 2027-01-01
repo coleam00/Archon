@@ -20,6 +20,8 @@ archon workflow get <run-id>          # one run
 
 Entries of attention print the commands that act on them, with the ids filled in. Copy the command, but read the table below first: an entry does not always print the cheapest one. Without `--all`, these commands read the project of the folder you are in.
 
+If Archon runs on another machine, send these commands [over SSH](/getting-started/operate-over-ssh/).
+
 Two facts about a run are separate. The **status** says whether it ran: `completed`, `failed`, `cancelled`, `paused`, `running`. The **outcome** is the verdict of the workflow on its work. A `completed` run can have the outcome `failed`, and then nothing broke but the work was not good enough.
 
 ## Stream the queue

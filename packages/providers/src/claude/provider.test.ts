@@ -2332,7 +2332,12 @@ describe('SDK options', () => {
   });
 
   test.each<[string, RequestOptions, Options['settingSources']]>([
-    ['default to project + user', {}, ['project', 'user']],
+    ['default to every source', {}, ['project', 'user', 'local']],
+    [
+      'assistant without local',
+      { assistantConfig: { settingSources: ['project', 'user'] } },
+      ['project', 'user'],
+    ],
     // A project-only config must NOT be silently widened to the default; that would
     // expand skill/command/agent scope for every project-only deployment.
     ['assistant project-only', { assistantConfig: { settingSources: ['project'] } }, ['project']],
@@ -2414,7 +2419,6 @@ describe('subprocess environment and binary', () => {
 
     const options = await optionsFor({ env: identity });
     expect(options.env).toMatchObject(identity);
-    expect(options.settingSources).toEqual(['project', 'user']);
   });
 
   test('requestOptions.env overrides buildSubprocessEnv values', async () => {
@@ -2799,7 +2803,7 @@ describe('workflow node capabilities', () => {
           nodeConfig: { nodeId: 'no-sources', skills: ['disabled'], settingSources: [] },
         };
       },
-      /effective settingSources currently enables none/,
+      /effective settingSources currently enables neither/,
     ],
     [
       'every declared skill when assistant-level settingSources is empty',
@@ -2810,7 +2814,7 @@ describe('workflow node capabilities', () => {
           nodeConfig: { nodeId: 'assistant-no-sources', skills: ['assistant-disabled'] },
         };
       },
-      /effective settingSources currently enables none/,
+      /effective settingSources currently enables neither/,
     ],
   ])('rejects %s', async (_label, request, evidence) => {
     expect((await workflowFailure(request())).evidence).toMatch(evidence);
@@ -2942,7 +2946,7 @@ describe('workflow-node plugin scope', () => {
       enabledPlugins: { 'posthog@official': false, 'prp-core@prp': false },
       syncClaudeAiPlugins: false,
     });
-    expect(options.settingSources).toEqual(['project', 'user']);
+    expect(options.settingSources).toEqual(['project', 'user', 'local']);
     expect(options.strictMcpConfig).toBe(true);
   });
 
@@ -2964,7 +2968,7 @@ describe('workflow-node plugin scope', () => {
       apiKeyHelper: '',
       enabledPlugins: { 'posthog@official': false },
     });
-    expect(options.settingSources).toEqual(['project', 'user']);
+    expect(options.settingSources).toEqual(['project', 'user', 'local']);
   });
 
   test('a named plugin is the only one enabled', async () => {

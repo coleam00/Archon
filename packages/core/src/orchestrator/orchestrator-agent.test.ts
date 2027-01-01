@@ -1,5 +1,7 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import { depsWith, operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
@@ -414,13 +416,17 @@ describe('typed chat tools', () => {
     return (options?.nativeTools ?? []).map(t => t.name);
   }
 
-  /** Call the running turn's `runStart` tool, and read its reply. */
-  async function callRunStart(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** Call the running turn's tool `name`, and read its reply. */
+  async function callTool(
+    name: string,
+    input: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
     const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-    const tool = options.nativeTools.find(t => t.name === 'runStart');
-    if (tool === undefined) throw new Error('the turn has no runStart tool');
+    const tool = options.nativeTools.find(t => t.name === name);
+    if (tool === undefined) throw new Error(`the turn has no ${name} tool`);
     return JSON.parse(await tool.handler(input)) as Record<string, unknown>;
   }
+  const callRunStart = (input: Record<string, unknown>) => callTool('runStart', input);
 
   /** The agent calls `runStart` with each input in turn, then replies. */
   function agentStarts(
@@ -577,6 +583,41 @@ describe('typed chat tools', () => {
     );
     expect(server.processes).toHaveLength(0);
     expect(start.written).toHaveLength(0);
+  });
+
+  test("a workflow check reads the conversation's own checkout, and another project's registered one", async () => {
+    // Not the process's folder, nor the other project's: reading either instead must show.
+    const worktree = import.meta.dir;
+    const here = makeCodebase();
+    const other = makeCodebase({ id: 'other', name: 'other-repo', default_cwd: tmpdir() });
+    mockGetOrCreateConversation.mockResolvedValueOnce(
+      makeConversation({ codebase_id: here.id, cwd: worktree })
+    );
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([here, other]));
+    // Neither folder is a checkout of its project here, so each check ends at this read.
+    const read: string[] = [];
+    const codebases = depsWith<OperatorDeps['workflowCheck']['codebases']>(
+      {
+        listCodebaseClaims: async () => [here, other],
+        findCodebaseByDefaultCwd: async cwd => {
+          read.push(cwd);
+          return makeCodebase({ id: 'a-folder', kind: 'folder' });
+        },
+      },
+      'codebase read'
+    );
+    mockSendQuery.mockImplementationOnce(async function* () {
+      await callTool('workflowValidate', { project: here.name });
+      await callTool('workflowValidate', { project: other.name });
+      yield { type: 'result', sessionId: 'session-1' };
+    });
+    await handleMessage(makePlatform(), 'conv-1', 'check it', {
+      operatorDeps: operatorDepsWith({
+        workflowCheck: depsWith<OperatorDeps['workflowCheck']>({ codebases }, 'check dep'),
+      }),
+      actor: operator,
+    });
+    expect(read).toEqual([await realpath(worktree), await realpath(tmpdir())]);
   });
 
   test('scoped and unscoped chats get the same tools: every operator operation a model may call', async () => {

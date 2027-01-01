@@ -378,7 +378,7 @@ describe("a refused restart on its run's stop", () => {
     }
   );
 
-  // Only `restartFrom` reads the record here, so one that does not parse counts too.
+  // Only `startAgainOf` reads the record here, so one that does not parse counts too.
   test.each([
     ['failed', { pr_head: { pr: { number: 7 }, commit: 'a'.repeat(40), ref: 'refs/pull/7/head' } }],
     ['failed', { pr_head: 'unreadable' }],
@@ -409,6 +409,21 @@ describe("a refused restart on its run's stop", () => {
         if (status === 'failed')
           expect(lines).toContain(`start it again with ${START_AGAIN_WITH[restart]}`);
       }
+    }
+  );
+
+  test.each(['failed', 'cancelled'] as const)(
+    'on a %s run whose source record cannot be read offers no restart from its record',
+    async status => {
+      const run = stoppedRun(status);
+      const item = await stoppedQueueItem(store, {
+        ...run,
+        metadata: { ...run.metadata, workflow_source: 'not a record' },
+      });
+      if (item === null) throw new Error('The stop is not listed.');
+      expect(item.restartable).toBeUndefined();
+      expect(item.restart).toBeUndefined();
+      expect(attentionItemWithoutRunLines(item).join('\n')).not.toContain('workflow restart');
     }
   );
 });
@@ -474,7 +489,7 @@ describe('whether a failed run can be resumed', () => {
     item_id: null,
     ...record,
   });
-  const released = (run: WorkflowRun) => new ResumeCheckoutReleasedError(run, true);
+  const released = (run: WorkflowRun) => new ResumeCheckoutReleasedError(run, undefined, true);
   const itemOf = async (
     run: WorkflowRun,
     readCheckoutRefusal: RunFailedItemStore['readCheckoutRefusal'] = async () => undefined
@@ -502,6 +517,16 @@ describe('whether a failed run can be resumed', () => {
 
   test('it can while its record, checkout and source are there', async () => {
     expect(await refusalOf(failedRun({}))).toBeNull();
+  });
+
+  test('one on no item whose source record cannot be read offers no restart from its record', async () => {
+    const item = await itemOf(
+      failedRun({ metadata: { error: 'boom', workflow_source: 'not a record' } })
+    );
+    expect(item.restart).toBeUndefined();
+    const lines = attentionItemWithoutRunLines(item).join('\n');
+    expect(lines).not.toContain('workflow restart');
+    expect(lines).toContain('--supersedes run-9');
   });
 
   test('each lasting refusal of a resume is named', async () => {

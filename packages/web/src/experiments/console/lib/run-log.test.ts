@@ -110,8 +110,11 @@ function build(
 ): ReturnType<typeof buildRunLog> {
   return buildRunLog({
     messages: [],
+    subRuns: [],
     providerEvents: new Map(),
     knownPaths: [],
+    loopRounds: [],
+    round: null,
     selectedNodeId: null,
     filter: 'all',
     showSystem: false,
@@ -547,6 +550,23 @@ describe('buildRunLog', () => {
     expect(orphan?.kind === 'section' ? orphan.node : 'not a section').toBeNull();
   });
 
+  test('a sub-run shows at the step that started it, and one of no shown step is not lost', () => {
+    const subRun = (id: string, nodeId: string | null) =>
+      ({ id, workflow: 'part', status: 'completed', nodeId, index: null }) as const;
+    const nodes = [node('skip', 0, 'skipped'), node('parts', 1, 'completed', 1000)];
+    const subRuns = [subRun('a', 'parts'), subRun('b', 'gone'), subRun('c', null)];
+    const log = build(nodes, { subRuns });
+    // Both steps are quick: only the sub-run keeps the second one out of a fold.
+    expect(
+      log.entries.map(e => (e.kind === 'section' ? [e.stepName, e.subRuns.map(s => s.id)] : e.kind))
+    ).toEqual([
+      ['skip', []],
+      ['parts', ['a']],
+    ]);
+    expect(log.otherSubRuns?.map(s => s.id)).toEqual(['b', 'c']);
+    expect(build(nodes, { subRuns, selectedNodeId: 'parts' }).otherSubRuns).toEqual([]);
+  });
+
   describe('folds', () => {
     test('folds two or more consecutive skipped or sub-5 s nodes, and no others', () => {
       const log = build([
@@ -661,5 +681,94 @@ describe('buildRunLog', () => {
     const log = build([node('gate', 0, 'running')], { waitingNodeId: 'gate' });
     const section = log.entries[0];
     expect(section?.kind === 'section' ? section.waiting : 'not a section').toBe(true);
+  });
+});
+
+describe('one round of a loop', () => {
+  /** `fix` in the loop `outer`, and `outer.inner.check` in the loop inside it, by round. */
+  const frames = (...iterations: number[]) =>
+    iterations.map((iteration, depth) => ({ groupId: depth === 0 ? 'outer' : 'inner', iteration }));
+  const ran = (nodeId: string, path: number[], start: number, attemptId: string) => ({
+    events: (['started', 'completed'] as const).map((type, i) =>
+      transition(nodeId, type, start + i * 2, {
+        attempt: { id: attemptId },
+        invocation: { loopPath: frames(...path) },
+      })
+    ),
+    round: {
+      loop_group_path: frames(...path),
+      nodes: [{ node_id: nodeId, state: 'completed' as const, started_at: at(start) }],
+    },
+  });
+  const steps = [
+    ran('outer.fix', [1], 0, 'fix-1'),
+    ran('outer.inner.check', [1, 1], 10, 'check-1-1'),
+    ran('outer.fix', [2], 20, 'fix-2'),
+    ran('outer.inner.check', [2, 1], 30, 'check-2-1'),
+  ];
+  const spoke = (stepName: string, attemptId: string, seconds: number, tool?: string) => [
+    record(stepName, attemptId, 0, at(seconds), say(`text of ${attemptId}`)),
+    ...(tool === undefined
+      ? []
+      : [
+          record(stepName, attemptId, 1, at(seconds), call(tool, tool)),
+          record(stepName, attemptId, 2, at(seconds), done(tool)),
+        ]),
+  ];
+  const logOf = (path: number[] | null): ReturnType<typeof buildRunLog> =>
+    buildRunLog({
+      messages: [
+        message('relay', 'text of fix-1', 3, { nodeText: { stepName: 'outer.fix' } }),
+        // Stored with a copy of its call, which the run's provider events already draw.
+        message('said', 'Look at round two', 21, { toolCalls: [{ name: 'Copy' }] }, 'user'),
+      ],
+      events: steps.flatMap(s => s.events),
+      nodes: [
+        { node_id: 'outer.fix', state: 'completed' },
+        { node_id: 'outer.inner.check', state: 'completed' },
+      ],
+      subRuns: [],
+      loopRounds: steps.map(s => s.round),
+      round: path === null ? null : frames(...path),
+      providerEvents: new Map([
+        [
+          'outer.fix',
+          [...spoke('outer.fix', 'fix-1', 1, 'Edit'), ...spoke('outer.fix', 'fix-2', 21)],
+        ],
+        [
+          'outer.inner.check',
+          [
+            ...spoke('outer.inner.check', 'check-1-1', 11, 'Grep'),
+            ...spoke('outer.inner.check', 'check-2-1', 31),
+          ],
+        ],
+      ]),
+      knownPaths: [],
+      selectedNodeId: null,
+      filter: 'all',
+      showSystem: false,
+      waitingNodeId: null,
+    });
+
+  test('shows its own text and calls, and those of the rounds inside it', () => {
+    const log = logOf([1]);
+    expect(shape(log.entries)).toEqual([
+      { section: 'outer.fix', turns: [['text of fix-1', 'Edit']] },
+      { section: 'outer.inner.check', turns: [['text of check-1-1', 'Grep']] },
+    ]);
+    expect(log.toolCallCount).toBe(2);
+    expect(shape(logOf([1, 1]).entries)).toEqual([
+      { section: 'outer.inner.check', turns: [['text of check-1-1', 'Grep']] },
+    ]);
+  });
+
+  test('a round that made no calls shows none of another round, nor the copy on a message', () => {
+    const log = logOf([2]);
+    expect(shape(log.entries)).toEqual([
+      { section: 'outer.fix', turns: [['text of fix-2']] },
+      { message: 'Look at round two' },
+      { section: 'outer.inner.check', turns: [['text of check-2-1']] },
+    ]);
+    expect(log.toolCallCount).toBe(0);
   });
 });

@@ -116,6 +116,7 @@ export type TransactionView = Omit<
   | 'recordItemRunConfigs'
   | 'listProjectItems'
   | 'getItemChange'
+  | 'listItemPullRequests'
   | 'recordItemChange'
   | 'recordItemTitle'
   | 'getItemPriority'

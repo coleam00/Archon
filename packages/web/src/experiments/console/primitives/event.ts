@@ -43,6 +43,10 @@ export interface NodeTransitionEvent extends RunEventBase {
   nodeName: string;
   transition: 'started' | 'completed' | 'failed' | 'skipped';
   durationMs: number | null;
+  /** The attempt that wrote the row, as its provider events name it; null when it ran none. */
+  attemptId: string | null;
+  /** The round the node ran in; empty outside a loop. */
+  loopPath: RoundPath;
   /** Only populated for `skipped` — the server's skip reason (e.g. `when_condition`, `trigger_rule`, `prior_success`). */
   skipReason: string | null;
   /** Only populated for `skipped` — the evaluated expression that gated it. */
@@ -59,7 +63,7 @@ export interface NodeTransitionEvent extends RunEventBase {
   numTurns: number | null;
   tokens: TokenUsage | null;
   /**
-   * A `bash:` or `script:` node's stdout, from its `completed` row. Null for every other
+   * A `bash:` or `script:` node's stdout, from the row that ended it. Null for every other
    * node kind: an AI node's output is already in the stream as the agent's messages.
    */
   output: NodeOutput | null;
@@ -183,6 +187,8 @@ function toNodeTransition(
     // Server persists `duration_ms` (NOT `duration`); reading the wrong key here
     // left every node duration null in the UI.
     durationMs: readNumberOrNull(data, 'duration_ms'),
+    attemptId: isRecord(data.attempt) ? readStringOrNull(data.attempt, 'id') : null,
+    loopPath: isRecord(data.invocation) ? readLoopPath(data.invocation.loopPath) : [],
     skipReason: transition === 'skipped' ? readStringOrNull(data, 'reason') : null,
     skipExpr: transition === 'skipped' ? readStringOrNull(data, 'expr') : null,
     costUsd: readNumberOrNull(data, 'cost_usd'),
@@ -193,11 +199,18 @@ function toNodeTransition(
     stopReason: readStringOrNull(data, 'stop_reason'),
     numTurns: readNumberOrNull(data, 'num_turns'),
     tokens: readTokens(data.tokens),
-    output: transition === 'completed' ? readExecOutput(data) : null,
+    output: readExecOutput(data),
     structuredOutput: transition === 'completed' ? (data.structured_output ?? null) : null,
     error: transition === 'failed' ? readStringOrNull(data, 'error') : null,
     failureKind: transition === 'failed' ? readStringOrNull(data, 'failure_kind') : null,
   };
+}
+
+function readLoopPath(value: unknown): RoundPath {
+  return (Array.isArray(value) ? value : []).map((frame: Record<string, unknown>) => ({
+    groupId: readString(frame, 'groupId'),
+    iteration: readNumberOrNull(frame, 'iteration') ?? 0,
+  }));
 }
 
 const EXEC_NODE_TYPES = new Set(['bash', 'script']);
@@ -547,8 +560,16 @@ export function toRunEvent(raw: RawWorkflowEvent): RunEvent {
   return mapper(raw, base);
 }
 
+type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
+
 /** The engine's state for one node, served as `run.nodes` on the run-detail response. */
-export type RunNodeState = components['schemas']['WorkflowRunDetail']['run']['nodes'][number];
+export type RunNodeState = DetailRun['nodes'][number];
+
+/** One round of one loop, with its nodes' states, times and outputs (`run.loop_rounds`). */
+export type LoopRound = NonNullable<DetailRun['loop_rounds']>[number];
+
+/** The loops around a step, outermost first, each with the round it is in; empty at the top. */
+export type RoundPath = LoopRound['loop_group_path'];
 
 /**
  * One node's display record: its `node_transition` events grouped under the
@@ -577,7 +598,7 @@ export interface NodeRun {
   stopReason: string | null;
   skipReason: string | null;
   skipExpr: string | null;
-  /** From the `node_completed` behind a `completed` state of a `bash:` or `script:` node. */
+  /** A `bash:` or `script:` node's, from the row behind a `completed` or `failed` state. */
   output: NodeOutput | null;
   /** The typed result from the same `node_completed`; null when it has none. */
   structuredOutput: unknown;
@@ -690,7 +711,7 @@ function nodeResult(
   ended: NodeTransitionEvent | null
 ): Pick<NodeRun, 'output' | 'structuredOutput' | 'error' | 'failureKind'> {
   return {
-    output: completed?.output ?? null,
+    output: (completed ?? ended)?.output ?? null,
     structuredOutput: completed?.structuredOutput ?? null,
     error: ended?.error ?? null,
     failureKind: ended?.failureKind ?? null,

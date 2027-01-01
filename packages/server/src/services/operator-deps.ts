@@ -28,7 +28,7 @@ import { runReader } from '@archon/core/workflows/run-read';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { CloneOptions } from '@archon/core/handlers/clone';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
-import { resolveSubjectUrl } from '@archon/adapters/forge-host';
+import { forgePluginsOnce, resolveSubjectUrl } from '@archon/adapters/forge-host';
 import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
@@ -124,6 +124,14 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       },
     },
     runTargets: { store, codebases: records.codebases },
+    workflowCheck: {
+      codebases: records.codebases,
+      users: records.users,
+      getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+      // Not `serverForgeOptions`, which keeps its plugins for the process: a check finds what
+      // the CLI's would.
+      discoverForgePlugins: () => forgePluginsOnce(process.env)(),
+    },
     events: { bundled: bundledSourcePlugins, codebases: records.codebases, store },
     endTurns: { store },
     steering: { store },

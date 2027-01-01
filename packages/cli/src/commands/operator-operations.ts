@@ -103,6 +103,7 @@ import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
+import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
 import { getArchonVersion } from '../utils/archon-version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -203,6 +204,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...LINK_OPERATION_TEXT,
   ...OPERATOR_TOKEN_OPERATION_TEXT,
   ...OAUTH_GRANT_OPERATION_TEXT,
+  ...WORKFLOW_VALIDATE_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -553,6 +555,14 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    workflowCheck: {
+      codebases: host.records.codebases,
+      users: host.records.users,
+      getUserAiPrefs: host.deps.getUserAiPrefs,
+      // Loaded only when a checked pack needs a forge operation.
+      discoverForgePlugins: async () =>
+        (await import('./forge')).discoverInstalledForgePlugins(forgeTrustedEnv),
+    },
     events: {
       bundled: bundledSourcePlugins,
       codebases: host.records.codebases,

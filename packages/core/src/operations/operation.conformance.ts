@@ -63,6 +63,7 @@ import { runSteerConformance } from './run-steer.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
+import { workflowValidateConformance } from './workflow-validate-operation.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -128,6 +129,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
+  workflowValidateConformance,
   startConformance,
   runOperationsConformance,
   runResumeConformance,
@@ -318,6 +320,14 @@ export function runOperatorConformance(
         ...startRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
         ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        workflowCheck: {
+          codebases: records.codebases,
+          users: records.users,
+          getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          discoverForgePlugins: async () => {
+            throw new Error('No fixture checks a pack that needs a forge operation.');
+          },
+        },
         endTurns: { store },
         steering: { store },
         // Conversations are private here, so a surface that signs a user in shows who may

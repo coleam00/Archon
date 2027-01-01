@@ -591,6 +591,7 @@ describe('finally backstop', () => {
     });
     const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
       workflow: makeWorkflow(),
+      source: 'project',
       roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
       workflows: [],
       errors: [],

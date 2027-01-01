@@ -59,6 +59,12 @@ Use `restart` instead when the workflow itself was wrong and you fixed it, or wh
 
 Use `restart` too when the run failed because one of its sub-runs was cancelled. A resume takes that sub-run as it ended and fails again, and `archon workflow attention` says so.
 
+`restart` refuses three kinds of run, and the refusal says what starts the work again. The run's advice names no restart then:
+
+- **A sub-run.** Restart its parent, or the top run when the parent is a sub-run too. If the parent is one of the two kinds below, start the parent's work again as that kind says.
+- **A run on a pull request's head.** Send a new event to its binding, or make the request on the pull request again.
+- **A run whose recorded workflow source cannot be read.** Start a new run with `archon workflow run --workflow <name> --project <project> --supersedes <run-id>`. It takes over the inputs but, unlike a restart, not the message. Read that with `archon workflow get <run-id> --json` and give it again with `--message <text>`.
+
 A failed run on a held item or project cannot be resumed until the [hold](/guides/starts/#hold-new-work) is gone. [When a node fails](/guides/failure-and-resume/) covers retries and what counts as completed.
 
 ## The run waits for an answer

@@ -22,6 +22,10 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 `archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the item stopped, unless [`returns.stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) lists it.
 
+An agent in Archon's chat, or [connected over MCP](/guides/mcp-connector/), runs the same check with the `workflowValidate` operation. On the command line that is `archon validate workflows <name> --project <project>`, from any directory. It reads the project's registered checkout, or the worktree that `--checkout` names.
+
+With `--json`, `checked` says which files the check read: the commit, and the definition files that are not committed. Workflows from your Archon home are not part of that commit. A start reads the project's base branch, so a workflow that is committed only on another branch can pass here and still be missing in a start.
+
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
 ## Dry-run
@@ -215,3 +219,5 @@ A fixture that never failed proves little. Break the workflow once, for example 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
 To test a fan-out for free, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+
+To keep a try out of your install's lists and attention, for example a stage that asks questions, give it a home of its own: set `ARCHON_HOME` to a new folder, register the project there with `archon project add`, and install the agent plugins it needs. Logins stored in your usual home do not come along: without one of its own, an agent uses the login of its own CLI. Its runs, items and questions are then only in that home. `archon forge` still writes to the real forge.

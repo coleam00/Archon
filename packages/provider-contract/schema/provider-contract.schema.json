@@ -2059,7 +2059,8 @@
             "type": "string",
             "enum": [
               "project",
-              "user"
+              "user",
+              "local"
             ]
           }
         },

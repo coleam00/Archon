@@ -8,15 +8,16 @@ import { z } from 'zod';
 import {
   FAILURE_CLOSED_TEXT,
   failedRunWayOnLines,
+  restartWayOf,
   type FailedResume,
   type FailedRunWay,
   type FailedRunWayOn,
 } from './run-failed-text';
 import { isRunFailureHidden, type RunFailureVisibilityStore } from './run-failure-visibility';
 import { runFailureEnded } from './schemas/item-role';
-import { restartFrom } from './schemas/restart-from';
+import { startAgainOf } from './schemas/restart-from';
 import type { RunRepair } from './schemas/start-acceptance';
-import { isSubrun, type WorkflowRun } from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { isOutcomeUnknownRun } from './unknown-outcome';
 
@@ -41,11 +42,12 @@ async function wayOf(
 ): Promise<FailedRunWay> {
   // First: attention lists an unknown outcome whatever else holds, a sub-run's included.
   if (isOutcomeUnknownRun(run)) return { way: 'unknown_outcome' };
-  if (isSubrun(run)) return { way: 'sub_run', parentRunId: run.parent_run_id };
+  const again = startAgainOf(run);
+  if (again.from === 'parent') return { way: 'sub_run', parentRunId: again.parentRunId };
   if (repair !== null) return { way: 'repaired', repair };
   if (await isRunFailureHidden(store, run)) return { way: 'closed' };
   if (!runFailureEnded(run))
-    return { way: 'start_again', restart: restartFrom(run), separate: run.item_id === null };
+    return { way: 'start_again', restart: restartWayOf(run), separate: run.item_id === null };
   // A later run of the same work ends this failure also when it fails, and then work is left.
   const carrier = await store.readFailureCarrier(run.id);
   return carrier === null || (await hasNothingLeft(store, carrier))

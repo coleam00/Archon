@@ -627,8 +627,8 @@ export function readSourceRelease(
 export const RUN_DISPATCH_METADATA_KEY = 'dispatch';
 
 export const runDispatchMetadataSchema = z.object({
-  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and
-   *  repos where auto-detection failed), which is why absence is carried by the key. */
+  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and repos
+   *  where auto-detection failed); only a prepared start's record lacks it (`dispatch-source`). */
   base_branch: z.string(),
   /** Discovery source, for run attribution and telemetry categorization. */
   source: workflowSourceSchema.optional(),

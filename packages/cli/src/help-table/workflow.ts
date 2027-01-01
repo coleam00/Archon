@@ -377,7 +377,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     },
     operationEntry(
       'itemMergeRecord',
-      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item"
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first. A report that names the item's current pull request makes that\nread as merged, first or not. Never creates the item"
     ),
     operationEntry(
       'landingRecord',
