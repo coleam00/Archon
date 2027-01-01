@@ -570,7 +570,8 @@ export function linkItem(request: ItemLinkRequest): ItemLink & { readonly create
  * Record that this run's own item's change merged (`archon item merge-record`), as the forge
  * reported it: `change` names the change, such as a pull request URL, `at` is an ISO time
  * with an offset, `commit` the full merge commit when the forge gave one. Recorded once:
- * `recorded` is false when the item already carried a merge, and `merge` is then that one.
+ * `recorded` is false when the item already carried a merge, and `merge` is then that one; the
+ * item's current pull request reads as merged when `change` names it, first merge or not.
  * Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
  * {@link HostCommandError} when the host gives no answer, in which case the merge may or
  * may not have been recorded. A container run cannot call it, as it has no host CLI.
@@ -608,7 +609,8 @@ export function recordLanding(branch: string): ItemLanding {
 
 /**
  * Record the change proposed for this run's own item, such as its pull request URL
- * (`archon item change-record`); recording again replaces it. When a run on the item ends and
+ * (`archon item change-record`), with the forge's `number` for it, which the reads of runs and
+ * items show beside it; recording again replaces both. When a run on the item ends and
  * the item has no merge on record, the engine reads the forge through the change and
  * records a merge it reports, with its landing branch, however the change was merged.
  * A `pr.create` through {@link forge} on a run with an item records the pull request by
@@ -616,13 +618,13 @@ export function recordLanding(branch: string): ItemLanding {
  * and {@link HostCommandError} when the host gives no answer, in which case the change may
  * or may not have been recorded. A container run cannot call it, as it has no host CLI.
  */
-export function recordChange(change: string): ItemChange {
-  return ownItemWrite('item change-record', key => [
-    '--item',
-    key,
-    '--change',
-    change,
-  ]) as ItemChange;
+export function recordChange(
+  change: string,
+  { number }: { readonly number?: number } = {}
+): ItemChange {
+  const args = ['--change', change];
+  if (number !== undefined) args.push('--number', String(number));
+  return ownItemWrite('item change-record', key => ['--item', key, ...args]) as ItemChange;
 }
 
 /**

@@ -388,7 +388,15 @@ function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
       ]);
     case 'approval':
     case 'select':
-      return actionBlocks([...choices(notice.options, id => answer([id])), cancel]);
+      return actionBlocks([
+        ...choices(notice.options, id => answer([id])),
+        ...(notice.other === undefined
+          ? []
+          : [
+              noticeButton(decisionButton(notice.other), NOTICE_COMPOSE, answer([notice.other.id])),
+            ]),
+        cancel,
+      ]);
     case 'multi_select': {
       const submit = noticeButton(plainButton('Submit', 'primary'), NOTICE_SUBMIT, answer([]));
       // Slack allows 100 options per menu and 150 characters per option value.
@@ -426,7 +434,7 @@ function noticeChoices(notice: OpenNotice): string {
       : [
           `*Recommended:* ${recommendation.option}${recommendation.confidence === undefined ? '' : ` (${recommendation.confidence} confidence)`}. ${recommendation.why}`,
         ]),
-    ...notice.options.flatMap(option =>
+    ...[...notice.options, ...(notice.other === undefined ? [] : [notice.other])].flatMap(option =>
       option.does === undefined ? [] : [`• *${option.label ?? option.id}*: ${option.does}`]
     ),
   ];
@@ -459,7 +467,7 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
     controls !== undefined && 1 + controls.length + 2 <= MESSAGE_BLOCKS_MAX
       ? controls
       : [contextBlock('Too many choices to answer in Slack; answer in Archon.')];
-  // How to answer from the CLI, including what no control offers (an answer in words).
+  // How to answer from the CLI, including what no control offers (text with a declared option).
   const answers =
     notice.cliAnswer === undefined
       ? []
@@ -562,7 +570,11 @@ export function buildNoticeTerminalBlocks(notice: TerminalNotice): {
   };
 }
 
-/** The free-text answer form. `private_metadata` carries the clicked control back. */
+/**
+ * The free-text answer form. `private_metadata` carries the clicked control back. The form
+ * accepts an empty answer: the host decides whether text is missing, and its refusal is the
+ * one the person reads.
+ */
 export function buildComposeView(metadata: string): types.ModalView {
   return {
     type: 'modal',
@@ -575,7 +587,9 @@ export function buildComposeView(metadata: string): types.ModalView {
       {
         type: 'input',
         block_id: NOTICE_COMPOSE,
+        optional: true,
         label: { type: 'plain_text', text: 'Your answer' },
+        hint: { type: 'plain_text', text: 'An empty answer is refused.' },
         element: { type: 'plain_text_input', action_id: NOTICE_COMPOSE, multiline: true },
       },
     ],

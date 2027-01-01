@@ -53,6 +53,8 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 
 `archon workflow items` lists the items of the last 30 days with all that happened on them. `item list` leaves out `done` and `resting` unless you ask for them with `--state`.
 
+These reads and `archon workflow runs` name the item's pull request: its address and number, and whether Archon recorded its merge. They show what Archon recorded and never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
+
 ## A stage ends with an outcome
 
 `returns:` tells Archon how to read a stage's result. From `sdlc-triage`:
@@ -261,7 +263,7 @@ archon landing record --project my-app --item order-7 --branch feat/checkout --f
 - While an item that it `depends_on` is open, an item that stopped with nothing owed stays out of attention.
 - `duplicate_of` only records the fact.
 - No link keeps a start back. To make an item wait until another has landed, set a [hold with `--until-item`](/guides/starts/#hold-an-item-until-something-has-landed), also from a stage.
-- The landing branch is where the item's change goes. New runs on the item and its parts start from it and get it as `$BASE_BRANCH`. `--from` creates it on the remote first. Without it, nothing checks that the branch exists, and a later run is refused when it does not.
+- The landing branch is where the item's change goes. New runs on the item and its parts get it as `$BASE_BRANCH`, and their worktrees start from it. `--from` creates it on the remote first. Without it, nothing checks that the branch exists, and a later run is refused when it does not.
 - A run that works in the project's own checkout cannot start from the landing branch, so it is refused, unless its workflow declares `mutates_checkout: false`. Then it runs and `$BASE_BRANCH` is the landing branch, but the files on disk are whatever that checkout has, not that branch.
 
 A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage on the order each time a part ends with the outcome. Archon does not count parts. The stage ends early when the order is not ready.
@@ -273,7 +275,7 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 | Say that nothing more will happen on an item | `archon item end` |
 | Record a decision nobody asked for, which later stages read with the answers | `archon ruling record` |
 | Record a merge that happened after the item's last run | `archon item merge-record` |
-| Let Archon see how a pull request merged | `archon item change-record` |
+| Name the item's pull request, so the lists show it and Archon sees how it merged | `archon item change-record`, with `--number` |
 | Change the models or config for the item's next runs | `archon workflow config` with `--item`. Without it, every open item of the project changes |
 | Start an issue by its address | `archon item order --url <issue-url>` |
 

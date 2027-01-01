@@ -14,7 +14,6 @@ Perform a thorough technical code review on recently changed files, checking for
 
 Read the project conventions to understand what standards to enforce:
 - Read `AGENTS.md` for project-wide conventions
-- Read any relevant `.claude/rules/` files for domain-specific patterns
 
 ### 2. Identify Changes to Review
 

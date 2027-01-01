@@ -1,6 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
 import { WorkflowGraphCanvas } from '../../components/RunGraphPanel';
-import type { WorkflowGraphNodeWithStatus } from '../../primitives/workflow-graph';
+import type { GraphStep } from '../../primitives/workflow-graph';
 import type { PackGraph } from '../../skills/items';
 import { useCardList } from '../FactoryCards';
 import { GraphSkeleton } from '../GraphSkeleton';
@@ -113,13 +113,17 @@ function WorkflowGraph({
       if (running?.stepId != null && running.workflow === workflow) ids.add(running.stepId);
     }
   const litKey = [...ids].sort().join('|');
-  const nodes = useMemo<WorkflowGraphNodeWithStatus[]>(() => {
+  const steps = useMemo<GraphStep[]>(() => {
     const lit = new Set(litKey === '' ? [] : litKey.split('|'));
     return (stage?.nodes ?? []).map(node => ({
+      type: 'step',
       id: node.id,
       dependsOn: node.dependsOn,
       kind: node.kind,
+      loopGroup: node.loopGroup,
       status: lit.has(node.id) ? 'running' : 'pending',
+      waiting: false,
+      round: null,
     }));
   }, [stage, litKey]);
   if (stage === undefined)
@@ -135,7 +139,7 @@ function WorkflowGraph({
       className="overflow-hidden rounded-console-12 border border-border"
     >
       <WorkflowGraphCanvas
-        nodes={nodes}
+        items={steps}
         live
         fill={false}
         detailed

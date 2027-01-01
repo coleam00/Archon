@@ -373,11 +373,11 @@ total counts them, next is not null, and the rest, with the same project or --al
     },
     operationEntry(
       'itemMergeRecord',
-      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item"
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first. A report that names the item's current pull request makes that\nread as merged, first or not. Never creates the item"
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
+      "Record the branch an item's change lands on. Fresh runs on the item, and on an item\npart_of it that records none, get it as $BASE_BRANCH, and their worktrees are cut from it.\nA run in the project's own checkout is refused, unless its workflow declares\nmutates_checkout: false; the files it reads are then that checkout's, not the branch's.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',

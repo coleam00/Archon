@@ -16,8 +16,9 @@
  * decides whether to issue a new token; no setInterval, no leaked handles,
  * survives process suspend/resume cleanly.
  *
- * 401 handling is `withApiToken`'s: the one place a call runs on an installation
- * token and its 401 is seen. Everyone else gets a token string and no retry.
+ * 401 handling is `onFreshToken`'s: the one place a call runs on an installation token and
+ * its 401 is seen, behind `withApiToken` and `withRepositoryToken`. Everyone else gets a
+ * token string and no retry.
  */
 import { githubRefusal, githubSend, GitHubError } from './github-client';
 import { createLogger } from '@archon/paths';
@@ -244,10 +245,10 @@ export function createGitHubAppAuthProvider(
     }
   }
 
-  async function getProjectToken(
+  async function projectToken(
     project: TokenProject,
     requested: GitHubRepositoryRef
-  ): Promise<string> {
+  ): Promise<CachedInstallationToken> {
     const reach = await tokenReach(tokenProjectKey(project));
     if (!reachAllows(project, reach, requested))
       throw new OutsideTokenReachError(
@@ -259,7 +260,7 @@ export function createGitHubAppAuthProvider(
     // owner is that whole installation.
     const owner = requested.owner.toLowerCase();
     if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === owner))
-      return (await mintInstallationToken(installationId, undefined)).token;
+      return mintInstallationToken(installationId, undefined);
     // The token request names repositories without an owner, which the installation's
     // account supplies. A repository of the project in another installation has its own token.
     const names = new Map([[requested.repo.toLowerCase(), requested.repo]]);
@@ -276,15 +277,26 @@ export function createGitHubAppAuthProvider(
       if ((await lookupInstallationId(other.owner, other.repo)) === installationId)
         names.set(other.repo.toLowerCase(), other.repo);
     }
-    const minted = await mintInstallationToken(
+    return mintInstallationToken(
       installationId,
       [...names.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, name]) => name)
     );
-    return minted.token;
   }
 
-  function getInstallationToken(owner: string, repo: string): Promise<string> {
-    return getProjectToken({ kind: 'repository', owner, repo }, { owner, repo });
+  async function getProjectToken(
+    project: TokenProject,
+    requested: GitHubRepositoryRef
+  ): Promise<string> {
+    return (await projectToken(project, requested)).token;
+  }
+
+  /** The repository's token as its own project. */
+  function repositoryToken(owner: string, repo: string): Promise<CachedInstallationToken> {
+    return projectToken({ kind: 'repository', owner, repo }, { owner, repo });
+  }
+
+  async function getInstallationToken(owner: string, repo: string): Promise<string> {
+    return (await repositoryToken(owner, repo)).token;
   }
 
   /** The token the adapter's API calls use: the whole installation's, whatever the repository. */
@@ -311,19 +323,24 @@ export function createGitHubAppAuthProvider(
     }
   }
 
-  async function withApiToken<T>(
+  type MintToken = (owner: string, repo: string) => Promise<CachedInstallationToken>;
+  type TokenCall<T> = (token: string) => Promise<T>;
+
+  /** `call` on `mint`'s token, and once more on a new one when a 401 says the first is dead. */
+  async function onFreshToken<T>(
+    mint: MintToken,
     owner: string,
     repo: string,
-    call: (token: string) => Promise<T>
+    call: TokenCall<T>
   ): Promise<T> {
-    const minted = await apiToken(owner, repo);
+    const minted = await mint(owner, repo);
     try {
       return await onSpreadToken(minted, call);
     } catch (err) {
       if (!isUnauthorized(err)) throw err;
       evictRepo(owner, repo);
     }
-    const fresh = await apiToken(owner, repo);
+    const fresh = await mint(owner, repo);
     try {
       return await onSpreadToken(fresh, call);
     } catch (err) {
@@ -368,7 +385,10 @@ export function createGitHubAppAuthProvider(
     slug: config.slug,
     getInstallationToken,
     getProjectToken,
-    withApiToken,
+    withApiToken: <T>(owner: string, repo: string, call: TokenCall<T>): Promise<T> =>
+      onFreshToken(apiToken, owner, repo, call),
+    withRepositoryToken: <T>(owner: string, repo: string, call: TokenCall<T>): Promise<T> =>
+      onFreshToken(repositoryToken, owner, repo, call),
     primeInstallationLookup,
   };
 }

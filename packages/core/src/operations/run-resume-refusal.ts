@@ -12,6 +12,7 @@
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
 import { workflowRequirementSchema } from '@archon/workflows/schemas/workflow';
+import type { RunRecord } from '@archon/workflows/schemas/restart-from';
 import { resumeRefusedStateSchema, startAgainAdvice } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { DeclaredRefusal } from './operation';
@@ -255,22 +256,26 @@ export const notContinuableOnServer = (runId: string, reason: string): RunResume
 
 /**
  * The CLI's refusal of `run`, which it cannot continue. No other surface is left to send the
- * operator to, so it names the repair and the fresh start. A run's stored source is shared by every
- * run of the same definitions, so a restart can open the same unusable files.
+ * operator to, so it names the repair and the fresh start (`parent` as `startAgainAdvice` takes
+ * it). A run's stored source is shared by every run of the same definitions, so a restart can open
+ * the same unusable files.
  */
 export const notContinuableOnCli = (
   run: Parameters<typeof startAgainAdvice>[0],
+  parent: RunRecord | undefined,
   { reason, sourceError }: Omit<Extract<ContinuationAdmission, { kind: 'unavailable' }>, 'kind'>
-): RunResumeStateRefusal =>
-  notContinuableHere(
+): RunResumeStateRefusal => {
+  const { text, restartCommand } = startAgainAdvice(run, parent, 'If it cannot be fixed');
+  return notContinuableHere(
     reason,
     cause =>
       `Run ${run.id} cannot resume: ${cause}. It stays ${run.status}. ` +
-      `Once that is fixed, resume it again. ${startAgainAdvice(run, 'If it cannot be fixed')}.` +
-      (sourceError === undefined
+      `Once that is fixed, resume it again. ${text}.` +
+      (sourceError === undefined || restartCommand === undefined
         ? ''
         : " A restart can be refused for the same cause while the project's definitions are unchanged.")
   );
+};
 
 /** `message` gets the reason without its full stop, which some reasons carry. */
 const notContinuableHere = (

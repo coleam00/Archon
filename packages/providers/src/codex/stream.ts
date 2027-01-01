@@ -15,6 +15,7 @@ import {
 } from '../types';
 import { ClassifiedProviderError, failureResult } from '../shared/failure';
 import type { AppServerConnection, ParamsOf } from './app-server';
+import { continueThread } from './continue-thread';
 import { withDeliveredCredentialConfig, type CodexLogin, type ThreadParams } from './login';
 import { toolResponse, type buildCodexNativeTools } from './native-tools';
 import type { ServerNotification } from './protocol/ServerNotification';
@@ -284,6 +285,8 @@ export interface TurnRequest {
   model: string | undefined;
   /** Receives the thread id as soon as it exists, so a failure can still carry it. */
   onThread: (threadId: string) => void;
+  /** Codex refused to continue `resumeSessionId` and no longer lists that thread. */
+  onThreadGone: () => void;
   /** Receives the turn id as soon as it exists, so cancel can interrupt it. */
   onTurn: (turnId: string) => void;
   /** Receives the context window Codex reports for the turn's model. */
@@ -526,12 +529,7 @@ async function openThread(request: TurnRequest): Promise<string> {
   // A resumed or forked thread needs the same config: Codex does not store it with the
   // thread, and a fork without it loads the user's MCP servers and plugins again.
   const threadResponse = request.resumeSessionId
-    ? await connection.request(request.forkSession ? 'thread/fork' : 'thread/resume', {
-        threadId: request.resumeSessionId,
-        cwd: request.cwd,
-        ...threadParams,
-        excludeTurns: true,
-      })
+    ? await continueThread(request, request.resumeSessionId, threadParams)
     : await connection.request('thread/start', {
         cwd: request.cwd,
         ...threadParams,

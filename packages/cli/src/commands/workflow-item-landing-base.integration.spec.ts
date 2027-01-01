@@ -157,9 +157,10 @@ nodes:
   - id: base
     runtime: bun
     script: |
-      import { writeFileSync } from 'node:fs';
+      import { existsSync, writeFileSync } from 'node:fs';
       import { item } from 'archon:script';
-      writeFileSync('${out}', process.env.BASE_BRANCH + ' ' + item()?.landing?.branch);
+      const files = existsSync('on-feat') ? 'from-feat' : 'from-base';
+      writeFileSync('${out}', [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
 `
   );
   git('add', '-A');
@@ -197,7 +198,7 @@ test("a hand start on an item is cut from the item's landing branch", async () =
 
 test('a read-only hand start pinned in place runs on an item with a landing branch, and reads the branch', async () => {
   expect(await cutFrom(['--item', 'WO-1'], projectRoot, 'in-place-proof')).toBe(
-    'feat/order feat/order'
+    'feat/order feat/order from-base'
   );
 }, 30_000);
 

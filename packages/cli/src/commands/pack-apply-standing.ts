@@ -43,17 +43,24 @@ export type Standing = 'registered' | 'left' | 'new' | 'add';
 
 /** The install before the apply. */
 export interface Installed {
-  /** The pack's files for the repository in `--out`. */
+  /** The pack's files for the repository in `--out`, and those from before it was renamed. */
   copies: readonly RegisteredFile[];
-  /** The ids of the pack's registered event bindings. */
+  /** The names (`PackFile.name`) of the pack's registered event bindings. */
   events: ReadonlySet<string>;
-  /** The name of every file in the triggers directory. */
+  /** The name (`PackFile.name`) of every file in the triggers directory. */
   triggers: ReadonlySet<string>;
   /** The binding ids the pack's installed timer jobs name, and every file a job fires. */
   timers: { owned: readonly { binding: string }[]; fired: ReadonlySet<string> };
+  /** Rules from before a rename run here, and no copy says which others the operator turned off. */
+  choicesUnknown: boolean;
 }
 
-type Placed = Pick<Generated, 'id' | 'path' | 'document'>;
+/** One of the pack's files: its binding, its name in `--out` and where it is. */
+interface Placed {
+  id: string;
+  name: string;
+  path: string;
+}
 type Kind = 'event' | 'trigger' | 'timer';
 
 function kindOf(document: unknown): Kind {
@@ -97,11 +104,12 @@ export function standingOf({
   events,
   triggers,
   timers,
+  choicesUnknown,
 }: Installed): (item: Generated) => Standing {
   const timerIds = new Set(timers.owned.map(({ binding }) => binding));
   const runsAs: Record<Kind, (file: Placed) => boolean> = {
-    event: ({ path, document }) => events.has(eventBindingId(document) ?? basename(path, '.json')),
-    trigger: ({ path }) => triggers.has(basename(path)),
+    event: ({ name }) => events.has(basename(name, '.json')),
+    trigger: ({ name }) => triggers.has(name),
     timer: ({ id, path }) => timerIds.has(id) || timers.fired.has(resolve(path)),
   };
   // Of any kind: a binding still runs as what it was until the apply that changes its kind.
@@ -110,17 +118,17 @@ export function standingOf({
   const offered = offeredUnmarked(copies, applyRan);
   const removed = new Set(
     copies.flatMap(copy => {
-      const { file: path, value, pack } = copy;
+      const { file: path, name, pack } = copy;
       if (pack === undefined || (markOf(copy) === undefined && !offered(copy))) return [];
-      const document = isRecord(value) ? value : {};
-      return runs({ id: pack.binding, path, document }) ? [] : [pack.binding];
+      return runs({ id: pack.binding, name, path }) ? [] : [pack.binding];
     })
   );
   const eventsMarked = copies.some(copy => applied(copy) && kindOf(copy.value) === 'event');
   return item => {
     const kind = kindOf(item.document);
-    if (runsAs[kind](item)) return 'registered';
-    if (removed.has(item.id)) return 'left';
+    if (runsAs[kind]({ ...item, name: basename(item.path) })) return 'registered';
+    // Turning on a rule that was off spends money nobody asked for, so the operator does it.
+    if (removed.has(item.id) || choicesUnknown) return 'left';
     if (kind === 'timer') return 'add';
     if (kind === 'trigger') return applyRan ? 'new' : 'add';
     if (eventsMarked) return 'new';
