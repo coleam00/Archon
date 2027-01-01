@@ -67,8 +67,9 @@ const waitAt = (fields: Metadata): Metadata => ({
   wait: { owner: 'node', nodeId: 'build', pauseId: 'pause-1', waitingSince: ago(90), ...fields },
 });
 const limitWait = (): Metadata => waitAt({ kind: 'quota', resumeAt: ago(60) });
-const givenUp = (): Metadata => {
-  const metadata = limitWait();
+const timeWait = (): Metadata => waitAt({ kind: 'time', resumeAt: ago(60) });
+/** The metadata of a run a host gave up on at the wait `metadata` records. */
+const givenUp = (metadata: Metadata): Metadata => {
   const { nodeId, resumeAt, pauseId } = metadata.wait as Record<string, string>;
   return {
     ...metadata,
@@ -165,7 +166,12 @@ const STATES: [string, (host: Host) => Promise<string>, string | undefined][] = 
   ],
   [
     'paused on a usage limit a host gave up on',
-    host => seed(host, GONE, 'paused', givenUp()),
+    host => seed(host, GONE, 'paused', givenUp(limitWait())),
+    'so no host resumes it',
+  ],
+  [
+    'paused on a time a host gave up on',
+    host => seed(host, GONE, 'paused', givenUp(timeWait())),
     'so no host resumes it',
   ],
   ['paused on a sub-run', async host => (await seedParent(host, 1)).parentId, undefined],
@@ -233,17 +239,23 @@ describe('the views of one run agree with attention', () => {
 });
 
 describe('a wait ends with what attention says', () => {
-  it('of a run a host gave up on: nothing resumes it, end it and start it again', async () => {
-    const host = await createScratchWorkflowHost(trackStoreRoot);
-    const runId = await seed(host, GONE, 'paused', givenUp());
-    const text = await waitText(host, runId);
-    expect(text).toStartWith(`Run ${runId}:\n  Needs a look: the worktree it runs in`);
-    expect(commandsIn(text)).toEqual([
-      `archon workflow abandon --run ${runId}`,
-      `archon workflow restart --run ${runId}`,
-    ]);
-    expect(text).not.toContain('tries again by itself');
-  });
+  it.each([
+    ['a usage limit', limitWait],
+    ['a time', timeWait],
+  ])(
+    'of a run a host gave up on at %s: nothing resumes it, end it and start it again',
+    async (_at, pause) => {
+      const host = await createScratchWorkflowHost(trackStoreRoot);
+      const runId = await seed(host, GONE, 'paused', givenUp(pause()));
+      const text = await waitText(host, runId);
+      expect(text).toStartWith(`Run ${runId}:\n  Needs a look: the worktree it runs in`);
+      expect(commandsIn(text)).toEqual([
+        `archon workflow abandon --run ${runId}`,
+        `archon workflow restart --run ${runId}`,
+      ]);
+      expect(text).not.toContain('tries again by itself');
+    }
+  );
 
   it('of a usage limit nobody gave up on: it tries again by itself, and when', async () => {
     const host = await createScratchWorkflowHost(trackStoreRoot);

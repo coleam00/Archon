@@ -43,7 +43,6 @@ import {
   resolveRunAttention,
   type RunAttentionReadStore,
 } from './run-attention-resolution';
-import { rowQueuedAttention } from './given-up-attention';
 import { ownerLostRun } from './owner-lost-text';
 import { ownerLostAnswer } from './stuck-run';
 import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
@@ -309,16 +308,15 @@ async function itemsFor(
 }
 
 /**
- * The attention that makes `run` an item of its own. A parent blocked on sub-runs is one
- * only when the walk the single read uses stops at the parent, because its sub-run tree
- * cannot be read; otherwise the walk reaches a child, which is listed by its own row.
+ * The attention that makes `run` an item of its own: what the walk the single read uses says
+ * of `run` itself. The walk reads the run's own row first. A parent blocked on sub-runs is an
+ * item only when the walk stops at the parent, because its sub-run tree cannot be read;
+ * otherwise the walk reaches a child, which is listed by its own row.
  */
 async function ownQueuedAttention(
   source: AttentionQueueSource,
   run: WorkflowRun
 ): Promise<QueuedRunAttention | undefined> {
-  const own = rowQueuedAttention(run);
-  if (own !== undefined || run.status !== 'paused') return own;
   const resolution = await resolveRunAttention(source.store, run);
   return resolution.kind === 'attention' && resolution.attention.runId === run.id
     ? queuedRunAttention(run, resolution.attention)
