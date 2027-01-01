@@ -791,20 +791,19 @@ async function prepareAdmittedResourceSubmission(
     onPrepared: (prepared: LaunchMergeObserveContext) => void;
   }
 ): Promise<WorkflowEngineSubmitInput> {
-  const { onExecutionClaimed, onContainer, onPrepared } = hooks;
   const frozen = await frozenWorkflow(host, admitted, launch.execution.cwd);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
   if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
   const delivered = await createDelivery(admitted, launch.execution.conversationId);
   const { platform, run, conversationId } = delivered;
-  const { runConfig, preparedAi: preparedAiConfiguration } = await frozenAiConfiguration(
+  const { runConfig, preparedAi } = await frozenAiConfiguration(
     host,
     frozen.workflow,
     { metadata: run.metadata, userId: run.user_id ?? undefined, codebaseId: codebase.id },
     launch.execution.cwd
   );
-  onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
-  await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
+  hooks.onPrepared({ run, codebase, preparedAi, cwd: launch.execution.cwd });
+  await assertRunCredentials(host.deps, preparedAi, { cwd: launch.execution.cwd });
   const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {
     run,
@@ -813,9 +812,9 @@ async function prepareAdmittedResourceSubmission(
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),
-    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
+    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAi.config),
   });
-  if (execution.container) onContainer(execution.container);
+  if (execution.container) hooks.onContainer(execution.container);
   // The conversation a start named keeps its worktree (`isConversationCheckout`); a web worker does not.
   if (run.conversation_id && run.parent_conversation_id === null && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
@@ -833,9 +832,10 @@ async function prepareAdmittedResourceSubmission(
     origin: run.origin ?? undefined,
     options: {
       preCreatedRun: run,
+      source: frozen.source,
       parseWarnings: frozen.parseWarnings,
-      onExecutionClaimed,
-      preparedAiConfiguration,
+      onExecutionClaimed: hooks.onExecutionClaimed,
+      preparedAiConfiguration: preparedAi,
       codebaseId: codebase.id,
       baseBranch,
       ...executionLaneOptions(execution, frozen.workflow),
