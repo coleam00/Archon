@@ -956,6 +956,58 @@ export function registerTransientTests() {
       }
     );
 
+    it('an agent without retry: gets one fresh attempt when its output did not meet its schema', async () => {
+      const realSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
+      try {
+        let calls = 0;
+        mockSendQueryDag.mockImplementation(async function* () {
+          calls++;
+          if (calls === 1) {
+            yield {
+              type: 'result',
+              isError: true,
+              failure: { class: 'schema_unmet', evidence: 'error_max_structured_output_retries' },
+            };
+            return;
+          }
+          yield { type: 'result', sessionId: 'fits', structuredOutput: { done: true } };
+        });
+        const store = createMockStore();
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            platform: createMockPlatform(),
+            cwd: testDir,
+            workflow: {
+              name: 'dag-default-fresh-attempt',
+              nodes: [
+                {
+                  id: 'my-node',
+                  kind: 'agent',
+                  source: { kind: 'command', name: 'my-cmd' },
+                  output_format: {
+                    type: 'object',
+                    properties: { done: { type: 'boolean' } },
+                    required: ['done'],
+                  },
+                },
+              ],
+            },
+            workflowRun: makeWorkflowRun('dag-default-fresh-attempt-run'),
+          })
+        );
+        expect(calls).toBe(2);
+        expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+        const retries = persistedEvents(store).filter(
+          event => event.event_type === 'node_retry_scheduled'
+        );
+        expect(retries.map(event => event.data?.retry_class)).toEqual(['schema_unmet']);
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+    });
+
     it('on_error: schema_unmet is a ladder step: transient still retries, unknown does not', async () => {
       const transient = await attemptsForTypedFailure(
         { class: 'transient', evidence: 'stream reset' },
