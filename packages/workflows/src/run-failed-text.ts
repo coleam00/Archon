@@ -28,6 +28,12 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   checkout_missing: {
     why: 'its working directory does not exist on this host; if another host has it, resume it there',
   },
+  other_home: {
+    why: 'it belongs to another Archon home on this database, which has its workflow files; resume it there',
+  },
+  source_home_unknown: {
+    why: 'its workflow files are not on this machine and it does not record which one has them; resume it on the machine that started it',
+  },
   budget_refused: {
     why: 'its run budget refuses more work, and a resume keeps that budget and what the run used',
     first: 'raise or change the budget in the workflow, then ',

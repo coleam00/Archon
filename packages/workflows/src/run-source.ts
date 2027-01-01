@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { readdir, rm, stat } from 'fs/promises';
 import { getCaptureSourceDir } from '@archon/paths/archon-paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
+import { ensureStoreId } from '@archon/paths/server-discovery';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
@@ -36,6 +37,7 @@ import {
   publishCapture,
   resolveRecordedRunSource,
   resolveRunSourceCapture,
+  sourceCanReturn,
   workflowSourceConfigFrom,
   type FrozenPackSettings,
   type InstalledPacksRoot,
@@ -48,7 +50,6 @@ import {
 import { STAGED_SOURCE_TTL_MS } from './staged-source-ttl';
 
 // Re-exported so callers driving the capture-first sequence need only this module.
-
 export {
   WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
@@ -335,7 +336,7 @@ export async function finalizeWorkflowSource(
   };
 }
 
-/** Build the durable source pointer for a capture already moved to its final run path. */
+/** Build the durable source pointer for a capture this home moved to its final run path. */
 export function preparedWorkflowSourceRecord(
   prepared: PreparedWorkflowSource
 ): WorkflowSourceMetadata {
@@ -347,6 +348,7 @@ export function preparedWorkflowSourceRecord(
     digest: prepared.manifest.digest,
     source_config: prepared.anchor.config,
     ...(prepared.anchor.key !== undefined ? { store_key: prepared.anchor.key } : {}),
+    home_id: ensureStoreId(),
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
@@ -605,7 +607,7 @@ async function restoreRecordedSource(
     if (!capture) throw new Error('workflow source record disappeared during resolution');
     loaded = capture;
   } catch (error) {
-    if (isSourceReadFailure(error))
+    if (await sourceCanReturn(run.deps.store, workflowRun, error))
       return await releaseUnreadableSource(run, recordedSource, error);
     return await failRunOnSource(
       run,

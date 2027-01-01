@@ -37,6 +37,7 @@ const REASONS: Record<
   checkout_unlinked: { moves: [RESUME, ABANDON] },
   ai_not_ready: { moves: [RESUME, ABANDON] },
   checkout_missing: { moves: [ABANDON], cause: expect.stringContaining('(/runs/r1)') },
+  source_home_unknown: { moves: [ABANDON] },
   requirement_unmet: {
     moves: [RESUME, ABANDON],
     cause:

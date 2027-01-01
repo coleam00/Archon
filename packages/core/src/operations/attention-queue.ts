@@ -376,6 +376,7 @@ export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
 type NoWakerStore = Pick<
   IWorkflowStore,
   | 'getProjectIdentity'
+  | 'canBeShared'
   | 'listDueWorkflowContinuations'
   | 'listDrainableStarts'
   | 'listFailedHostDrains'

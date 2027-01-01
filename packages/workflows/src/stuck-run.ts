@@ -49,6 +49,9 @@ function unreadableMoves(
     // continues the run.
     case 'checkout_missing':
       return ['abandon'];
+    // A resume from here is refused; the detail says to make it on the machine with the files.
+    case 'source_home_unknown':
+      return ['abandon'];
     case 'continuation_given_up':
       return checkoutGone ? ['abandon'] : ['resume', 'abandon'];
     case 'paused_without_wait':

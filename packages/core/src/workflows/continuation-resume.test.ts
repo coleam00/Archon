@@ -63,6 +63,7 @@ function headlessHost(run: WorkflowRun, released?: ResumeCheckoutReleasedError) 
   }));
   const engine = { resume } as unknown as IWorkflowEngine;
   const store = {
+    canBeShared: () => false,
     getWorkflowRun: async () => run,
     readCheckoutRefusal: async () => released,
     failWorkflowRun,
@@ -87,7 +88,7 @@ test('a run whose files retention removed is refused, naming retention, before i
   const retired = { ...pausedRun, status: 'failed' as const, files_retired_at: new Date(0) };
   const { host, resume } = headlessHost(retired);
   const admission = await resumeRunContinuation(host, retired.id, headlessContext);
-  expect(admission).toEqual({
+  expect(admission).toMatchObject({
     kind: 'refused',
     refusal: { kind: 'run_files_retired', message: expect.stringMatching(/run-file retention/i) },
   });

@@ -37,6 +37,7 @@ import { prepareWorkflowRunFailure } from '../workflow-run-failure';
 export interface InMemoryStore extends IWorkflowStore {}
 
 export class InMemoryStore {
+  canBeShared: IWorkflowStore['canBeShared'] = () => false;
   listSkippedItemStarts: IWorkflowStore['listSkippedItemStarts'] = async () => [];
   listWithdrawnItemStarts: IWorkflowStore['listWithdrawnItemStarts'] = async () => [];
   listUnfinishedRuns: IWorkflowStore['listUnfinishedRuns'] = async () => [];

@@ -17,7 +17,7 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ChildLimit, FailedResumeRefusal, WorkflowRun } from './schemas/workflow-run';
 import { recordedResumeRefusal } from './schemas/workflow-run';
 import { isRecoverableFanOutCancel, missingResumeCheckout, type IWorkflowStore } from './store';
-import { recordedSourceGone } from './workflow-source';
+import { locateRunSource } from './workflow-source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -29,7 +29,7 @@ function getLog(): ReturnType<typeof createLogger> {
 /** The store reads the decision needs. */
 export type FailedResumeStore = Pick<
   IWorkflowStore,
-  'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
+  'canBeShared' | 'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
 >;
 
 /** The events of a failed run that `failed` on its attention entry is read from. */
@@ -203,7 +203,10 @@ async function readResumeRefusal(
   const recorded = recordedResumeRefusal(run);
   if (recorded !== undefined) return recorded;
   if (await store.readCheckoutRefusal(run.id)) return 'checkout_released';
-  if (await recordedSourceGone(run.metadata)) return 'source_unavailable';
+  const source = await locateRunSource(store, run);
+  if (source.kind === 'gone') return 'source_unavailable';
+  if (source.kind === 'other_home') return 'other_home';
+  if (source.kind === 'home_unknown') return 'source_home_unknown';
   try {
     return missingResumeCheckout(run) ? 'checkout_missing' : null;
   } catch (err) {
