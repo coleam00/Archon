@@ -10,6 +10,7 @@ import {
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import { messageInput } from '@archon/workflows/workflow-inputs';
 import type {
   WorkflowLoadError,
@@ -30,15 +31,16 @@ import { refused } from '../utils/print-refusal';
  * checkout decides which command folder its command nodes name. What the run then DOES
  * is governed separately by the target's config, loaded inside `executeWorkflow`.
  */
-/** `config` is how the project's config is read; by default `loadConfig`. */
+/** `config` is how the project's config is read; `roots` is where source is read, by default `cwd` live. */
 export async function loadWorkflows(
   cwd: string,
-  config: typeof loadConfig = loadConfig
+  config: typeof loadConfig = loadConfig,
+  roots?: WorkflowSourceRoots
 ): Promise<WorkflowLoadResult> {
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, config);
+    return await discoverWorkflowsWithConfig(cwd, config, roots);
   } catch (error) {
     const err = error as Error;
     throw new Error(

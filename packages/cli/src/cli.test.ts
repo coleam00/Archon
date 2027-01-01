@@ -9,9 +9,11 @@
  * of one representative per contract.
  */
 import { receiptPath } from '@archon/plugin-manifest/store';
-import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+  RUN_GITHUB_IDENTITY_KEYS,
+} from '@archon/paths/github-token-env';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { describe, it, expect, beforeAll, afterAll, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';

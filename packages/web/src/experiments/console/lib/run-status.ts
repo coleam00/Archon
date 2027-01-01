@@ -95,8 +95,7 @@ function pausedStatusLabel(run: Run): string {
   // The server no longer asks about this attention wait. The answer is read only to say
   // "Answered": a wait kept after a bare resume or a source release has none, and must
   // neither ask the operator to act nor claim an answer was recorded.
-  if (run.wait.kind === 'attention')
-    return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
+  if (run.wait.kind === 'attention') return run.wait.answer === undefined ? 'Paused' : 'Answered';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   if (run.wait.kind === 'children') return 'Waiting on sub-runs';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';

@@ -43,6 +43,7 @@ import {
   attentionListBlocks,
   attentionStreamText,
   noticeText,
+  watchStartText,
 } from './workflow-attention-text';
 import {
   getLog,
@@ -154,11 +155,11 @@ const WATCH_STOP_LIMIT_MS = 5000;
  * `workflow attention --watch`: stream the queue until a signal or a closed stdout. By
  * default it writes only the lines someone has to act on; `--notices` adds what happened
  * to work nobody has to act on; `--protocol` writes every line, for a program that keeps
- * an open set (`attentionWatchReader`). Every JSON line carries its `needs`. Exit 0 on a
- * signal or closed stdout, 1 on other output failures, and 4 on an `error` line: the
- * stream's cursor (from `--after`, or the tail's own position) is not one this install's
- * store can read, so the fix is to rerun without it. Read-only: stopping the stream
- * affects no run.
+ * an open set (`attentionWatchReader`). In text each is one line that starts with its `needs`,
+ * which every JSON line carries too. Exit 0 on a signal or closed stdout, 1 on other output
+ * failures, and 4 on an `error` line: the stream's cursor (from `--after`, or the tail's own
+ * position) is not one this install's store can read, so the fix is to rerun without it.
+ * Read-only: stopping the stream affects no run.
  */
 export async function workflowAttentionWatch(
   host: CliReaders,
@@ -189,17 +190,19 @@ export async function workflowAttentionWatch(
   const read = attentionWatchReader(level, { resumed: opts.after !== undefined });
   const write = (unclassified: AttentionStreamLine): Promise<void> => {
     const line = read(unclassified);
-    // A person starting a watch below the protocol is told it runs, off the stream itself.
-    if (!opts.protocol && !opts.json && unclassified.type === 'ready')
-      return writeStderr(`${attentionStreamText(unclassified, scope).join('\n')}\n`);
-    if (line === undefined) return Promise.resolve();
+    if (line === undefined)
+      // Whoever starts a text watch below the protocol is told it runs, off the stream itself.
+      return unclassified.type === 'ready' && !opts.json
+        ? writeStderr(`${watchStartText(scope)}\n`)
+        : Promise.resolve();
     if (opts.json) return writeStdout(`${JSON.stringify(line)}\n`);
     if (line.type === 'error')
       return writeStderr(
         'The stream cursor is not one this install can read. Rerun without --after: the stream starts from the open set.\n'
       );
-    const text = attentionStreamText(line, scope);
-    return text.length === 0 ? Promise.resolve() : writeStdout(`${text.join('\n')}\n`);
+    if (line.type === 'ready') return writeStdout(`${watchStartText(scope)}\n`);
+    const text = attentionStreamText(line);
+    return text === undefined ? Promise.resolve() : writeStdout(`${text}\n`);
   };
   const listener = async (line: AttentionStreamLine): Promise<void> => {
     if (line.type === 'error') {
