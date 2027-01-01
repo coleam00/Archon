@@ -21,7 +21,7 @@ import {
   type OperatorPauseRecord,
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
-import type { WorkflowRunStatus } from '../schemas/run-status';
+import { CANCELLATION_NOOP_WORKFLOW_STATUSES, type WorkflowRunStatus } from '../schemas/run-status';
 import {
   STOP_REQUEST_METADATA_KEY,
   readRunStopRequest,
@@ -253,9 +253,11 @@ export function operatorPauseRequestWrite(
 
 /**
  * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when no
- * executor can be running its nodes, nothing but report the pending request when one is,
- * otherwise write `requested` as the run's request. A paused run counts: a gate pauses the row
- * while the nodes beside it still run, and the caller asked the run's process, not its row.
+ * executor can be running its nodes, nothing but report the pending request when one stands,
+ * otherwise write `requested` as the run's request. The first request stands, except that one made
+ * for the run replaces an inherited one, which a resume of the parent would take back. A paused run
+ * counts: a gate pauses the row while the nodes beside it still run, and the caller asked the run's
+ * process, not its row.
  */
 export function runStopRequestWrite(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
@@ -263,7 +265,7 @@ export function runStopRequestWrite(
 ): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
   if (run.status !== 'running' && run.status !== 'paused') return undefined;
   const pending = readRunStopRequest(run.metadata);
-  if (pending !== undefined) return { request: pending };
+  if (pending && (!pending.inherited || requested.inherited)) return { request: pending };
   return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }
 
@@ -410,8 +412,26 @@ export interface WorkflowCancellationOptions {
    */
   pendingOnly?: true;
   /**
+   * Cancel only the execution with this claim, so a run resumed since it was read is left to that
+   * resume; null matches the initial execution, and a mismatch writes nothing.
+   */
+  expectedExecutionClaim?: string | null;
+  /**
    * The `cancel:` node's completion. The store commits it only when it writes `cancelled_by_node`,
    * before the terminal event so the terminal record shows the node finished, and hands it back.
    */
   nodeEvent?: NodeStateEventInput;
+}
+
+/** Whether a cancel may end `run` as it is now, decided by every store under the run's lock. */
+export function cancellationApplies(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  options: WorkflowCancellationOptions | undefined
+): boolean {
+  if (CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(run.status)) return false;
+  if (options?.pendingOnly && run.status !== 'pending') return false;
+  return (
+    options?.expectedExecutionClaim === undefined ||
+    executionClaim(run.metadata) === options.expectedExecutionClaim
+  );
 }

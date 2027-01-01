@@ -11,13 +11,27 @@ import type { WorkflowRun } from './workflow-run';
 
 export const STOP_REQUEST_METADATA_KEY = 'stop_requested';
 
-/** Persisted under `STOP_REQUEST_METADATA_KEY`; any resume clears it (`resumeTransition`). */
+/**
+ * Persisted under `STOP_REQUEST_METADATA_KEY`. A resume of the run itself clears it
+ * (`resumeTransition`). A resume of its parent honours one made for this run and takes back an
+ * inherited one (`settleInterruptedChild`).
+ */
 export const runStopRequestSchema = z.object({
   at: z.string().datetime(),
   /** Who asked, as the cancel recorded them; null when nobody said. */
   by: z.string().nullable(),
+  /**
+   * Set when the request only came down from a cancelled run above this one. Absent means it was
+   * made for this run, or written by an older version that did not say; both are honoured.
+   */
+  inherited: z.literal(true).optional(),
 });
 export type RunStopRequest = z.infer<typeof runStopRequestSchema>;
+
+/** The request a cancelled run hands down to the sub-runs under it. */
+export function inheritedStopRequest(request: RunStopRequest): RunStopRequest {
+  return { ...request, inherited: true };
+}
 
 /** The stop request recorded in `metadata`, whatever the run's status now. */
 export function readRunStopRequest(

@@ -41,7 +41,7 @@ and a `select` matches nothing or everything.
 | `owner_seen_at` | `owner`: `reachable`, `unreachable` or `unknown`, as `workflow status` says it. Null when the run needs no process now |
 | `metadata.total_cost_usd`, `metadata.total_tokens_in`, `metadata.total_tokens_out` | `spend`: `{ usd, inputTokens, outputTokens }`, each null when unknown |
 | `metadata.operator_pause` | `operatorPause`: `{ state, requested, pausedAt }`, or null |
-| `metadata.stop_requested` | `stopRequested`: `{ at, by }`, or null |
+| `metadata.stop_requested` | `stopRequested`: `{ at, by }`, with `inherited: true` when it came from a cancelled run above it, or null |
 | `metadata.cancelled_by_node` | `cancelledByNode`, or null |
 | `adopted_from_run_id`, `working_path`, `checkout_baseline` | Gone from the list: `workflow get` has them |
 | The rest of `metadata` | Gone: it is internal |

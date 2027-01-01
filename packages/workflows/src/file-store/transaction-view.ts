@@ -62,6 +62,7 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  cancellationApplies,
   runStopRequestWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
@@ -610,12 +611,7 @@ export function createTransactionView(
     },
     cancelWorkflowRun: async (id, details, options) => {
       const run = structuredClone(runs.get(id));
-      if (
-        !run ||
-        CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(run.status) ||
-        (options?.pendingOnly && run.status !== 'pending')
-      )
-        return { cancelled: false };
+      if (!run || !cancellationApplies(run, options)) return { cancelled: false };
       const recorded = run.status !== 'failed' ? cancellationMetadata(details) : undefined;
       const spent = runEndUsageWrite(run, options?.usage);
       run.metadata = mergeRunMetadata(run.metadata, { ...spent?.metadata, ...recorded });

@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import {
+  goneOwner,
   mockLogger,
   holdSourceRemoval,
   makeDeps,
@@ -11,6 +12,7 @@ import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
+import { inheritedStopRequest } from './schemas/run-stop-request';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
@@ -1853,6 +1855,77 @@ nodes:
       /cancelled/i
     );
   });
+
+  it.each([
+    ['itself, and its process is gone', 'running', false, 'cancelled'],
+    ['itself, and a signal then failed it', 'failed', false, 'cancelled'],
+    ['with its parent, and its process is gone', 'running', true, 'completed'],
+  ] as const)(
+    'a parent resumed over a child asked to stop %s (%s, inherited=%p) leaves it %s',
+    async (_case, status, inherited, end) => {
+      await writeWorkflow(
+        'child-asked',
+        'name: child-asked\ndescription: one step\nnodes:\n  - id: work\n    bash: echo worked\n'
+      );
+      await writeWorkflow(
+        'parent-asked',
+        'name: parent-asked\ndescription: one sub-run\nnodes:\n  - id: sub\n    workflow: child-asked\n'
+      );
+      const store = new InMemoryStore();
+      const released: string[] = [];
+      const deps = {
+        ...makeDeps(store),
+        releaseRunResources: async (id: string) => {
+          released.push(id);
+        },
+      };
+      const create = async (name: string, more: object) => {
+        const { id } = await store.createWorkflowRun({
+          workflow_name: name,
+          origin: { conversationId: 'conv-db' },
+          user_message: 'goal',
+          working_path: cwd,
+          ...more,
+        });
+        await store.updateWorkflowRun(id, { status: 'running' });
+        return id;
+      };
+      const parentId = await create('parent-asked', {});
+      const childId = await create('child-asked', {
+        parent_run_id: parentId,
+        metadata: { parent_node_id: 'sub', execution_owner: goneOwner() },
+      });
+      const ask = { at: '2027-01-01T00:00:00.000Z', by: null };
+      if (inherited) await store.requestRunStop(parentId, ask);
+      await store.requestRunStop(childId, inherited ? inheritedStopRequest(ask) : ask);
+      if (status === 'failed') await store.failWorkflowRun(childId, 'Stopped by SIGTERM');
+      await store.failWorkflowRun(parentId, 'interrupted');
+
+      const result = await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('parent-asked'),
+        'goal',
+        { conversationId: 'conv-db' },
+        { preCreatedRun: await store.resumeWorkflowRun(parentId) }
+      );
+
+      const ran = end === 'completed';
+      expect(result.success).toBe(ran);
+      expect((await store.getWorkflowRun(childId))?.status).toBe(end);
+      expect(
+        store.events.filter(e => e.workflow_run_id === childId && e.event_type === 'node_started')
+      ).toHaveLength(ran ? 1 : 0);
+      expect(await store.findChildRuns(parentId)).toHaveLength(1);
+      expect(released).toContain(childId);
+      if (!ran)
+        expect(String((await store.getWorkflowRun(parentId))?.metadata.error)).toContain(
+          "Sub-run 'child-asked' was cancelled"
+        );
+    }
+  );
 
   it('a failed child whose files retention retired fails its node naming retention, not re-driven', async () => {
     await writeWorkflow(

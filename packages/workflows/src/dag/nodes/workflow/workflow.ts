@@ -58,7 +58,9 @@ const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchem
  *  - child failed        → resume-through-parent ONCE, then re-interpret. A child whose
  *    process is gone, or that never started, is first recorded as failed
  *    (`settleInterruptedChild`) and so takes this row.
- *  - child cancelled     → fail the node, naming the reason a refused child recorded.
+ *  - child cancelled     → fail the node, naming the reason a refused child recorded. A child
+ *    that was itself asked to stop, and that no process executes, is first recorded as
+ *    cancelled (`settleInterruptedChild`) and so takes this row.
  *  - child paused/running → pause the PARENT on a `children` wait WITHOUT writing
  *    node_completed, so the node re-runs when the parent auto-resumes after the
  *    child terminates.
@@ -291,7 +293,7 @@ export async function executeWorkflowNode(
   };
 
   // Re-entry: find THIS node's child (a parent may run several workflow: nodes, so
-  // filter by parent_node_id), recorded as failed when it was interrupted. At most one
+  // filter by parent_node_id), its end recorded when it was interrupted. At most one
   // child per node in slice 1; if somehow several, the most recent wins.
   let existing: WorkflowRun | undefined;
   try {
@@ -383,5 +385,5 @@ async function findExistingChild(
       executionNodeId
   );
   const latest = children.at(-1);
-  return latest && settleInterruptedChild(ctx.deps.store, latest);
+  return latest && settleInterruptedChild(ctx.deps, latest);
 }

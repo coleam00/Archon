@@ -12,6 +12,7 @@ import {
 import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
 import { type IWorkflowStore, cancellationMetadata } from '@archon/workflows/store';
 import {
+  cancellationApplies,
   claimedFailureStatuses,
   sourceReleaseMetadata,
   DETACHED_LAUNCH_METADATA_KEY,
@@ -598,29 +599,27 @@ export async function cancelWorkflowRun(
     result = await getDatabase().withTransaction(async query => {
       await takeItemTurnsOf(query, 'id = $1', [id]);
       const refusedRestarts = await takeRefusedRestarts(query, [id]);
-      // The locked row decides whether this cancel records its metadata (and a `cancel:` node's
-      // completion): as in the other stores, a run another writer failed first gets neither.
+      // The locked row decides whether this cancel applies and whether it records its metadata
+      // (and a `cancel:` node's completion): as in the other stores, a run another writer failed
+      // first gets neither.
       const locked = await lockedRunRow(query, id);
-      const merged = locked && locked.status !== 'failed' ? recorded : undefined;
-      // `pendingOnly` never cancels a failed run.
-      if (locked && !options?.pendingOnly)
-        await closeAbandonedFailures(query, [{ id, ...locked }], refusedRestarts);
+      if (!locked || !cancellationApplies(locked, options)) return { cancelled: false };
+      const merged = locked.status !== 'failed' ? recorded : undefined;
+      await closeAbandonedFailures(query, [{ id, ...locked }], refusedRestarts);
       const params: unknown[] = [id];
-      const noop = sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES);
       const merge = merged
         ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(merged)))}`
         : '';
       const cancelSql = `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled', completed_at = ${getDialect().now()}${merge}
-         WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`;
-      const update = merged
-        ? await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, cancelSql, params, {
-            query,
-          })
-        : await query(cancelSql, params);
-      if ((update.rowCount ?? 0) === 0) return { cancelled: false };
-      if (locked?.status !== 'failed') await recordOutlasted(query, id);
-      await writeEndUsage(query, locked && { id, ...locked }, options?.usage);
+         WHERE id = $1`;
+      if (merged)
+        await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, cancelSql, params, {
+          query,
+        });
+      else await query(cancelSql, params);
+      if (locked.status !== 'failed') await recordOutlasted(query, id);
+      await writeEndUsage(query, { id, ...locked }, options?.usage);
       const nodeEvent = merged && options?.nodeEvent;
       if (nodeEvent) await insertWorkflowEvent(query, nodeEvent);
       const { step_name, ...data } = event ?? {};
@@ -635,8 +634,9 @@ export async function cancelWorkflowRun(
     throw storeFailure(error, 'db.workflow_run_cancel_failed', 'Failed to cancel workflow run');
   }
   if (!result.cancelled) {
-    // Idempotent no-op: the run was already terminal. Returned so callers can
-    // report "nothing to cancel" instead of a false "Cancelled" (see #1830 I1).
+    // Idempotent no-op: the run was already terminal, or no longer the one `options` asked for.
+    // Returned so callers can report "nothing to cancel" instead of a false "Cancelled" (see
+    // #1830 I1).
     // Same info level as the resume CAS-miss signal for consistency (S2).
     getLog().info({ workflowRunId: id }, 'db.workflow_run_cancel_noop');
   } else {

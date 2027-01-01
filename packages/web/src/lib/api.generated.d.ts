@@ -12554,6 +12554,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -12602,6 +12604,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
@@ -13329,6 +13333,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       };
       cause?: string;
       moves?: components['schemas']['RunMove'][];
@@ -13424,6 +13430,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       };
     };
     /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
@@ -18629,6 +18637,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       } | null;
     };
     RunListRefusalError: {
@@ -23751,6 +23761,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
         capacityWait?: {
@@ -24006,6 +24018,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
         waitsForRunLimit: boolean;
@@ -24026,6 +24040,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
       }[];
@@ -24869,6 +24885,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
         capacityWait?: {
@@ -25124,6 +25142,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
         waitsForRunLimit: boolean;
@@ -25144,6 +25164,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
         } | null;
       }[];
@@ -25963,6 +25985,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
           };
           cause?: string;
           moves?: components['schemas']['RunMove'][];
@@ -26045,6 +26069,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
@@ -26186,6 +26212,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -26339,6 +26367,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -27319,6 +27349,8 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;

@@ -2881,6 +2881,7 @@ declare module 'archon:script' {
         readonly stopRequested?: {
           readonly at: string;
           readonly by: string | null;
+          readonly inherited?: true;
         };
       } | null;
       readonly capacityWait?: {
@@ -3085,6 +3086,7 @@ declare module 'archon:script' {
         readonly stopRequested?: {
           readonly at: string;
           readonly by: string | null;
+          readonly inherited?: true;
         };
       } | null;
       readonly waitsForRunLimit: boolean;
@@ -3102,6 +3104,7 @@ declare module 'archon:script' {
         readonly stopRequested?: {
           readonly at: string;
           readonly by: string | null;
+          readonly inherited?: true;
         };
       } | null;
     }>;
@@ -3477,6 +3480,7 @@ declare module 'archon:script' {
       readonly stopRequested?: {
         readonly at: string;
         readonly by: string | null;
+        readonly inherited?: true;
       };
       readonly cause?: string;
       readonly moves?: ReadonlyArray<{
@@ -3561,6 +3565,7 @@ declare module 'archon:script' {
       readonly stopRequested: {
         readonly at: string;
         readonly by: string | null;
+        readonly inherited?: true;
       };
     } | {
       readonly kind: 'overdue_wait';
@@ -4723,6 +4728,7 @@ declare module 'archon:script' {
           readonly stopRequested?: {
             readonly at: string;
             readonly by: string | null;
+            readonly inherited?: true;
           };
         } | null;
         readonly capacityWait?: {
@@ -4927,6 +4933,7 @@ declare module 'archon:script' {
           readonly stopRequested?: {
             readonly at: string;
             readonly by: string | null;
+            readonly inherited?: true;
           };
         } | null;
         readonly waitsForRunLimit: boolean;
@@ -4944,6 +4951,7 @@ declare module 'archon:script' {
           readonly stopRequested?: {
             readonly at: string;
             readonly by: string | null;
+            readonly inherited?: true;
           };
         } | null;
       }>;
@@ -5319,6 +5327,7 @@ declare module 'archon:script' {
         readonly stopRequested?: {
           readonly at: string;
           readonly by: string | null;
+          readonly inherited?: true;
         };
         readonly cause?: string;
         readonly moves?: ReadonlyArray<{
@@ -5403,6 +5412,7 @@ declare module 'archon:script' {
         readonly stopRequested: {
           readonly at: string;
           readonly by: string | null;
+          readonly inherited?: true;
         };
       } | {
         readonly kind: 'overdue_wait';
