@@ -2,9 +2,16 @@
 
 **What changes.** Claude now also loads `.claude/settings.local.json` and
 `CLAUDE.local.md`, in chat and in runs. Before, Archon left them out without saying
-so. Hooks, environment variables and permission rules in that settings file take
-effect, also for a run in a worktree of your own checkout: Claude Code reads the
-file of the checkout the worktree was cut from.
+so. Two things change:
+
+- **Settings.** Hooks, environment variables and permission rules in that settings
+  file take effect. In a run, so does its `model`, for a step whose model neither the
+  workflow nor Archon's config names. All this also holds for a run in a worktree of
+  your own checkout: Claude Code reads the file of the checkout the worktree was cut
+  from.
+- **MCP servers and plugins, in chat only.** Chat now starts the MCP servers and loads
+  the plugins you added at Claude's `local` scope, which is where `claude mcp add` puts
+  a server by default. A workflow node still gets only the ones it names.
 
 **What to do.** Nothing, if you want your own settings to apply. To keep the old
 behaviour, set this in `~/.archon/config.yaml`:
