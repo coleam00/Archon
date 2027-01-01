@@ -1,11 +1,12 @@
 import { type ReactElement } from 'react';
 import * as skill from '../skills';
-import type { ProviderKeyList, ProviderModelCatalog, StoredCredentialList } from '../skills';
+import type { ProviderModelCatalog, StoredCredentialList } from '../skills';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { modelCountByBackend } from '../lib/agent-status';
 import { listedModels } from '../lib/model-options';
 import { useMayAdminister } from '../lib/use-may-administer';
+import { useProviderKeys } from '../lib/use-providers';
 import { AdminOnlyNote } from './AdminOnlyNote';
 import { SettingsSection } from './SettingsSection';
 import { AgentCredentialCard } from './AgentCredentialCard';
@@ -21,7 +22,7 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  * sees the controls to add, remove and choose one (`useMayAdminister`).
  */
 export function AgentsPanel(): ReactElement {
-  const { data, error } = useEntity<ProviderKeyList>(K.providerConnections, skill.listProviderKeys);
+  const { data, error } = useProviderKeys();
   const { data: stored, error: storedError } = useEntity<StoredCredentialList>(
     K.storedCredentials,
     skill.listStoredCredentials
@@ -41,17 +42,13 @@ export function AgentsPanel(): ReactElement {
   );
 
   const failure = error ?? storedError;
-  if (failure !== undefined) {
-    return (
-      <SettingsSection title="Agents">
-        <p className="font-mono text-console-11 text-error">{failure.message}</p>
-      </SettingsSection>
-    );
-  }
+  const failureLine = failure && (
+    <p className="font-mono text-console-11 text-error">{failure.message}</p>
+  );
   if (data === undefined || stored === undefined) {
     return (
       <SettingsSection title="Agents">
-        <p className="font-mono text-console-11 text-text-tertiary">Loading…</p>
+        {failureLine ?? <p className="font-mono text-console-11 text-text-tertiary">Loading…</p>}
       </SettingsSection>
     );
   }
@@ -69,6 +66,7 @@ export function AgentsPanel(): ReactElement {
           <code className="font-mono">archon credential use --project</code>.
         </p>
         <AdminOnlyNote note={note} />
+        {failureLine}
         {agents.length === 0 ? (
           <p className="text-text-tertiary">No agents registered.</p>
         ) : (
