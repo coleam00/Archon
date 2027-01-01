@@ -41,7 +41,7 @@ import {
   type StartCause,
 } from '@archon/workflows/schemas/resource-start';
 import { codebaseProjectKey } from './codebase-project-key';
-import { getDialect } from './connection';
+import { getDatabaseType, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { notSeen, runTree, unseenRuns } from './item-runs-seen';
 import { stepRun, storedStartCause } from './item-step';
@@ -118,9 +118,11 @@ const refusalParams = (row: RefusedStartRow): unknown[] => [
  * and delivery). A later failure of the same run is a delivery of its own.
  */
 const ofAnotherCause = (): string => {
-  const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
+  const startedBy = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
+  // The id column itself is compared, so the receipt is found by its key and not by a scan of all.
+  const receiptOf = getDatabaseType() === 'sqlite' ? startedBy : `CAST(${startedBy} AS UUID)`;
   return `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
-                          WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
+                          WHERE sibling.id = ${receiptOf}
                             AND (sibling.id = $2
                               OR (sibling.source_actor = $4 AND sibling.delivery_id = $5)))`;
 };

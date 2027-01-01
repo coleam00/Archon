@@ -1,7 +1,7 @@
 /**
  * What an attention watch's read of the items no run holds covers, and when it reads them
- * whole. Reading every stop scans the install's run history, so a watch reads whole only once
- * per sweep interval. Every other tick reads the stops it shows, so an item end, a start or a
+ * whole. Reading every stop asks where each item not yet merged stands, so a watch reads whole only
+ * once per sweep interval. Every other tick reads the stops it shows, so an item end, a start or a
  * priority on one shows within a poll, and the runs it was delivered events for with the stops
  * a change to their items can show or hide through the queue's dependency rule
  * (`itemsAffectedBy`): a run that ended with a stop, a run that started on an item and so ended
@@ -83,8 +83,8 @@ export async function stoppedRunsScope(
  * scoped otherwise. The snapshot it starts after was a whole read. A run noted by `noteEvents`
  * stays pending until a read succeeds, so a read that throws keeps it for the next. A scoped read
  * can miss the change that caused it, so it leaves a sweep owed, also when nothing changes again.
- * A watch reads while a run is pending or an owed sweep is due (`pending`). The sweep logs what it cost at info, not debug: it is the one read
- * left that grows with history, and its cost on a real install decides whether to bound it.
+ * A watch reads while a run is pending or an owed sweep is due (`pending`). The sweep logs what it cost at info, not debug: it is the
+ * dearest read a watch repeats, and it grows with the items that ended without a merge.
  */
 export function stoppedReadSchedule(): {
   noteEvents(runIds: Iterable<string>): void;

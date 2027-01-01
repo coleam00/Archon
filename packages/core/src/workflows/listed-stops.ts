@@ -18,7 +18,8 @@ import { runsOfOneFailure, runsUnderRepair } from '../db/run-repairs';
 const query: TransactionQuery = (sql, params) => connection.getDatabase().query(sql, params);
 
 /**
- * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those held back.
+ * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`, which says what the whole
+ * read leaves out on a merged item), less those held back.
  *
  * A failed run is held back only while a repair of it waits or runs (`runsUnderRepair`): no
  * other start on the item hides a failure.

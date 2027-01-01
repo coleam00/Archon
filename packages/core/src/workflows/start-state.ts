@@ -281,11 +281,11 @@ export type NamedRun =
       codebaseId?: string | null;
     };
 
+/** What `readNamedRun` reads. */
+export type NamedRunReads = StartReads & Pick<IWorkflowStore, 'getWorkflowRun'>;
+
 /** The run or start `id` names: the one place that decides it for every read of a run by its id. */
-export async function readNamedRun(
-  store: StartReads & Pick<IWorkflowStore, 'getWorkflowRun'>,
-  id: string
-): Promise<NamedRun> {
+export async function readNamedRun(store: NamedRunReads, id: string): Promise<NamedRun> {
   const run = await store.getWorkflowRun(id);
   if (run) return { kind: 'run', run };
   const named = await startNamed(store, id);
