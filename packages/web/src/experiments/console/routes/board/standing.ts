@@ -9,6 +9,7 @@ import {
   refusedStartWords,
   type StartWait,
 } from '../../lib/start-wait';
+import { CANNOT_CONTINUE_LABEL } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -179,10 +180,7 @@ export function decisionReason(
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
   const [cannotContinue] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' &&
-    (question.reason === 'continuation_given_up' ||
-      question.reason === 'requirement_unmet' ||
-      question.reason === 'checkout_unlinked')
+    question.kind === 'unreadable' && CANNOT_CONTINUE_LABEL[question.reason] !== undefined
       ? [question]
       : []
   );

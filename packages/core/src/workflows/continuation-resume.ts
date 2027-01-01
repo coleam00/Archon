@@ -2,7 +2,11 @@ import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
 } from '@archon/workflows/schemas/continuation-give-up';
-import { continuationRefusal, needsOperator } from '@archon/workflows/schemas/continuation-refusal';
+import {
+  continuationRefusal,
+  needsOperator,
+  type ContinuationRefusalReason,
+} from '@archon/workflows/schemas/continuation-refusal';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -73,7 +77,7 @@ export function unverifiableSourceGuidance(
 }
 /**
  * A continuation's admission: accepted, refused (with the run unchanged, except as
- * `source_unavailable` says), or unavailable on this host (its source, checkout or destination
+ * `source_unavailable` says), or unavailable on this host (its source, project or destination
  * cannot be resolved here).
  */
 export type ContinuationAdmission =
@@ -304,10 +308,8 @@ export type WakeAdmission =
     }
   /** The install's run limit is full; the run keeps its state and a later wake retries it. */
   | { kind: 'run_limit_full'; message: string }
-  /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries a paused one. */
-  | { kind: 'requirement_unmet'; message: string }
-  /** Git does not link the run's worktree to its project; attention shows it and a later wake retries a paused one. */
-  | { kind: 'checkout_unlinked'; message: string }
+  /** Attention shows a paused run refused for one of these, and a later wake retries it. */
+  | { kind: ContinuationRefusalReason; message: string }
   | { kind: 'failed'; error: unknown };
 
 /** The wake pass's projection of an admission. */
@@ -328,12 +330,9 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'requirement_unmet':
     case 'checkout_unlinked':
+    case 'checkout_missing':
       return { kind: refusal.kind, message: refusal.message };
     case 'run_files_retired':
-      return { kind: 'unavailable', reason: refusal.message };
-    // Missing on this host only: no record says which host's disk holds the checkout, so the
-    // run may belong to another host's live owner. The pass leaves it as it is and retries.
-    case 'checkout_missing':
       return { kind: 'unavailable', reason: refusal.message };
     // Reported failed. A wake pass retries it while a removal holds the checkout, and records
     // a give-up once the checkout is gone (`recordCheckoutGone`).
@@ -455,8 +454,8 @@ async function wakeAt(
 }
 
 /**
- * Record when a refused continuation may be tried again, and why it was refused when only an
- * operator can clear that. A failed write is reported on the outcome.
+ * Record when a refused continuation may be tried again, and why it was refused when that is
+ * something an operator is shown (`needsOperator`). A failed write is reported on the outcome.
  *
  * A full slot adds no delay: the due list leaves the run out until its slot has room
  * (`resumeRunHolder`). The time is still written, because a follow of `workflow run` may be the
@@ -483,8 +482,8 @@ async function deferRefused(
 
 /**
  * Settle a refusal instead of deferring it: a gone checkout is given up on, a run holding an
- * unknown outcome is ended, and a failed run refused for what only an operator can clear stands
- * as failed. False when the refusal is one to retry, or settling the run failed and the wake must
+ * unknown outcome is ended, and a failed run refused for what an operator must clear stands as
+ * failed. False when the refusal is one to retry, or settling the run failed and the wake must
  * defer it as before.
  */
 async function endsWithoutRetry(
@@ -499,7 +498,13 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
-  if (run.status === 'failed' && admission.kind === 'refused' && needsOperator(admission.refusal))
+  // A missing directory can come back without an operator, so that run keeps its schedule.
+  if (
+    run.status === 'failed' &&
+    admission.kind === 'refused' &&
+    needsOperator(admission.refusal) &&
+    admission.refusal.kind !== 'checkout_missing'
+  )
     return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
   if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;

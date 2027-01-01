@@ -465,6 +465,16 @@ export const ELSEWHERE_LABEL = 'On another machine';
 /** What the console calls a paused run it cannot describe. */
 export const REPAIR_LABEL = 'Repair needed';
 
+/** Why a paused run cannot continue, for each reason the console calls that, as its label. */
+export const CANNOT_CONTINUE_LABEL: Partial<
+  Record<components['schemas']['AttentionQueueUnreadableItem']['reason'], string>
+> = {
+  continuation_given_up: 'Cannot continue',
+  requirement_unmet: 'GitHub not connected',
+  checkout_unlinked: 'Worktree not linked',
+  checkout_missing: 'Directory not found',
+};
+
 /**
  * What every surface calls a run nothing moves. An admitted start no process runs never began,
  * so it has no owner to lose: the queue says so with its `start` (`awaitingExecution`).
@@ -472,12 +482,10 @@ export const REPAIR_LABEL = 'Repair needed';
 export function stuckLabel(
   entry:
     | { kind: 'owner_lost'; start?: { requestId: string } }
-    | { kind: 'unreadable'; reason: string }
+    | { kind: 'unreadable'; reason: keyof typeof CANNOT_CONTINUE_LABEL }
 ): string {
   if (entry.kind === 'owner_lost') return entry.start === undefined ? 'Owner gone' : 'Not started';
-  if (entry.reason === 'requirement_unmet') return 'GitHub not connected';
-  if (entry.reason === 'checkout_unlinked') return 'Worktree not linked';
-  return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
+  return CANNOT_CONTINUE_LABEL[entry.reason] ?? REPAIR_LABEL;
 }
 
 const isStuckItem = (item: AttentionQueueItem): item is StuckItem =>
