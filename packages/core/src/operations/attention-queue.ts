@@ -2,8 +2,6 @@
  * Host wiring for the attention queue (`@archon/workflows/attention-queue`): the branch
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
-import { canonicalPath } from '@archon/paths/canonical-path';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import {
@@ -18,7 +16,7 @@ import {
 } from '@archon/workflows/schemas/attention-degraded';
 import type { AttentionWatchHost } from '@archon/workflows/attention-watch';
 import { waitedOnElsewhere, type OwnerObserver } from '@archon/workflows/owner-observation';
-import { projectRef, projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
+import { projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
 import type { HostWaking } from './answer-continuation';
 import {
@@ -68,7 +66,6 @@ import {
 import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
-import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { resolveProjectReference } from '../services/project-reference';
 import {
   observeRunOwner,
@@ -498,8 +495,7 @@ export type ProjectSpecLookup =
  * is what Archon prints back as `--project`). Text that several codebases answer to, as a name
  * or as a key, is ambiguous rather than guessed. A key no codebase has is not found, even
  * where it is an unregistered directory's project: a mistyped key would otherwise read as a
- * project with nothing in it. Such a directory's runs are reached without a project, or from
- * the directory itself ({@link attentionProjectForCwd}).
+ * project with nothing in it. Such a directory's runs show only in a read of the whole install.
  *
  * It reads the rows as stored, so a project whose stored path cannot be used still counts as a
  * match and never stops another project's lookup. A caller that uses the checkout validates it.
@@ -512,20 +508,4 @@ export async function projectRefOf(
   return reference.kind === 'found'
     ? { kind: 'found', project: projectRefForCodebase(reference.project) }
     : reference;
-}
-
-/**
- * The project a working directory belongs to, as `archon state` resolves it without
- * registering anything: its codebase, or the unregistered directory's project.
- */
-export async function attentionProjectForCwd(
-  codebases: Pick<
-    IWorkflowHostStore['codebases'],
-    'findCodebaseByDefaultCwd' | 'findCodebaseByPathPrefix' | 'listCodebaseClaims'
-  >,
-  cwd: string
-): Promise<ProjectRef> {
-  const { codebase, repoRoot } = await resolveCodebaseForPath(cwd, codebases);
-  if (codebase) return projectRefForCodebase(codebase);
-  return projectRef(projectKeyForCodebase(null, repoRoot ?? (await canonicalPath(cwd))), null);
 }

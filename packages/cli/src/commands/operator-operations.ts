@@ -405,7 +405,7 @@ function cliHosts(
           input,
           attentionProject,
           '--wait',
-          '`archon workflow attention` without --wait lists its runs from here.'
+          '`archon workflow attention` without --wait shows the whole install from here.'
         ),
     },
     runList: runListHost(host, cwd, flags, json),

@@ -78,7 +78,7 @@ In a script, do not depend on the folder:
 - `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
 - `--project` works on `workflow runs`, `workflow attention` and `state`.
 
-**In a folder that is not a registered project, `workflow attention` and `state` do not fail. They print an empty list.** `workflow runs` there lists the whole install, and `--json` says so with `project: null`. `workflow status` does the same in a git repository, with `scopeFallback: true`; in any other folder it fails.
+**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow status` does the same in a git repository that is not registered; in any other folder it fails. `workflow runs` lists the whole install, and `--json` says so with `project: null`. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 

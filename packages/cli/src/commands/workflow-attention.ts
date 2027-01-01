@@ -6,7 +6,6 @@ import { attentionWatchReader, type AttentionWatchLevel } from '@archon/workflow
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  attentionProjectForCwd,
   projectRefForCodebase,
   operatorAttentionQueue,
   type RegisteredProjectRef,
@@ -53,6 +52,7 @@ import {
 } from './workflow-shared';
 import { CommandRefused, refused } from '../utils/print-refusal';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
+import { attentionProject, scopedToCwdProject } from './cwd-project-scope';
 import { missingRunRefusal } from './run-target';
 
 export interface WorkflowAttentionOptions {
@@ -108,12 +108,24 @@ async function requestedProject(host: CliReaders, spec: string): Promise<Registe
   return resolved.project;
 }
 
-/** Chat scope takes precedence over the CLI's explicit or working-directory scope. */
+/** The scope of a read, and whether it is the install only because `cwd` is in no project. */
+interface ResolvedAttentionScope {
+  scope: AttentionQueueScope;
+  scopeFallback: boolean;
+}
+
+const SCOPE_FALLBACK_NOTE = '(not a registered project — showing the whole install)';
+
+/**
+ * Chat scope takes precedence over the CLI's explicit or working-directory scope. A working
+ * directory in no registered project reads the whole install, as `workflow runs` and
+ * `workflow status` do: its own empty list would read as nothing to do.
+ */
 export async function attentionScope(
   host: CliReaders,
   cwd: string,
   opts: Pick<WorkflowAttentionOptions, 'project' | 'all'>
-): Promise<AttentionQueueScope> {
+): Promise<ResolvedAttentionScope> {
   const inherited = await inheritedWorkflowCodebase(host, opts.all);
   if (inherited) {
     const project = projectRefForCodebase(inherited);
@@ -123,14 +135,16 @@ export async function attentionScope(
         throw new Error('--project cannot override the selected chat project.');
       }
     }
-    return { kind: 'project', project };
+    return { scope: { kind: 'project', project }, scopeFallback: false };
   }
-  if (opts.all) return { kind: 'all' };
-  const project =
-    opts.project === undefined
-      ? await attentionProjectForCwd(host.records.codebases, cwd)
-      : await requestedProject(host, opts.project);
-  return { kind: 'project', project };
+  if (opts.all) return { scope: { kind: 'all' }, scopeFallback: false };
+  const scoped: { project?: string } = { project: opts.project };
+  const { project } = await scopedToCwdProject(host, cwd, scoped, attentionProject);
+  if (project === undefined) return { scope: { kind: 'all' }, scopeFallback: true };
+  return {
+    scope: { kind: 'project', project: await requestedProject(host, project) },
+    scopeFallback: false,
+  };
 }
 
 /** How long a stopped watch waits for the read in flight. */
@@ -152,7 +166,9 @@ export async function workflowAttentionWatch(
   opts: WorkflowAttentionOptions,
   labels: AttentionQueueRequest['labels']
 ): Promise<CommandExit<'workflow attention'>> {
-  const scope = await attentionScope(host, cwd, opts);
+  const { scope, scopeFallback } = await attentionScope(host, cwd, opts);
+  // On stderr in every form, since stdout is the stream and a quiet one may never write a line.
+  if (scopeFallback) await writeStderr(`${SCOPE_FALLBACK_NOTE}\n`);
   let exitCode: CommandExit<'workflow attention'> = 0;
   let stopLimit: ReturnType<typeof setTimeout> | undefined;
   let resolveStopped!: () => void;
@@ -288,16 +304,18 @@ export async function workflowAttentionCommand(
     if (plan.kind === 'run')
       return await attentionRunCommand(host, cwd, source, plan.runId, opts.json);
 
-    const scope = await attentionScope(host, cwd, opts);
+    const scoped = await attentionScope(host, cwd, opts);
+    const { scope } = scoped;
+    if (scoped.scopeFallback && !opts.json) console.log(SCOPE_FALLBACK_NOTE);
     if (opts.notices && plan.since !== undefined)
-      return await noticesCommand(host, scope, plan.labels, plan.countBy, plan.since, opts.json);
+      return await noticesCommand(host, scoped, plan.labels, plan.countBy, plan.since, opts.json);
     if (plan.since !== undefined && plan.countBy !== undefined) {
       return await renderAttentionCounts(
         await countAttentionWaitStarts(
           { store: host.deps.store },
           { scope, labels: plan.labels, countBy: plan.countBy, since: plan.since }
         ),
-        scope,
+        scoped,
         opts.json,
         [],
         'No attention waits opened in that window.'
@@ -311,13 +329,13 @@ export async function workflowAttentionCommand(
     if (plan.countBy !== undefined)
       return await renderAttentionCounts(
         countAttentionQueue(items, { scope, labels: plan.labels, countBy: plan.countBy }),
-        scope,
+        scoped,
         opts.json,
         degraded
       );
     return await renderAttentionItems(
       items,
-      scope,
+      scoped,
       opts.json,
       degraded,
       scopedHolds(await host.deps.store.listHolds(), scope)
@@ -349,17 +367,18 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
  */
 async function noticesCommand(
   host: CliReaders,
-  scope: AttentionQueueScope,
+  scoped: ResolvedAttentionScope,
   labels: AttentionQueueItem['labels'],
   countBy: ReturnType<typeof parseAttentionQueueRequest>['countBy'],
   since: Date,
   json: boolean | undefined
 ): Promise<PlainExit> {
+  const { scope } = scoped;
   const source = { store: host.deps.store };
   if (countBy !== undefined) {
     return await renderAttentionCounts(
       await countWorkflowNotices(source, { scope, labels, since, countBy }),
-      scope,
+      scoped,
       json,
       [],
       'No notices in that window.'
@@ -370,7 +389,7 @@ async function noticesCommand(
     await writeJsonLine({
       ok: true,
       action: 'attention',
-      scope,
+      ...scoped,
       since: since.toISOString(),
       notices,
     });
@@ -433,7 +452,7 @@ function printAttentionDegraded(reports: readonly AttentionDegraded[]): void {
 
 async function renderAttentionCounts(
   counts: AttentionQueueCounts,
-  scope: AttentionQueueScope,
+  scoped: ResolvedAttentionScope,
   json: boolean | undefined,
   degraded: AttentionDegraded[],
   none = 'Nothing needs attention.'
@@ -442,7 +461,7 @@ async function renderAttentionCounts(
     await writeJsonLine({
       ok: true,
       action: 'attention',
-      scope,
+      ...scoped,
       counts,
       ...(degraded.length === 0 ? {} : { degraded }),
     });
@@ -509,7 +528,7 @@ function scopedHolds(holds: Holds, scope: AttentionQueueScope): Holds {
 
 async function renderAttentionItems(
   selected: AttentionQueueItem[],
-  scope: AttentionQueueScope,
+  scoped: ResolvedAttentionScope,
   json: boolean | undefined,
   degraded: AttentionDegraded[],
   holds: Holds
@@ -518,7 +537,7 @@ async function renderAttentionItems(
     await writeJsonLine({
       ok: true,
       action: 'attention',
-      scope,
+      ...scoped,
       items: selected,
       holds: holds.holds,
       allows: holds.allows,
@@ -532,6 +551,7 @@ async function renderAttentionItems(
     console.log(
       `Allowed: ${describeHoldScope(allow.target)} through ${describeHold(allow.excepts)}`
     );
+  const { scope } = scoped;
   const where = scope.kind === 'all' ? 'this install' : `project ${scope.project.name}`;
   if (selected.length === 0) {
     console.log(
