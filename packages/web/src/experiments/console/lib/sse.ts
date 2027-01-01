@@ -23,12 +23,13 @@ import { K } from './../store/keys';
 import type { components } from '@/lib/api.generated';
 import { withBasePath } from '@/lib/base-path';
 import { ATTENTION_SSE_PATH, DASHBOARD_SSE_PATH } from './sse-endpoints';
-import { attentionChanged, runChanged, runProgressed } from './changes';
+import { attentionChanged, runChanged, runProgressed, startsChanged } from './changes';
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
 
 /** The server's own names for the events, so a rename there fails the type-check here. */
 const MESSAGES_STORED: components['schemas']['MessagesStoredSseEvent']['type'] = 'messages_stored';
+const STARTS_CHANGED: components['schemas']['StartsChangedSseEvent']['type'] = 'starts_changed';
 const WORKFLOW_STEP: components['schemas']['WorkflowStepSseEvent']['type'] = 'workflow_step';
 
 interface ParsedEvent {
@@ -66,6 +67,9 @@ function parse(raw: string): ParsedEvent | null {
  *   dag_node          — active-node lifecycle changes, rendered together on
  *                       each ActiveRunCard
  *   workflow_step     — one iteration of a loop started / completed / failed
+ *   starts_changed    — a start, a hold or a run row may have changed, before the run sends an
+ *                       event of its own. The server keeps none for a page that is away, so a
+ *                       reconnect reads the lists again too
  */
 export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   useEffect(() => {
@@ -87,9 +91,16 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    let opened = false;
+    es.onopen = (): void => {
+      if (opened) startsChanged(throttled.invalidate);
+      opened = true;
+    };
+
     es.onmessage = (e: MessageEvent<string>): void => {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
+      if (ev.type === STARTS_CHANGED) startsChanged(throttled.invalidate);
       if (ev.type === 'workflow_status' || ev.type === 'dag_node' || ev.type === WORKFLOW_STEP) {
         if (typeof ev.runId !== 'string') return;
         // A status change refreshes the attention lists too: a run can stop waiting for an

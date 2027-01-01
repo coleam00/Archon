@@ -63,10 +63,17 @@ export const K = {
   runs,
   /** One page of a runs tab. */
   runsTab: (scope: Scope, q: RunsTabQuery): string =>
-    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.refusedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+  /** Where one start stands by its id, for the card that sent it; under `runs`, as the lists are. */
+  start: (id: string): string => `runs:start:${id}`,
   /** The runs of a scope that have not ended, whatever a tab or a search shows. */
   activeRuns: (scope: Scope): string => `${runs(scope)}:active`,
   run: (id: string): string => `run:${id}`,
+  /**
+   * The runs answered in this tab that something else must continue (`lib/answered-runs.ts`).
+   * No read loads it, so invalidating it would lose them.
+   */
+  answeredRuns: 'answered-runs' as const,
   /**
    * The graph of the workflow a run ran. Not under `run:`, which every live event refetches.
    * `sourceRoot` is where the run detail says its source is recorded, null while it names none:

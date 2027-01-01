@@ -184,7 +184,7 @@ Judge the result yourself before you merge, publish or report it. Read the outco
 
 Files of ended runs are removed after 14 days: artifacts, transcripts and the copy of the workflow. Copy what you want to keep, or change [`retention.days`](/reference/configuration/).
 
-These four commands accept the short id that `workflow runs` prints, when you are in the run's project. Commands that change a run need the full id, which `workflow runs --json` prints. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
+`workflow runs` prints the full id, which every command takes. These four commands also accept the start of it, when you are in the run's project. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
 
 ## Find what failed
 
