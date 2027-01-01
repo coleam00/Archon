@@ -32,6 +32,7 @@ import {
   isAbsentInputForward,
   resolveInputValue,
 } from '../output-ref';
+import { shellInputRefToken } from '../exec-input-references';
 import { readComposedMeta } from '../compiled-command';
 import {
   substituteWorkflowVariables,
@@ -92,8 +93,8 @@ export interface ShellInputContext {
  *   - the node's COMPOSED inputs (#1764) — the contract-resolved `inputs:` of the workflow
  *     this node was authored in, stamped at expansion when it arrived through `include:`.
  *     These win: a node's own file is the nearer contract. This bag is their only channel
- *     into a shell or script: the include `$INPUTS` macro rewrites a bash body to a quoted
- *     reference to it and refuses an inline script body (#2115).
+ *     into a shell or script: `$INPUTS.<name>` in a bash body is rendered as a read of it
+ *     (exec-input-references.ts), and a script body that names one is refused (#2115).
  *   - node-local `with:` bindings on script nodes (#2637), the nearest contract.
  *
  * A composed value resolves like a `workflow:` node's `with:` value, through
@@ -577,8 +578,8 @@ export type TextSurface = 'prompt' | 'shell' | 'script';
 /**
  * The reference grammars a node's own template resolves in the same pass as its workflow
  * variables (#4046): every enclosing loop_group scope, outermost first, then `$node.output`.
- * Unsupported output paths are rejected on the template itself, never on a value
- * substituted into it.
+ * A shell template's `$INPUTS.<name>` comes first, as a read of the environment. Unsupported
+ * output paths are rejected on the template itself, never on a value substituted into it.
  */
 export function nodeTemplateReferences(
   template: string,
@@ -588,7 +589,10 @@ export function nodeTemplateReferences(
 ): TemplateReferences {
   assertSupportedOutputRefs(template);
   return {
-    before: sources.loopBodyScopes.flatMap(scope => loopScopeTokens(scope, surface)),
+    before: [
+      ...(surface === 'shell' ? [shellInputRefToken(template)] : []),
+      ...sources.loopBodyScopes.flatMap(scope => loopScopeTokens(scope, surface)),
+    ],
     after: [
       nodeOutputRefToken(
         sources.nodeOutputs,

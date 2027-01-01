@@ -137,9 +137,9 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     expect(result.trace[0]?.resolvedText).toBe('Review D1 as strict');
   });
 
-  test('keeps $INPUTS text literal in bash bodies — env vars are the only shell channel', async () => {
+  test('renders $INPUTS in a bash body as an environment read, never as its value', async () => {
     const workflow = makeTestWorkflow({
-      name: 'inputs-shell-literal',
+      name: 'inputs-shell-read',
       inputs: { work: { default: 'W' } },
       nodes: [{ id: 'code', bash: 'echo $INPUTS.work' }],
     });
@@ -148,7 +148,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
       stubs: { code: 'stubbed' },
     });
 
-    expect(result.trace[0]?.resolvedText).toBe('echo $INPUTS.work');
+    expect(result.trace[0]?.resolvedText).toBe('echo ${INPUTS_WORK+"$INPUTS_WORK"}');
   });
 
   test('keeps passthrough semantics for a workflow that declares no inputs', async () => {

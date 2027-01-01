@@ -322,13 +322,13 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const expanded = workflows.get('parent')!;
     const loop = nodeById(expanded, 'review__loop');
     const group = nodeById(expanded, 'review__group');
-    // Shell slots read the value from the env the executor delivers, never as source.
+    // Shell slots keep the reference, which the executor renders as an env read.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
-      script: 'echo "${INPUTS_VALUE}"',
+      script: 'echo $INPUTS.value',
       runtime: 'sh',
     });
     expect(loop).toMatchObject({
-      loop: { prompt: 'Do done', until_bash: 'test "${INPUTS_VALUE}" = done' },
+      loop: { prompt: 'Do done', until_bash: 'test $INPUTS.value = done' },
     });
     expect(nodeById(expanded, 'review__cancel')).toMatchObject({ reason: 'Stop: done' });
     expect(nodeById(expanded, 'review__subrun')).toMatchObject({
@@ -340,41 +340,10 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     });
     expect(group).toMatchObject({
       loop_group: {
-        until_bash: 'test "${INPUTS_VALUE}" = done',
-        nodes: [{ id: 'body', script: 'echo "${INPUTS_VALUE}"', runtime: 'sh' }],
+        until_bash: 'test $INPUTS.value = done',
+        nodes: [{ id: 'body', script: 'echo $INPUTS.value', runtime: 'sh' }],
       },
     });
-  });
-
-  test('a shell macro the author already quoted is not unquoted', () => {
-    // The expansion carries its own quotes and the expander does not parse shell, so
-    // `"$INPUTS.value"` leaves the reference unquoted between two empty strings. The
-    // guide tells authors to write the macro bare.
-    const block = wf('quoted', [{ id: 'shell', bash: 'echo "$INPUTS.value"' }]);
-    const parent = wf('parent', [{ id: 'inc', include: 'quoted', with: { value: 'a b' } }]);
-
-    const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
-    expect(errors).toHaveLength(0);
-    expect(nodeById(workflows.get('parent')!, 'inc__shell')).toMatchObject({
-      script: 'echo ""${INPUTS_VALUE}""',
-    });
-  });
-
-  test('rejects the input macro in an inline script body and names the env var', () => {
-    const block = wf('parameterized', [
-      { id: 'script', runtime: 'bun', script: 'console.log("$INPUTS.base-branch")' },
-    ]);
-    const parent = wf('parent', [
-      { id: 'review', include: 'parameterized', with: { 'base-branch': 'main' } },
-    ]);
-
-    const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
-
-    expect(workflows.has('parent')).toBe(false);
-    const error = errors.find(candidate => candidate.filename === 'parent')?.error;
-    expect(error).toContain("included node 'script'");
-    expect(error).toContain('$INPUTS.base-branch');
-    expect(error).toContain('INPUTS_BASE_BRANCH');
   });
 });
 
@@ -780,7 +749,7 @@ describe('expandWorkflowIncludes — a block included from its own pack reads it
     const host = result.workflows.get('host')!;
     expect(inlinePrompt(nodeById(host, 'blk__speak'))).toBe('tone is $INPUTS.tone');
     const shell = nodeById(host, 'blk__shell');
-    expect(shell).toMatchObject({ script: 'echo "${INPUTS_TONE}" "$INPUTS_TONE"' });
+    expect(shell).toMatchObject({ script: 'echo $INPUTS.tone "$INPUTS_TONE"' });
     expect(composedInputs(shell)).toEqual({ tone: '$INPUTS.tone' });
   });
 

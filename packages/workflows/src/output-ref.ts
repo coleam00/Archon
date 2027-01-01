@@ -183,16 +183,17 @@ export function assertSupportedOutputRefs(text: string): void {
  */
 export const INPUT_NAME_SOURCE = String.raw`[a-zA-Z_][a-zA-Z0-9_-]*`;
 
+/** The `$INPUTS.<name>` reference, the name in group 1. */
+export const INPUT_REF_SOURCE = String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`;
+
 /**
  * Every `$INPUTS.<name>` reference in a text, the name in group 1. Global, so use it with
  * `matchAll` or `replace`; `exec` and `test` would carry `lastIndex` between calls.
  */
-export const INPUTS_REF = new RegExp(String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`, 'g');
+export const INPUTS_REF = new RegExp(INPUT_REF_SOURCE, 'g');
 
 /** Anchored whole-value form: the ENTIRE (trimmed) string is one `$INPUTS.<name>` ref. */
-const WHOLE_INPUTS_REF_PATTERN = new RegExp(
-  String.raw`^\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})$`
-);
+const WHOLE_INPUTS_REF_PATTERN = new RegExp(`^${INPUT_REF_SOURCE}$`);
 
 /**
  * Parse a string that is exactly one whole `$INPUTS.<name>` reference (after
@@ -268,7 +269,7 @@ export function substituteTemplate(template: string, tokens: readonly TemplateTo
 
 /** The runtime `$INPUTS.<name>` reference. An unknown name throws with a did-you-mean. */
 export function inputRefToken(inputs: Record<string, JsonValue> | undefined): TemplateToken {
-  return templateToken(String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`, match =>
+  return templateToken(INPUT_REF_SOURCE, match =>
     canonicalValueText(resolveInputValue(match[1], inputs))
   );
 }
@@ -278,7 +279,11 @@ export function resolveInputValue(
   inputs: Record<string, JsonValue> | undefined
 ): JsonValue {
   if (inputs && Object.hasOwn(inputs, name)) return inputs[name];
-  const known = inputs ? Object.keys(inputs) : [];
+  throw new Error(unknownInputMessage(name, inputs ? Object.keys(inputs) : []));
+}
+
+/** Why `$INPUTS.<name>` has no value in a run whose inputs are `known`. */
+export function unknownInputMessage(name: string, known: readonly string[]): string {
   const hint = similarNodeIds(name, known);
   const suffix =
     hint.length > 0
@@ -286,7 +291,7 @@ export function resolveInputValue(
       : known.length > 0
         ? ` Available inputs: ${known.map(candidate => `$INPUTS.${candidate}`).join(', ')}.`
         : ' This run has no declared inputs.';
-  throw new Error(`Unknown input '$INPUTS.${name}'.${suffix}`);
+  return `Unknown input '$INPUTS.${name}'.${suffix}`;
 }
 
 /** Anchored whole-value form: the ENTIRE (trimmed) string is one `$id.output[.path]` ref. */

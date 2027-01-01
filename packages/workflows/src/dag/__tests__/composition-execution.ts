@@ -749,7 +749,7 @@ export function registerRuntimeBoundariesTests() {
       expect(output).toBe('from-with|real-args');
     });
 
-    it('AC8 — the load-time macro still substitutes $INPUTS into an inline bash body', async () => {
+    it('AC8 — $INPUTS in an inline bash body reads the included value', async () => {
       const block = buildWf('macro-blk', [{ id: 'run', bash: 'echo "$INPUTS.plan"' }], {
         inputs: { plan: { required: true } },
       });

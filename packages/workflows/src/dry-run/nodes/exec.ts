@@ -182,19 +182,19 @@ export async function scriptRuntimeMismatch(
     : undefined;
 }
 
-/** The command to run, and the body env delivery scans for literal reads. */
+/** The command to run, and the authored body env delivery scans, as in the run. */
 async function resolveCodeInvocation(
   node: ExecNode,
   code: string,
   ctx: DryRunContext
 ): Promise<{ command: string; args: string[]; input?: string; source: ExecInputSource }> {
   if (node.runtime === 'sh') {
-    const source = { text: code, label: 'bash', runtime: node.runtime };
+    const source = { text: node.script, label: 'bash', runtime: node.runtime };
     return { command: resolveBashPath(), ...bashInvocation(code), source };
   }
   const resolved = await resolveDryRunScript(node, code, ctx);
   if (resolved === undefined) {
-    const source = { text: code, label: 'script', runtime: node.runtime };
+    const source = { text: node.script, label: 'script', runtime: node.runtime };
     return {
       ...scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir),
       source,
