@@ -22,6 +22,7 @@
     "./run-result": "./src/run-result.ts",
     "./run-result-document": "./src/run-result-document.ts",
     "./resume-transition": "./src/resume-transition.ts",
+    "./rerun": "./src/rerun.ts",
     "./unknown-outcome": "./src/unknown-outcome.ts",
     "./run-resume": "./src/run-resume.ts",
     "./stale-resume": "./src/stale-resume.ts",

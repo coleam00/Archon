@@ -7,6 +7,7 @@
  */
 
 import type { components } from '../../../lib/api.generated';
+import { actorText } from '../lib/actor';
 
 interface RunEventBase {
   id: string;
@@ -405,6 +406,9 @@ const EVENT_MAPPERS = {
   workflow_resumed: workflowLifecycle(data =>
     readString(data, 'error') ? 'Workflow resumed (prior error cleared)' : 'Workflow resumed'
   ),
+  // Finished steps an operator asked to do again. Rendered as `text`, NOT `system`: it is why
+  // steps that were done ran a second time.
+  workflow_rerun_requested: toRerunRequest,
   operator_paused: workflowLifecycle(() => 'Paused by an operator'),
   container_created: containerEvent('Container created'),
   container_stopped: containerEvent('Container stopped (paused)'),
@@ -499,6 +503,18 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   return textEvent(
     base,
     `Answered${via ? ` via ${via}` : ''}${chosen.length > 0 ? `: ${chosen.join(', ')}` : ''}${text ? `\n${text}` : ''}`
+  );
+}
+
+function toRerunRequest(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const steps = Array.isArray(raw.data.steps)
+    ? raw.data.steps.filter((step): step is string => typeof step === 'string')
+    : [];
+  const who = actorText(isRecord(raw.data.requested) ? raw.data.requested : {});
+  const reason = readString(raw.data, 'reason');
+  return textEvent(
+    base,
+    `Doing again: ${steps.join(', ')}, with everything that depends on ${steps.length === 1 ? 'it' : 'them'}. Asked by ${who}.${reason ? `\nReason: ${reason}` : ''}`
   );
 }
 

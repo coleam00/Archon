@@ -4184,7 +4184,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues */
+    /** Resume a failed, paused or ownerless running run, by run id or by item, and do the finished steps named in rerun again; answers once it continues */
     post: {
       parameters: {
         query?: never;
@@ -4209,6 +4209,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `rerun_refused`: rerun names a step, which step gives, that cannot be done again; message says why. The run is unchanged and can still be resumed without that step.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -11905,6 +11906,7 @@ export interface components {
       | 'workflow_cancelled'
       | 'workflow_resumed'
       | 'workflow_unpaused'
+      | 'workflow_rerun_requested'
       | 'workflow.run_adopted'
       | 'workflow.checkout_shared'
       | 'node_started'
@@ -17625,6 +17627,17 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'rerun_refused';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+          step: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /**
@@ -17928,6 +17941,17 @@ export interface components {
                 }
               | {
                   /** @enum {string} */
+                  code: 'rerun_refused';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
+                  step: string;
+                }
+              | {
+                  /** @enum {string} */
                   code: 'not_continuable_here';
                   message: string;
                   /**
@@ -17947,6 +17971,10 @@ export interface components {
     RunResumeInput:
       | {
           run: string;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
@@ -17958,6 +17986,10 @@ export interface components {
            * @enum {boolean}
            */
           all?: true;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         };
     RunRestartResult: {
       runs: {
@@ -20253,6 +20285,35 @@ export interface components {
         };
         node: string | null;
         at: string;
+      }[];
+      /** @description Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked */
+      reruns: {
+        steps: string[];
+        reason: string | null;
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
       }[];
       ignoredKeys: string[];
       /** @description Only when throughput was asked for */

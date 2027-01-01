@@ -20,6 +20,7 @@ import { runWaits, runWaitsSchema } from './run-waits';
 import { checkoutObservationSchema } from './schemas/checkout-observation';
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
+import { readRerunRequests, runRerunSchema } from './schemas/run-rerun';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   checkoutHandoffSchema,
@@ -122,6 +123,11 @@ export const runDocumentSchema = runSummarySchema
     }),
     /** What its nodes and the engine told whoever watches, oldest first. */
     notices: z.array(workflowNoticeDataSchema.extend({ at: z.string() })),
+    reruns: z
+      .array(runRerunSchema)
+      .describe(
+        'Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked'
+      ),
     /** The keys of the workflow file that Archon does not know and ignored. */
     ignoredKeys: z.array(z.string()),
     throughput: runThroughputSchema.optional().describe('Only when throughput was asked for'),
@@ -201,6 +207,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
       ...checkoutHandoffs(run),
     },
     notices: readWorkflowNotices(events),
+    reruns: readRerunRequests(events),
     ignoredKeys: readIgnoredKeys(events),
     ...(read.throughput === undefined ? {} : { throughput: read.throughput }),
     unread: unreadFieldSchema.options.filter(field => facts[field] === undefined),

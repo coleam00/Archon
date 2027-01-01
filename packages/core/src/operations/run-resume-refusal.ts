@@ -64,6 +64,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     requirement: workflowRequirementSchema,
     runAsUserId: z.string(),
   }),
+  z.object({ ...refused('rerun_refused', true), step: z.string() }),
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
 export type RunResumeStateRefusal = z.infer<typeof runResumeStateRefusalSchema>;
@@ -157,6 +158,11 @@ export const runResumeStateRefusals = {
     meaning:
       "The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.",
   },
+  rerun_refused: {
+    kind: 'invalid',
+    meaning:
+      'rerun names a step, which step gives, that cannot be done again; message says why. The run is unchanged and can still be resumed without that step.',
+  },
   not_continuable_here: {
     kind: 'conflict',
     meaning:
@@ -221,6 +227,8 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         requirement: refusal.requirement,
         runAsUserId: refusal.userId,
       };
+    case 'rerun_refused':
+      return { code: 'rerun_refused', message, final: true, step: refusal.step };
     case 'checkout_released':
       return {
         code: 'checkout_released',

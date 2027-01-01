@@ -8,6 +8,7 @@ import {
   type DagUsageFold,
 } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
+import { loopBodyStepNamePrefix } from './graph-plan';
 import {
   decodeEventData,
   nodeInvocationKey,
@@ -189,10 +190,21 @@ function foldExecutedInvocation(
   else fold.completedExecutions.delete(record.path);
 }
 
+/**
+ * A replay row settles what an earlier pass left unfinished of its node. For a loop group that
+ * includes its body: a group that runs fresh must not pick up an inner loop's old checkpoint.
+ */
 function forgetReplayedInvocations(fold: ResumeFold, record: NodeRecord): void {
   if (!isReplayEvent(record.eventType)) return;
-  for (const [key, unfinished] of fold.unfinishedInvocations)
-    if (unfinished.path === record.path) fold.unfinishedInvocations.delete(key);
+  const { path, data } = record;
+  const groupId = data.node?.kind === 'loop_group' ? data.node.id : undefined;
+  for (const [key, unfinished] of fold.unfinishedInvocations) {
+    // Node ids may contain dots, so the path alone does not show that a step is in the body.
+    const inBody =
+      unfinished.path.startsWith(loopBodyStepNamePrefix(path)) &&
+      unfinished.invocation.loopPath.some(frame => frame.groupId === groupId);
+    if (unfinished.path === path || inBody) fold.unfinishedInvocations.delete(key);
+  }
 }
 
 /**

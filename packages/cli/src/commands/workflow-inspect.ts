@@ -24,6 +24,7 @@ import {
   readWorkflowWaitContext,
 } from '@archon/workflows/schemas/run-wait';
 import type { NamedRunRead } from '@archon/core/workflows/run-read';
+import { describeRerunRequest, readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { readIgnoredKeys, type RunRead } from '@archon/workflows/run-document';
 import { eventWaitLines } from './event-wait-text';
 import {
@@ -488,6 +489,7 @@ export function runDetailLines(
     ...runThroughputLines(read.throughput),
     ...pauseLines(run, needs, read.capacityWait),
     ...noticeLines(readWorkflowNotices(events)),
+    ...readRerunRequests(events).map(rerun => `  Rerun:  ${describeRerunRequest(rerun)}`),
     ...(stopped ? [`  Stopped: ${stopped}`] : []),
     ...(runError ? [`  Error:  ${runError}`] : []),
     ...failedNodeErrorLines(terminalRecord, runError),

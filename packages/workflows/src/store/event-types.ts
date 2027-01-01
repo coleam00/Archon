@@ -13,6 +13,7 @@ import {
 } from '../run-budget';
 import type { ProviderEvent } from '@archon/provider-contract';
 import type { NodeState } from '../schemas/node-state';
+import { RERUN_REQUESTED_EVENT_TYPE } from '../schemas/run-rerun';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
 import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
@@ -127,6 +128,10 @@ export const WORKFLOW_EVENT_TYPES = [
   // The resume CAS moved a paused run back to running, with or without an answer. Every
   // resume of a paused run writes it, so a pause that closes reaches the event feed.
   'workflow_unpaused',
+  // An operator's resume named finished steps to do again. Run-level, written in the resume's
+  // claim before the `node_prior_cache_invalidated` row of each step that runs again; `data` is
+  // `rerunRequestSchema` (`schemas/run-rerun.ts`): the steps, the reason and who asked.
+  RERUN_REQUESTED_EVENT_TYPE,
   // Between-run continuation (#2747) — written on the ADOPTING run's log when it
   // starts with `--adopt`/`--supersedes`, so the chain renders from events alone.
   'workflow.run_adopted',

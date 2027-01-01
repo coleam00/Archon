@@ -230,7 +230,7 @@ export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-s
  * path's own mode or its default operation, though not of an operation a flag selects. `attention --watch` streams the queue, so it
  * reads the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
- * (`cliContinueRun`), which continues the run its id names and reads no other flag.
+ * (`cliContinueRun`), which continues the run its id names and reads only the rerun request besides.
  * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
  * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
  * one item, where `workflow runs` lists runs (`runList`).
@@ -244,7 +244,9 @@ const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags:
   ],
   'state get': [{ selectedBy: 'raw', flags: STATE_FLAGS }],
   'workflow get': [{ selectedBy: 'events', flags: ['events', 'throughput', 'json'] }],
-  'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] }],
+  'workflow run': [
+    { selectedBy: 'internal-resume-run', flags: ['internal-resume-run', 'internal-resume-rerun'] },
+  ],
   'workflow runs': [
     { selectedBy: 'item', flags: ['item', 'json'] },
     { selectedBy: 'item-of', flags: ['item-of', 'json'] },

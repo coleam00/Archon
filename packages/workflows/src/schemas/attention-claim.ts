@@ -5,6 +5,7 @@
  * now as it reads. Claiming is optional: an item nobody holds takes anyone's answer.
  */
 import { z } from 'zod';
+import type { ItemAct } from './item-act';
 import {
   attentionAnswererProofSchema,
   storedAttentionAnswererSchema,
@@ -64,6 +65,11 @@ export function claimHolderText(by: ClaimHolder, byProof: AttentionAnswererProof
   if (by === null) return 'nobody named';
   if ('userId' in by) return `user ${by.userId}`;
   return byProof === null ? `operator ${by.declared}` : `operator ${by.declared} (${byProof})`;
+}
+
+/** Who did an act and through what, in words; only the surface when nobody said who they were. */
+export function actorText({ by, byProof, via }: Pick<ItemAct, 'by' | 'byProof' | 'via'>): string {
+  return by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
 }
 
 /** A claim in words, as every surface prints it. */

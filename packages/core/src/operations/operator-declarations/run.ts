@@ -270,13 +270,24 @@ export const runDeclarations = declareOperations({
           kind: 'boolean',
           description: 'With --item: resume each failed or paused run of the item',
         },
+        rerun: {
+          kind: 'strings',
+          value: '<step>',
+          description:
+            'A finished step to do again, with everything that depends on it; repeatable',
+        },
+        reason: {
+          kind: 'string',
+          value: '<text>',
+          description: 'With --rerun: why, recorded with who asked',
+        },
       },
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
       method: 'post',
       summary:
-        'Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues',
+        'Resume a failed, paused or ownerless running run, by run id or by item, and do the finished steps named in rerun again; answers once it continues',
       failure: 'Failed to resume the run',
     },
   },

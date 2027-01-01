@@ -174,6 +174,8 @@ const commandArgOptions = {
   from: { type: 'string' },
   // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
   'internal-resume-run': { type: 'string' },
+  // With it: the operator's request to do finished steps again, as JSON (`rerunRequestSchema`).
+  'internal-resume-rerun': { type: 'string' },
 } as const satisfies CliArgOptions;
 
 type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];

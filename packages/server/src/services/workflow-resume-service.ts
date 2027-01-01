@@ -9,6 +9,7 @@ import {
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
@@ -50,9 +51,11 @@ export async function resumeWorkflowRunFromServer(
   run: WorkflowRun,
   actorUserId?: string,
   target: RunDeliveryTarget = { kind: 'headless' },
-  cursor?: ResumeRequestCursor
+  cursor?: ResumeRequestCursor,
+  rerun?: RerunRequest
 ): Promise<ServerResumeOutcome> {
-  const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
+  const resolveTarget = async () => target;
+  const admission = await admitFromServer(host, run, resolveTarget, cursor, actorUserId, rerun);
   if (admission.kind === 'unavailable' && admission.sourceError) {
     log.warn(
       { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
@@ -91,7 +94,7 @@ export function serverContinueRun(
   platforms: RunDeliveryPlatforms,
   webAdapter: Pick<WebAdapter, 'sendNotice'>
 ): RunOperationDeps['continueRun'] {
-  return async (run, actor) => {
+  return async (run, actor, rerun) => {
     const host = createSqlWorkflowHost();
     // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
     const outcome = await resumeWorkflowRunFromServer(
@@ -99,7 +102,8 @@ export function serverContinueRun(
       run,
       actor.kind === 'user' ? actor.userId : undefined,
       await runDeliveryTarget(host.records.conversations, run, platforms),
-      checkedResumeCursor(run)
+      checkedResumeCursor(run),
+      rerun
     );
     if (outcome.kind === 'refused')
       return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
@@ -124,7 +128,8 @@ async function admitFromServer(
   run: WorkflowRun,
   resolveTarget: RunDeliveryResolver,
   cursor?: ResumeRequestCursor,
-  actorUserId?: string
+  actorUserId?: string,
+  rerun?: RerunRequest
 ): Promise<ContinuationAdmission> {
   let destination: RunDeliveryDestination | undefined;
   let finishConversation: (() => Promise<void>) | undefined;
@@ -150,7 +155,8 @@ async function admitFromServer(
       };
     },
     cursor,
-    actorUserId
+    actorUserId,
+    { rerun }
   );
   if (admission.kind === 'unavailable' && !admission.sourceError) {
     log.warn(

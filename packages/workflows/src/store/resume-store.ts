@@ -1,6 +1,7 @@
 import type { CheckoutClaimedRun, CheckoutUse } from './checkout-claim';
 import type { PauseCursor, ResumeClaimCursor } from './continuation-cursors';
 import type { ResumeCheckoutReleasedError } from './errors';
+import type { RerunPlan } from '../rerun';
 
 /** Claiming a stopped run to continue it, and giving back what a paused run holds. */
 export interface IRunResumeStore {
@@ -25,11 +26,15 @@ export interface IRunResumeStore {
    * while no other run holds its checkout (`decideCheckout`); otherwise it stays failed and
    * `ResumeCheckoutHeldError` is thrown. A paused or running run never gave its checkout up.
    * A run that recorded no checkout is placed in `use.workingPath` (`CheckoutUse`).
+   *
+   * `rerun` names finished steps to do again. The claim records it in the same transaction
+   * (`resumeTransition`), so a later resume of the run does not reuse their results either.
    */
   resumeWorkflowRun(
     id: string,
     cursor?: ResumeClaimCursor,
-    use?: CheckoutUse
+    use?: CheckoutUse,
+    rerun?: RerunPlan
   ): Promise<CheckoutClaimedRun>;
   /**
    * The refusal `resumeWorkflowRun` would throw now for run `id`'s released checkout, or

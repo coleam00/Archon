@@ -1,14 +1,16 @@
 import { mergeRunMetadata } from './merge-run-metadata';
 import { resumeTransition } from '../resume-transition';
+import type { RerunPlan } from '../rerun';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowEventInput } from '../store';
 
 export function resumeRun(
   run: WorkflowRun,
   record: (input: WorkflowEventInput) => void,
-  workingPath?: string
+  workingPath?: string,
+  rerun?: RerunPlan
 ): WorkflowRun {
-  const { metadataPatch, events } = resumeTransition(run);
+  const { metadataPatch, events } = resumeTransition(run, rerun);
   run.metadata = mergeRunMetadata(run.metadata, metadataPatch);
   for (const event of events) record(event);
   run.status = 'running';

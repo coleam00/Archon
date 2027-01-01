@@ -5,6 +5,7 @@
  */
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
+import type { RerunPlan } from '@archon/workflows/rerun';
 import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
@@ -306,14 +307,12 @@ async function casResumeRun(
   id: string,
   prior: PriorRunRow,
   from: ResumeClaimCursor | 'fan_out_cancel' | undefined,
-  workingPath: string | null = null
+  workingPath: string | null = null,
+  rerun?: RerunPlan
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
-  const { metadataPatch, events } = resumeTransition({
-    id,
-    status: prior.status,
-    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
-  });
+  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
+  const { metadataPatch, events } = resumeTransition({ id, status: prior.status, metadata }, rerun);
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
   // The status the resume sets, and the one an ownerless resume claims the run in.
@@ -412,7 +411,8 @@ async function resumeHolds(query: TransactionQuery, prior: PriorRunRow): Promise
 export async function resumeWorkflowRun(
   id: string,
   cursor?: ResumeClaimCursor,
-  use: CheckoutUse = {}
+  use: CheckoutUse = {},
+  rerun?: RerunPlan
 ): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
   let updateResult:
@@ -439,7 +439,7 @@ export async function resumeWorkflowRun(
       if (refused) return { refused };
       const decided = await admitResume(query, id, prior, cursor, use);
       if (!('checkout' in decided)) return decided;
-      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath);
+      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath, rerun);
       return admitted ? { admitted: { ...admitted, ...decided.checkout } } : { rowCount: 0 };
     });
   } catch (error) {

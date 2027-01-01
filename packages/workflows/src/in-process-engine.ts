@@ -1,5 +1,6 @@
 import { resolveCheckoutPath } from './checkout-path';
 import type { ExecuteWorkflowOptions } from './executor';
+import { planRerun } from './rerun';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
 import {
@@ -90,13 +91,11 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
       workflow = input.legacyWorkflow;
     }
+    const rerun = input.rerun && planRerun(workflow, input.rerun);
     await assertResumeRequirements(this.deps, workflow, input.run);
     const at = await resolveCheckoutPath(this.deps.store, input.cwd, input.run.working_path);
-    const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor, {
-      ...checkoutUse(workflow),
-      workingPath: at.path,
-      spellings: at.spellings,
-    });
+    const use = { ...checkoutUse(workflow), workingPath: at.path, spellings: at.spellings };
+    const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor, use, rerun);
 
     let context: Pick<WorkflowResumeInput, 'cwd' | 'options'> = input;
     if (input.prepareExecution) {

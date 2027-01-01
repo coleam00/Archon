@@ -12,10 +12,12 @@ import { WrongUse } from '../utils/wrong-use';
 
 /** `workflow run --internal-resume-run <run-id>`: the detached owner a resume starts (`cliContinueRun`). */
 export async function runResumeOwner(route: WorkflowCommandRoute): Promise<PlainExit> {
-  // The run's record names what it continues, so it reads nothing else of its argv.
+  // The run's record names what it continues; only the request to do steps again comes with argv.
+  const { readRerunArg } = await import('../commands/workflow-detach');
   await route.commands.cliContinueResumedRun(
     route.values['internal-resume-run'] as string,
-    route.forgeTrustedEnv
+    route.forgeTrustedEnv,
+    readRerunArg(route.values['internal-resume-rerun'])
   );
   return 0;
 }

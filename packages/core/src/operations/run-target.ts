@@ -70,9 +70,12 @@ export const runTargetByItemSchema = itemTargetSchema.extend({
     .describe("With item: act on each of the item's matching runs, not only one"),
 });
 
+/** Why an input that is no run target is refused, for each operation that takes one. */
+export const RUN_TARGET_NEEDED =
+  'Name one run with run, or one item with project and item, and all: true for each of its runs.';
+
 export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
-  error:
-    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+  error: RUN_TARGET_NEEDED,
 });
 export type RunTarget = z.infer<typeof runTargetSchema>;
 

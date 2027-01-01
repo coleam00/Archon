@@ -12,6 +12,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { restartRunContainer, type RunContainer } from '@archon/core/workflows/run-container';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows/store';
@@ -40,15 +41,23 @@ import {
  * waker can take it, and this process then says so and stops.
  *
  * `answer` hears `ok` once the engine admitted the first resume, or why it was refused. It is
- * called outside the admission, where its failure cannot fail the run.
+ * called outside the admission, where its failure cannot fail the run. `rerun` belongs to that
+ * first resume only: a later wake does nothing again.
  */
 export async function ownResumedRun(
   host: WorkflowHost,
   run: WorkflowRun,
-  answer: ((outcome: RunContinuation) => void) | undefined
+  answer: ((outcome: RunContinuation) => void) | undefined,
+  rerun?: RerunRequest
 ): Promise<void> {
   const detachedProcessOwner = await takeDetachedRunOwnership();
-  const first = await attemptResume(host, run, checkedResumeCursor(run), detachedProcessOwner);
+  const first = await attemptResume(
+    host,
+    run,
+    checkedResumeCursor(run),
+    detachedProcessOwner,
+    rerun
+  );
   answer?.(continuationOf(run, first.admission));
   let pending = await first.finish();
   while (pending !== undefined) {
@@ -97,7 +106,8 @@ async function attemptResume(
   host: WorkflowHost,
   run: WorkflowRun,
   cursor: ResumeRequestCursor | undefined,
-  detachedProcessOwner: boolean
+  detachedProcessOwner: boolean,
+  rerun?: RerunRequest
 ): Promise<ResumeAttempt> {
   const runId = run.id;
   let adapter = new CLIAdapter();
@@ -124,6 +134,7 @@ async function attemptResume(
       cursor,
       undefined,
       {
+        rerun,
         guardOwnedRun: owned =>
           registerOwnedRunTermination({
             store: host.deps.store,
