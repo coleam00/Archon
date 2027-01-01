@@ -398,7 +398,7 @@ export function declaringPack(workflows: readonly WorkflowWithSource[]) {
  * so the name gets the pack's own prefix, never another pack's. A name that is a stage, or
  * that names another pack outright, is kept as written.
  */
-function qualifiedPackWorkflowName(names: readonly string[], declared: string): string {
+export function qualifiedPackWorkflowName(names: readonly string[], declared: string): string {
   if (names.includes(declared) || declared.includes(':')) return declared;
   const first = names[0] ?? '';
   const separator = first.indexOf(':');
