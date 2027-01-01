@@ -17,8 +17,9 @@ import {
   type CheckoutState,
 } from '@archon/git/checkout-state';
 import { toWorktreePath, type WorktreePath } from '@archon/git';
-import type { TurnProcesses } from '@archon/provider-contract';
+import type { ExecutionContext, TurnProcesses } from '@archon/provider-contract';
 import { logNotice } from '../logger';
+import { readOwnedWorktree, type WorkflowRun } from '../schemas/workflow-run';
 import { checkoutSnapshotExcludes } from './checkout-guard';
 import { getLog } from './log';
 import type { RunLayersContext } from './run-context';
@@ -30,6 +31,20 @@ import type { RunLayersContext } from './run-context';
  * `not_made_for_run`.
  */
 export type CheckoutHold = 'own' | 'shared' | 'not_made_for_run';
+
+/**
+ * The run made its worktree when its row carries the creation proof, which a resume keeps. An
+ * environment id alone does not say so: a worktree handed on from another run has one too.
+ */
+export function runCheckoutHold(
+  workflowRun: WorkflowRun,
+  exclusive: boolean,
+  execContext: ExecutionContext
+): CheckoutHold {
+  if (execContext.kind !== 'host' || readOwnedWorktree(workflowRun.metadata) === undefined)
+    return 'not_made_for_run';
+  return exclusive ? 'own' : 'shared';
+}
 
 /** The hold of a step that runs beside others: only ever narrower. */
 export function sharedHold(hold: CheckoutHold | undefined): CheckoutHold | undefined {

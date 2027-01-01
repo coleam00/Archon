@@ -239,7 +239,7 @@ describe('the checkout stays as the attempt left it', () => {
     interruptedWork();
     writeFileSync(join(root, '.git', 'MERGE_HEAD'), git('rev-parse', 'HEAD'));
   };
-  type Options = Parameters<typeof run>[1];
+  type RunOptions = Parameters<typeof run>[1];
   const still = { ...ended, running: async () => [4242] };
   const unknown = {
     ...ended,
@@ -247,7 +247,7 @@ describe('the checkout stays as the attempt left it', () => {
       throw new Error('no listing');
     },
   };
-  const cases: [string, () => void, Options][] = [
+  const cases: [string, () => void, RunOptions][] = [
     ['not_made_for_run', interruptedWork, { hold: undefined }],
     ['shared', interruptedWork, { hold: 'shared' }],
     ['processes_running', interruptedWork, { processes: still }],

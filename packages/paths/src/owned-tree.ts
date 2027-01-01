@@ -19,7 +19,8 @@ import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-
  *
  * On Windows the tree is stopped through `stopOwnedGroup` until the command's exit is observed;
  * a tree whose root exit was already observed cannot be stopped there yet (issue 7039), but
- * what it left is still named (`members`), exactly when the tree is held in a job (`windowsJob`).
+ * `members` still names what it left: all of it when a job holds the tree (`windowsJob`), else
+ * what the process table still connects to the root.
  */
 export interface OwnedTree {
   /** The command itself: its pid, stdio, exit code and signal are its own. */

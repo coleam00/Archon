@@ -168,15 +168,25 @@ async function findUnrestorable(
   }
   if (sparse === 'true') return 'sparse_checkout';
   for (const record of records(status)) {
-    const [kind, xy, submodule] = record.split(' ', 3);
-    if (kind === 'u') return 'unmerged';
-    if (kind === '1' && xy === '.A') return 'intent_to_add';
-    if (kind === '1' && submodule.startsWith('S')) return 'submodule';
-    // Git lists files one by one here, so a folder is a repository of its own.
-    if (kind === '?' && record.endsWith('/') && !isExcluded(root, record.slice(2), exclude))
-      return 'nested_repository';
+    const problem = unrestorableRecord(record, path => isExcluded(root, path, exclude));
+    if (problem !== undefined) return problem;
   }
   return hiding.flaggedFile ? 'flagged_file' : undefined;
+}
+
+/** What one `git status --porcelain=v2` record says against restoring the checkout. */
+function unrestorableRecord(
+  record: string,
+  excluded: (path: string) => boolean
+): keyof typeof UNRESTORABLE | undefined {
+  const [kind, xy, submodule] = record.split(' ', 3);
+  if (kind === 'u') return 'unmerged';
+  if (kind === '1' && xy === '.A') return 'intent_to_add';
+  if (kind === '1' && submodule.startsWith('S')) return 'submodule';
+  // Git lists files one by one here, so a folder is a repository of its own.
+  return kind === '?' && record.endsWith('/') && !excluded(record.slice(2))
+    ? 'nested_repository'
+    : undefined;
 }
 
 function isExcluded(root: string, path: string, exclude: readonly string[]): boolean {

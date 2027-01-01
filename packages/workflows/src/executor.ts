@@ -17,11 +17,7 @@ import {
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
 } from './run-source';
-import {
-  type OwnedWorktree,
-  readOwnedWorktree,
-  type WorkflowRunOrigin,
-} from './schemas/workflow-run';
+import type { OwnedWorktree, WorkflowRunOrigin } from './schemas/workflow-run';
 export type {
   ChildIsolationRequest,
   ChildIsolationResolver,
@@ -40,7 +36,7 @@ import {
   type ExecuteDagWorkflowOptions,
   type PriorRunUsage,
 } from './dag-executor';
-import type { CheckoutHold } from './dag/attempt-checkout';
+import { type CheckoutHold, runCheckoutHold } from './dag/attempt-checkout';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
@@ -554,20 +550,6 @@ async function startRun(
       checkoutHold: runCheckoutHold(workflowRun, checkoutExclusive, dispatch.execution.execContext),
     },
   };
-}
-
-/**
- * The run made its worktree when its row carries the creation proof, which a resume keeps. An
- * environment id alone does not say so: a worktree handed on from another run has one too.
- */
-function runCheckoutHold(
-  workflowRun: WorkflowRun,
-  exclusive: boolean,
-  execContext: ExecutionContext
-): CheckoutHold {
-  if (execContext.kind !== 'host' || readOwnedWorktree(workflowRun.metadata) === undefined)
-    return 'not_made_for_run';
-  return exclusive ? 'own' : 'shared';
 }
 
 /** Capture the loaded graph on both fresh execution and resume before any node runs. */
