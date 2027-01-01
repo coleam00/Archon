@@ -7,7 +7,9 @@ projects too, and could act on them.
 
 A registered project, `--project`, `--all` and `--wait` are unchanged.
 
-**How to see it.** With `--json` the answer has `scopeFallback: true`. The text says so in its
-first line, and `--watch` on stderr.
+**How to see it.** With `--json` the answer has `scopeFallback: true`, and the text says so in
+its first line. `--watch` says it on stderr, also with `--json`.
 
-**What to do.** Run the script in the project's folder, or pass `--project <id|name|key>`.
+**What to do.** Run the script in the project's folder, or pass `--project <id|name|key>`. For
+the entries of an unregistered folder alone, take those whose `project.codebaseId` is null and
+whose `project.key` is the folder's.
