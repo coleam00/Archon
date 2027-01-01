@@ -281,7 +281,7 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
 function settledVerb(action: ChatRunAction, result: RunActionResult): string {
   switch (action.action) {
     case 'answer':
-      // An answer in words (a message wait) is answered, not a choice.
+      // An answer in words (a message wait, or Other) is answered, not a choice.
       return action.text === undefined && action.choose !== undefined && action.choose.length > 0
         ? `:white_check_mark: Chose ${action.choose.join(', ')}`
         : ':white_check_mark: Answered';

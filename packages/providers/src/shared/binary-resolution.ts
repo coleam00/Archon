@@ -1,5 +1,4 @@
 import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { ClassifiedProviderError } from './failure';
@@ -57,23 +56,50 @@ export interface PinnedBinarySpec {
   /** Config key under `assistants.<provider>`, e.g. `codexBinaryPath`. */
   configKey: string;
   provider: string;
+  /**
+   * The files this provider's known installs create, in search order, the vendor's own
+   * installer first. A function because it reads the home folder and env at call time.
+   */
+  installPaths: () => string[];
+  /** The vendor's own install command on this platform. */
+  installer: string;
   pathKind: (path: string) => BinaryPathKind;
   /** The binary an unpinned compiled build would use, named in the error for a bad pin. */
   findUnpinnedCandidate: () => string | undefined;
 }
 
 /**
- * The last unpinned tiers a compiled build shares across providers: the native installer's
- * `~/.local/bin/<binaryName>` (source `autodetect`), else `<binaryName>` on PATH (source
+ * Whether a path names a Windows batch file, such as the `.cmd` shim npm creates. Archon
+ * starts none as a provider's program: Bun refuses to spawn them.
+ */
+export function isBatchFile(path: string): boolean {
+  return /\.(cmd|bat)$/i.test(path);
+}
+
+/** Why Archon refuses the batch file at `path`, and what to install instead. */
+export function batchFileRefusal(
+  spec: Pick<PinnedBinarySpec, 'binaryLabel' | 'installer'>,
+  path: string
+): string {
+  return (
+    `Archon cannot start ${path}: it is a Windows batch file, such as the one npm installs.\n` +
+    `Install ${spec.binaryLabel} with its own installer instead (on Windows, in PowerShell):\n` +
+    `  ${spec.installer}`
+  );
+}
+
+/**
+ * The last unpinned tiers a compiled build shares across providers: the provider's
+ * `installPaths` in order (source `autodetect`), else `<binaryName>` on PATH (source
  * `path`). A hit must classify as a file, since a directory fails later inside the spawn.
- * The lookup is for the native binary name only, so on Windows an npm `.cmd` shim on PATH
+ * PATH is searched for the native binary name only, so on Windows an npm `.cmd` shim there
  * is never picked.
  */
 export function findInstalledBinary(
-  spec: Pick<PinnedBinarySpec, 'binaryName' | 'pathKind'>
+  spec: Pick<PinnedBinarySpec, 'binaryName' | 'installPaths' | 'pathKind'>
 ): { path: string; source: 'autodetect' | 'path' } | undefined {
-  const installerPath = join(homedir(), '.local', 'bin', spec.binaryName);
-  if (spec.pathKind(installerPath) === 'file') return { path: installerPath, source: 'autodetect' };
+  const installed = spec.installPaths().find(path => spec.pathKind(path) === 'file');
+  if (installed) return { path: installed, source: 'autodetect' };
   const onPath = Bun.which(spec.binaryName, { PATH: process.env.PATH });
   if (onPath && spec.pathKind(onPath) === 'file') return { path: onPath, source: 'path' };
   return undefined;
@@ -117,7 +143,8 @@ function validateAndExpand(
   removableSetting: string
 ): string {
   const kind = spec.pathKind(rawPath);
-  if (kind === 'file') return rawPath;
+  const batchFile = kind !== 'directory' && isBatchFile(rawPath);
+  if (kind === 'file' && !batchFile) return rawPath;
   const note = spec.executableNote ?? '';
   let message: string;
   if (kind === 'directory') {
@@ -126,6 +153,8 @@ function validateAndExpand(
     message =
       `${sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${spec.binaryName}.\n` +
       `Please point this setting at ${spec.executable} itself${note}.`;
+  } else if (batchFile) {
+    message = `${sourceLabel} is set to a file Archon does not start.\n${batchFileRefusal(spec, rawPath)}`;
   } else {
     message =
       `${sourceLabel} is set to "${rawPath}" but the file does not exist.\n` +

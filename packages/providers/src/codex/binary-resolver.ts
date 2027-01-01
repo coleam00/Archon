@@ -8,9 +8,9 @@
  * 1. `CODEX_BIN_PATH` environment variable
  * 2. `assistants.codex.codexBinaryPath` in config
  * 3. `~/.archon/vendor/codex/<platform-binary>` (user-placed)
- * 4. Autodetect npm's default global install paths per platform, then the standalone
- *    installer's `~/.local/bin`, then `codex` on PATH
- * 5. Throw with install instructions
+ * 4. Autodetect the folder OpenAI's installer uses, then on macOS and Linux npm's default
+ *    global install paths, then `codex` on PATH
+ * 5. Throw with install instructions, or with a refusal when only npm's `codex.cmd` is there
  *
  * Source installs honor explicit env/config pins, then fall back to
  * {@link resolveBundledCodexBinary}.
@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
 import {
+  batchFileRefusal,
   classifyBinaryPath,
   findInstalledBinary,
   resolvePinnedBinary,
@@ -56,6 +57,12 @@ interface CodexBinaryResolution {
   source: CodexBinarySource;
 }
 
+/** OpenAI's own install command for this platform, as its README gives it. */
+const CODEX_INSTALLER =
+  process.platform === 'win32'
+    ? 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"'
+    : 'curl -fsSL https://chatgpt.com/codex/install.sh | sh';
+
 const CODEX_PIN: PinnedBinarySpec = {
   binaryName: CODEX_BINARY_NAME,
   binaryLabel: 'Codex',
@@ -63,6 +70,8 @@ const CODEX_PIN: PinnedBinarySpec = {
   envVar: 'CODEX_BIN_PATH',
   configKey: 'codexBinaryPath',
   provider: 'codex',
+  installPaths: getInstallPaths,
+  installer: CODEX_INSTALLER,
   // Late-bound so a spy on this module's pathKind export applies.
   pathKind: path => pathKind(path),
   findUnpinnedCandidate: () => findLowerTierBinary()?.path,
@@ -84,15 +93,20 @@ function findLowerTierBinary(): CodexBinaryResolution | undefined {
     }
   }
 
-  for (const probePath of getAutodetectPaths()) {
-    if (pathKind(probePath) === 'file') {
-      return { path: probePath, source: 'autodetect' };
-    }
-  }
-
-  // The standalone installer's ~/.local/bin, then PATH, as for Claude. The native name
-  // only, so on Windows an npm `codex.cmd` shim is left to the probes above.
   return findInstalledBinary(CODEX_PIN);
+}
+
+/**
+ * npm's `codex.cmd` on Windows, looked up only to explain why Codex was not found. It is
+ * never a resolution, nor the candidate named for a bad pin.
+ */
+function findNpmBatchFile(): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  const candidates = [join(homedir(), '.npm-global', 'codex.cmd')];
+  if (process.env.APPDATA) candidates.unshift(join(process.env.APPDATA, 'npm', 'codex.cmd'));
+  const onPath = Bun.which('codex.cmd', { PATH: process.env.PATH });
+  if (onPath) candidates.push(onPath);
+  return candidates.find(path => CODEX_PIN.pathKind(path) === 'file');
 }
 
 /**
@@ -120,8 +134,8 @@ export async function resolveCodexBinaryWithSource(
   configCodexBinaryPath?: string
 ): Promise<CodexBinaryResolution | undefined> {
   // 1-2. CODEX_BIN_PATH, then config; honored by source installs too.
-  // 3-4. Compiled builds only: vendor, then autodetect, then PATH. Source installs fall
-  // back to the bundled package instead.
+  // 3-4. Compiled builds only: vendor, then OpenAI's installer, npm's folders and PATH.
+  // Source installs fall back to the bundled package instead.
   const resolved =
     resolvePinnedBinary(CODEX_PIN, configCodexBinaryPath) ??
     (BUNDLED_IS_BINARY ? findLowerTierBinary() : undefined);
@@ -132,19 +146,30 @@ export async function resolveCodexBinaryWithSource(
 
   if (!BUNDLED_IS_BINARY) return undefined;
 
-  // 5. Not found — throw with install instructions
+  // 5. Not found: throw with install instructions
+  const npmBatchFile = findNpmBatchFile();
+  if (npmBatchFile) {
+    throw new ClassifiedProviderError('misconfigured', batchFileRefusal(CODEX_PIN, npmBatchFile));
+  }
+
+  const isWindows = process.platform === 'win32';
   const vendorPath = `~/.archon/${CODEX_VENDOR_DIR}/`;
+  const searched = isWindows
+    ? '%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin'
+    : "~/.local/bin, npm's global folders";
+  const npmNote = isWindows
+    ? ''
+    : '     After `npm install -g @openai/codex`, `which codex` (such as\n' +
+      '     /opt/homebrew/bin/codex) is a Node launcher; the native binary is\n' +
+      "     vendor/<target>/bin/codex inside the package's @openai/codex-<platform>\n" +
+      '     dependency.\n';
   throw new ClassifiedProviderError(
     'misconfigured',
-    `Codex CLI binary not found. Archon looked in ${vendorPath}, the npm global\n` +
-      'folders, ~/.local/bin and on PATH.\n\n' +
+    `Codex CLI binary not found. Archon looked in ${vendorPath}, ${searched} and on PATH.\n\n` +
       'To fix, choose one of:\n' +
-      '  1. Install Codex with the standalone installer from its GitHub releases, which\n' +
-      '     puts the native binary at ~/.local/bin/codex, where Archon finds it.\n\n' +
-      '  2. Set CODEX_BIN_PATH to the native codex binary itself. After\n' +
-      '     `npm install -g @openai/codex`, `which codex` (such as /opt/homebrew/bin/codex)\n' +
-      '     is a Node launcher; the native binary is vendor/<target>/bin/codex inside\n' +
-      "     the package's @openai/codex-<platform> dependency.\n\n" +
+      "  1. Install Codex with OpenAI's installer:\n" +
+      `     ${CODEX_INSTALLER}\n\n` +
+      `  2. Set CODEX_BIN_PATH to the native codex binary itself.\n${npmNote}\n` +
       `  3. Place the binary at: ${vendorPath}\n\n` +
       '  4. Set the path in config:\n' +
       '     # .archon/config.yaml\n' +
@@ -214,46 +239,38 @@ export async function resolveCodexBinary(configCodexBinaryPath?: string): Promis
 }
 
 /**
- * Canonical install locations probed by tier 4 autodetect. Grounded in
- * the official @openai/codex README and the npm global-install contract
- * (npm writes the binary to `{npm_prefix}/bin/<name>` on POSIX and
- * `{npm_prefix}\<name>.cmd` on Windows). The probes cover the npm prefix
- * a default install lands at on each platform:
+ * The files Codex's known installs create, in search order. OpenAI's own installer comes
+ * first, so an old npm install does not win over it:
  *
- *  - `$HOME/.npm-global/bin/codex` — common when the user ran
+ *  - `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` on Windows, and
+ *    `~/.local/bin/codex` on macOS and Linux
+ *
+ * Then, on macOS and Linux, npm's launcher under the prefixes a default install lands at:
+ *
+ *  - `~/.npm-global/bin/codex`: common when the user ran
  *    `npm config set prefix ~/.npm-global` to avoid root writes
- *  - `/opt/homebrew/bin/codex` — mac Apple Silicon with homebrew-node
+ *  - `/opt/homebrew/bin/codex`: mac Apple Silicon with homebrew-node
  *    (homebrew sets npm prefix to /opt/homebrew)
- *  - `/usr/local/bin/codex` — mac Intel with homebrew-node, or linux
+ *  - `/usr/local/bin/codex`: mac Intel with homebrew-node, or linux
  *    with system-installed node (npm prefix defaults to /usr/local)
- *  - `%AppData%\npm\codex.cmd` — Windows npm global default
  *
- * After these, the resolver checks the standalone installer's `~/.local/bin`
- * and then the native binary on PATH, which covers other npm prefixes on POSIX
- * and a manual GitHub Releases extract the user put on PATH.
- *
- * Not covered (explicit override required via CODEX_BIN_PATH or config):
- *   - a binary that is not on PATH, such as a Homebrew cask install
- *     (`brew install --cask codex`) that the user did not link
+ * npm's `codex.cmd` on Windows is not listed: Archon does not start a batch file. Any other
+ * install, such as one in a `CODEX_INSTALL_DIR`, is found on PATH or needs a pin.
  */
-function getAutodetectPaths(): string[] {
-  const paths: string[] = [];
-
+function getInstallPaths(): string[] {
   if (process.platform === 'win32') {
-    const appData = process.env.APPDATA;
-    if (appData) paths.push(join(appData, 'npm', 'codex.cmd'));
-    paths.push(join(homedir(), '.npm-global', 'codex.cmd'));
-    return paths;
+    const localAppData = process.env.LOCALAPPDATA;
+    return localAppData
+      ? [join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', CODEX_BINARY_NAME)]
+      : [];
   }
 
-  // POSIX (macOS + Linux)
-  paths.push(join(homedir(), '.npm-global', 'bin', 'codex'));
-
-  if (process.platform === 'darwin' && process.arch === 'arm64') {
-    paths.push('/opt/homebrew/bin/codex');
-  }
-
-  paths.push('/usr/local/bin/codex');
-
-  return paths;
+  return [
+    join(homedir(), '.local', 'bin', CODEX_BINARY_NAME),
+    join(homedir(), '.npm-global', 'bin', CODEX_BINARY_NAME),
+    ...(process.platform === 'darwin' && process.arch === 'arm64'
+      ? ['/opt/homebrew/bin/codex']
+      : []),
+    '/usr/local/bin/codex',
+  ];
 }

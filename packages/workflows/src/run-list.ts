@@ -4,6 +4,7 @@
  * SQL and the file store with `isAfterPosition`; the store conformance suite holds them together.
  */
 import type { AttentionRead } from './schemas/attention-degraded';
+import type { ItemPullRequest } from './schemas/item-pull-request';
 import type { WorkflowRunStatus } from './schemas/workflow-run';
 import type { ListedWorkflowRun, RunCounts } from './schemas/workflow-run-listing';
 
@@ -24,8 +25,11 @@ export function isAfterPosition(position: RunPosition, mark: RunPosition): boole
     : position.startedAt < mark.startedAt;
 }
 
-/** A listed run's row, with the key of the project its item is in. */
-export type ListedRunRow = ListedWorkflowRun & { item_project_key: string | null };
+/** A listed run's row, with the key of the project its item is in and the item's pull request. */
+export type ListedRunRow = ListedWorkflowRun & {
+  item_project_key: string | null;
+  item_pull_request: ItemPullRequest | null;
+};
 
 /** One listed run and its place; a run that could not be read keeps its place. */
 export interface ListedRunRead {

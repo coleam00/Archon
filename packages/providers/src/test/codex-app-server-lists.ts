@@ -1,6 +1,8 @@
 /** The paged list answers of the fake Codex app-server (`codex-app-server-fake.ts`). */
 import type { McpServerStatus } from '../codex/protocol/v2/McpServerStatus';
 import type { Model } from '../codex/protocol/v2/Model';
+import type { Thread } from '../codex/protocol/v2/Thread';
+import type { ThreadListResponse } from '../codex/protocol/v2/ThreadListResponse';
 
 /** The `mcpServerStatus/list` fields a test sets; the rest are filled in. */
 export type ServerStatus = Pick<McpServerStatus, 'name' | 'pluginId' | 'runtimeStatus'> &
@@ -60,4 +62,47 @@ export function fakeModel({ efforts = [], ...model }: FakeModel): Model {
     availableAccessPrograms: null,
     isDefault: false,
   };
+}
+
+export function threadOf(id: string): Thread {
+  return {
+    id,
+    sessionId: id,
+    environments: null,
+    extra: null,
+    canAcceptDirectInput: null,
+    daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
+    forkedFromId: null,
+    parentThreadId: null,
+    attachedToThreadId: null,
+    preview: '',
+    ephemeral: false,
+    section: null,
+    sectionEnteredAt: null,
+    projectId: null,
+    historyMode: 'paginated',
+    modelProvider: 'openai',
+    model: null,
+    reasoningEffort: null,
+    createdAt: 0,
+    updatedAt: 0,
+    recencyAt: null,
+    status: { type: 'idle' },
+    path: null,
+    cwd: '/workspace',
+    cliVersion: '0.0.0',
+    originator: null,
+    source: 'appServer',
+    threadSource: null,
+    agentNickname: null,
+    agentRole: null,
+    gitInfo: null,
+    name: null,
+    turns: [],
+  };
+}
+
+export function threadListResponse(ids: string[]): ThreadListResponse {
+  return { data: ids.map(threadOf), readStates: null, nextCursor: null, backwardsCursor: null };
 }

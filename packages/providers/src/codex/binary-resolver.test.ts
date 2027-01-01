@@ -35,12 +35,12 @@ const VENDOR_BINARY_PATH = join(
   'codex',
   CODEX_BINARY_NAME
 );
+// Where OpenAI's installer puts Codex. Windows reads it from LOCALAPPDATA, set per test.
+const LOCAL_APP_DATA = resolve('/tmp/test-local-app-data');
 const FIRST_AUTODETECT_PATH =
   process.platform === 'win32'
-    ? process.env.APPDATA
-      ? join(process.env.APPDATA, 'npm', 'codex.cmd')
-      : join(homedir(), '.npm-global', 'codex.cmd')
-    : join(homedir(), '.npm-global', 'bin', 'codex');
+    ? join(LOCAL_APP_DATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')
+    : join(homedir(), '.local', 'bin', 'codex');
 
 async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
   try {
@@ -55,6 +55,7 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
   const originalEnv = process.env.CODEX_BIN_PATH;
   const originalHome = process.env.ARCHON_HOME;
   const originalPath = process.env.PATH;
+  const originalLocalAppData = process.env.LOCALAPPDATA;
   const trackTempRoot = trackTempRoots();
   let pathKindSpy: ReturnType<typeof spyOn> | undefined;
 
@@ -62,6 +63,7 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     delete process.env.CODEX_BIN_PATH;
     process.env.ARCHON_HOME = '/tmp/test-archon-home';
     process.env.ARCHON_INSTALL_HOME = '';
+    process.env.LOCALAPPDATA = LOCAL_APP_DATA;
     pathKindSpy?.mockRestore();
     pathKindSpy = undefined;
   });
@@ -70,6 +72,8 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     // Unset stays distinct from set: assigning undefined would store the string "undefined".
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;
+    if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = originalLocalAppData;
   });
 
   afterAll(() => {
@@ -231,16 +235,19 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     });
   });
 
-  // The POSIX probes; Windows probes the npm folders instead.
+  // Windows has its own case in binary-resolver.windows.test.ts.
   test.skipIf(process.platform === 'win32')(
-    'an existing fixed install path wins over ~/.local/bin/codex',
+    "the file OpenAI's installer creates wins over an npm install",
     async () => {
-      const localBin = join(homedir(), '.local', 'bin', 'codex');
-      const fixed = '/usr/local/bin/codex';
-      onlyFiles(localBin, fixed);
+      onlyFiles(
+        FIRST_AUTODETECT_PATH,
+        join(homedir(), '.npm-global', 'bin', 'codex'),
+        '/opt/homebrew/bin/codex',
+        '/usr/local/bin/codex'
+      );
 
       expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
-        path: fixed,
+        path: FIRST_AUTODETECT_PATH,
         source: 'autodetect',
       });
     }

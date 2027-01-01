@@ -79,7 +79,7 @@ export const K = {
   metricViews: (scope: Scope): string => `metric-views:${scopeKey(scope)}`,
   projectForge: (projectId: string): string => `project-forge:${projectId}`,
   messages: (conversationId: string): string => `messages:${conversationId}`,
-  conversations: (projectId: string): string => `conversations:${projectId}`,
+  conversations: (scope: Scope): string => `conversations:${scopeKey(scope)}`,
   envVars: (projectId: string): string => `envVars:${projectId}`,
   artifacts: (runId: string): string => `artifacts:${runId}`,
   // Installation-wide settings surfaces (static keys — one row each).
