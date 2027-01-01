@@ -4,6 +4,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -26,8 +27,10 @@ import { queuedStarts } from '../test-support/in-process-executor';
 
 const tempRoots = trackTempRoots();
 const priorEnv = { ...process.env };
+const priorLogLevel = getLogLevel();
 afterEach(async () => {
   process.env = { ...priorEnv };
+  setLogLevel(priorLogLevel);
 });
 
 async function createTestHost(): Promise<WorkflowHost> {
@@ -139,6 +142,8 @@ nodes:
     spyOn(PostgresAdapter.prototype, 'query').mockImplementation(failSql),
   ];
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
+  // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
+  setLogLevel('silent');
   const output: string[] = [];
   const stdout = spyOn(process.stdout, 'write').mockImplementation(
     (
