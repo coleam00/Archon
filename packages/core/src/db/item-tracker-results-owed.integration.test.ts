@@ -143,6 +143,23 @@ describe('the tracker read of owed results', () => {
     expect(await listTrackerResultsOwed(PROJECT, DESTINATION, 'issue-posted')).toEqual([]);
   });
 
+  test('the ledger of an item whose runs are all settled is never read', async () => {
+    const db = getDatabase();
+    await db.query(
+      `UPDATE remote_agent_workflow_runs
+          SET completed_at = '2027-01-01 00:00:00', tracker_settled_end = '2027-01-01 00:00:00'
+        WHERE id = $1`,
+      [RUN(3)]
+    );
+    // A row that is no JSON fails any read that looks into it.
+    await db.query(
+      "UPDATE remote_agent_workflow_events SET data = '{' WHERE workflow_run_id = $1 AND event_type = 'attention_notice_sent'",
+      [RUN(3)]
+    );
+    const owed = await listTrackerResultsOwed(PROJECT, DESTINATION);
+    expect(owed.map(row => row.runId).sort()).toEqual([RUN(1), RUN(2), RUN(4)]);
+  });
+
   test('two ended runs of one item tie, and both results stay owed', async () => {
     await addItem(
       'issue-tied',
