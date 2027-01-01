@@ -10,7 +10,12 @@ import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeHolds, withdrawHoldCommand } from '@archon/workflows/schemas/hold';
+import {
+  describeHold,
+  describeHolds,
+  describeHoldScope,
+  withdrawHoldCommand,
+} from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -105,6 +110,11 @@ export async function workflowStatusCommand(
     console.log(
       `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(withdrawHoldCommand).join(' or ')}.`
     );
+    for (const allow of holds.allows) {
+      console.log(
+        `Allowed: ${describeHoldScope(allow.target)} through ${describeHold(allow.excepts)}`
+      );
+    }
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');
     for (const start of heldStarts) console.log(heldStartLine(start));

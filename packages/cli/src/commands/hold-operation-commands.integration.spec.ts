@@ -586,3 +586,29 @@ test('taking back a hold, a link or a priority has no spelling but withdraw', as
     });
   }
 });
+
+test('workflow status text names the project allowed through an install hold', async () => {
+  const { host, project } = await firedProject();
+  const log = spyOn(console, 'log').mockImplementation(() => undefined);
+  const printed = () => log.mock.calls.map(call => call.map(String).join(' ')).join('\n');
+  try {
+    const set = await holdOp(host, 'holdSet', { install: true });
+    expect(set.status).toBe(0);
+
+    // With the install hold alone the text names the hold and prints no allow.
+    log.mockClear();
+    await workflowStatusCommand(host, project, { all: true });
+    expect(printed()).toContain('Holds: the hold on the install');
+    expect(printed()).not.toContain('Allowed:');
+
+    const allow = await holdOp(host, 'holdAllow', { project: 'portable' });
+    expect(allow.status).toBe(0);
+
+    log.mockClear();
+    await workflowStatusCommand(host, project, { all: true });
+    expect(printed()).toContain('Holds: the hold on the install');
+    expect(printed()).toContain('Allowed: project portable through the hold on the install');
+  } finally {
+    log.mockRestore();
+  }
+});
