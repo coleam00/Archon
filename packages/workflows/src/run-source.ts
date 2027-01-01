@@ -209,15 +209,10 @@ export async function withCapturedSource<T>(
 /**
  * The graph a run must continue with, read from the source IT recorded.
  *
- * Every continuation surface goes through here — `archon workflow resume`, `answer`,
- * and the console Resume button. That is the point. Before this
- * existed each surface discovered the graph itself and had to remember to pass the
- * capture's roots, and the ones nobody rewrote kept discovering live: the executor then
- * supplied commands and scripts from the frozen capture while the DAG came from whatever
- * the target held now. Editing a workflow between pause and resume silently ran the new
- * graph against the old command bytes.
- *
- * A single entry point makes that unforgettable rather than merely fixed once.
+ * Every continuation surface goes through here: `archon workflow resume`, `answer`, and the
+ * console Resume button. A surface that discovered the graph itself could read the live files
+ * while the executor takes commands and scripts from the frozen capture, so an edit between pause
+ * and resume would silently run the new graph against the old command bytes.
  *
  * Returns `undefined` only for a run created before captures existed — nothing recorded,
  * so the caller keeps its old live behavior. THROWS when a run recorded a source that
