@@ -117,11 +117,11 @@ async function announceItemStart(
   if (runId === null) {
     if (state.status !== 'pending') return;
     const start = { workflow, hostId: null, codebaseId: null, startId: null, start: state };
-    return announceWaitStart(host.deps.store, { kind: 'pending', ...start }, json);
+    return announceWaitStart(host, { kind: 'pending', ...start }, json);
   }
   const target = await readRunTarget(host, runId);
   if (target.kind === 'queued' || target.kind === 'pending')
-    await announceWaitStart(host.deps.store, target, json);
+    await announceWaitStart(host, target, json);
 }
 
 /** What `workflow wait <run-id>` ends with for a start where this one stood. */

@@ -6,7 +6,7 @@ import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run
 import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
-import { queuedStartJson, queuedStartLines } from './queued-start-text';
+import { queuedStartLines } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 
@@ -273,7 +273,6 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
       );
       expect(text.includes('1 of 1 held by')).toBe(slot !== free);
     }
-  expect(queuedStartJson({ ...QUEUED_START, holds: [hold] }).holds).toEqual([hold]);
 });
 
 test('a queued start says what it queued behind only while no holder of its slot is that', () => {
@@ -329,7 +328,6 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     expect(text).toContain('archon hold withdraw --run holder --set-id set-1');
     expect(text).not.toContain('elsewhere');
   }
-  expect(queuedStartJson({ ...queued, runHolds: [runHold] }).run_holds).toEqual([runHold]);
 });
 
 test('a resume names each sub-run on another host it waits for, and what to do about a quiet one', async () => {

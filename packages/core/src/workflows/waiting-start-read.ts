@@ -1,6 +1,7 @@
 /**
- * What a start that waits is kept by, read now, and the start as a read by its id answers
- * (`runGet`): it has the id its run will have and no run yet.
+ * What a start that waits is kept by, read now (`readWaitingStart`), and the one JSON document of
+ * such a start (`waitingStartDocument`), for `runGet` and `archon workflow wait --json`: it has the
+ * id its run will have and no run yet.
  */
 import { readSlot } from '@archon/workflows/capacity-wait';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
@@ -13,7 +14,7 @@ import {
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
-import type { UnpreparedStart } from './start-state';
+import type { StartInWait, UnpreparedStart } from './start-state';
 
 /** The store reads that find a queued start and what it waits for. */
 export type QueuedStartRead =
@@ -120,13 +121,26 @@ export const waitingStartSchema = z
 export type WaitingStartDocument = z.infer<typeof waitingStartSchema>;
 
 /** A start that waits, with what was read of a queued one. */
-export type WaitingStartRead =
-  ({ kind: 'queued' } & QueuedStart) | ({ kind: 'pending'; startId: string } & UnpreparedStart);
+export type WaitingStartRead<Id extends string | null = string | null> =
+  ({ kind: 'queued' } & QueuedStart) | ({ kind: 'pending' } & UnpreparedStart<Id>);
 
-export function waitingStartDocument(
-  start: WaitingStartRead,
+/** The start `start` with what keeps it now. */
+export async function readWaitingStart<Id extends string | null>(
+  store: Parameters<typeof readQueuedStart>[0],
+  start: StartInWait<Id>
+): Promise<WaitingStartRead<Id>> {
+  return start.kind === 'pending'
+    ? start
+    : { kind: 'queued', ...(await readQueuedStart(store, start.request)) };
+}
+
+type DocumentOf<Status> = Extract<WaitingStartDocument, { status: Status }>;
+
+/** `id` is null only for a start an older binary recorded without one, which no id reads. */
+export function waitingStartDocument<Id extends string | null>(
+  start: WaitingStartRead<Id>,
   project: ListedProject | null
-): WaitingStartDocument {
+): DocumentOf<'queued'> | (Omit<DocumentOf<'pending'>, 'id'> & { id: Id }) {
   if (start.kind === 'pending') {
     const { receiptId, bindingId, preparing, problem } = start.start;
     return {

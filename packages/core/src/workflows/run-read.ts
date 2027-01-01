@@ -19,7 +19,7 @@ import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import { getTerminalRecord } from '@archon/workflows/terminal-record';
 import { runThroughput } from '@archon/workflows/throughput';
-import { readListedProjects } from '../operations/listed-projects';
+import { readListedProject } from '../operations/listed-projects';
 import { observeRunOwner } from '../services/run-attention-watch';
 import type { WorkflowHostRecordsReader } from './host-store';
 import {
@@ -30,7 +30,7 @@ import {
   runCheckoutPath,
 } from './run-facts';
 import { type NamedRun, readNamedRun } from './start-state';
-import { readQueuedStart, type WaitingStartRead } from './waiting-start-read';
+import { readWaitingStart, type WaitingStartRead } from './waiting-start-read';
 
 export interface RunReadDeps {
   store: WorkflowStoreReader;
@@ -41,7 +41,7 @@ export interface RunReadDeps {
 /** What a full id names, read whole. `needs` is what the run's text words, beside its items. */
 export type NamedRunRead =
   | { kind: 'run'; read: RunRead; needs: RunNeeds }
-  | { kind: 'start'; start: WaitingStartRead; project: ListedProject | null }
+  | { kind: 'start'; start: WaitingStartRead<string>; project: ListedProject | null }
   | Extract<NamedRun, { kind: 'missing' }>;
 
 /** Reads what an id names. A surface holds one over its stores. */
@@ -128,21 +128,16 @@ async function readNamed(
 }
 
 export function runReader({ store, isolation, codebases }: RunReadDeps): RunReader {
-  const projectOf = async (codebaseId: string | null): Promise<ListedProject | null> => {
-    const found = await readListedProjects(codebases, undefined);
-    return found.ok ? found.projects.of(codebaseId) : null;
-  };
   return {
     async read(id, { throughput = false } = {}) {
       const named = await readNamed(store, id);
       if (named.kind === 'missing') return named;
-      if (named.kind !== 'run') {
-        const start =
-          named.kind === 'pending'
-            ? named
-            : { kind: named.kind, ...(await readQueuedStart(store, named.request)) };
-        return { kind: 'start', start, project: await projectOf(named.codebaseId) };
-      }
+      if (named.kind !== 'run')
+        return {
+          kind: 'start',
+          start: await readWaitingStart(store, named),
+          project: await readListedProject(codebases, named.codebaseId),
+        };
       const { run } = named;
       const history = await readHistory(store, run, throughput);
       const [owner = null] = await observeRunOwners(
@@ -155,7 +150,7 @@ export function runReader({ store, isolation, codebases }: RunReadDeps): RunRead
         ...history,
         owner,
         usage: await readRunUsageReport(store, run),
-        project: await projectOf(run.codebase_id),
+        project: await readListedProject(codebases, run.codebase_id),
         attentionItems: attentionItemsOf(needs),
         capacityWait: await readCapacityWaitNow(store, run),
         wayOn: await optionalFact(run.id, 'way_on', async () =>

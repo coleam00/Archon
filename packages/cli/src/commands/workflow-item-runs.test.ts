@@ -19,7 +19,6 @@ import {
   returnStart,
 } from '../test-support/queued-start-fixture';
 import { answered } from '../test-support/answered';
-import { queuedStartJson } from './queued-start-text';
 import { workflowWaitItemCommand } from './workflow-item-runs';
 
 type ItemRunRow =
@@ -202,7 +201,7 @@ describe('wait --item', () => {
       expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toEqual({
         ...queued,
         result: 'waiting',
-        start: queuedStartJson(QUEUED_START),
+        start: expect.objectContaining({ kind: 'start', id, status: 'queued', workflow: 'plan' }),
       });
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: true,
@@ -252,7 +251,7 @@ describe('wait --item', () => {
       expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toMatchObject({
         runId: null,
         observedStatus: 'pending',
-        start: { workflow_name: 'plan', receipt_id: RETURNED_START.receiptId },
+        start: { kind: 'start', id: null, workflow: 'plan', ...RETURNED_START },
       });
       expect(JSON.parse(firstJsonPayload(stdoutSpy)).results).toEqual([
         {
