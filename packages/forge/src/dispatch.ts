@@ -252,8 +252,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   } catch (error) {
     return { response: errorResponse(request, discoveryFailure(error)), plugin: null };
   }
-  const repository = host ?? '';
-  const hosts = dispatchHosts(discovery, request, repository);
+  const hosts = dispatchHosts(discovery, request, host ?? '');
   const unbound =
     request.op === 'resolve' ? undefined : unboundClaim(discovery, requestRepo(request));
   if (unbound) return { response: errorResponse(request, unbound), plugin: null };
