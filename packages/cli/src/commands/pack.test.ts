@@ -605,6 +605,8 @@ describe('archon pack bindings', () => {
   it.each([
     [{ only: 'nope' }, "--only names 'nope'"],
     [{ repo: 'acme/widgets' }, '--repo must be <host>/<owner>/<name>'],
+    [{ repo: 'nas.example:0/acme/widgets' }, 'nas.example:0'],
+    [{ repo: 'nas.example:65536/acme/widgets' }, '65536'],
   ])('refuses %p', async (extra, reason) => {
     await writePack(DECLARATION);
     await expect(packCommand('bindings', ['fixture'], options(extra))).rejects.toThrow(reason);
@@ -646,6 +648,28 @@ describe('archon pack bindings', () => {
     // The default folder keeps the refusal to replace a file, and --force.
     await expect(run()).rejects.toThrow('Refusing to overwrite');
     await run({ force: true });
+  });
+
+  // --cwd is left out, so each row passes only when the checkout's remote matches the host.
+  it.each([
+    ['nas.example:3864', 'https://nas.example:3864/acme/widgets.git', 'nas.example:3864'],
+    ['nas.example:03864', 'https://nas.example:3864/acme/widgets.git', 'nas.example:3864'],
+    ['nas.example:443', 'https://nas.example:443/acme/widgets.git', 'nas.example'],
+    // Without a port the host keeps its spelling: the names of files already written hold it.
+    ['NAS.example', 'https://nas.example/acme/widgets.git', 'NAS.example'],
+  ])('binds --repo host %s in a checkout of %s as %s', async (host, origin, expected) => {
+    await writePack(DECLARATION);
+    git(cwd, 'init', '-q');
+    git(cwd, 'remote', 'add', 'origin', origin);
+    await inDirectory(cwd, () =>
+      packCommand(
+        'bindings',
+        ['fixture'],
+        options({ repo: `${host}/acme/widgets`, cwd: undefined, only: 'sweep' })
+      )
+    );
+    const { pack } = triggerConfigSchema.parse(await readJson(await fileFor('sweep')));
+    expect(pack?.repository).toBe(`${expected}/acme/widgets`);
   });
 
   it("reads a checkout on the forge's alternate SSH address as its repository, through the CLI", async () => {
