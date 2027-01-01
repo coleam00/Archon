@@ -84,18 +84,23 @@ export const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   '.sql',
 ]);
 
+/** The one MIME cleanup: the type the upload rule checks is the type an attachment is stored with. */
+function normalizeUploadMime(mimeType: string): string {
+  return (mimeType.split(';')[0] ?? '').trim().toLowerCase() || 'application/octet-stream';
+}
+
 /**
  * Returns true if the file is allowed for upload. The console's `isAcceptedFileType`
  * restates this rule; `scripts/upload-rules-conformance.test.ts` holds the two together.
  */
 export function isAllowedUploadType(mimeType: string, fileName: string): boolean {
-  const mime = (mimeType.split(';')[0] ?? '').trim().toLowerCase();
+  const mime = normalizeUploadMime(mimeType);
   // All text/* types are acceptable (covers .md, .py, .rs, .go, .sh, .yaml, etc.)
   if (mime.startsWith('text/')) return true;
   if (ALLOWED_UPLOAD_BINARY_MIME_TYPES.has(mime)) return true;
   // Code and config files arrive with no type or an `application/*` one: the browser
   // picks it, or the multipart parser guesses it from the name. The extension decides.
-  if (mime && !mime.startsWith('application/')) return false;
+  if (!mime.startsWith('application/')) return false;
   const dotIndex = fileName.lastIndexOf('.');
   return dotIndex !== -1 && ALLOWED_UPLOAD_EXTENSIONS.has(fileName.slice(dotIndex).toLowerCase());
 }
@@ -147,12 +152,10 @@ export async function persistUploadedFiles(
       const safeName = basename(entry.name).replace(/[^a-zA-Z0-9._-]/g, '_');
       const filePath = join(uploadDir, `${fileId}_${safeName}`);
       await writeFile(filePath, Buffer.from(await entry.arrayBuffer()));
-      const normalizedMime =
-        entry.type.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
       savedFiles.push({
         path: filePath,
         name: safeName || fileId,
-        mimeType: normalizedMime,
+        mimeType: normalizeUploadMime(entry.type),
         size: entry.size,
       });
     }

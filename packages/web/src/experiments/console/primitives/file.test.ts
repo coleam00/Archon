@@ -9,7 +9,7 @@ describe('isAcceptedFileType agrees with the server', () => {
     ['logo.svg', 'image/svg+xml', false],
     ['p.heic', 'image/heic', false],
     ['a.bmp', 'image/bmp', false],
-    ['a.yaml', 'application/yaml', true],
+    ['a.yaml', 'application/x-yaml', true],
     ['a.toml', 'application/toml', true],
     ['a.sh', 'application/x-sh', true],
     ['a.yaml', '', true],
@@ -24,7 +24,7 @@ describe('isAcceptedFileType agrees with the server', () => {
 });
 
 describe('isAcceptedFileType', () => {
-  test('accepts by MIME — text/*, image/*, pdf, json', () => {
+  test('accepts by MIME — text/*, the listed image types, pdf, json', () => {
     expect(isAcceptedFileType(file('a', 'text/plain'))).toBe(true);
     expect(isAcceptedFileType(file('a', 'image/png'))).toBe(true);
     expect(isAcceptedFileType(file('a', 'application/pdf'))).toBe(true);
@@ -42,7 +42,7 @@ describe('isAcceptedFileType', () => {
     expect(isAcceptedFileType(file('binary.exe'))).toBe(false);
   });
 
-  test('rejects no-extension files and dotfiles', () => {
+  test('rejects no-extension files and dotfiles with an unlisted extension', () => {
     expect(isAcceptedFileType(file('Makefile'))).toBe(false);
     expect(isAcceptedFileType(file('.gitignore'))).toBe(false);
   });

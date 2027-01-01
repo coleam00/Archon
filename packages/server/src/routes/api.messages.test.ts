@@ -1,5 +1,7 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
-import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import { SSEStreamingApi } from 'hono/streaming';
@@ -412,13 +414,14 @@ describe('POST /api/conversations/:id/message', () => {
     expect(mockAddMessage).not.toHaveBeenCalled();
   });
 
-  // The console's file.test.ts holds the same rows. A FormData part with no type goes out
-  // as application/octet-stream, as a browser sends it, and the parser may guess another.
+  // scripts/upload-rules-conformance.test.ts compares the console's rule with this one.
+  // A FormData part with no type goes out as application/octet-stream, as a browser sends
+  // it, and the parser may guess another.
   test.each([
     ['logo.svg', 'image/svg+xml', 400],
     ['p.heic', 'image/heic', 400],
     ['a.bmp', 'image/bmp', 400],
-    ['a.yaml', 'application/yaml', 200],
+    ['a.yaml', 'application/x-yaml', 200],
     ['a.toml', 'application/toml', 200],
     ['a.sh', 'application/x-sh', 200],
     ['a.yaml', '', 200],
@@ -441,6 +444,23 @@ describe('POST /api/conversations/:id/message', () => {
       body: form,
     });
     expect(response.status).toBe(status);
+  });
+
+  test('refuses the whole send when a later file has an unsupported type', async () => {
+    mockFindConversationByPlatformId.mockResolvedValue(null);
+    const { app } = makeApp();
+    const form = new FormData();
+    form.set('message', 'Hello');
+    form.append('files', new File(['hello'], 'file.txt', { type: 'text/plain' }));
+    form.append('files', new File(['x'], 'p.heic', { type: 'image/heic' }));
+    const response = await app.request('/api/conversations/web-test-mixed/message', {
+      method: 'POST',
+      body: form,
+    });
+    expect(response.status).toBe(400);
+    expect(existsSync(join(getArchonHome(), 'artifacts', 'uploads', 'web-test-mixed'))).toBe(false);
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockAddMessage).not.toHaveBeenCalled();
   });
 
   test('persists the user message to the conversation it was sent to', async () => {
