@@ -12,26 +12,19 @@ import type {
   ResourceStartRequestInspection,
 } from '@archon/workflows/resource-start-store';
 import type { WithdrawnItemStart } from '@archon/workflows/schemas/item-held-start';
-import {
-  CLAIMABLE_START_BINDING_STATUSES,
-  readResourceStartOrigin,
-} from '@archon/workflows/schemas/resource-start';
+import { readResourceStartOrigin } from '@archon/workflows/schemas/resource-start';
 import type { StartPlace } from '../workflows/start-project';
-import { getDatabase, getDialect } from './connection';
+import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
-import { answererColumns } from './item-act';
-import { dropAnsweredRefusal } from './item-stops';
 import { getItem } from './items';
 import { keptMessage, settleKeptMessages } from './kept-messages';
 import { isNotAUuid } from './not-a-uuid';
 import { refusedMessagesUpTo } from './refused-starts';
-import type { TransactionQuery } from './resource-slots';
-import { retryingReceiptSql } from './retry-chain';
-import { sqlInList } from './sql-in-list';
 import { takeRefusedStartTurn } from './take-turn';
 import { storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { readableLaunch } from './unreadable-queue';
+import { closeWithdrawnBinding } from './withdraw-binding';
 
 async function withdrawQueuedResourceStart(id: string): Promise<QueuedWithdrawal | null> {
   try {
@@ -79,44 +72,6 @@ async function withdrawStartBinding({
     if (withdrawn && from === 'refused') await settleKeptMessages(query, receiptId);
     return withdrawn;
   });
-}
-
-/**
- * The write that withdraws a binding, in the caller's transaction; for a refused one, after its
- * turn (`takeRefusedStartTurn`).
- */
-async function closeWithdrawnBinding(
-  query: TransactionQuery,
-  { receiptId, bindingId, from, act }: BindingWithdrawal
-): Promise<boolean> {
-  const now = getDialect().now();
-  const params: unknown[] = [
-    receiptId,
-    bindingId,
-    act.via,
-    ...answererColumns(act),
-    act.fromRun?.runId ?? null,
-    act.fromRun?.nodePath ?? null,
-  ];
-  const [cleared, inPhase] =
-    from === 'refused'
-      ? ['', `b.preparation_status = 'rejected' AND NOT EXISTS (${retryingReceiptSql})`]
-      : [
-          ', preparation_error = NULL',
-          `b.preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
-        ];
-  const withdrawn = await query(
-    `UPDATE remote_agent_start_receipt_bindings AS b
-        SET preparation_status = 'complete', withdrawn_at = ${now}, withdrawn_via = $3,
-            withdrawn_by_declared = $4, withdrawn_by_user_id = $5, withdrawn_by_proof = $6,
-            withdrawn_from_run_id = $7, withdrawn_from_node_path = $8,
-            preparation_owner = NULL, preparation_process = NULL${cleared}, updated_at = ${now}
-      WHERE b.receipt_id = $1 AND b.binding_id = $2 AND ${inPhase}`,
-    params
-  );
-  if (withdrawn.rowCount !== 1) return false;
-  if (from === 'refused') await dropAnsweredRefusal(query, { receiptId, bindingId });
-  return true;
 }
 
 interface WithdrawnRow {

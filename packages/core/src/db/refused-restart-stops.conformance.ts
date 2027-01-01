@@ -139,6 +139,10 @@ export function describeSqlRefusedRestartStopConformance(
       const failures: Record<string, string> = {};
       const standingOn = async (key: string) =>
         (await store.listRefusedStarts(key)).map(start => start.receiptId);
+      const stopNames = async (runId: string) =>
+        (readItemStopped((await store.getWorkflowRun(runId))?.metadata ?? {})?.refused ?? []).map(
+          refusal => refusal.receiptId
+        );
       for (const [key, close] of Object.entries(closedBy)) {
         const failed = await failOnItem(harness, 'build', key);
         failures[key] = failed;
@@ -150,7 +154,10 @@ export function describeSqlRefusedRestartStopConformance(
         });
         const restart = await refuseRestart(harness, failed, key);
         expect((await standingOn(key)).sort(), key).toEqual([identity.receiptId, restart].sort());
+        expect((await stopNames(failed)).sort(), key).toEqual([identity.receiptId, restart].sort());
         await close(key, (await store.getWorkflowRun(failed))?.item_id ?? '');
+        // Its own record, which the run's page and the item read print, names it no longer either.
+        expect(await stopNames(failed), key).toEqual([identity.receiptId]);
         // Work opens the item again, so nothing is hidden by its end alone.
         await createOnItem(harness, 'deploy', key);
         expect(await standingOn(key), key).toEqual([identity.receiptId]);

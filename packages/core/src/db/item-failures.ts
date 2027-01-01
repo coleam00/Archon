@@ -23,6 +23,7 @@ import { retryingReceiptSql } from './retry-chain';
 import { runsOfOneFailure } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { takeRefusedStartTurn } from './take-turn';
+import { closeWithdrawnBinding } from './withdraw-binding';
 import { normalizeMetadata } from './workflow-run-normalization';
 
 /** The stored `run_failed` value that says a failure ended, as `recordedText` reads it. */
@@ -226,18 +227,11 @@ async function closeRefusedRestarts(
       WHERE ${where} AND remote_agent_workflow_runs.id IN (${named})`,
     all
   );
-  const now = getDialect().now();
-  for (const { repairs, ...start } of restarts) {
-    if (!rows.some(({ id }) => repairs.has(id))) continue;
-    await takeRefusedStartTurn(query, start);
-    await query(
-      `UPDATE remote_agent_start_receipt_bindings AS b
-          SET preparation_status = 'complete', withdrawn_at = ${now}, updated_at = ${now}
-        WHERE b.receipt_id = $1 AND b.binding_id = $2 AND b.preparation_status = 'rejected'
-          AND NOT EXISTS (${retryingReceiptSql})`,
-      [start.receiptId, start.bindingId]
-    );
-  }
+  const closing = restarts.filter(({ repairs }) => rows.some(({ id }) => repairs.has(id)));
+  // Every turn before the first withdrawal, which locks the failed run (`takeRefusedRestartTurns`).
+  for (const start of closing) await takeRefusedStartTurn(query, start);
+  for (const { receiptId, bindingId } of closing)
+    await closeWithdrawnBinding(query, { receiptId, bindingId, from: 'refused', act: null });
 }
 
 /**
