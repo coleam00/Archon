@@ -103,6 +103,7 @@ export function detailRun(over: Partial<DetailRun> = {}): DetailRun {
     continued_from_run_id: null,
     adopted_by: [],
     current_item: null,
+    attention_items: [],
     nodes: [],
     known_paths: [],
     ...over,

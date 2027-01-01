@@ -48,6 +48,7 @@ import { ownerLostRun } from './owner-lost-text';
 import { ownerLostAnswer } from './stuck-run';
 import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
 import { stateProjectKeySchema } from './state-document-store';
+import type { RunOwnerObservation } from './schemas/workflow-run-listing';
 import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
@@ -622,6 +623,47 @@ function blockingRunIds(run: WorkflowRun): readonly string[] {
 }
 
 /**
+ * `source` with the owners a surface already observed: `owners` answers for each run it has, null
+ * included, so no owner is probed twice and what the surface says of an owner agrees with the
+ * items it reads. Any other run's owner is observed as `source` observes it.
+ */
+export function withObservedOwners<Source extends AttentionQueueSource>(
+  source: Source,
+  owners: ReadonlyMap<string, RunOwnerObservation | null>
+): Source {
+  const { ownerLost } = source;
+  if (ownerLost === undefined) return source;
+  return {
+    ...source,
+    ownerLost: {
+      ...ownerLost,
+      observe: async run => {
+        const observed = owners.get(run.id);
+        return observed === undefined ? ownerLost.observe(run) : observed;
+      },
+    },
+  };
+}
+
+/**
+ * What `run` itself needs, as the list judges it: that its owner is gone, or that its process on
+ * another host went quiet, or else the items of its row (`attentionQueueItemsForRun`). It never
+ * answers with a sub-run's item, so a surface that describes one run reads it here. Claims are
+ * not attached. When nobody could read whether its process is elsewhere, a degraded entry comes
+ * first.
+ */
+export async function readRunOwnItems(
+  source: AttentionQueueSource,
+  run: WorkflowRun
+): Promise<AttentionRead<RunAttentionQueueItem>[]> {
+  const lost = (await lostOwnersOf(source, [run])).get(run.id);
+  if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
+  const elsewhere = await ownerElsewhereItems(source, source.ownerLost, [run]);
+  if (splitAttentionRead(elsewhere).values.length > 0) return elsewhere;
+  return [...elsewhere, ...(await attentionQueueItemsForRun(source, run))];
+}
+
+/**
  * The items a run stands for, none when it has no queue item. A parent blocked on sub-runs
  * stands for the first of them that is an item, by the walk `workflow wait` uses, or else for
  * the first whose owner is gone or, on another host, quiet. Each run is judged as the list
@@ -631,13 +673,7 @@ async function runQueueItems(
   source: AttentionQueueSource,
   run: WorkflowRun
 ): Promise<RunAttentionQueueItem[]> {
-  const lost = (await lostOwnersOf(source, [run])).get(run.id);
-  if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
-  const [elsewhere] = splitAttentionRead(
-    await ownerElsewhereItems(source, source.ownerLost, [run])
-  ).values;
-  if (elsewhere !== undefined) return [elsewhere];
-  const own = await attentionQueueItemsForRun(source, run);
+  const own = splitAttentionRead(await readRunOwnItems(source, run)).values;
   if (own.length > 0) return own;
   const resolution = await resolveRunAttention(source.store, run);
   if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];

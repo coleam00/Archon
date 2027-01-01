@@ -255,7 +255,7 @@ export function commandBodies(
 
 type RunState = { status: WorkflowRunStatus; metadata: Record<string, unknown> };
 
-/** Run states whose attention the CLI prints through `runAttentionLines`, by name. */
+/** Run states whose attention the CLI prints through `runNeedLines`, by name. */
 export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
   [
     'a run an older version paused at an approval gate',

@@ -4,7 +4,8 @@
  */
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { lostRunOf, observeRunOwner } from '@archon/core/services/run-attention-watch';
-import { eventWaitRef } from '@archon/workflows/attention-queue';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { eventWaitRef, withObservedOwners } from '@archon/workflows/attention-queue';
 import type { CliReaders } from '../utils/command-host';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
 import {
@@ -12,6 +13,7 @@ import {
   ownerLostRun,
   waitsOnLostText,
 } from '@archon/workflows/owner-lost-text';
+import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
   DashboardWorkflowRun,
@@ -20,7 +22,6 @@ import type {
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { buildNodeSummaries, fetchVerboseEvents } from './workflow-node-summaries';
-import { readRunInspectContext, type RunInspectContext } from './workflow-inspect-attention';
 import { printStatusRun } from './workflow-inspect';
 import type { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -79,11 +80,13 @@ export function lostOnly(
 async function ownerText(
   host: CliReaders,
   run: WorkflowRun,
-  owner: RunOwnerObservation | null | undefined
+  owner: RunOwnerObservation | null | undefined,
+  needs: RunNeeds
 ): Promise<string | undefined> {
   if (owner !== 'unreachable') return owner ?? undefined;
   try {
-    const lost = ownerLostRun(await lostRunOf(host.deps.store, run));
+    const isOwn = needs.items.some(item => item.kind === 'owner_lost');
+    const lost = ownerLostRun(isOwn ? run : await lostRunOf(host.deps.store, run));
     const waits = lost.id === run.id ? '' : `${waitsOnLostText(lost)}; `;
     return `${owner} — ${waits}${ownerLostMovesText(lost)}`;
   } catch (error) {
@@ -173,16 +176,13 @@ export async function printStatusText(
   }
 
   console.log(`\nActive workflows (${runs.length}):\n`);
+  const source = withObservedOwners(
+    attentionQueueSource(host.deps.store, host.records.isolation),
+    owners
+  );
   for (const run of runs) {
-    const observation = owners.get(run.id);
-    const owner = await ownerText(host, run, observation);
-    let inspect: RunInspectContext | null;
-    try {
-      inspect = await readRunInspectContext(host, run, observation);
-    } catch (error) {
-      getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_status_inspect_failed');
-      inspect = null;
-    }
-    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner, inspect);
+    const needs = await readRunNeeds(source, run);
+    const owner = await ownerText(host, run, owners.get(run.id), needs);
+    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner, needs);
   }
 }

@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
-import { runAttentionLines } from './attention-text';
 import { checkoutInUseMessage } from './checkout-in-use-message';
 import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
@@ -19,6 +18,8 @@ import {
   pauseAnswerProblems,
   printedAnswers,
 } from './pause-answer-fixtures';
+import { rowNeeds } from './run-needs';
+import { runNeedLines } from './run-needs-text';
 import { isWorkflowWaitContext } from './schemas/run-wait';
 import { runAttention, type WorkflowRun } from './schemas/workflow-run';
 
@@ -31,7 +32,10 @@ function pauseNotice(run: WorkflowRun): string {
 }
 
 const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
-  ['run detail', run => runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n')],
+  [
+    'run detail',
+    run => runNeedLines(CLI_WORKFLOW_SURFACE, run, rowNeeds(run), { subRuns: 'always' }).join('\n'),
+  ],
   ['pause notice', pauseNotice],
   [
     'checkout in use',

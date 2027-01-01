@@ -2,20 +2,24 @@ import { readContinuationGiveUp, type ContinuationGiveUp } from './schemas/conti
 import type { QueuedRunAttention, WorkflowRun } from './schemas/workflow-run';
 import { resumeCursorMatches } from './store/continuation-cursors';
 import { checkoutGoneAdvice } from './store/errors';
-import { spellRunCommand, CLI_WORKFLOW_SURFACE } from './deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand, type WorkflowCommandSurface } from './deps';
 
 /**
  * A paused run a continuation host stopped resuming: for a checkout that is gone, until a
  * resume clears the record; for an unreadable source, while it is still at the continuation
  * the host gave up on (`readContinuationGiveUp`), since a later pause makes that record inert.
+ * The queue's item is spelled for the CLI; a view of the run passes its own `surface`.
  */
-export function givenUpAttention(run: WorkflowRun): QueuedRunAttention | undefined {
+export function givenUpAttention(
+  run: WorkflowRun,
+  surface: WorkflowCommandSurface = CLI_WORKFLOW_SURFACE
+): Extract<QueuedRunAttention, { kind: 'unreadable' }> | undefined {
   const givenUp = openGiveUp(run);
   if (givenUp === undefined) return undefined;
   const advice =
     givenUp.reason === 'checkout_gone'
       ? checkoutGoneAdvice(run)
-      : `${RESUME_WHERE_READABLE} with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`;
+      : `${RESUME_WHERE_READABLE} with ${spellRunCommand(surface, 'resume', run.id)}, or abandon it with ${spellRunCommand(surface, 'abandon', run.id)}.`;
   return {
     kind: 'unreadable',
     runId: run.id,
