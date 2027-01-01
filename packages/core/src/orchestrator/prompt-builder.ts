@@ -386,10 +386,19 @@ This conversation ends with your reply, so no project chosen in it lasts. Genera
 
 ${needsProject ? 'Before launching or managing runs, tell the user to choose a registered project that way.' : ambiguous}`;
   }
+  if (!projectName && channel === 'tools') {
+    const start = operatorDeclarations.runStart.name;
+    return `## Project Selection
+
+This conversation has no project and needs none to answer questions, or to read and manage runs. A read without \`project\` covers every project.
+- A start names its project. When it is unclear which one the user means, ask. Name the project in your reply.
+- Available Workflows lists only what every project has. A project can have workflows of its own: when the user names one that is not listed, pass that exact name and the project to \`${start}\`, which refuses an unknown one. When the user asks which workflows a project has, say that this conversation does not list the project's own.
+- When something needs a conversation with a project, say so and name the way on: a conversation of that project (in the console, the project's Chat tab), or \`/setproject <name>\`, which the user submits here to move this conversation into the project.`;
+  }
   return `## Project Selection
 
 Ask the user to submit \`/setproject <name>\` in this conversation or thread to persist its active project and enable project run management. Registration alone does not bind the conversation. General questions work without a project.
-${needsProject ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>.' : ambiguous}`;
+${needsProject ? 'Before launching or managing runs, ask the user to select a registered project with /setproject <name>, or to use a conversation of that project (in the console, its Chat tab).' : ambiguous}`;
 }
 
 /**
