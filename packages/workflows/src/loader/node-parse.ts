@@ -6,6 +6,7 @@ import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';
 import type { NodeLoadProblem } from '../schemas/workflow';
+import { nodeProblemsText } from './node-problems';
 import { getLog } from './log';
 import { collectUnknownNodeKeys, nodeIdForMessages } from './parse-warnings';
 
@@ -193,7 +194,7 @@ export function parseDagNodes(
   if (nodes.length !== rawNodes.length) {
     getLog().debug({ filename, validationErrors }, 'dag_node_validation_failed');
     return {
-      error: `DAG node validation failed: ${validationErrors.map(p => p.message).join('; ')}`,
+      error: `DAG node validation failed: ${nodeProblemsText(validationErrors)}`,
       problems: validationErrors,
     };
   }

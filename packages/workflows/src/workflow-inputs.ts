@@ -29,7 +29,7 @@
  */
 import type { WorkflowDefinition, WorkflowInputSpec } from './schemas/workflow';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
-import type { JsonValue } from './output-ref';
+import type { InputDeclaration, JsonValue } from './output-ref';
 import { packSettingsKey } from './pack-key';
 
 /** A workflow's declared `inputs:` block, or undefined when it declares none. */
@@ -40,6 +40,16 @@ export function declaredInputNames(
   workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>
 ): string[] {
   return [...Object.keys(workflow.inputs ?? {}), ...Object.keys(workflow.pack?.settings ?? {})];
+}
+
+/** Which `$INPUTS` names a workflow declares, and whether it accepts any other. */
+export function inputDeclaration(
+  workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>
+): InputDeclaration {
+  return {
+    names: [...new Set(declaredInputNames(workflow))],
+    open: workflow.inputs === undefined,
+  };
 }
 
 export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {

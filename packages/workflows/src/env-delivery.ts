@@ -16,7 +16,7 @@ import {
 } from './exec-environment';
 import { execInputReferences, lineAt, refusedInputReferences } from './exec-input-references';
 import { scanEnvironmentReads, type ExecInputSource } from './exec-input-validation';
-import { unknownInputMessage } from './output-ref';
+import { missingInputMessage, type InputDeclaration } from './output-ref';
 import { currentNodeScratchDir } from './workflow-variables';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { inputEnvKey, type DagNode } from './schemas';
@@ -56,7 +56,13 @@ export async function buildNodeShellEnvironment(
       ...inputs.env,
       ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs.env) }),
     },
-    { nodeId: node.id, source, names: inputs.names, scratchDir: currentNodeScratchDir() }
+    {
+      nodeId: node.id,
+      source,
+      names: inputs.names,
+      declaration: ctx.inputs.declaration,
+      scratchDir: currentNodeScratchDir(),
+    }
   );
   return {
     ...envVars,
@@ -74,6 +80,8 @@ export interface EnvDeliveryTarget {
    * variables are the run values.
    */
   readonly names: ReadonlyMap<string, string>;
+  /** What the run's workflow declares, for the message about an input without a value. */
+  readonly declaration: InputDeclaration;
   /** This invocation's `$NODE_SCRATCH_DIR`; a delivered file lives and dies with it. */
   readonly scratchDir: string | undefined;
 }
@@ -138,14 +146,19 @@ export async function deliverNodeEnvironment(
  * The load check refuses most of these first. This one also covers a run admitted before that
  * check, a script only the run resolves, and a declared input that has no value in this run.
  */
-function assertInputReferencesDelivered({ nodeId, source, names }: EnvDeliveryTarget): void {
+function assertInputReferencesDelivered({
+  nodeId,
+  source,
+  names,
+  declaration,
+}: EnvDeliveryTarget): void {
   const [refused] = refusedInputReferences(nodeId, source);
   if (refused !== undefined) throw new Error(refused);
   for (const { name, offset } of execInputReferences(source)) {
     if (names.get(inputEnvKey(name)) === name) continue;
     throw new Error(
       `Node '${nodeId}' (${source.label} line ${String(lineAt(source.text, offset))}): ` +
-        unknownInputMessage(name, [...names.values()])
+        missingInputMessage(name, declaration, [...names.values()])
     );
   }
 }

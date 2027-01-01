@@ -70,7 +70,7 @@ function isReached(
       return false;
     }
     if (node.when) {
-      // `ctx.inputs` mirrors the executor's `resolveRunInputs` (#2610): a `when:`
+      // `ctx.inputs` mirrors the executor's `RunDerived.inputs` (#2610): a `when:`
       // referencing `$INPUTS.<name>` branches on the same effective map a real run reads.
       const condition = evaluateCondition(node.when, outputs, ctx.inputs, {
         loopPrevOutputs: ctx.loopPrevOutputs,

@@ -19,7 +19,8 @@ mock.module('@archon/paths', () => ({
 
 // --- Imports (after mocks) ---
 
-import { evaluateCondition, InputRefError } from './condition-evaluator';
+import { evaluateCondition } from './condition-evaluator';
+import { makeInputScope } from './test-utils';
 import { OutputRefError } from './output-ref';
 import { parseWhenAtom, unsupportedWhenReference, whenAtoms } from './when-atom';
 import type { NodeOutput } from './schemas';
@@ -871,40 +872,44 @@ describe('evaluateCondition — $INPUTS refs', () => {
   const noOutputs = new Map<string, NodeOutput>();
 
   it('branches on a supplied input value', () => {
-    const inputs = { mode: 'fast' };
+    const inputs = makeInputScope({ mode: 'fast' });
     expect(evaluateCondition("$INPUTS.mode == 'fast'", noOutputs, inputs).result).toBe(true);
     expect(evaluateCondition("$INPUTS.mode == 'slow'", noOutputs, inputs).result).toBe(false);
     expect(evaluateCondition("$INPUTS.mode != 'slow'", noOutputs, inputs).parsed).toBe(true);
   });
 
   it('supports numeric comparison on an input value', () => {
-    expect(evaluateCondition("$INPUTS.limit > '5'", noOutputs, { limit: '10' }).result).toBe(true);
+    expect(
+      evaluateCondition("$INPUTS.limit > '5'", noOutputs, makeInputScope({ limit: '10' })).result
+    ).toBe(true);
   });
 
   it('combines with node-output refs in a compound expression', () => {
     const outputs = new Map([['gate', makeOutput(JSON.stringify({ verdict: 'go' }))]]);
     expect(
-      evaluateCondition("$INPUTS.mode == 'fast' && $gate.output.verdict == 'go'", outputs, {
-        mode: 'fast',
-      }).result
+      evaluateCondition(
+        "$INPUTS.mode == 'fast' && $gate.output.verdict == 'go'",
+        outputs,
+        makeInputScope({ mode: 'fast' })
+      ).result
     ).toBe(true);
   });
 
   it('resolves an input literally named "output" instead of coincidentally returning empty', () => {
     // Before #2453 defect 1 was fixed, `$INPUTS.output` parsed as node `INPUTS` with no
     // field and resolved to '' — a condition that quietly compared nothing.
-    expect(evaluateCondition("$INPUTS.output == 'v'", noOutputs, { output: 'v' }).result).toBe(
-      true
-    );
+    expect(
+      evaluateCondition("$INPUTS.output == 'v'", noOutputs, makeInputScope({ output: 'v' })).result
+    ).toBe(true);
   });
 
   it('THROWS on an undeclared input rather than resolving to empty', () => {
-    expect(() => evaluateCondition("$INPUTS.mode == ''", noOutputs, { other: 'x' })).toThrow(
-      InputRefError
-    );
-    expect(() => evaluateCondition("$INPUTS.mode == 'fast'", noOutputs, { other: 'x' })).toThrow(
-      /Available inputs: \$INPUTS\.other\./
-    );
+    expect(() =>
+      evaluateCondition("$INPUTS.mode == ''", noOutputs, makeInputScope({ other: 'x' }))
+    ).toThrow("Unknown input '$INPUTS.mode'");
+    expect(() =>
+      evaluateCondition("$INPUTS.mode == 'fast'", noOutputs, makeInputScope({ other: 'x' }))
+    ).toThrow(/Available inputs: \$INPUTS\.other\./);
   });
 
   it('THROWS when the run carries no inputs at all', () => {
@@ -914,9 +919,9 @@ describe('evaluateCondition — $INPUTS refs', () => {
   });
 
   it('offers a did-you-mean hint for a near-miss input name', () => {
-    expect(() => evaluateCondition("$INPUTS.mdoe == 'fast'", noOutputs, { mode: 'fast' })).toThrow(
-      /Did you mean \$INPUTS\.mode\?/
-    );
+    expect(() =>
+      evaluateCondition("$INPUTS.mdoe == 'fast'", noOutputs, makeInputScope({ mode: 'fast' }))
+    ).toThrow(/Did you mean \$INPUTS\.mode\?/);
   });
 });
 
@@ -926,25 +931,33 @@ describe('typed $INPUTS values in when: (#2637)', () => {
   const noOutputs = new Map<string, NodeOutput>();
 
   it('a boolean input matches an unquoted boolean literal', () => {
-    expect(evaluateCondition('$INPUTS.flag == true', noOutputs, { flag: true })).toEqual({
+    expect(
+      evaluateCondition('$INPUTS.flag == true', noOutputs, makeInputScope({ flag: true }))
+    ).toEqual({
       result: true,
       parsed: true,
     });
-    expect(evaluateCondition('$INPUTS.flag == true', noOutputs, { flag: false })).toEqual({
+    expect(
+      evaluateCondition('$INPUTS.flag == true', noOutputs, makeInputScope({ flag: false }))
+    ).toEqual({
       result: false,
       parsed: true,
     });
   });
 
   it('a numeric input compares numerically', () => {
-    expect(evaluateCondition('$INPUTS.count > 2', noOutputs, { count: 3 })).toEqual({
-      result: true,
-      parsed: true,
-    });
+    expect(evaluateCondition('$INPUTS.count > 2', noOutputs, makeInputScope({ count: 3 }))).toEqual(
+      {
+        result: true,
+        parsed: true,
+      }
+    );
   });
 
   it('a null input compares as its canonical text "null", never as empty', () => {
-    expect(evaluateCondition("$INPUTS.v == 'null'", noOutputs, { v: null })).toEqual({
+    expect(
+      evaluateCondition("$INPUTS.v == 'null'", noOutputs, makeInputScope({ v: null }))
+    ).toEqual({
       result: true,
       parsed: true,
     });
@@ -959,7 +972,11 @@ describe('structured $INPUTS values in when: (#2999)', () => {
   it('rejects object-valued inputs, with an actionable error', () => {
     mockLogFn.mockClear();
     expect(() =>
-      evaluateCondition("$INPUTS.route == 'true'", noOutputs, { route: { ready: true } })
+      evaluateCondition(
+        "$INPUTS.route == 'true'",
+        noOutputs,
+        makeInputScope({ route: { ready: true } })
+      )
     ).toThrow(
       "Condition reference '$INPUTS.route' resolved to an object. " +
         "A 'when:' input must be a string, number, boolean, or null; emit a scalar routing field " +
@@ -971,7 +988,7 @@ describe('structured $INPUTS values in when: (#2999)', () => {
   it('rejects array-valued inputs, with an actionable error', () => {
     mockLogFn.mockClear();
     expect(() =>
-      evaluateCondition("$INPUTS.items == 'true'", noOutputs, { items: ['a', 'b'] })
+      evaluateCondition("$INPUTS.items == 'true'", noOutputs, makeInputScope({ items: ['a', 'b'] }))
     ).toThrow(
       "Condition reference '$INPUTS.items' resolved to an array. " +
         "A 'when:' input must be a string, number, boolean, or null; emit a scalar routing field " +
@@ -983,13 +1000,21 @@ describe('structured $INPUTS values in when: (#2999)', () => {
   it('rejects stringify-coincidence comparisons against hand-typed JSON literals', () => {
     mockLogFn.mockClear();
     expect(() =>
-      evaluateCondition('$INPUTS.tags == \'["a","b"]\'', noOutputs, { tags: ['a', 'b'] })
+      evaluateCondition(
+        '$INPUTS.tags == \'["a","b"]\'',
+        noOutputs,
+        makeInputScope({ tags: ['a', 'b'] })
+      )
     ).toThrow("Condition reference '$INPUTS.tags' resolved to an array");
 
     expect(() =>
-      evaluateCondition('$INPUTS.config == \'{"timeout":30}\'', noOutputs, {
-        config: { timeout: 30 },
-      })
+      evaluateCondition(
+        '$INPUTS.config == \'{"timeout":30}\'',
+        noOutputs,
+        makeInputScope({
+          config: { timeout: 30 },
+        })
+      )
     ).toThrow("Condition reference '$INPUTS.config' resolved to an object");
   });
 });

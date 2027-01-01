@@ -72,11 +72,7 @@ export async function evaluateLoopCompletion(
   const timeout = node.timeout ?? 300_000;
   let credentialValues = configCredentialValues(ctx);
   try {
-    const inputEnv = inputEnvVars(
-      node,
-      { ...bindingShellContext(ctx, outputs), loopBodyScopes },
-      ctx.inputs
-    );
+    const inputEnv = inputEnvVars(node, { ...bindingShellContext(ctx, outputs), loopBodyScopes });
     const { listings, previousText, requiredContext, execution } = await prepareProbeData(
       node,
       hydrated,

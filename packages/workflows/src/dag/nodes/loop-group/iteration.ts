@@ -201,6 +201,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     // rejected at load time, so this closure is never actually invoked here.
     runChildWorkflow: ctx.runChildWorkflow,
     workflowRun: ctx.workflowRun,
+    inputs: ctx.inputs,
     workflowName: node.id,
     // A body node's commands and scripts come from the same frozen source as the
     // enclosing run's — the group is part of one workflow, not a separate one. The

@@ -28,8 +28,8 @@
  *     no-silent-drop contract a referenced-but-missing value is a visible failure,
  *     not a silent skip. That covers `$node.output.field` (field not in the
  *     producer's declared schema, or a schemaless node whose output isn't JSON /
- *     lacks the key) via `OutputRefError`, an undeclared `$INPUTS.<name>` via
- *     `InputRefError`, and a present object/array compared as a scalar in either
+ *     lacks the key) via `OutputRefError`, a `$INPUTS.<name>` without a value
+ *     (`resolveInputValue`), and a present object/array compared as a scalar in either
  *     `$node.output.field` or `$INPUTS.<name>`. (A declared-optional-absent field still
  *     resolves to '' and never throws — but a FAILED producer always throws, fielded
  *     or whole-text, #2713 — see `resolveOutputRef` below.)
@@ -43,7 +43,8 @@ import {
   similarNodeIds,
   canonicalValueText,
   outputRefText,
-  type JsonValue,
+  resolveInputValue,
+  type InputScope,
 } from './output-ref';
 import {
   parseWhenExpression,
@@ -135,70 +136,30 @@ function resolveOutputRef(
 }
 
 /**
- * Thrown when a `when:` atom references a `$INPUTS.<name>` this run does not carry.
- *
- * Loud, never `''`: a typo'd input that silently emptied would make the condition
- * quietly false and skip the node — the exact silent-branch failure #2566 removes
- * from the whole-output case. The prompt surface already throws for the same
- * reference (`substituteWorkflowVariables` in workflow-variables.ts); this is the
- * `when:` twin of it, worded the same way so an author sees one message for one
- * mistake regardless of where they made it.
+ * Resolve a `$INPUTS.<name>` reference to this run's input value. An input without a value
+ * throws rather than reading as `''`, which would make the condition quietly false and skip
+ * the node. A present object or array throws too: structured data is not a scalar.
  */
-export class InputRefError extends Error {
-  constructor(
-    /** The referenced input name. Not `name` — `Error.name` is the class tag. */
-    public readonly inputName: string,
-    knownInputs: readonly string[]
-  ) {
-    super(InputRefError.messageFor(inputName, knownInputs));
-    this.name = 'InputRefError';
+function resolveInputRef(name: string, inputs: InputScope | undefined): string {
+  const value = resolveInputValue(name, inputs);
+  if (Array.isArray(value) || (value !== null && typeof value === 'object')) {
+    const actualType = Array.isArray(value) ? 'array' : 'object';
+    throw new Error(
+      `Condition reference '$INPUTS.${name}' resolved to an ${actualType}. ` +
+        "A 'when:' input must be a string, number, boolean, or null; emit a scalar routing field " +
+        'or inspect structured data in a script node.'
+    );
   }
-
-  private static messageFor(name: string, knownInputs: readonly string[]): string {
-    // `similarNodeIds` is the shared did-you-mean ranker; it takes any id-like strings.
-    const hint = similarNodeIds(name, knownInputs);
-    const suffix =
-      hint.length > 0
-        ? ` Did you mean ${hint.map(h => `$INPUTS.${h}`).join(', ')}?`
-        : knownInputs.length > 0
-          ? ` Available inputs: ${knownInputs.map(k => `$INPUTS.${k}`).join(', ')}.`
-          : ' This run has no declared inputs.';
-    return `Unknown input '$INPUTS.${name}'.${suffix}`;
-  }
-}
-
-/**
- * Resolve a `$INPUTS.<name>` reference to this run's input value.
- *
- * Inputs are supplied by a caller's `with:` on a `workflow:` node (or a direct run's
- * `--input`), reach the child as `metadata.inputs`, and are threaded here by the
- * executor. An undeclared name THROWS — see {@link InputRefError}. A present object
- * or array THROWS — under the no-silent-drop contract, comparing structured data
- * as a scalar fails loudly with diagnostic evidence rather than silently stringify-comparing.
- */
-function resolveInputRef(name: string, inputs: Record<string, JsonValue> | undefined): string {
   // Canonical text (#2637): a typed input compares as its deterministic text —
   // `$INPUTS.flag == true` matches a boolean `true` via the unquoted-RHS grammar.
-  if (inputs && Object.hasOwn(inputs, name)) {
-    const value = inputs[name];
-    if (Array.isArray(value) || (value !== null && typeof value === 'object')) {
-      const actualType = Array.isArray(value) ? 'array' : 'object';
-      throw new Error(
-        `Condition reference '$INPUTS.${name}' resolved to an ${actualType}. ` +
-          "A 'when:' input must be a string, number, boolean, or null; emit a scalar routing field " +
-          'or inspect structured data in a script node.'
-      );
-    }
-    return canonicalValueText(value);
-  }
-  throw new InputRefError(name, inputs ? Object.keys(inputs) : []);
+  return canonicalValueText(value);
 }
 
 /** Resolve either kind of atom reference to the string the operator compares. */
 function resolveAtomRef(
   ref: WhenAtomRef,
   nodeOutputs: Map<string, NodeOutput>,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope | undefined,
   loopPrevOutputs: ReadonlyMap<string, NodeOutput> | undefined
 ): string {
   if (ref.kind === 'input') return resolveInputRef(ref.name, inputs);
@@ -220,7 +181,7 @@ function evaluateAtom(
   atom: WhenAtom,
   expr: string,
   nodeOutputs: Map<string, NodeOutput>,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope | undefined,
   loopPrevOutputs: ReadonlyMap<string, NodeOutput> | undefined
 ): boolean {
   const { ref, operator, expected } = atom;
@@ -270,14 +231,14 @@ function evaluateAtom(
  * @param expr - The when: expression string e.g. "$classify.output.type == 'BUG'"
  * @param nodeOutputs - Map of nodeId → NodeOutput for all settled upstream nodes (completed, failed, or skipped)
  * @param inputs - This run's named inputs (#2470), for `$INPUTS.<name>` atoms. Omitted by
- *   callers that carry no inputs; a `$INPUTS.<name>` atom then throws `InputRefError`.
+ *   callers that carry no inputs; a `$INPUTS.<name>` atom then throws.
  * @returns `{ result: boolean; parsed: boolean }` — result is true to run the node, false to skip;
  *   parsed is false when the expression could not be parsed (fail-closed: result defaults to false)
  */
 export function evaluateCondition(
   expr: string,
   nodeOutputs: Map<string, NodeOutput>,
-  inputs?: Record<string, JsonValue>,
+  inputs?: InputScope,
   options?: { loopPrevOutputs?: ReadonlyMap<string, NodeOutput> }
 ): { result: boolean; parsed: boolean } {
   const trimmed = expr.trim();

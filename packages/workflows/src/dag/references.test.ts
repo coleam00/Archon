@@ -16,6 +16,7 @@ import {
   resolveNodeBindings,
   substituteNodeOutputRefs as substituteNodeOutputRefsInScopes,
 } from './references';
+import { makeInputScope } from '../test-utils';
 import { type LoopBodyScope, substituteLoopBodyText } from './loop-scope';
 import {
   makeOutput,
@@ -30,7 +31,8 @@ import {
 
 describe('output reference errors name the reference as written', () => {
   const ctx = (nodeOutputs: Map<string, NodeOutput>): ShellInputContext => ({
-    workflowRun: { id: 'run', user_message: '', metadata: {} },
+    workflowRun: { id: 'run', user_message: '' },
+    inputs: makeInputScope(),
     artifactsDir: '/artifacts',
     stateDir: '/state',
     baseBranch: 'main',
@@ -41,15 +43,15 @@ describe('output reference errors name the reference as written', () => {
   const producer = new Map([['p', makeOutput('completed', '{"a":{}}')]]);
 
   it('whole-value and directive bindings', () => {
-    expect(() =>
-      resolveNodeBindings('c', { v: '$p.output.a.b' }, ctx(producer), undefined)
-    ).toThrow("'$p.output.a.b'");
-    expect(() =>
-      resolveNodeBindings('c', { v: { from: '$p.output.a.b' } }, ctx(producer), undefined)
-    ).toThrow("'$p.output.a.b'");
-    expect(() =>
-      resolveNodeBindings('c', { v: '$ghost.output.a' }, ctx(new Map()), undefined)
-    ).toThrow("'$ghost.output.a'");
+    expect(() => resolveNodeBindings('c', { v: '$p.output.a.b' }, ctx(producer))).toThrow(
+      "'$p.output.a.b'"
+    );
+    expect(() => resolveNodeBindings('c', { v: { from: '$p.output.a.b' } }, ctx(producer))).toThrow(
+      "'$p.output.a.b'"
+    );
+    expect(() => resolveNodeBindings('c', { v: '$ghost.output.a' }, ctx(new Map()))).toThrow(
+      "'$ghost.output.a'"
+    );
   });
 
   // A script node's own binding wins over a composed input of the same name (#5760), so
@@ -70,7 +72,7 @@ describe('output reference errors name the reference as written', () => {
         inputs: { x: { from: '$a.output' } },
       };
       const outputs = new Map([['a', makeOutput(state)]]);
-      expect(inputEnvVars(node, ctx(outputs), undefined).env.INPUTS_X).toBe('local');
+      expect(inputEnvVars(node, ctx(outputs)).env.INPUTS_X).toBe('local');
     }
   );
 
@@ -85,7 +87,7 @@ describe('output reference errors name the reference as written', () => {
         includes: ['use'],
         inputs: { x: '$a.output' },
       };
-      return inputEnvVars(node, ctx(new Map([['a', output]])), undefined).env.INPUTS_X;
+      return inputEnvVars(node, ctx(new Map([['a', output]]))).env.INPUTS_X;
     };
     expect(() => inputOf(makeOutput('skipped'))).toThrow(
       "Node 'use__run' binding 'x' reads '$a.output', but node 'a' did not run"

@@ -123,27 +123,6 @@ function describeUnavailableEnvironmentRead(
   );
 }
 
-/** The `$INPUTS.<name>` references a body may not make: no value reaches them, or no such input. */
-function inputReferenceErrors(
-  workflow: Pick<WorkflowDefinition, 'inputs'>,
-  nodeId: string,
-  source: ExecInputSource,
-  declaredInputs: readonly string[]
-): string[] {
-  const refused = refusedInputReferences(nodeId, source);
-  if (workflow.inputs === undefined) return refused;
-  const declared = declaredInputs.map(name => `'${name}'`).join(', ') || 'none';
-  const undeclared = execInputReferences(source)
-    .filter(({ name, delivered }) => delivered && !declaredInputs.includes(name))
-    .map(
-      ({ name, offset }) =>
-        `Node '${nodeId}' (${source.label} line ${String(lineAt(source.text, offset))}) uses ` +
-        `'$INPUTS.${name}', which the workflow does not declare. Declared inputs: ${declared}. ` +
-        "Correct the name, or declare it under 'inputs:'."
-    );
-  return [...refused, ...undeclared];
-}
-
 function sessionInputEnvironment(inputs: DeclaredInputs): ReadonlyMap<string, string> {
   return new Map([...sessionInputNames(inputs)].map(name => [inputEnvKey(name), name]));
 }
@@ -170,7 +149,7 @@ function validateTargetEnvironmentReads(
       );
       continue;
     }
-    // `inputReferenceErrors` holds a reference to its exact name.
+    // `loader/input-references.ts` holds a reference to its exact name.
     if (read.via === 'reference' || availableEnv.has(read.name)) continue;
     const isInputsRead = read.name.startsWith(INPUT_ENV_PREFIX);
     if (isInputsRead && workflow.inputs === undefined) continue;
@@ -208,8 +187,7 @@ export function validateExecInputTargets(
     const source = resolveSource(target);
     if (source === undefined) continue;
 
-    if (admittedRun !== true)
-      errors.push(...inputReferenceErrors(workflow, target.node.id, source, declaredInputs));
+    if (admittedRun !== true) errors.push(...refusedInputReferences(target.node.id, source));
     const result = validateTargetEnvironmentReads(
       workflow,
       target,

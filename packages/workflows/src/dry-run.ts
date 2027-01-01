@@ -18,12 +18,8 @@ import {
   workflowSourceConfigFrom,
   type WorkflowSourceRoots,
 } from './workflow-source';
-import {
-  resolveRunStartInputs,
-  type PackSettingsSource,
-  type RunStartInputs,
-  type SettingFiles,
-} from './pack-settings';
+import { resolveRunStartInputs, type PackSettingsSource, type SettingFiles } from './pack-settings';
+import { inputDeclaration } from './workflow-inputs';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
 import { runWithRunRepository } from './workflow-variables';
@@ -195,7 +191,7 @@ interface DryRunOptions {
 function createDryRunContext(
   options: DryRunOptions,
   tempRoot: string,
-  { inputs }: RunStartInputs
+  inputs: Readonly<Record<string, JsonValue>>
 ): DryRunContext {
   const assistantModels = options.config ? assistantModelDefaults(options.config) : {};
   return {
@@ -215,7 +211,7 @@ function createDryRunContext(
     stubs: options.stubs ?? {},
     iterationStubs: options.iterationStubs ?? {},
     checkoutProducers: collectCheckoutProducers(options.workflow.nodes),
-    ...(inputs ? { inputs } : {}),
+    inputs: { values: inputs, declaration: inputDeclaration(options.workflow) },
     loopBodyScopes: [],
     loopGroupPath: [],
     typedOutputs: [],
@@ -305,15 +301,10 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
   );
   const unread = unsuppliedItemInputs(options.workflow, inputs);
   const ctx = createDryRunContext(options, tempRoot, {
-    inputs:
-      unread.size === 0
-        ? inputs
-        : {
-            ...Object.fromEntries(
-              [...unread].map(([name, spec]) => [name, spec.kind === 'history' ? [] : null])
-            ),
-            ...inputs,
-          },
+    ...Object.fromEntries(
+      [...unread].map(([name, spec]) => [name, spec.kind === 'history' ? [] : null])
+    ),
+    ...inputs,
   });
   const outputs = new Map<string, NodeOutput>();
   let notices: DryRunResult['notices'];
@@ -321,7 +312,9 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
   try {
     // A simulation belongs to no registered project, so only the inputs can name its
     // repository; with neither, its scripts are told there is none.
-    const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
+    const repository = JSON.stringify(
+      runRepositorySource(options.workflow, ctx.inputs.values, null)
+    );
     const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
     await runWithSecrets(secrets, () =>
       runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))

@@ -204,6 +204,7 @@ function instanceRunContext(
     runChildWorkflow: ctx.runChildWorkflow,
     execContext: ctx.execContext,
     workflowRun: ctx.workflowRun,
+    inputs: ctx.inputs,
     workflowName: ctx.workflowName,
     config: ctx.config,
     workflowProvider: ctx.workflowProvider,

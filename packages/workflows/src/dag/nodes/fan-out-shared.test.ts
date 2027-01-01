@@ -5,6 +5,7 @@ import { buildInstanceSnapshots } from '../../fan-out-identity';
 import { OutputRefError } from '../../output-ref';
 import type { ChildWorkflowOutcome } from '../child-run';
 import type { ShellInputContext } from '../references';
+import { makeInputScope } from '../../test-utils';
 import { joinComposeOutcomes } from './compose-fan-out/compose-fan-out-join';
 import { joinFanOutOutcomes } from './workflow/fan-out-join';
 import {
@@ -18,16 +19,14 @@ function context(): ShellInputContext {
     workflowRun: {
       id: 'parent',
       user_message: 'request',
-      metadata: {
-        inputs_values: {
-          flag: true,
-          bag: { count: 2 },
-          areas: ['a', { v: 1 }],
-          listText: '["a","b"]',
-          prose: 'private value',
-        },
-      },
     },
+    inputs: makeInputScope({
+      flag: true,
+      bag: { count: 2 },
+      areas: ['a', { v: 1 }],
+      listText: '["a","b"]',
+      prose: 'private value',
+    }),
     artifactsDir: '/artifacts',
     stateDir: '/state',
     baseBranch: 'dev',

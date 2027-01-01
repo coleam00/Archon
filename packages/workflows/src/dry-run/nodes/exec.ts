@@ -78,7 +78,12 @@ export async function prepareCodeExecution(
           inputEnvKeys: Object.keys(inputs.env),
         }),
       },
-      { ...target, names: inputs.names, scratchDir: nodeScratchDir }
+      {
+        ...target,
+        names: inputs.names,
+        declaration: ctx.inputs.declaration,
+        scratchDir: nodeScratchDir,
+      }
     )),
     ...hostCliEnvironment({ kind: 'host' }, ctx.envVars ?? {}),
   };

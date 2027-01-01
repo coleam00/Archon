@@ -4,7 +4,7 @@ import {
   readWorkflowWaitContext,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
-import { nodeTemplateReferences, resolveRunInputs, substituteWaitMessage } from '../../references';
+import { nodeTemplateReferences, substituteWaitMessage } from '../../references';
 import { waitCondition, type WaitNode } from '../../../schemas/wait-node';
 import type { WaitLoopOwner } from './wait';
 import type { RunLayersContext } from '../../run-context';
@@ -61,7 +61,7 @@ function attentionMessageRenderer(
       return substituteTemplate(text, [
         ...loopTokens,
         ...waitQuestionTokens(questionValues(ctx)),
-        inputRefToken(resolveRunInputs(ctx.workflowRun)),
+        inputRefToken(ctx.inputs),
         ...after,
       ]);
     },
@@ -77,7 +77,7 @@ export function waitMessageRenderer(
   if (owner === undefined || !isQuestion) {
     const values = isQuestion ? questionValues(ctx) : undefined;
     return {
-      render: text => substituteWaitMessage(text, ctx, resolveRunInputs(ctx.workflowRun), values),
+      render: text => substituteWaitMessage(text, ctx, ctx.inputs, values),
       pauseFields: {},
     };
   }
