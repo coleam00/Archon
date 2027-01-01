@@ -217,6 +217,8 @@
       "src/commands/run-cleanup-operation-text.test.ts",
       "src/commands/isolation-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
+      "src/commands/project-operation-text.test.ts",
+      "src/commands/home-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",
       "src/commands/item-operation-text.test.ts",
       "src/commands/item-record-operation-text.test.ts",
