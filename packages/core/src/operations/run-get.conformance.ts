@@ -12,12 +12,14 @@ import { finishNodeExecution, startNodeExecution } from '@archon/workflows/node-
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { RunDocument } from '@archon/workflows/run-document';
 import type { RunSummary } from '@archon/workflows/run-summary';
+import { ARCHON_BUILDS_METADATA_KEY } from '@archon/workflows/schemas/archon-builds';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
   EXECUTION_OWNER_METADATA_KEY,
+  WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_GRAPH_METADATA_KEY } from '@archon/workflows/schemas/terminal-record';
 import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
@@ -522,6 +524,37 @@ export function runGetConformance(host: ConformanceHost): void {
         } as Refusal,
       });
       await host.store.cancelWorkflowRun(idOf(holder));
+    });
+
+    test('names the Archons that ran it and its installed pack from the row alone', async () => {
+      const id = await running();
+      const start = { version: '0.1.0', at: ago(2), on: 'start' };
+      const resume = { version: '0.2.0', commit: 'abc1234', at: ago(1), on: 'resume' };
+      const gone = join(host.home, 'reclaimed-source');
+      await host.store.updateWorkflowRun(id, {
+        metadata: {
+          [ARCHON_BUILDS_METADATA_KEY]: [start, resume],
+          [WORKFLOW_SOURCE_METADATA_KEY]: {
+            version: 1,
+            root: gone,
+            origin: gone,
+            captured_at: ago(2),
+            digest: 'd',
+            file_count: 1,
+            byte_count: 1,
+            installed_pack: { key: 'acme.kit', id: 'acme/kit', commit: 'c'.repeat(40) },
+          },
+        },
+      });
+      expect(await get(id)).toMatchObject({
+        archonBuilds: [{ ...start, commit: null }, resume],
+        installedPack: { id: 'acme/kit', commit: 'c'.repeat(40), tag: null },
+      });
+
+      await host.store.updateWorkflowRun(id, {
+        metadata: { [ARCHON_BUILDS_METADATA_KEY]: null, [WORKFLOW_SOURCE_METADATA_KEY]: null },
+      });
+      expect(await get(id)).toMatchObject({ archonBuilds: [], installedPack: null });
     });
 
     test('carries nothing of the stored row that the shape does not name', async () => {

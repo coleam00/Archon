@@ -157,7 +157,7 @@ await import(${JSON.stringify(join(cliSource, 'cli.ts'))});
           codebase_id: codebase.id,
           user_message: '',
           ...(worktree ? {} : { working_path: project }),
-          metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
+          metadata: { workflow_source: preparedWorkflowSourceRecord(source, workflow) },
         },
         execution: {
           cwd: project,

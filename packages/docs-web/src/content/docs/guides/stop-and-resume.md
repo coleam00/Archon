@@ -112,7 +112,7 @@ Machines that share a database do not share the files of a run. So a run goes on
 ## What is left after you stop
 
 - Ending a run frees its slot, and the next start queued behind it begins at once. To stop both, [withdraw the queued one](/guides/starts/#withdraw-a-start) first.
-- Commits stay on the run's branch, after an abandon too. A generated branch without commits of its own is deleted with the worktree.
+- Commits stay on the run's branch, after an abandon too. A generated branch without commits of its own is deleted with the worktree. The local branch of a completed child run goes too, [once its commits are held elsewhere](/guides/worktrees/#what-is-cleaned-up).
 - An abandon keeps a checkout when it cannot account for every process of the run, and prints the command that removes it.
 - If you ended a run on an item before it finished, the item shows as `stopped`. Start a stage on it, or close it with `archon item end`. If the run had already failed, an abandon closes its failure and leaves no entry for it.
 - If Archon could not confirm that all processes of a cancelled run stopped, the run keeps its slot and checkout. See [a hold on an ended run](/guides/starts/#a-hold-on-an-ended-run).

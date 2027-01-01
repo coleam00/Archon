@@ -59,7 +59,7 @@ import * as gitModule from '@archon/git';
 import { WorktreeProvider } from './worktree';
 import { postCheckoutHookExists } from './worktree/setup-lock';
 import { gitListsConfiguredHooks } from './git-hook-support';
-import type { IsolationRequest, TaskIsolationRequest } from '../types';
+import type { IsolationRequest } from '../types';
 import {
   classifyIsolationError,
   isKnownIsolationError,
@@ -145,7 +145,6 @@ describe('missing registered project directory', () => {
           codebaseId: 'cb-missing',
           project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
-          workflowType: 'issue',
           identifier: '1778',
         })
         .catch((error: unknown) => error);
@@ -170,7 +169,6 @@ describe('missing registered project directory', () => {
         codebaseId: 'cb-missing',
         project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(repoPath),
-        workflowType: 'issue',
         identifier: '1778',
       })
       .catch((error: unknown) => error);
@@ -221,14 +219,12 @@ describe('WorktreeProvider against real git', () => {
   /** A task request on a new branch cut from main, with the repository as its own remote. */
   const ownedRequest = (branch: string): IsolationRequest => ({
     ...request,
-    workflowType: 'task',
     taskBranch: { kind: 'new', branch: toBranchName(branch), fromBranch: toBranchName('main') },
   });
 
   /** A task request on a new branch cut from the local main: with no remote, nothing is fetched. */
   const newTaskAttempt = (): IsolationRequest => ({
     ...request,
-    workflowType: 'task',
     baseBranch: toBranchName('main'),
     taskBranch: { kind: 'new', branch: toBranchName('new-task') },
   });
@@ -281,7 +277,6 @@ describe('WorktreeProvider against real git', () => {
       codebaseId: 'cb-1',
       project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repoPath),
-      workflowType: 'task',
       identifier: 'login',
       taskBranch: { kind: 'existing', branch: toBranchName(TASK_BRANCH) },
     };
@@ -321,7 +316,6 @@ describe('WorktreeProvider against real git', () => {
   describe('a repository with no remote, and no base named', () => {
     const unbasedTask = (): IsolationRequest => ({
       ...request,
-      workflowType: 'task',
       taskBranch: { kind: 'new', branch: toBranchName('new-task') },
     });
 
@@ -490,7 +484,6 @@ describe('WorktreeProvider against real git', () => {
 
       await provider.create({
         ...request,
-        workflowType: 'task',
         baseBranch: toBranchName('main'),
         taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
       });
@@ -523,7 +516,7 @@ describe('WorktreeProvider against real git', () => {
         provider.create({
           ...newTaskAttempt(),
           taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
-        } as IsolationRequest)
+        })
       ).rejects.toThrow('worktree add');
 
       expect(await branchCommit(TASK_BRANCH)).toBe(before);
@@ -723,7 +716,6 @@ describe('WorktreeProvider against real git', () => {
     const error = await provider
       .create({
         ...request,
-        workflowType: 'task',
         baseBranch: toBranchName('main'),
         taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
       })
@@ -1042,7 +1034,6 @@ describe('WorktreeProvider against real git', () => {
     });
     const prHeadTask = (commit: string): IsolationRequest => ({
       ...request,
-      workflowType: 'task',
       identifier: 'inspect-run-1',
       taskBranch: { kind: 'new', fromBranch: toBranchName(commit) },
       prHead: { commit, ref: 'refs/merge-requests/3/head' },
@@ -1075,22 +1066,6 @@ describe('WorktreeProvider against real git', () => {
       expect(failure.kind).toBe('pr_head_missing');
       expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     });
-
-    test('a fork review checks out the head through the ref the forge named', async () => {
-      const head = await headCommit('fork work');
-      await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
-
-      const created = await provider.create({
-        ...request,
-        workflowType: 'pr',
-        identifier: '3',
-        prBranch: toBranchName('main'),
-        isForkPR: true,
-        head: { commit: head, ref: 'refs/merge-requests/3/head' },
-      });
-
-      expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
-    });
   });
 
   test('a cut reads a token-gated remote only through its remoteEnv', async () => {
@@ -1122,7 +1097,6 @@ describe('WorktreeProvider against real git', () => {
           codebaseId: request.codebaseId,
           project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
-          workflowType: 'task',
           identifier,
           taskBranch: { kind: 'new', ...(branch ? { branch: toBranchName(branch) } : {}) },
           ...base,
@@ -1166,12 +1140,11 @@ describe('WorktreeProvider against real git', () => {
     const edited = async (): Promise<boolean> =>
       (await readFile(join(clone, 'README.md'), 'utf8')) === 'edited\n';
 
-    const cut = (extra: Partial<TaskIsolationRequest> = {}) =>
+    const cut = (extra: Partial<IsolationRequest> = {}) =>
       provider.create({
         codebaseId: request.codebaseId,
         project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(clone),
-        workflowType: 'task',
         identifier: 'cut',
         baseBranch: toBranchName('main'),
         ...extra,
@@ -1271,7 +1244,6 @@ describe('WorktreeProvider against real git', () => {
         codebaseId: request.codebaseId,
         project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(inPlace),
-        workflowType: 'task',
         identifier,
         baseBranch: toBranchName('main'),
       });
@@ -1304,7 +1276,6 @@ describe('WorktreeProvider against real git', () => {
               codebaseId: request.codebaseId,
               project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
               canonicalRepoPath: toRepoPath(clone),
-              workflowType: 'issue',
               identifier: `${String(round)}${n}`,
               baseBranch: toBranchName('main'),
             })
