@@ -174,7 +174,7 @@ Then update what else has the old name:
    archon pack bindings <pack> --repo github.com/new-owner/api --run-as <user-id> <your other flags> --apply --dry-run
    ```
 
-   The plan shows each old rule as `replace <new file> (was <old file>)`. What you turned off stays off, and your labellers and timers carry over. If you used your own `--out` folder, pass it again. An old rule that you edited by hand refuses the apply, and the message says what to do.
+   The plan shows each old rule as `replace <new file> (was <old file>)`. What you turned off stays off, and your labellers and timers carry over. If you used your own `--out` folder, pass it again. An old rule or timer that runs with an edit you made by hand refuses the apply, and the message says what to do. A timer you remove for this stays off until you schedule its new file: the plan prints the command.
 4. Run `archon trigger check`.
 
 ## Report a bug

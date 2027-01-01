@@ -401,15 +401,13 @@ function planRefusals(
   );
   const sourceOf = ({ value }: RegisteredFile) => eventFileIds(value).sourceInstanceId;
   return [
-    ...editedFormerRefusals(
-      plan,
-      copies,
-      (copy, present) => {
+    ...editedFormerRefusals(plan, present => removeCommand(ownName(present), sourceOf(present)), {
+      files: copies,
+      add: (copy, present) => {
         const source = sourceOf(present);
         return `archon event add ${shellWord(copy.file)}${source === undefined ? '' : ` --source ${shellWord(source)}`}`;
       },
-      present => removeCommand(ownName(present), sourceOf(present))
-    ),
+    }),
     ...unread.map(
       ({ file, fault }) =>
         `${fault?.reason ?? file}. It may hold one of the pack's bindings, which would then be registered twice: ${fault?.fix ?? 'fix it'}.`

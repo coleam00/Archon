@@ -18,6 +18,7 @@ import {
   provenanceOf,
   readPackFile,
   readPackFiles,
+  type RegisteredFile,
   withEdits,
 } from './pack-apply-plan';
 import { standingOf } from './pack-apply-standing';
@@ -25,6 +26,8 @@ import { standingOf } from './pack-apply-standing';
 export interface TimerJobs {
   owned: (TimerJob & { binding: string })[];
   fired: Set<string>;
+  /** The files the owned jobs fire. */
+  files: RegisteredFile[];
 }
 
 /** Every installed timer job of this home, read as `trigger check` reads it, with its file. */
@@ -47,13 +50,16 @@ function ownedTimerJobs(
   renamed: FormerFiles['renamed'],
   scope: ApplyScope
 ): TimerJobs {
+  const owned = jobs.flatMap(({ job, configPath, file: read }) => {
+    const file = read && renamed(read);
+    return file?.pack !== undefined && ownedBy(file, scope)
+      ? [{ job, configPath, binding: file.pack.binding, file }]
+      : [];
+  });
   return {
-    owned: jobs.flatMap(({ job, configPath, file }) =>
-      file?.pack !== undefined && ownedBy(renamed(file), scope)
-        ? [{ job, configPath, binding: file.pack.binding }]
-        : []
-    ),
+    owned: owned.map(({ file: _file, ...job }) => job),
     fired: new Set(jobs.map(({ configPath }) => configPath)),
+    files: withEdits(owned.map(({ file }) => file)),
   };
 }
 

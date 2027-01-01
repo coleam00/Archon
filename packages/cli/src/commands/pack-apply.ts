@@ -280,7 +280,11 @@ function editsOf(
     name: ownName(present),
     file: present.file,
     dropped: desired === undefined,
-    keep: KEEP_EDIT,
+    // A former file that is in use refuses the apply (`editedFormerRefusals`).
+    keep:
+      present.former !== undefined && desired !== undefined
+        ? `make it again in ${desired.file}: nothing uses this file any more`
+        : KEEP_EDIT,
     drop: drop(present, desired),
   }));
 }
@@ -432,9 +436,17 @@ async function planPackApply(
       ...triggers.refused,
       ...editedFormerRefusals(
         triggers,
-        copies,
-        ({ file }) => `archon trigger add ${shellWord(file)}`,
-        present => `archon trigger remove ${shellWord(basename(ownName(present), '.json'))}`
+        present => `archon trigger remove ${shellWord(basename(ownName(present), '.json'))}`,
+        { files: copies, add: ({ file }) => `archon trigger add ${shellWord(file)}` }
+      ),
+      ...editedFormerRefusals(
+        planApply(
+          generated.map(item => desiredFile(item)),
+          jobs.files,
+          scope,
+          force
+        ),
+        ({ file }) => `archon trigger schedule remove --config ${shellWord(file)}`
       ),
       ...out.refused,
       ...badTimers,

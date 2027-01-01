@@ -243,6 +243,6 @@ describe('planApply', () => {
     expect(plan.add.map(item => item.name)).toEqual(['new.json']);
     expect(removals(plan)).toEqual([]);
     const command = () => 'archon trigger remove old';
-    expect(editedFormerRefusals(plan, [], command, command)).toHaveLength(1);
+    expect(editedFormerRefusals(plan, command)).toHaveLength(1);
   });
 });

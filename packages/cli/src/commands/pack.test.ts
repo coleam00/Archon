@@ -2174,6 +2174,47 @@ ${more}`;
     });
   });
 
+  it('refuses while a timer fires an edited file of the old name, until that timer is removed', async () => {
+    const { schedules } = scheduler();
+    git(root, 'init', '-q', cwd);
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/widgets');
+    await writePack(UPDATED);
+    await apply(schedules, { out: undefined, schedule: true });
+    const [old = ''] = await firedFiles(schedules);
+    const document = JSON.parse(await readFile(old, 'utf8')) as { schedule: object };
+    const edited = fileText({
+      ...document,
+      schedule: { ...document.schedule, intervalSeconds: 86400 },
+    });
+    await writeFile(old, edited);
+    await apply(schedules, { out: undefined });
+
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/new-owner/widgets');
+    const applyRenamed = () =>
+      appliedOf(() =>
+        apply(schedules, { repo: 'github.com/new-owner/widgets', out: undefined, json: true })
+      );
+    await expect(applyRenamed()).rejects.toThrow(
+      `archon trigger schedule remove --config ${shellWord(old)}`
+    );
+    expect(await intervalFiring(schedules, old)).toBe(86400);
+
+    await captureCommand({}, async () =>
+      scheduleTimer({
+        operation: 'remove',
+        config: triggerConfigSchema.parse(JSON.parse(edited)),
+        configPath: old,
+        schedules,
+        assertKnownRunAsUser: async () => {},
+      })
+    );
+    const { timers, out: copies } = await applyRenamed();
+    // Nothing runs at the pack's own rate until the operator schedules the new file.
+    expect(await firedFiles(schedules)).toEqual([]);
+    expect(timers.left).toHaveLength(1);
+    expect(copies.edited.map(({ file }) => file)).toEqual([old]);
+  });
+
   it('reports a new timer without --schedule and installs nothing', async () => {
     const { calls, definitions, schedules } = scheduler();
     await writePack(UPDATED);
@@ -2269,6 +2310,23 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
     expect(await readdir(join(home, 'bindings', 'acme', 'widgets'))).toEqual([]);
     expect((await endStage('run-2')).map(resourceOf)).toEqual([
       ['fixture:git.example.com/new-owner/widgets:build'],
+    ]);
+  });
+
+  it('changes no active rule without --apply', async () => {
+    const project = await applied({ out: undefined });
+    const rules = async () =>
+      Promise.all(
+        (await readdir(triggers()))
+          .sort()
+          .map(async name => [name, await readFile(join(triggers(), name), 'utf8')])
+      );
+    const before = await rules();
+    await rename(project);
+    await packCommand('bindings', ['fixture'], options({ repo: NEW_REPO, out: undefined }));
+    expect(await rules()).toEqual(before);
+    expect((await endStage('run-1')).map(resourceOf)).toEqual([
+      ['fixture:git.example.com/acme/widgets:build'],
     ]);
   });
 

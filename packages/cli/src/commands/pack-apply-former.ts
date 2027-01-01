@@ -128,25 +128,28 @@ export async function readFormer(
 
 /**
  * Why an edited former file that is active refuses the apply: kept, it would start the same work
- * as the file that takes its place, and removed, the edit would be lost. `add` and `remove` are
- * the commands that register the pack's own old copy over it, and that remove it.
+ * as the file that takes its place, and removed, the edit would be lost. `remove` is the command
+ * that turns it off, and `copies.add` the one that registers the pack's own old copy over it. A
+ * timer has no such copy: its job fires the edited file itself.
  */
 export function editedFormerRefusals(
   { edited }: ApplyPlan,
-  copies: readonly RegisteredFile[],
-  add: (copy: RegisteredFile, present: RegisteredFile) => string,
-  remove: (present: RegisteredFile) => string
+  remove: (present: RegisteredFile) => string,
+  copies?: {
+    files: readonly RegisteredFile[];
+    add: (copy: RegisteredFile, present: RegisteredFile) => string;
+  }
 ): string[] {
   return edited.flatMap(({ present, desired }) => {
     if (present.former === undefined || desired === undefined) return [];
-    const copy = copies.find(
+    const copy = copies?.files.find(
       file =>
         !file.edited && basename(ownName(file), '.json') === basename(ownName(present), '.json')
     );
     const way =
-      copy === undefined
-        ? `remove it: ${remove(present)}`
-        : `register the pack's own copy over it: ${add(copy, present)}`;
+      copies === undefined || copy === undefined
+        ? `turn it off: ${remove(present)}`
+        : `register the pack's own copy over it: ${copies.add(copy, present)}`;
     return [
       `${present.file} was edited by hand and is from before the repository was renamed. Beside the file that takes its place it would start the same work twice. Note the edit, then ${way}. Apply again, and make the edit again on ${desired.name}.`,
     ];
