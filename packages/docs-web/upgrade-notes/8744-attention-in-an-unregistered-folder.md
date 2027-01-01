@@ -10,6 +10,6 @@ A registered project, `--project`, `--all` and `--wait` are unchanged.
 **How to see it.** With `--json` the answer has `scopeFallback: true`, and the text says so in
 its first line. `--watch` says it on stderr, also with `--json`.
 
-**What to do.** Run the script in the project's folder, or pass `--project <id|name|key>`. For
-the entries of an unregistered folder alone, take those whose `project.codebaseId` is null and
-whose `project.key` is the folder's.
+**What to do.** Run the script in the project's folder, or pass `--project <id|name|key>`. If
+the folder should have a list of its own, register it: `archon project add --path <dir>`, with
+`--folder` when it is no git repository.
