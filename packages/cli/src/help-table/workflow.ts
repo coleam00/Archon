@@ -266,7 +266,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runEndProcesses',
-      'End processes an ended run left running, as a processes_left attention item lists them;\none whose process id now belongs to another process is left alone'
+      'End processes an ended run left running, as a processes_left attention item lists them;\none whose process id now belongs to another process is left alone\nCheck the list first: the run id is inherited, so a window or process someone opened later\nfrom one of these is listed too'
     ),
     operationEntry(
       'runDeleteOld',

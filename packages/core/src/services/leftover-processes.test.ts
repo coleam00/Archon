@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   process.env.ARCHON_HOME = savedHome;
+  setSystemTime();
 });
 
 describe('which processes are leftovers', () => {
@@ -149,6 +150,8 @@ describe.skipIf(!processTableSupported)('the stored listing', () => {
     const failed = await readLeftovers(store());
     expect(failed.left).toHaveLength(1);
     expect(failed.failure?.reason).toContain('no table today');
+    // A later failure, so that taking its time for the first one's shows.
+    setSystemTime(Date.now() + 60_000);
     await searchLeftovers(store(), broken);
     expect((await readLeftovers(store())).failure?.at).toBe(failed.failure?.at ?? '');
     await searchLeftovers(store(), () => []);

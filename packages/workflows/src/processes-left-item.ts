@@ -75,6 +75,7 @@ export function processesLeftLines({ found }: ProcessesLeftQueueItem): string[] 
         `process ${String(pid)}, started ${startedAt}: ${oneLine(command)}` +
         (cwd === null ? '' : ` (in ${cwd})`)
     ),
+    'check the list before ending all of it: the id is inherited, so a window or process someone opened later from one of these is listed too',
     `end them: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-processes', run.runId)}`,
     'or only some: add --process <pid> for each',
     'this clears once they are gone',
