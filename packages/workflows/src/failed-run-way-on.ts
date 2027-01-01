@@ -14,6 +14,7 @@ import {
 import { isRunFailureHidden, type RunFailureVisibilityStore } from './run-failure-visibility';
 import { runFailureEnded } from './schemas/item-role';
 import { restartFrom } from './schemas/restart-from';
+import type { RunRepair } from './schemas/start-acceptance';
 import { isSubrun, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { isOutcomeUnknownRun } from './unknown-outcome';
@@ -26,14 +27,19 @@ export async function readFailedRunWayOn(
   run: WorkflowRun,
   resume: FailedResume
 ): Promise<FailedRunWayOn | null> {
-  return run.status === 'failed' ? { resume, on: await wayOf(store, run) } : null;
+  if (run.status !== 'failed') return null;
+  const repair = await store.readRunRepair(run.id);
+  return { resume, repair, on: await wayOf(store, run, repair) };
 }
 
-async function wayOf(store: FailedRunWayOnStore, run: WorkflowRun): Promise<FailedRunWay> {
+async function wayOf(
+  store: FailedRunWayOnStore,
+  run: WorkflowRun,
+  repair: RunRepair | null
+): Promise<FailedRunWay> {
   // First: attention lists an unknown outcome whatever else holds, a sub-run's included.
   if (isOutcomeUnknownRun(run)) return { way: 'unknown_outcome' };
   if (isSubrun(run)) return { way: 'sub_run', parentRunId: run.parent_run_id };
-  const repair = await store.readRunRepair(run.id);
   if (repair !== null) return { way: 'repaired', repair };
   if (runFailureEnded(run) || (await isRunFailureHidden(store, run))) return { way: 'closed' };
   return { way: 'start_again', restart: restartFrom(run), separate: run.item_id === null };

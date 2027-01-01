@@ -79,6 +79,11 @@ const whole = async (run: WorkflowRun, about?: Case): Promise<string[]> => {
   return failedRunWayOnLines(run.id, wayOn);
 };
 
+const restart = { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-1' } as const;
+const ownRestart: RunRepair = { by: 'restart', of: 'run-9', restart };
+const laterRestart: RunRepair = { by: 'restart', of: 'run-10', restart };
+const supersedingRun: RunRepair = { by: 'run', runId: 'run-10' };
+
 describe('what a failed run that cannot be resumed says on its page', () => {
   test.each(failedResumeRefusalSchema.options)(
     "%s: the reason and the restart, in attention's words",
@@ -135,25 +140,9 @@ describe('what a failed run that cannot be resumed says on its page', () => {
     });
   });
 
-  test('work that is already being done again is named in place of a restart', async () => {
-    const restart = { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-1' } as const;
-    const said = (repair: RunRepair) => read(failedRun(), { repair });
-    expect(await said({ by: 'run', runId: 'run-10' })).toEqual({
-      lines: [WHY, 'run run-10 is already doing its work again: archon workflow get run-10'],
-      restartable: false,
-    });
-    expect(await said({ by: 'restart', of: 'run-10', restart })).toEqual({
-      lines: [
-        WHY,
-        'a later restart does its work again, and is queued as s-1: archon workflow get s-1',
-      ],
-      restartable: false,
-    });
-    // The page names the run's own restart beside these lines (`open_restart`).
-    expect(await said({ by: 'restart', of: 'run-9', restart })).toEqual({
-      lines: [WHY],
-      restartable: false,
-    });
+  test('work that is already being done again offers no restart, and the page names it beside', async () => {
+    for (const repair of [supersedingRun, laterRestart, ownRestart])
+      expect(await read(failedRun(), { repair })).toEqual({ lines: [WHY], restartable: false });
   });
 
   test('a failure that ended, or whose item merged, offers no restart', async () => {
@@ -194,26 +183,42 @@ const resumable: FailedResume = { resumeRefusal: null };
 const RESUME = 'archon workflow resume --run run-9';
 const RESTART = 'archon workflow restart --run run-9';
 const ABANDON = `or ${abandonFailedText('run-9')}`;
-const ownRestart: RunRepair = {
-  by: 'restart',
-  of: 'run-9',
-  restart: { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-1' },
-};
 
 describe('what a failed run says where the console shows nothing beside it', () => {
-  test('one that starts again also names the abandon, and its own restart while that is open', async () => {
+  test('one that starts again also names the abandon', async () => {
     const page = (await read(failedRun()))?.lines ?? [];
     expect(await whole(failedRun())).toEqual([...page, ABANDON]);
-    expect(await whole(failedRun(), { repair: ownRestart })).toEqual([
-      WHY,
-      'its restart does its work again, and is queued as s-1: archon workflow get s-1',
-    ]);
+  });
+
+  test('one whose work is being done again names what does it', async () => {
+    for (const [repair, line] of [
+      [supersedingRun, 'run run-10 is already doing its work again: archon workflow get run-10'],
+      [
+        laterRestart,
+        'a later restart does its work again, and is queued as s-1: archon workflow get s-1',
+      ],
+      [
+        ownRestart,
+        'its restart does its work again, and is queued as s-1: archon workflow get s-1',
+      ],
+    ] as const)
+      expect(await whole(failedRun(), { repair })).toEqual([WHY, line]);
+  });
+
+  test('an unknown outcome and a sub-run keep their way on, and carry what repairs them', async () => {
+    const unknown = failedRun({ metadata: { stop_reason: { reason: 'outcome_unknown' } } });
+    expect(await wayOnOf(unknown, { repair: supersedingRun })).toMatchObject({
+      repair: supersedingRun,
+      on: { way: 'unknown_outcome' },
+    });
+    expect(
+      await wayOnOf(failedRun({ parent_run_id: 'run-1' }), { repair: ownRestart })
+    ).toMatchObject({ repair: ownRestart, on: { way: 'sub_run' } });
   });
 
   test('one that cannot be resumed says in every other case what the page says', async () => {
     const cases: [WorkflowRun, Case?][] = [
       [failedRun({ parent_run_id: 'run-1' })],
-      [failedRun(), { repair: { by: 'run', runId: 'run-10' } }],
       [failedRun(), { merged: true }],
       [failedRun({ metadata: { stop_reason: { reason: 'outcome_unknown' } } })],
     ];

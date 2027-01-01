@@ -54,6 +54,22 @@ export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
     : { ...restart, withdrawCommand: withdrawCommand(restart) };
 }
 
+/** A `RunRepair` as a surface reports it. */
+export const reportedRunRepairSchema = z.discriminatedUnion('by', [
+  z.object({ by: z.literal('run'), runId: z.string() }),
+  z.object({ by: z.literal('restart'), of: z.string(), restart: reportedOpenRestartSchema }),
+]);
+export type ReportedRunRepair = z.infer<typeof reportedRunRepairSchema>;
+
+export function reportRunRepair(repair: RunRepair): ReportedRunRepair {
+  switch (repair.by) {
+    case 'run':
+      return repair;
+    case 'restart':
+      return { ...repair, restart: reportOpenRestart(repair.restart) };
+  }
+}
+
 /** Another start on the item was recorded since the caller read it, so its receipt was not. */
 export class ItemStartsMovedError extends Error {
   constructor(readonly itemKey: string) {
