@@ -13,6 +13,7 @@ import {
   ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
   RunLimitError,
+  WorkflowRunCleanupPartialError,
   WorkflowRunStateError,
 } from '@archon/workflows/store';
 import { getDatabaseType, getDialect } from './connection';
@@ -49,6 +50,7 @@ const PASSED_ERRORS = [
   WorkflowStatusReadError,
   UnreadableEventDataError,
   WorkflowRunStateError,
+  WorkflowRunCleanupPartialError,
   RunLimitError,
   RunFilesRetiredError,
   ResumeCheckoutHeldError,

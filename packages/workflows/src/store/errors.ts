@@ -10,6 +10,7 @@ import { startAgainOf, type RunRecord } from '../schemas/restart-from';
 import { startWorkAgainWith } from '../run-failed-text';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 import type { IWorkflowStore } from '../store';
+import type { DeletedWorkflowRun, RunEventRetention } from './run-writes';
 
 /**
  * A write refused because the run is missing or not in the state the write needs. Nothing was
@@ -508,5 +509,23 @@ export class HoldRefusedError extends Error {
   ) {
     super(message);
     this.name = 'HoldRefusedError';
+  }
+}
+
+/**
+ * Thrown by `deleteOldWorkflowRuns` when one or more run-deletion or archive-purge batches
+ * already committed before a later batch failed. Carries the runs and archived-event count
+ * already committed so callers (such as `runDeleteOld`) can remove the committed runs' files
+ * and report `removal_incomplete` instead of leaving orphaned files behind.
+ */
+export class WorkflowRunCleanupPartialError extends Error {
+  constructor(
+    public readonly runs: readonly DeletedWorkflowRun[],
+    public readonly events: RunEventRetention,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
+    this.name = 'WorkflowRunCleanupPartialError';
   }
 }

@@ -21,6 +21,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   DISPOSABLE_PROVIDER_EVENT_TYPES,
+  WorkflowRunCleanupPartialError,
   WorkflowRunStateError,
   type DeletedWorkflowRun,
   type RunEventRetention,
@@ -501,8 +502,9 @@ export async function deleteOldWorkflowRuns(
   olderThanDays: number
 ): Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }> {
   assertWindowDays(olderThanDays);
+  const runs: DeletedWorkflowRun[] = [];
+  let removedEvents = 0;
   try {
-    const runs: DeletedWorkflowRun[] = [];
     for (;;) {
       const batch = await getDatabase().withTransaction(async query => {
         const selected = await query<DeletedWorkflowRun>(
@@ -528,15 +530,26 @@ export async function deleteOldWorkflowRuns(
       runs.push(...batch);
     }
 
-    const removedEvents = await purgeOrphanedArchivedEvents();
+    await purgeOrphanedArchivedEvents(batchRemoved => {
+      removedEvents += batchRemoved;
+    });
     return { runs, events: { kind: 'events', events: removedEvents } };
   } catch (error) {
-    throw storeFailure(
+    const failure = storeFailure(
       error,
       'db.workflow_runs_cleanup_failed',
       'Failed to clean up old workflow runs',
-      { olderThanDays }
+      { olderThanDays, deletedRuns: runs.length, removedEvents }
     );
+    if (runs.length > 0 || removedEvents > 0) {
+      throw new WorkflowRunCleanupPartialError(
+        runs,
+        { kind: 'events', events: removedEvents },
+        failure.message,
+        { cause: error }
+      );
+    }
+    throw failure;
   }
 }
 

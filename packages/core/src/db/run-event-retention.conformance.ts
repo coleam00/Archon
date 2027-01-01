@@ -9,9 +9,10 @@
  */
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { WorkflowRunCleanupPartialError, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
+import { getDatabaseType } from './connection';
 import { sqlInList } from './sql-in-list';
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
@@ -725,6 +726,51 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       }
       expect(total).toBe(deadIds.length);
       expect(await archived(db, deadIds)).toBe(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('deleteOldWorkflowRuns preserves committed runs when archive purge fails mid-cleanup', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const old = await running(store);
+      await store.createWorkflowEvent({ workflow_run_id: old, event_type: 'workflow_started' });
+      await endLongAgo(harness, old);
+      const expectedEvents = (await store.listWorkflowEvents(old)).length;
+      expect(expectedEvents).toBeGreaterThan(0);
+
+      if (getDatabaseType() === 'sqlite') {
+        await db.query(`CREATE TRIGGER fail_archive_delete
+          BEFORE DELETE ON remote_agent_workflow_event_archive
+          BEGIN SELECT RAISE(ABORT, 'archive delete blocked'); END`);
+      } else {
+        await db.query(`CREATE FUNCTION fail_archive_delete_fn() RETURNS trigger LANGUAGE plpgsql
+          AS $$ BEGIN RAISE EXCEPTION 'archive delete blocked'; END $$`);
+        await db.query(`CREATE TRIGGER fail_archive_delete
+          BEFORE DELETE ON remote_agent_workflow_event_archive
+          FOR EACH ROW EXECUTE FUNCTION fail_archive_delete_fn()`);
+      }
+
+      const thrown = await rejection(store.deleteOldWorkflowRuns(7));
+      expect(thrown).toBeInstanceOf(WorkflowRunCleanupPartialError);
+      if (!(thrown instanceof WorkflowRunCleanupPartialError))
+        throw new Error('expected WorkflowRunCleanupPartialError');
+      expect(thrown.runs.map(run => run.id)).toEqual([old]);
+      expect(thrown.events).toEqual({ kind: 'events', events: 0 });
+      expect(await store.getWorkflowRun(old)).toBeNull();
+
+      // Once the archive failure clears, retrying cleanup purges the leftover archived copies.
+      if (getDatabaseType() === 'sqlite') {
+        await db.query('DROP TRIGGER fail_archive_delete');
+      } else {
+        await db.query('DROP TRIGGER fail_archive_delete ON remote_agent_workflow_event_archive');
+        await db.query('DROP FUNCTION fail_archive_delete_fn()');
+      }
+      const retry = await store.deleteOldWorkflowRuns(7);
+      expect(retry.runs).toEqual([]);
+      expect(retry.events).toEqual({ kind: 'events', events: expectedEvents });
     } finally {
       await harness.close();
     }

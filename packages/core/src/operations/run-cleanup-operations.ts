@@ -10,7 +10,12 @@
  * only list or apply them and turn what stops them into a refusal. Retention the engine runs
  * on its own (`archon serve`, `workflow wake --watch`) calls `runConfiguredRetention` directly.
  */
-import type { IWorkflowStore } from '@archon/workflows/store';
+import {
+  WorkflowRunCleanupPartialError,
+  type DeletedWorkflowRun,
+  type IWorkflowStore,
+  type RunEventRetention,
+} from '@archon/workflows/store';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { z } from 'zod';
 import { loadOpenedStoreKind, otherStoreHistory } from '../config/store-selection';
@@ -92,6 +97,44 @@ function orphansRetry(now: number): string {
 /** How many paths stayed, and the first with its error, for a refusal's message. */
 function pathsLeft(failed: readonly { path: string; error: string }[]): string {
   return `${String(failed.length)} path(s) could not be removed (the first: ${failed[0]?.path ?? ''}: ${failed[0]?.error ?? ''})`;
+}
+
+async function deleteOldRunsAllowingPartial(
+  store: Pick<IWorkflowStore, 'deleteOldWorkflowRuns'>,
+  days: number
+): Promise<{
+  runs: readonly DeletedWorkflowRun[];
+  events: RunEventRetention;
+  partialFailure: Error | null;
+}> {
+  try {
+    const { runs, events } = await store.deleteOldWorkflowRuns(days);
+    return { runs, events, partialFailure: null };
+  } catch (error) {
+    if (!(error instanceof WorkflowRunCleanupPartialError)) throw error;
+    return { runs: error.runs, events: error.events, partialFailure: error };
+  }
+}
+
+function partialDeleteMessage(
+  days: number,
+  deleted: {
+    runs: readonly { id: string; codebaseId: string | null }[];
+    events: z.infer<typeof deletedRunEventsSchema>;
+    files: z.infer<typeof runFilesReportSchema>;
+  },
+  partialFailure: Error
+): string {
+  const removedSummary =
+    deleted.runs.length > 0
+      ? `Deleted ${String(deleted.runs.length)} run(s) older than ${String(days)} days`
+      : `Removed ${String('removed' in deleted.events ? deleted.events.removed : 0)} archived event row(s)`;
+  const runsStayNote = deleted.runs.length > 0 ? ' The runs stay deleted.' : '';
+  const filesNote =
+    deleted.files.failed.length > 0
+      ? ` Also ${pathsLeft(deleted.files.failed)}. ${orphansRetry(Date.now())}`
+      : '';
+  return `${removedSummary}, but cleanup did not finish: ${partialFailure.message}.${runsStayNote}${filesNote}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -190,12 +233,29 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
       };
     }
     // The delete selects its runs under its own lock, so nothing is listed first: a listing
-    // passed to it would open a gap between the two.
-    const { runs, events: deletedEvents } = await store.deleteOldWorkflowRuns(days);
+    // passed to it would open a gap between the two. If a later batch or archive purge fails
+    // after earlier batches committed, still remove the committed runs' files and report
+    // `removal_incomplete` instead of leaving those files orphaned.
+    const {
+      runs,
+      events: deletedEvents,
+      partialFailure,
+    } = await deleteOldRunsAllowingPartial(store, days);
     const events = toEvents(deletedEvents);
     const files = await removeRunFiles(runs, store);
     const deleted = { days, runs: named(runs), events, files };
     const what = `Deleted ${String(runs.length)} run(s) older than ${String(days)} days`;
+    if (partialFailure !== null) {
+      getLog().error(
+        { err: partialFailure, days, deleted: runs.length, failedPaths: files.failed.length },
+        'run_cleanup.delete_incomplete'
+      );
+      return deleteOldRefusals.refuse({
+        code: 'removal_incomplete',
+        message: partialDeleteMessage(days, deleted, partialFailure),
+        result: deleted,
+      });
+    }
     let stateRevisions: number;
     try {
       ({ count: stateRevisions } = await store.pruneStateRevisions(days));

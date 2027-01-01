@@ -164,13 +164,16 @@ export async function deleteOrphanedArchivedEvents({
 }
 
 /** Purge every orphaned archive row across bounded short transactions and return the total removed. */
-export async function purgeOrphanedArchivedEvents(): Promise<number> {
+export async function purgeOrphanedArchivedEvents(
+  onBatch?: (removed: number) => void
+): Promise<number> {
   let removedEvents = 0;
   let after: string | null = null;
   do {
     const purged = await deleteOrphanedArchivedEvents({ after, limit: ORPHAN_ARCHIVE_BATCH });
     if (purged.kind !== 'events') break;
     removedEvents += purged.events;
+    onBatch?.(purged.events);
     after = purged.next;
   } while (after !== null);
   return removedEvents;
