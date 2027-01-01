@@ -13,6 +13,7 @@ import { nextClockTime } from '@archon/core/workflows/clock-times';
 import { isRecord } from '@archon/paths/record';
 import type { ClockSettings } from '@archon/workflows/schemas/clock-trigger';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import { recordSettings } from '../commands/pack-apply-clocks';
 import { fileText } from '../commands/pack-generated';
 import { refused } from '../utils/print-refusal';
 
@@ -119,7 +120,8 @@ async function registeredFile(
 
 /**
  * Sets what this install chose for the clock rule `id`, in the `settings` of its file, over what it
- * chose before. The file's own `clock` stays, so a pack's file is not an edited one.
+ * chose before. The file's own `clock` stays, so a pack's file is not an edited one. The `--out`
+ * copy of a pack's rule gets the choice too (`recordSettings`).
  */
 export async function setTriggerClock(
   store: RecordedHostsStore,
@@ -149,6 +151,7 @@ export async function setTriggerClock(
   const { clock } = triggerConfigSchema.parse(document);
   if (clock === undefined) throw new Error(`${file} has a clock and reads as having none`);
   await changeTriggerFiles(store, { place: [{ name, text }] });
+  await recordSettings(value, document.settings);
   return { set: file, settings: document.settings, clock: nextClockTime(clock, new Date()) };
 }
 

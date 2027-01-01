@@ -52,6 +52,7 @@ import {
 } from './pack-apply-events';
 import {
   clockLine,
+  keptTimerRefusals,
   type RegisteredClock,
   registeredClocks,
   withHeldSettings,
@@ -464,6 +465,7 @@ async function planPackApply(
         ({ file }) => `archon trigger schedule remove --config ${shellWord(file)}`
       ),
       ...out.refused,
+      ...keptTimerRefusals(out, jobs.owned),
       ...badTimers,
       ...refused,
     ],

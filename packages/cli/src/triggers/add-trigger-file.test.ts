@@ -5,6 +5,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
   addTriggerFile,
   changeTriggerFiles,
@@ -241,6 +242,8 @@ describe('setTriggerClock', () => {
     const placed = await addTriggerFile(store, await source('report.json', rule(clockAt('08:00'))));
     const set = () => setTriggerClock(store, 'proof', { at: '07:30' });
     expect(await set()).toMatchObject({ set: placed, clock: { timeZone: 'UTC' } });
+    const saved = triggerConfigSchema.parse(JSON.parse(await readFile(placed, 'utf8')));
+    expect(saved.clock?.at).toBe('07:30');
     const { ctimeMs, ino } = await stat(placed);
     await Bun.sleep(20);
     expect((await set()).clock.next).toContain('T07:30:00');

@@ -3,20 +3,51 @@
  * in `settings` what this install chose: the time zone, and the time or days once `archon trigger
  * set` changed them. The pack can change its part, and an apply keeps the install's.
  */
+import { resolve } from 'node:path';
 import { problemsText } from '@archon/core/workflows/config-problems';
 import { nextClockTime } from '@archon/core/workflows/clock-times';
 import { isRecord } from '@archon/paths/record';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import { shellWord } from '@archon/paths/shell-word';
-import { clockSettingsSchema } from '@archon/workflows/schemas/clock-trigger';
+import { type ClockSettings, clockSettingsSchema } from '@archon/workflows/schemas/clock-trigger';
 import { type PackClockBinding, packClockOf } from '@archon/workflows/schemas/pack-bindings';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { type ApplyPlan, type PackFile, writes } from './pack-apply-plan';
+import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
+import type { TimerJob } from '../triggers/installed-timers';
+import {
+  type ApplyPlan,
+  type PackFile,
+  provenanceOf,
+  readPackFile,
+  writes,
+} from './pack-apply-plan';
+import { fileText } from './pack-generated';
 import type { Generated } from './pack-next-steps';
 
-/** What a clock binding's file holds of its start: the zone is this machine's unless one is given. */
-export function clockFields(binding: PackClockBinding, timeZone: string | undefined) {
+/**
+ * The file of a clock binding, written to `copy` in `--out`: `config` with what starts it. The zone
+ * is this machine's unless one is given.
+ */
+export function clockFile(
+  config: { pack: TriggerProvenance },
+  binding: PackClockBinding,
+  { copy, timeZone }: { copy: string; timeZone: string | undefined }
+) {
   const { timeZone: here } = Intl.DateTimeFormat().resolvedOptions();
-  return { clock: packClockOf(binding), settings: { timeZone: timeZone ?? here } };
+  const settings = { timeZone: timeZone ?? here };
+  return { ...config, clock: packClockOf(binding), settings, pack: { ...config.pack, copy } };
+}
+
+/**
+ * Writes what `trigger set` chose to the `--out` copy of the rule in `registered` as well. Once the
+ * rule is turned off, the copy is all that is left of it, and it is what turns the rule on again.
+ */
+export async function recordSettings(registered: unknown, settings: ClockSettings): Promise<void> {
+  const copy = provenanceOf(registered)?.copy;
+  const file = copy === undefined ? undefined : await readPackFile(copy);
+  // `pack bindings` without `--apply` may have rewritten the copy as another kind of rule.
+  if (file === undefined || !isRecord(file.value) || file.value.clock === undefined) return;
+  await replaceFileAsync(file.file, fileText({ ...file.value, settings }));
 }
 
 /**
@@ -86,5 +117,20 @@ export function zoneRefusals({ edited }: ApplyPlan, timeZone: string | undefined
   });
 }
 
+/**
+ * Why the apply cannot register a clock rule that was a timer: someone edited the timer's file, so
+ * its job is kept, and beside the clock rule it would start the same work.
+ */
+export function keptTimerRefusals({ edited }: ApplyPlan, jobs: readonly TimerJob[]): string[] {
+  return edited.flatMap(({ present, desired }) => {
+    const fired = jobs.some(({ configPath }) => configPath === resolve(present.file));
+    if (!fired || present.former !== undefined || !clockRuleOf(desired?.document)) return [];
+    const file = shellWord(present.file);
+    return [
+      `${present.file} was edited by hand and its timer still runs, but the pack now starts this work at a time of day. Both would start it. Note the edit, remove the timer with archon trigger schedule remove --config ${file}, delete ${file} and apply again.`,
+    ];
+  });
+}
+
 export const clockLine = ({ bindingId, name, next, timeZone }: RegisteredClock): string =>
-  `  ${name} starts next at ${next} (${timeZone}). To change its time: archon trigger set ${shellWord(bindingId)} --at <HH:MM>`;
+  `  ${name}: next time ${next} (${timeZone}). To change it: archon trigger set ${shellWord(bindingId)} --at <HH:MM>`;

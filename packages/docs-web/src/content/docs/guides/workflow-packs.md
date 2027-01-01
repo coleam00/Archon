@@ -267,9 +267,10 @@ archon trigger set <binding-id> --at 07:00,13:30 --days monday,thursday --time-z
 ```
 
 - `--days` takes `daily`, `weekdays`, names of weekdays, or a day of the month: `1` to `28` or `last`.
-- **Your choice stays at every later `--apply`**, while the rest of the rule follows the pack. The file keeps it under `settings`, beside `clock`.
+- **Your choice stays at every later `--apply`**, while the rest of the rule follows the pack. It also stays when you remove the rule and add it again from its copy in the `--out` folder. Both files keep it under `settings`, beside `clock`.
 - It works on a rule you wrote too. There, `trigger add` replaces the whole file, so set the time again.
-- `--apply` starts a rule that the pack moved from a timer to a time of day, also when you never installed that timer.
+- `--apply` registers a rule that the pack moved from a timer to a time of day, also when you never installed that timer. It removes the old timer. If you edited the timer's file, the apply is refused until you remove the timer, because both would start the work.
+- **The time starts nothing by itself.** `archon serve` or the wake job must run: see [who starts the work](/guides/starts/#who-starts-the-work).
 
 ## What the pack needs from the forge
 

@@ -3,7 +3,12 @@
  * `--time-zone` of `trigger set`, and `--time-zone` of `pack bindings`. They become the `settings`
  * of the rule's file, and its schema judges them.
  */
-import { type ClockSettings, clockSettingsSchema } from '@archon/workflows/schemas/clock-trigger';
+import {
+  clockMonthDaySchema,
+  type ClockSettings,
+  clockSettingsSchema,
+  clockWeekdaysSchema,
+} from '@archon/workflows/schemas/clock-trigger';
 import { UsageError } from '../utils/data-file';
 
 export interface ClockFlags {
@@ -15,9 +20,9 @@ export interface ClockFlags {
 const entries = (text: string): string[] => text.split(',').map(entry => entry.trim());
 
 function daysOf(text: string): unknown {
-  if (text === 'daily' || text === 'weekdays') return text;
-  if (text === 'last') return { monthDay: 'last' };
-  return /^\d+$/.test(text) ? { monthDay: Number(text) } : entries(text);
+  if (clockWeekdaysSchema.safeParse(text).success) return text;
+  const monthDay = /^\d+$/.test(text) ? Number(text) : text;
+  return clockMonthDaySchema.safeParse(monthDay).success ? { monthDay } : entries(text);
 }
 
 /** What the flags choose, with only the fields that were given; a wrong value is a usage error. */

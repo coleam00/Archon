@@ -39,12 +39,12 @@ archon trigger check
 archon event list          # which watcher runs, and when each label was last read
 ```
 
-- The label rules start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
+- Label rules, and rules with a [time of day](/guides/workflow-packs/#set-the-time-of-a-rule), start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
 - Without `--labellers`, anyone who may label an issue in the repository can start the pack's label rules.
 - Run it once per repository, and again after every pack update. It adds and replaces rules, removes those the pack dropped, and keeps files you edited and your labellers.
 - **A rule you removed stays off.** The output lists it as left out, with the command that brings it back. A rule the pack gained is added, marked `(new in the pack)`: read the dry run first.
 - The files in the `--out` folder record what you turned off. Keep them, use the same `--out` each time, and give the `trigger` and `event` commands those files.
-- Timers are installed only when you add `--schedule`. Rules with a [time of day](/guides/workflow-packs/#set-the-time-of-a-rule) are active at once.
+- Timers are installed only when you add `--schedule`.
 - When the install has no GitHub event source, the command adds one that polls every 60 seconds.
 - `archon pack graph <pack>` shows how the pack's stages connect.
 
@@ -116,7 +116,7 @@ archon event list                         # the next and the last time of every 
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
 - **A missed time starts once, late,** when a waker runs again. Of several only the last one starts. A workflow for which that is too late reads `input` and ends.
 - **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also restoring a backup, and drops a time that has not started yet.
-- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` removes it for you.
+- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` does that, or refuses if you edited its file.
 - **To change the time,** run `archon trigger set <binding-id> --at 07:30`, with `--days` or `--time-zone` too. A pack's rule [keeps your choice](/guides/workflow-packs/#set-the-time-of-a-rule).
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.

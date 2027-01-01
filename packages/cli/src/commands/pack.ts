@@ -96,7 +96,7 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { writeGenerated } from './pack-replaced-files';
-import { clockFields } from './pack-apply-clocks';
+import { clockFile } from './pack-apply-clocks';
 import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
 import { generatedDigest, generatedPart, isLabelBinding } from './pack-generated';
 import { type Generated, nextSteps } from './pack-next-steps';
@@ -292,7 +292,8 @@ function generate(
       return [{ id, kind: kinded.kind, path, document }];
     }
     case 'clock': {
-      const document = { ...fireConfig, ...clockFields(kinded.binding, target.timeZone) };
+      const { timeZone } = target;
+      const document = clockFile(fireConfig, kinded.binding, { copy: path, timeZone });
       return [{ id, kind: kinded.kind, path, document }];
     }
     case 'event':
