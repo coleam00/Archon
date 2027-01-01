@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 
+export { answerGitHttp, basicLogin, loginRequired } from './test-fixtures/git-http-backend';
+
 export interface RecordedGitInvocation {
   argv: string[];
   env: {

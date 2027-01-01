@@ -14,6 +14,7 @@
     "./exec": "./src/exec.ts",
     "./git-timeouts": "./src/git-timeouts.ts",
     "./lock-wait": "./src/lock-wait.ts",
+    "./push-commit": "./src/push-commit.ts",
     "./remote-urls": "./src/remote-urls.ts",
     "./worktree-command": "./src/worktree-command.ts"
   },
@@ -66,6 +67,9 @@
     ],
     [
       "src/remote-branches.test.ts"
+    ],
+    [
+      "src/push-commit.test.ts"
     ],
     [
       "src/copy-record.test.ts"
