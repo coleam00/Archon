@@ -87,7 +87,9 @@ When the events of a run cannot be read, `--json` prints `{ ok: false, error }`,
 
 ```bash
 grep -rlE "workflow['\", ]+get" .archon scripts ~/.archon/workflows |
-  xargs grep -nE 'terminal_record|leave_behind|metadata|usage|workflow_name|user_message|_at\b|_path|_baseline|_outcome|_wait|requested_by|parseWarnings|loop_rounds|adopted_|--events'
+  xargs grep -nHE -e 'metadata|usage|userId|parseWarnings|outputPreview|artifactFiles|worktreeLive|--events' \
+    -e '_(id|name|title|message|at|by|from|origin|type|node|nodes|outcome|path|root|index|baseline)\b' \
+    -e '_(record|behind|ref|wait|rounds|holds|status)\b'
 ```
 
 Name the folders where your own scripts and workflows are.

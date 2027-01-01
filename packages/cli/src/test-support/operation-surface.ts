@@ -82,18 +82,21 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
 /**
  * `table`'s operations through the CLI's dispatch over `deps`, against the install in `home`;
  * `track` owns the input files' temp directories. `texts` are the operations' CLI texts, which
- * give a result's exit code.
+ * give a result's exit code. An operation in `own` runs as given there in place of over `deps`:
+ * one whose CLI part can change the answer runs as the CLI itself runs it.
  */
 export function cliSurface<T extends OperationTable>(
   table: T,
   deps: OperationCommandDeps<T>,
   home: string,
   track: (path: string) => string,
-  texts: OperationTexts<T> = {}
+  texts: OperationTexts<T> = {},
+  own: { readonly [N in keyof T]?: CliOperations<T>['run'] } = {}
 ): OperationSurface<keyof T & string> {
   const operations: CliOperations<T> = {
     declarations: table,
     run: (route, name) =>
+      own[name]?.(route, name) ??
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
   /**

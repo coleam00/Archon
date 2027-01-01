@@ -13,7 +13,11 @@ import { serializeNodeStateRecord } from '@archon/workflows/node-record-serializ
 import type { RunDocument } from '@archon/workflows/run-document';
 import type { RunSummary } from '@archon/workflows/run-summary';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
-import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_METADATA_KEY,
+  CONTINUATION_MODES,
+  EXECUTION_OWNER_METADATA_KEY,
+} from '@archon/workflows/schemas/run-metadata';
 import { RUN_GRAPH_METADATA_KEY } from '@archon/workflows/schemas/terminal-record';
 import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -317,7 +321,7 @@ export function runGetConformance(host: ConformanceHost): void {
       const elsewhere = await running({ codebase_id: otherProjectId, adopted_from_run_id: first });
       const replaced = await running({
         adopted_from_run_id: first,
-        metadata: { continuation_mode: 'supersede' },
+        metadata: { [CONTINUATION_METADATA_KEY]: { mode: CONTINUATION_MODES.supersede } },
       });
       const { pool } = await import('../db/connection');
       await pool.query(

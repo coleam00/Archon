@@ -1,8 +1,8 @@
 /**
- * What the run id given to a by-id read names. `workflow get`, `artifacts`, `logs` and `wait`
- * all read it here, so an id that one of them knows is never missing to another. Which run or
- * start a full id names is core's to say (`readNamedRun`); the CLI adds the short id and the
- * `--chat-project-id` scope.
+ * What the run id given to a by-id read names, for `workflow artifacts`, `logs` and `wait`.
+ * Which run or start a full id names is core's to say (`readNamedRun`), and `workflow get` asks it
+ * too, so an id that one of them knows is never missing to another. This adds the short id, which
+ * `workflow get` resolves in `workflow-get.ts`, and the `--chat-project-id` scope, which it lacks.
  */
 import type { CliReaders } from '../utils/command-host';
 import { resolveProjectRun } from '@archon/core/workflows/run-id';
