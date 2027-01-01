@@ -1,6 +1,6 @@
 /**
  * Whether a failed run can be resumed from this host: the one decision every attention surface
- * reads (`failed.resumeRefusal`), made of the checks a resume itself makes, and the limits and
+ * (`failed.resumeRefusal`) and a single run's read (`resume_refusal`) share, made of the checks a resume itself makes, and the limits and
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */

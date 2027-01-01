@@ -90,6 +90,24 @@ test.each([
   expect(await resumeRefusal()).toBe('child_cancelled');
 });
 
+test.each([
+  ['a workflow: node', overKid],
+  ['a sub-run one level down', '  - id: down\n    workflow: middle\n'],
+])('a sub-run that cancelled on its first run refuses the resume: %s', async (_shape, nodes) => {
+  write('kid', '  - id: stop\n    cancel: nothing to do\n');
+  write('middle', overKid);
+  write('parent', nodes);
+  await parentFails();
+  expect(runOf('kid').status).toBe('cancelled');
+  // No node names the sub-run as a failed one: what it records for a cancelled one is enough.
+  const naming = store.events.filter(
+    ({ event_type, data }) =>
+      event_type === 'node_failed' && JSON.stringify(data).includes(runOf('kid').id)
+  );
+  expect(naming.map(({ data }) => data?.failure_kind)).toEqual(['cancelled']);
+  expect(await resumeRefusal()).toBe('child_cancelled');
+});
+
 test('a fan-out child the engine cancelled itself keeps the resume, which runs it again', async () => {
   write('parent', fanOut('all_success'));
   await parentFails();

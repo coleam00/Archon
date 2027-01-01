@@ -181,7 +181,7 @@ export function runFilesRetiredMessage(
   );
 }
 
-/** What {@link recordedResumeRefusal} can answer; the run API serves it as `resume_refusal`. */
+/** What {@link recordedResumeRefusal} can answer. */
 export const recordedResumeRefusalSchema = z.enum([
   'files_retired',
   'source_unavailable',
@@ -196,7 +196,7 @@ export type RecordedResumeRefusal = z.infer<typeof recordedResumeRefusalSchema>;
  * or one that could not be captured; the link is never recreated, and a resume without a
  * record would run live source); or it has no checkout to continue in, as a run that failed
  * before its checkout was prepared. Undefined when the record allows one. The resume route,
- * attention (`readFailedResume`), chat's continuation candidates and the run API's `resume_refusal`
+ * attention (`readFailedResume`), chat's continuation candidates and the run lists' `resume_refusal`
  * all read it, so none offers a resume the route refuses from the record. The route still
  * checks status, owner, waits and the source on disk.
  */

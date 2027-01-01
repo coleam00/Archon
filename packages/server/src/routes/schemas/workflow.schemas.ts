@@ -40,7 +40,7 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import {
   createRunAttentionSchema,
-  recordedResumeRefusalSchema,
+  failedResumeRefusalSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -168,9 +168,9 @@ const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
     'Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it.',
 });
 
-const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi({
+const resumeRefusalFieldSchema = failedResumeRefusalSchema.nullable().openapi({
   description:
-    "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
+    "Why the run cannot be resumed. Every read says what the run's record alone refuses: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). `GET /api/workflows/runs/{runId}` gives a failed run the answer of `failed.resumeRefusal` on its attention item, which also covers a checkout that is gone and a resume that would only fail again; a list does not read that. Null when nothing read refuses one; a resume still checks the run's status, owner, waits and source.",
 });
 
 const displayedOutcomeFieldSchema = z.string().nullable().openapi({

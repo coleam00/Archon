@@ -8,9 +8,11 @@ import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { readFailedResume } from '@archon/workflows/failed-run-resume';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import type { FailedResumeRefusal, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
 import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
@@ -177,6 +179,19 @@ export function registerDashboardRunsRoute(
   });
 }
 
+/**
+ * What one failed run's read says over the run row: `resume_refusal` as attention decides it, from
+ * its events and sub-runs too. A list serves what the row says, without these reads per run.
+ */
+async function failedRunFields(
+  store: RouteStores['store'],
+  run: WorkflowRun,
+  events: readonly WorkflowEventRow[]
+): Promise<{ resume_refusal?: FailedResumeRefusal | null }> {
+  if (run.status !== 'failed') return {};
+  return { resume_refusal: (await readFailedResume(store, run, events)).resumeRefusal };
+}
+
 async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
   if (
     run.codebase_id === null ||
@@ -299,6 +314,7 @@ export function registerWorkflowRunReadRoutes(
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
+          ...(await failedRunFields(store, run, events)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
