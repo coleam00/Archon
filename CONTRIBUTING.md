@@ -136,6 +136,7 @@ is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
 bun run check:changed                       # changed packages and their dependents
+bun run check:changed --static              # only lint and the ratchet for that scope
 bun run check:changed --list                # print that scope without running it
 bun run validate                            # optional local checks
 bun run validate --only generated-files     # generated artifacts
