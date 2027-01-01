@@ -115,8 +115,8 @@ describe('addTriggerFile', () => {
 });
 
 /** `trigger()` with the keys that say what starts it. */
-const rule = (start: Record<string, unknown>, sourceInstanceId = 'fire') =>
-  JSON.stringify({ ...JSON.parse(trigger('host')), sourceInstanceId, ...start });
+const rule = (start: Record<string, unknown>, sourceInstanceId = 'fire', bindingId?: string) =>
+  JSON.stringify({ ...JSON.parse(trigger('host', bindingId)), sourceInstanceId, ...start });
 
 const clockAt = (at: string) => ({ clock: { at: [at], days: 'daily', timeZone: 'UTC' } });
 const runEnded = (workflowName: unknown) => ({
@@ -178,6 +178,22 @@ describe('addTriggerFile and a file that does not read', () => {
       `Trigger file ${second} shares sourceInstanceId 'shared'`
     );
     expect(await readdir(triggers)).toEqual(['first.json']);
+  });
+
+  it('refuses an attention file with the sourceInstanceId of a clock file', async () => {
+    await addTriggerFile(
+      store,
+      await source('clock.json', rule(clockAt('09:00'), 'shared', 'by-clock'))
+    );
+    const second = await source(
+      'attention.json',
+      rule({ attention: { minIntervalSeconds: 3600 } }, 'shared', 'by-attention')
+    );
+
+    await expect(addTriggerFile(store, second)).rejects.toThrow(
+      `Trigger file ${second} shares sourceInstanceId 'shared'`
+    );
+    expect(await readdir(triggers)).toEqual(['clock.json']);
   });
 
   // One file on a volume that ignores case, two on one that does not.

@@ -8,6 +8,7 @@
 import { realpath, stat } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { expandTilde } from './home-paths';
+import { isMissingPathError } from './missing-path';
 
 /**
  * `path` with `~` expanded, made absolute and resolved by the operating system. A path that
@@ -50,15 +51,15 @@ export async function sameDirectory(a: string, b: string): Promise<boolean> {
  */
 export async function isSameFileIgnoringCase(a: string, b: string): Promise<boolean> {
   if (basename(a).toLowerCase() !== basename(b).toLowerCase()) return false;
-  const identity = async (path: string): Promise<string | undefined> => {
+  const statOf = async (path: string) => {
     try {
-      const { dev, ino } = await stat(path, { bigint: true });
-      return `${String(dev)}:${String(ino)}`;
+      return await stat(path, { bigint: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if (isMissingPathError(error)) return undefined;
       throw error;
     }
   };
-  const [first, second] = await Promise.all([identity(a), identity(b)]);
-  return first !== undefined && first === second;
+  const [first, second] = await Promise.all([statOf(a), statOf(b)]);
+  if (first === undefined || second === undefined) return false;
+  return first.dev === second.dev && first.ino === second.ino;
 }

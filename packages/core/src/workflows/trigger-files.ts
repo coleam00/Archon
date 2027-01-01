@@ -134,12 +134,11 @@ export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boole
 type TriggerForm = 'on' | 'watched' | 'other' | 'unknown';
 
 /** One file of the directory as read: its config and `on` binding, or why it does not read. */
-type TriggerFileRead = { file: string; value: unknown } & (
+type TriggerFileRead = { file: string; value: unknown; form: TriggerForm } & (
   | { config: TriggerConfig; binding: OnBinding | undefined }
   | {
       /** Set when the schema read and only its launch directory or `on` does not. */
       config: TriggerConfig | undefined;
-      form: TriggerForm;
       error: TriggerFileError;
       unread: UnreadTriggerFile;
     }
@@ -200,7 +199,7 @@ function readTriggerText(file: string, text: string): TriggerFileRead {
   try {
     // Nobody is there to see a start of these refused, so the file is refused as it is read.
     if (form !== 'other') assertAbsoluteCwd(file, parsed.data);
-    return { file, value, config: parsed.data, binding: onBindingOf(file, parsed.data) };
+    return { file, value, form, config: parsed.data, binding: onBindingOf(file, parsed.data) };
   } catch (error) {
     return unreadFile(file, parsed.data, form, error as TriggerFileError, value);
   }
@@ -405,7 +404,7 @@ export async function readWatchedBindings(directory: string): Promise<WatchedBin
     if (!('unread' in entry)) read.push(...(await watchedBinding(entry.file, entry.config)));
     else if (entry.form === 'watched') read.push(entry.unread);
   }
-  const { bindings, unread } = withOwnSources('clock or attention', read, () => ({}));
+  const { bindings, unread } = withOwnSources('watched', read, () => ({}));
   return {
     clock: bindings.filter(binding => 'clock' in binding),
     attention: bindings.filter(binding => 'attention' in binding),
@@ -438,16 +437,14 @@ async function changedAt(file: string): Promise<Date | undefined> {
   }
 }
 
-type SourceKey = 'on' | 'clock or attention';
-
 /**
  * `read` with each binding that shares its `sourceInstanceId` with another as an unread file,
- * naming the other. The files of one form (`key`) make a receipt's delivery id from the run or
+ * naming the other. The files of one `form` make a receipt's delivery id from the run or
  * the time, without the file, or remember what a rule was told by its source alone, so two with one
  * source would take each other's starts. Which one was meant cannot be known.
  */
 function withOwnSources<B extends OnBindingFile>(
-  key: SourceKey,
+  form: Extract<TriggerForm, 'on' | 'watched'>,
   read: readonly (B | UnreadTriggerFile)[],
   loose: (binding: B) => Pick<UnreadTriggerFile['loose'], 'on'>
 ): { bindings: B[]; unread: UnreadTriggerFile[] } {
@@ -470,7 +467,7 @@ function withOwnSources<B extends OnBindingFile>(
     else
       result.unread.push({
         file,
-        reason: `Trigger file ${file} shares sourceInstanceId '${sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with ${key} needs its own`,
+        reason: `Trigger file ${file} shares sourceInstanceId '${sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with ${form === 'watched' ? 'clock or attention' : form} needs its own`,
         fix: `${bindingFix(entry)}, or give one of them another sourceInstanceId`,
         loose: {
           bindingId: binding.bindingId,
@@ -495,26 +492,20 @@ export async function assertReadsAsRegistered(
 ): Promise<void> {
   const read = readTriggerText(source, text);
   if ('unread' in read) throw read.error;
-  const key = sourceKey(read.config);
-  if (key === undefined) return;
+  const { form } = read;
+  if (form !== 'on' && form !== 'watched') return;
   const own = (config: TriggerConfig, file: string): OnBindingFile => ({ ...config, file });
   const target = join(getTriggersPath(), name);
   const others: OnBindingFile[] = [];
   for (const other of (await readTriggerFiles(getTriggersPath())) ?? []) {
-    if ('unread' in other || sourceKey(other.config) !== key) continue;
+    if ('unread' in other || other.form !== form) continue;
     // The file this add replaces shares nothing with its replacement.
     if (!(await isSameFileIgnoringCase(other.file, target)))
       others.push(own(other.config, other.file));
   }
-  const { unread } = withOwnSources(key, [own(read.config, source), ...others], () => ({}));
+  const { unread } = withOwnSources(form, [own(read.config, source), ...others], () => ({}));
   const shared = unread.find(({ file }) => file === source);
   if (shared) throw new TriggerFileError(shared.reason);
-}
-
-/** Which files must not share a `sourceInstanceId` with this one (`withOwnSources`). */
-function sourceKey({ on, clock, attention }: TriggerConfig): SourceKey | undefined {
-  if (on) return 'on';
-  return (clock ?? attention) ? 'clock or attention' : undefined;
 }
 
 /** The `on` of a binding as its file spells it: what its revision covers and `trigger check` prints. */
