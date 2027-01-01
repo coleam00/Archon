@@ -33,7 +33,7 @@ Archon ships `sdlc-reference`, a small pack to learn from; `archon plugin copy s
     └── fix.yaml
 ```
 
-- Every workflow has its own folder. A workflow file directly in the pack's folder is not a workflow of the pack, and `pack.yaml` does not apply to it. `archon validate workflows` warns about it when the pack has a `pack.yaml` and no `archon-plugin.json`. In a pack with an `archon-plugin.json`, such as a copy of an installed one, the file is not loaded at all and `validate workflows` does not warn.
+- Every workflow has its own folder. A workflow file directly in the pack's folder is not a workflow of the pack. `archon validate workflows` warns about it and gives the path it belongs at, when the pack has a `pack.yaml` or an `archon-plugin.json`. Without an `archon-plugin.json` the file still runs, but `pack.yaml` does not apply to it. With one, as in a copy of an installed pack, the file is not loaded at all. Other YAML directly in such a pack's folder, such as `docker-compose.yaml`, gets no message.
 - A `command:` or `script:` name is looked up in the workflow's own folder, then in `.shared/`, and **nowhere else**. A pack never uses files from `.archon/commands` or from another pack.
 - A node reads a document of the pack through `$PACK_DIR`: `$PACK_DIR/.shared/policy/style.md`.
 - Workflows call each other by the `name:` in the YAML, not by the file name.
