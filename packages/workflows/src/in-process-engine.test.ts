@@ -15,7 +15,7 @@ import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { opsCwd } from './engine-contract-fixtures';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -338,29 +338,33 @@ describe('InProcessWorkflowEngine', () => {
       data: { node_output: step },
     });
 
-  it('refuses a run whose working path is gone, before anything claims it', async () => {
-    const { engine, store } = await makeEngine();
-    const gone = join(roots(await mkdtemp(join(tmpdir(), 'archon-gone-'))), 'removed-worktree');
-    const run = await store.createWorkflowRun({
-      workflow_name: parent.name,
-      user_message: '',
-      working_path: gone,
-    });
-    await store.failWorkflowRun(run.id, 'interrupted');
-    const failed = await store.getWorkflowRun(run.id);
-    if (!failed) throw new Error('expected failed run');
-    await expect(
-      engine.resume({
-        platform,
-        conversationId: 'conv-1',
-        cwd: gone,
-        userMessage: '',
-        run: failed,
-        legacyWorkflow: parent,
-      })
-    ).rejects.toBeInstanceOf(ResumeCheckoutMissingError);
-    expect(await store.getWorkflowRun(run.id)).toEqual(failed);
-  });
+  it.each(['gone', 'a file'])(
+    'refuses a run whose working path is %s, before anything claims it',
+    async state => {
+      const { engine, store } = await makeEngine();
+      const gone = join(roots(await mkdtemp(join(tmpdir(), 'archon-gone-'))), 'removed-worktree');
+      if (state === 'a file') await writeFile(gone, '');
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: gone,
+      });
+      await store.failWorkflowRun(run.id, 'interrupted');
+      const failed = await store.getWorkflowRun(run.id);
+      if (!failed) throw new Error('expected failed run');
+      await expect(
+        engine.resume({
+          platform,
+          conversationId: 'conv-1',
+          cwd: gone,
+          userMessage: '',
+          run: failed,
+          legacyWorkflow: parent,
+        })
+      ).rejects.toBeInstanceOf(ResumeCheckoutMissingError);
+      expect(await store.getWorkflowRun(run.id)).toEqual(failed);
+    }
+  );
 
   // The requirement comes from a composed block: a parent that declares none still has it.
   it.each([
