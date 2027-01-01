@@ -8,6 +8,7 @@ describe('removeProjectFromRail', () => {
 
     const removal = removeProjectFromRail('project-1', 'project-1', {
       remove: () => Promise.reject(new Error('Server returned 500')),
+      showRemoved: () => undefined,
       invalidateProjects: () => {
         invalidations++;
       },
@@ -27,6 +28,10 @@ describe('removeProjectFromRail', () => {
     await removeProjectFromRail('project-1', 'project-1', {
       remove: async () => {
         effects.push('removed');
+        return { removed: { id: 'project-1', name: 'acme/web' } };
+      },
+      showRemoved: ({ removed }) => {
+        effects.push(`shown ${removed.id}`);
       },
       invalidateProjects: () => {
         effects.push('invalidated');
@@ -36,7 +41,7 @@ describe('removeProjectFromRail', () => {
       },
     });
 
-    expect(effects).toEqual(['removed', 'invalidated', 'navigated']);
+    expect(effects).toEqual(['removed', 'shown project-1', 'invalidated', 'navigated']);
   });
 });
 

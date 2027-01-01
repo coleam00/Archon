@@ -225,3 +225,17 @@ export function pauseCursorMatches(
         current.pauseId === cursor.pauseId
     : cursor.kind === 'pause' && current.pauseId === cursor.pauseId;
 }
+
+/** The first `limit` of `due` that `takes` accepts, for a due list (`listDueWorkflowContinuations`). */
+export async function takeDue(
+  due: readonly WorkflowRun[],
+  limit: number,
+  takes: (run: WorkflowRun) => Promise<boolean> = async () => true
+): Promise<WorkflowRun[]> {
+  const taken: WorkflowRun[] = [];
+  for (const run of due) {
+    if (taken.length >= limit) break;
+    if (await takes(run)) taken.push(run);
+  }
+  return taken;
+}

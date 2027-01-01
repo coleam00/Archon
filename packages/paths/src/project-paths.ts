@@ -5,7 +5,7 @@
 
 import { join, basename, dirname, isAbsolute, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
-import { mkdir, symlink, lstat, readdir, readlink, rmdir } from 'fs/promises';
+import { mkdir, symlink, lstat, readdir, readlink, rmdir, unlink } from 'fs/promises';
 import { sameDirectory } from './canonical-path';
 import { parseGitRemote } from './git-remote';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
@@ -445,6 +445,8 @@ export async function ensureFolderProjectStructure(slug: string): Promise<void> 
 export class ProjectSourceOccupiedError extends Error {
   constructor(
     readonly sourcePath: string,
+    /** What is there: a link, which Archon may have made itself, a file, or a real checkout. */
+    readonly occupant: 'link' | 'file' | 'checkout',
     message: string
   ) {
     super(message);
@@ -472,11 +474,13 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
   const source = getProjectSourcePath(owner, repo);
 
   await Promise.all([
-    mkdir(source, { recursive: true }).catch((error: unknown) => {
+    mkdir(source, { recursive: true }).catch(async (error: unknown) => {
       if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        const isLink = (await lstat(source)).isSymbolicLink();
         throw new ProjectSourceOccupiedError(
           source,
-          `Source path at ${source} is occupied by a file or broken link`
+          isLink ? 'link' : 'file',
+          `Source path at ${source} is occupied by a ${isLink ? 'broken link' : 'file'}`
         );
       }
       throw error;
@@ -531,6 +535,22 @@ export async function createProjectSourceSymlink(
   }
 }
 
+/**
+ * Delete the `source` link of a project registered by path, never what it points to, which may
+ * be the folder the link is in. Anything else at that path stays. The link is not compared with
+ * the project's path: after `project move` it names the old one.
+ */
+export async function removeProjectSourceLink(project: ProjectStorageIdentity): Promise<void> {
+  const key = resolveProjectStorageKey(project, project.default_cwd);
+  if (key.kind !== 'repo') return;
+  const source = getProjectSourcePath(key.owner, key.repo);
+  try {
+    if ((await lstat(source)).isSymbolicLink()) await unlink(source);
+  } catch (error) {
+    if (!isMissingPathError(error)) throw error;
+  }
+}
+
 /** One inspect-and-link pass; resolves once the source names `targetPath`. */
 async function linkProjectSource(linkPath: string, targetPath: string): Promise<void> {
   const stats = await lstat(linkPath).catch((error: unknown) => {
@@ -542,6 +562,7 @@ async function linkProjectSource(linkPath: string, targetPath: string): Promise<
     const existing = await readlink(linkPath);
     throw new ProjectSourceOccupiedError(
       linkPath,
+      'link',
       `Source symlink at ${linkPath} already points to ${existing}, expected ${targetPath}`
     );
   }
@@ -549,6 +570,7 @@ async function linkProjectSource(linkPath: string, targetPath: string): Promise<
     if (!stats.isDirectory()) {
       throw new ProjectSourceOccupiedError(
         linkPath,
+        'file',
         `Source path at ${linkPath} already contains a file; expected ${targetPath}`
       );
     }
@@ -557,6 +579,7 @@ async function linkProjectSource(linkPath: string, targetPath: string): Promise<
       if (await sameDirectory(linkPath, targetPath)) return;
       throw new ProjectSourceOccupiedError(
         linkPath,
+        'checkout',
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`
       );
     }

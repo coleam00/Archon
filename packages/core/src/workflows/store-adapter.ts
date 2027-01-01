@@ -76,7 +76,7 @@ import {
 } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
-import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { canBeShared, getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import { expireAttentionWait } from '../db/workflow-run-waits';
 import * as installHold from '../db/install-hold';
@@ -537,8 +537,9 @@ export function createWorkflowStore(): IWorkflowStore {
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    listDueWorkflowContinuations: (now, limit = 25) =>
-      workflowDb.listDueWorkflowContinuations(now, limit),
+    canBeShared,
+    listDueWorkflowContinuations: (now, limit = 25, takes) =>
+      workflowDb.listDueWorkflowContinuations(now, limit, takes),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,

@@ -38,7 +38,9 @@ export const signalContinuationSchema = z.union([
 export type SignalContinuation = z.infer<typeof signalContinuationSchema>;
 
 export interface SignalDeps extends HostWakingDeps {
-  queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
+  queue: AttentionItemDeps['queue'] & {
+    store: Pick<IWorkflowStore, 'signalWorkflowWait' | 'canBeShared'>;
+  };
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   /**
    * Continue run `runId`, whose wait at `ref` the operation just signalled, in this process.
@@ -88,7 +90,7 @@ async function signalContinuation(
 ): Promise<SignalContinuation> {
   if (deps.continueSignaledWait !== undefined) return deps.continueSignaledWait(ref, run.id);
   const continues = continuablePauseCursor(run) !== undefined;
-  return { runId: run.id, ...(await runContinuation(deps, run.id, continues)) };
+  return { runId: run.id, ...(await runContinuation(deps, run, continues)) };
 }
 
 /** Signal `wait`, the event wait `run` sits at and `ref` names. */

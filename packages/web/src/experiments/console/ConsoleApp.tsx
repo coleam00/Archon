@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Navigate, Routes, Route, useLocation, useNavigate } from 'react-router';
 import { ProjectRail } from './components/ProjectRail';
+import { RemovedProjects } from './components/RemovedProjects';
 import { UpdateBanner } from './components/UpdateBanner';
 import { AddProjectDialog } from './components/AddProjectDialog';
 import { ProjectPalette } from './components/ProjectPalette';
@@ -20,6 +21,7 @@ import { ChatPage } from './routes/ChatPage';
 import { SettingsPage } from './routes/SettingsPage';
 import { FactoryHome, HowItWorksPage } from './factory/how-it-works/HowItWorksPage';
 import { projectPath } from './primitives/run';
+import type { RemovedProject } from './skills/projects';
 import { invalidate } from './store/cache';
 import { K } from './store/keys';
 import { useKeymap, type Binding } from './lib/keymap';
@@ -39,6 +41,10 @@ export function ConsoleApp(): ReactElement {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [railOpen, setRailOpen] = useState(false);
+  const [removals, setRemovals] = useState<readonly RemovedProject[]>([]);
+  const showRemoved = useCallback((removed: RemovedProject): void => {
+    setRemovals(shown => [removed, ...shown]);
+  }, []);
   useDashboardSSE(useRunAttentionAlerts());
   useAttentionStreamSSE();
   useEffect(() => {
@@ -115,9 +121,16 @@ export function ConsoleApp(): ReactElement {
               setAddOpen(true);
               setRailOpen(false);
             }}
+            onProjectRemoved={showRemoved}
           />
         </div>
         <main className="flex min-w-0 flex-1 flex-col">
+          <RemovedProjects
+            removals={removals}
+            onDismiss={projectId => {
+              setRemovals(shown => shown.filter(({ removed }) => removed.id !== projectId));
+            }}
+          />
           <Routes>
             <Route index element={<RunsPage />} />
             <Route path="needs-you" element={<NeedsYouPage />} />
