@@ -23,9 +23,15 @@ import {
   readContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
 import { startIdOf } from '@archon/workflows/resource-start-store';
-import type { OpenRestart, RunRepair } from '@archon/workflows/schemas/start-acceptance';
-import { getDatabase } from './connection';
+import type {
+  OpenRestart,
+  RunRepair,
+  SupersedingStart,
+} from '@archon/workflows/schemas/start-acceptance';
+import { codebaseProjectKey } from './codebase-project-key';
+import { getDatabase, getDatabaseType } from './connection';
 import { recordedText, storedStartCause } from './item-step';
+import { findItem } from './items';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { normalizeMetadata } from './workflow-run-normalization';
@@ -42,6 +48,21 @@ export async function openRestarts(
   if (runIds.length === 0) return new Map();
   const open = await readOpenRestarts(query);
   return new Map([...open].filter(([runId]) => runIds.includes(runId)));
+}
+
+/** Where the open start of receipt `id` stands, from its request and what its binding records. */
+function openStart<Status extends OpenRestart['status']>(row: {
+  id: string;
+  status: Status;
+  request_id: string | null;
+  start_id: string | null;
+}): OpenRestart & { status: Status } {
+  return {
+    startId: startIdOf({ requestId: row.request_id, recordedId: row.start_id }),
+    receiptId: row.id,
+    status: row.status,
+    runId: row.status === 'pending' ? null : row.request_id,
+  };
 }
 
 /**
@@ -82,14 +103,75 @@ async function readOpenRestarts(
       sourceActor: row.source_actor,
     });
     if (cause?.kind !== 'restart' || open.has(cause.runId)) continue;
-    open.set(cause.runId, {
-      startId: startIdOf({ requestId: row.request_id, recordedId: row.start_id }),
-      receiptId: row.id,
-      status: row.status,
-      runId: row.status === 'pending' ? null : row.request_id,
-    });
+    open.set(cause.runId, openStart(row));
   }
   return open;
+}
+
+/** A waiting start that supersedes run `of`, and the item its run will be on, null for none. */
+interface WaitingSupersession {
+  of: string;
+  itemId: string | null;
+  start: SupersedingStart;
+}
+
+/**
+ * Every start that supersedes a run and waits, unprepared or queued, oldest first. A restart
+ * records the same link and is read by `readOpenRestarts`. One statement, so a start moving from
+ * its binding to a request is seen in one snapshot; in two halves, so the first seeks the owed
+ * bindings by their status and never reads the history.
+ */
+async function readWaitingSupersessions(query: TransactionQuery): Promise<WaitingSupersession[]> {
+  // start_overrides is TEXT on both dialects; PostgreSQL casts it before reading a key.
+  const overrides =
+    getDatabaseType() === 'postgresql' ? '(b.start_overrides::jsonb)' : 'b.start_overrides';
+  const params: unknown[] = [RESTART_SOURCE_ACTOR, CONTINUATION_MODES.supersede];
+  const columns = `CAST(r.id AS TEXT) AS id, r.received_at, b.start_id,
+            ${recordedText(overrides, 'continuation.runId')} AS superseded`;
+  const supersedes = `r.source_instance_id <> $1
+        AND ${recordedText(overrides, 'continuation.mode')} = $2`;
+  const { rows } = await query<{
+    id: string;
+    start_id: string | null;
+    superseded: string;
+    status: SupersedingStart['status'];
+    request_id: string | null;
+    item_id: string | null;
+    item_key: string | null;
+    codebase_id: string | null;
+  }>(
+    `SELECT ${columns}, 'pending' AS status, CAST(NULL AS TEXT) AS request_id,
+            CAST(NULL AS TEXT) AS item_id, COALESCE(b.item_key, r.item_key) AS item_key,
+            CAST(b.codebase_id AS TEXT) AS codebase_id
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status IN (${sqlInList(params, OWED_START_BINDING_STATUSES)})
+        AND ${supersedes}
+     UNION ALL
+     SELECT ${columns}, 'queued' AS status, CAST(q.id AS TEXT) AS request_id,
+            CAST(q.item_id AS TEXT) AS item_id, NULL AS item_key, NULL AS codebase_id
+       FROM remote_agent_resource_start_requests q
+       JOIN remote_agent_start_receipt_bindings b
+         ON b.receipt_id = q.receipt_id AND b.binding_id = q.binding_id
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE q.status = 'queued' AND ${supersedes}
+      ORDER BY received_at, id`,
+    params
+  );
+  const waiting: WaitingSupersession[] = [];
+  for (const row of rows) {
+    let itemId = row.item_id;
+    if (row.item_key !== null) {
+      const project = await codebaseProjectKey(query, row.codebase_id ?? undefined);
+      const item = project === null ? null : await findItem(project, row.item_key);
+      // Its item is not known until it is prepared, and a guess could hide a failure on another
+      // item, so until then it holds nothing back.
+      if (item === null) continue;
+      itemId = item.id;
+    }
+    waiting.push({ of: row.superseded, itemId, start: openStart(row) });
+  }
+  return waiting;
 }
 
 /**
@@ -108,6 +190,21 @@ export async function runsOfOneFailure(
   runIds: readonly string[]
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   if (runIds.length === 0) return new Map();
+  const related = await readRelatedRuns(query, runIds);
+  return new Map(runIds.map(id => [id, linkedTo(id, related.items.get(id) ?? null, related)]));
+}
+
+/** The runs linked to the runs asked for, as `runsOfOneFailure` links them. */
+interface RelatedRuns {
+  links: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The item of each that exists, null for none. */
+  items: ReadonlyMap<string, string | null>;
+}
+
+async function readRelatedRuns(
+  query: TransactionQuery,
+  runIds: readonly string[]
+): Promise<RelatedRuns> {
   const links = new Map<string, Set<string>>();
   const link = (a: string, b: string): void => {
     links.set(a, (links.get(a) ?? new Set()).add(b));
@@ -157,20 +254,18 @@ export async function runsOfOneFailure(
        FROM remote_agent_workflow_runs WHERE id IN (${sqlInList(params, [...visited])})`,
     params
   );
-  const items = new Map(rows.map(row => [row.id, row.item_id]));
-  return new Map(runIds.map(id => [id, linkedTo(id, links, items)]));
+  return { links, items: new Map(rows.map(row => [row.id, row.item_id])) };
 }
 
 /**
- * The runs `links` leads to from `runId`, itself included; a Set also visits what joins it. From a
- * run on an item (`items`), the walk never goes onto a run on another item, nor past one.
+ * The runs `links` leads to from `runId`, itself included; a Set also visits what joins it. For
+ * work on item `item`, the walk never goes onto a run on another item, nor past one.
  */
 function linkedTo(
   runId: string,
-  links: ReadonlyMap<string, ReadonlySet<string>>,
-  items: ReadonlyMap<string, string | null>
+  item: string | null,
+  { links, items }: RelatedRuns
 ): ReadonlySet<string> {
-  const item = items.get(runId) ?? null;
   const found = new Set([runId]);
   for (const id of found)
     for (const other of links.get(id) ?? [])
@@ -180,29 +275,40 @@ function linkedTo(
 
 /**
  * The runs that are one failure (`runsOfOneFailure`) with a run that is live or has an open restart
- * (`readOpenRestarts`), less the live ones, each with what repairs it now: its own open restart
- * first, then a live run, then the open restart of another of them. A failed run among
- * them is held back from attention, not ended: a repair that is cancelled or withdrawn leaves it
- * listed again. Read from the few repairs under way, never from the failures.
+ * (`readOpenRestarts`), or that a waiting start supersedes (`readWaitingSupersessions`), less the
+ * live ones, each with what repairs it: its own open restart first, then a live run, then a
+ * waiting start, then the open restart of another of them. A waiting start holds back the runs
+ * its own run will be one failure with. A failed run among them is held back from attention, not
+ * ended: a repair that is cancelled, refused or withdrawn leaves it listed again. Read from the
+ * few repairs under way, never from the failures.
  */
 export async function runsUnderRepair(): Promise<ReadonlyMap<string, RunRepair>> {
   const query: TransactionQuery = (sql, params) => getDatabase().query(sql, params);
-  // Restarts first: one whose run starts in between is then live in the second read.
+  // What waits first: a start whose run starts in between is then live in the last read.
   const restarted = await readOpenRestarts(query);
+  const waiting = await readWaitingSupersessions(query);
   const { rows } = await query<{ id: string }>(
     `SELECT CAST(r.id AS TEXT) AS id FROM remote_agent_workflow_runs r
       WHERE r.parent_run_id IS NULL AND ${liveRunCondition('r')}`
   );
   const live = new Set(rows.map(row => row.id));
-  const failures = await runsOfOneFailure(query, [...new Set([...live, ...restarted.keys()])]);
+  const asked = [...new Set([...live, ...restarted.keys(), ...waiting.map(({ of }) => of)])];
+  if (asked.length === 0) return new Map();
+  const related = await readRelatedRuns(query, asked);
+  const failureOf = (runId: string): ReadonlySet<string> =>
+    linkedTo(runId, related.items.get(runId) ?? null, related);
   const repairs = new Map<string, RunRepair>();
   const repair = (ids: Iterable<string>, by: RunRepair): void => {
     for (const id of ids) if (!live.has(id)) repairs.set(id, by);
   };
   // The last one set stands.
-  for (const [of, restart] of restarted)
-    repair(failures.get(of) ?? [], { by: 'restart', of, restart });
-  for (const runId of live) repair(failures.get(runId) ?? [], { by: 'run', runId });
+  for (const [of, restart] of restarted) repair(failureOf(of), { by: 'restart', of, restart });
+  // The oldest start is the one named. One on an item repairs no run on another, as
+  // `readRelatedRuns` links none.
+  for (const { of, itemId, start } of [...waiting].reverse())
+    if ((related.items.get(of) ?? itemId) === itemId)
+      repair(linkedTo(of, itemId, related), { by: 'start', start });
+  for (const runId of live) repair(failureOf(runId), { by: 'run', runId });
   for (const [of, restart] of restarted) repair([of], { by: 'restart', of, restart });
   return repairs;
 }

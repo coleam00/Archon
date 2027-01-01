@@ -5,13 +5,19 @@
  * one entry. Runs follow each other at once, so on SQLite they share one second.
  */
 import { expect, test } from 'bun:test';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { RUN_TIMER_METADATA_KEY, type RunTimer } from '@archon/workflows/schemas/item-role';
 import {
   RESOURCE_START_METADATA_KEY,
   TIMER_SOURCE_ACTOR,
+  type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CONTINUATION_METADATA_KEY,
@@ -19,13 +25,28 @@ import {
   readItemStopped,
   type ContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
+import type { RunRepair } from '@archon/workflows/schemas/start-acceptance';
 import { FAILURE_CLOSED_TEXT } from '@archon/workflows/run-failed-text';
 import { runFailedItems } from '@archon/workflows/queue-items-without-run';
-import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
+import {
+  CONFORMANCE_CODEBASE_ID,
+  CONFORMANCE_CONVERSATION_ID,
+  resourceStartFixtures,
+} from '@archon/workflows/store-conformance';
 import { watchSource } from '../operations/attention-queue';
+import { operatorStart } from '../workflows/operator-start';
+import { startLaunchFields } from '../workflows/start-configuration';
+import { withdrawStart } from '../workflows/withdraw-start';
 import { deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
 import { listed as listedOnItem, prepareRestart, saidBy } from './item-failures.conformance';
 import { acceptRestart, refuseRestart } from './refused-restart-stops.conformance';
+
+const ACT: ItemAct = {
+  via: 'cli',
+  by: { declared: 'maintainer' },
+  byProof: 'declared',
+  fromRun: null,
+};
 
 type AttentionScope = Parameters<typeof runFailedItems>[1];
 
@@ -104,6 +125,69 @@ async function restart(harness: Harness, runId: string, item?: string): Promise<
   return (await prepareRestart(harness, receiptId, item, { of: runId })).runId;
 }
 
+/** The one start of an operator's receipt, and what names its preparation. */
+const startIn = ({ receipt, bindings: [binding] }: SourceReceiptAcceptance) => {
+  if (binding === undefined) throw new Error('an operator start has one binding');
+  return { binding, owned: { receiptId: receipt.id, bindingId: binding.bindingId, ownerId: 'o' } };
+};
+
+/**
+ * Accept a start that continues `runId` in `mode`, unprepared; `on` names its item and the
+ * project's folder, which has to exist for the start to record its project.
+ */
+async function acceptContinuation(
+  { store }: Harness,
+  runId: string,
+  mode: ContinuationMode,
+  on?: { item: string; cwd: string }
+): Promise<SourceReceiptAcceptance> {
+  const accepted = operatorStart({
+    hostId: 'host',
+    runAsUserId: 'operator',
+    cwd: on?.cwd ?? '/conformance',
+    discoveryCwd: undefined,
+    workflowName: 'other',
+    inputs: {},
+    isolation: { kind: 'in-place' },
+    itemKey: on?.item,
+    checkoutFrom: undefined,
+    checkoutPr: undefined,
+    startOverrides: { continuation: { runId, mode } },
+  });
+  await store.acceptStartReceipt(accepted);
+  return accepted;
+}
+
+/** Prepare an accepted start behind a run that holds its resource, so it queues; `admit` frees it. */
+async function queueStart({ store }: Harness, accepted: SourceReceiptAcceptance) {
+  const { binding, owned } = startIn(accepted);
+  const { resource } = binding;
+  const { launch, start: holding } = resourceStartFixtures(
+    CONFORMANCE_CODEBASE_ID,
+    CONFORMANCE_CONVERSATION_ID
+  );
+  const holder = holding();
+  await store.admitResourceStart({ ...holder, resource });
+  const runId = (await store.getStartReceipt(owned.receiptId))?.bindings[0]?.startId;
+  if (!runId) throw new Error('the start has no id');
+  const prepared = launch();
+  prepared.run.id = runId;
+  const { run, metadata } = startLaunchFields(binding, runId);
+  await store.claimStartBindingPreparation(owned);
+  const result = await store.completeStartBindingPreparation({
+    ...owned,
+    launch: { ...prepared, run: { ...prepared.run, ...run, metadata } },
+  });
+  expect(result?.status).toBe('queued');
+  return {
+    runId,
+    admit: async (): Promise<void> => {
+      await store.cancelWorkflowRun(holder.launch.run.id);
+      await store.drainResourceStarts({ resource, hostId: 'host' });
+    },
+  };
+}
+
 async function entries({ store }: Harness, scope?: AttentionScope) {
   return (await runFailedItems(store, scope)).flatMap(item =>
     isAttentionDegraded(item) ? [] : [item]
@@ -133,6 +217,7 @@ const ended = async ({ store }: Harness, runId: string): Promise<boolean> =>
   (await store.getWorkflowRun(runId))?.metadata.run_failed === false;
 
 export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<Harness>): void {
+  const tempRoot = trackTempRoots();
   const withHarness = (name: string, body: (harness: Harness) => Promise<void>): void => {
     test(`failure on no item: ${name}`, async () => {
       const harness = await makeHarness();
@@ -400,7 +485,7 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
         receiptId,
         bindingId: 'restart',
         from: 'unprepared',
-        act: { via: 'cli', by: { declared: 'maintainer' }, byProof: 'declared', fromRun: null },
+        act: ACT,
       });
       expect(await listed(harness)).toEqual([failed]);
       const cancelled = await restart(harness, failed);
@@ -419,6 +504,103 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
       expect(await listed(harness)).toEqual([again]);
       await complete(harness, await restart(harness, again));
       expect(await listed(harness)).toEqual([]);
+    }
+  );
+
+  withHarness(
+    'a start that supersedes a failed run holds it back while it waits, and ends it once it completes',
+    async harness => {
+      const { store } = harness;
+      const failed = await fail(harness, await start(harness));
+      const supersede = () => acceptContinuation(harness, failed, CONTINUATION_MODES.supersede);
+      const withdraw = (startId: string | null) => withdrawStart(store, ACT, startId ?? '');
+      const expectListed = async (): Promise<void> => {
+        expect(await listed(harness)).toEqual([failed]);
+        expect((await saidBy(harness, failed)).way?.way).toBe('start_again');
+      };
+      const expectHeldBy = async (repair: RunRepair): Promise<void> => {
+        expect(await listed(harness)).toEqual([]);
+        expect(await store.readRunRepair(failed)).toEqual(repair);
+      };
+
+      const unprepared = await supersede();
+      const { receiptId } = startIn(unprepared).owned;
+      const startId = (await store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? null;
+      await expectHeldBy({
+        by: 'start',
+        start: { startId, receiptId, status: 'pending', runId: null },
+      });
+      await withdraw(startId);
+      await expectListed();
+
+      const refused = startIn(await supersede()).owned;
+      await store.claimStartBindingPreparation(refused);
+      await store.failStartBindingPreparation({
+        ...refused,
+        error: 'workflow_unknown',
+        refusal: 'workflow_unknown',
+        problem: "workflow 'other' is not in this project",
+      });
+      await expectListed();
+
+      const dropped = await supersede();
+      const queued = await queueStart(harness, dropped);
+      await expectHeldBy({
+        by: 'start',
+        start: {
+          startId: queued.runId,
+          receiptId: dropped.receipt.id,
+          status: 'queued',
+          runId: queued.runId,
+        },
+      });
+      await withdraw(queued.runId);
+      await expectListed();
+
+      // One that adopts the failed run is work of its own, unprepared and queued.
+      const adopting = await acceptContinuation(harness, failed, CONTINUATION_MODES.adopt);
+      await expectListed();
+      await queueStart(harness, adopting);
+      await expectListed();
+
+      const { runId, admit } = await queueStart(harness, await supersede());
+      await admit();
+      await expectHeldBy({ by: 'run', runId });
+      await complete(harness, runId);
+      expect(await listed(harness)).toEqual([]);
+      expect((await saidBy(harness, failed)).way).toEqual({ way: 'closed' });
+    }
+  );
+
+  withHarness(
+    'a waiting start on one item holds back no failure on another that superseded the same run',
+    async harness => {
+      const { supersede } = CONTINUATION_MODES;
+      const cwd = tempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-waiting-start-'))));
+      await harness.db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
+        cwd,
+        CONFORMANCE_CODEBASE_ID,
+      ]);
+      const failed = await fail(harness, await start(harness));
+      const onB = await fail(harness, await continueRun(harness, failed, supersede, 'waits-b'));
+      // That failure took the first one over, which a later start of the same work still repairs.
+      const expectOnlyFirstHeld = async (status: string): Promise<void> => {
+        const repair = await harness.store.readRunRepair(failed);
+        expect(repair).toMatchObject({ by: 'start', start: { status } });
+        expect(await harness.store.readRunRepair(onB)).toBeNull();
+        expect(await listedOnItem(harness, 'waits-b')).toEqual([`stopped:${onB}`]);
+      };
+      const onA = await acceptContinuation(harness, failed, supersede, { item: 'waits-a', cwd });
+      await expectOnlyFirstHeld('pending');
+      await queueStart(harness, onA);
+      await expectOnlyFirstHeld('queued');
+
+      // Nor does one on another item that supersedes the failure itself.
+      const elsewhere = await acceptContinuation(harness, onB, supersede, { item: 'waits-c', cwd });
+      expect(await harness.store.readRunRepair(onB)).toBeNull();
+      await queueStart(harness, elsewhere);
+      expect(await harness.store.readRunRepair(onB)).toBeNull();
+      expect(await listedOnItem(harness, 'waits-b')).toEqual([`stopped:${onB}`]);
     }
   );
 
