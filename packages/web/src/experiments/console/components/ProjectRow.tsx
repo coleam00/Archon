@@ -356,7 +356,8 @@ function RowMenu({
                 'Its worktrees and stored env vars are deleted.\n\n' +
                 'If Archon cloned the project, the whole clone is deleted too, with its ' +
                 'uncommitted files, unpushed commits and local branches.\n\n' +
-                'A directory registered in place is kept.'
+                'A directory registered in place is kept. A repository registered at the exact ' +
+                'folder Archon would clone it into counts as the clone.'
             );
             if (confirmed) onRemove();
           }}

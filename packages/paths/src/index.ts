@@ -49,6 +49,7 @@ export {
   projectKeyForCodebase,
 } from './project-paths';
 export type {
+  ProjectCheckoutIdentity,
   ProjectStorageIdentity,
   ProjectStorageKey,
   ProjectStoragePaths,

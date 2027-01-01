@@ -36,7 +36,8 @@ export function givenUpAttention(
 /**
  * What the row of `run` puts in the attention queue, without a store: that a host gave up on it,
  * else its pause or its stalls. Undefined for a run asked to stop, whose waits are withdrawn. A
- * new fact a row records about what its run needs joins here, for the queue and every view.
+ * new fact a row records about what its run needs joins here, for the queue, every view and
+ * `workflow wait`.
  */
 export function rowQueuedAttention(run: WorkflowRun): QueuedRunAttention | undefined {
   return runStopRequest(run) === undefined

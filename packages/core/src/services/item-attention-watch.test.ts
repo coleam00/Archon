@@ -256,6 +256,39 @@ describe('waitForItemAttention', () => {
     });
   });
 
+  test('a run a host gave up on while the item is waited for is reported', async () => {
+    const hold = {
+      owner: 'node',
+      nodeId: 'hold',
+      kind: 'time',
+      waitingSince: '2026-11-16T10:00:00.000Z',
+      resumeAt: '2026-11-16T11:00:00.000Z',
+    };
+    const run = putRun('held', { status: 'paused', metadata: { wait: hold } });
+    const waiting = waitOnItem();
+    await Bun.sleep(20);
+    run.metadata = {
+      wait: hold,
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: '2026-11-16T11:05:00.000Z',
+        attempts: 1,
+        path: '/tmp/gone',
+        cursor: { kind: 'wait', nodeId: hold.nodeId, resumeAt: hold.resumeAt },
+      },
+    };
+
+    expect(await waiting).toMatchObject([
+      {
+        runId: 'held',
+        result: {
+          kind: 'attention',
+          attention: { kind: 'unreadable', reason: 'continuation_given_up', runId: 'held' },
+        },
+      },
+    ]);
+  });
+
   test('a run that starts on the item during the wait is watched and reported', async () => {
     putRun('first');
     const waiting = waitOnItem();

@@ -215,9 +215,10 @@ export function describeAttentionRecommendation(recommendation: AttentionRecomme
  * changes it commits an event, which the attention watch uses only as a wake, because
  * a delivered event can later be retracted by recovery.
  *
- * Consumed by answer admission, `waitForRunAttention`, and the attention queue
- * (`attention-queue.ts`), which adds what the row's pause does not say: a view of a run reads
- * its needs there (`readRunOwnItems`), never from this alone.
+ * Consumed by answer admission, and by `waitForRunAttention` and the attention queue
+ * (`attention-queue.ts`) through `rowQueuedAttention`, which adds that a host gave up on the
+ * run. The queue adds what else the row's pause does not say: a view of a run reads its needs
+ * there (`readRunOwnItems`), never from this alone.
  * Before this existed each of those re-derived the same four steps independently, in
  * three different orders, and the load-bearing "act on the child, not this run"
  * conclusion survived only inside an error string.

@@ -8,7 +8,7 @@ import {
   type ProjectBaseBranchInspection,
 } from '../schemas/codebase';
 import { access, stat } from 'fs/promises';
-import { join, basename, dirname, isAbsolute, resolve } from 'path';
+import { join, basename, isAbsolute, resolve } from 'path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { Codebase } from '../types';
 import {
@@ -53,6 +53,7 @@ import {
   parseOwnerRepo,
   resolveProjectStorageKey,
 } from '@archon/paths';
+import { cloneOwnerRepo, managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDeclarations } from '../operations/operator-declarations';
@@ -61,7 +62,6 @@ import { createLogger } from '@archon/paths';
 import {
   clonePrivately,
   cloneMissingCheckout,
-  managedCheckoutPath,
   placeCheckout,
   refuseOccupiedSource,
   removeFailedCheckout,
@@ -207,47 +207,17 @@ function deriveRepoCloneTarget(validatedUrl: string): {
   targetPath: string;
 } {
   const workingUrl = validatedUrl.replace(/\/+$/, '');
-  const { owner: ownerName, repo: repoName } = cloneOwnerRepo(workingUrl);
+  const directory = cloneOwnerRepo(workingUrl);
+  if (!directory)
+    throw new Error(
+      'Failed to clone repository: cannot derive an owner and repository directory from the URL'
+    );
+  const { owner: ownerName, repo: repoName } = directory;
 
   // Clone into project-centric source/ directory
   const targetPath = getProjectSourcePath(ownerName, repoName);
 
   return { workingUrl, ownerName, repoName, targetPath };
-}
-
-/**
- * The owner and repository directory a clone is stored under: the last two path
- * segments of a remote. A single-segment remote keeps its host and port, as
- * written, as the owner, so repositories on two ports of one host stay apart. A source the
- * parser does not read, such as the relative path `mirrors/app.git`, is a path:
- * its parent directory and base name.
- */
-function cloneOwnerRepo(source: string): { owner: string; repo: string } {
-  const parsed = parseGitRemote(source);
-  let owner: string | undefined;
-  let repo: string | undefined;
-  if (parsed.kind === 'git') {
-    const { authority, segments } = parsed.remote;
-    repo = segments.at(-1);
-    owner = segments.at(-2) ?? authority;
-  } else {
-    repo = basename(source).replace(/\.git$/, '');
-    const parent = dirname(source);
-    owner = parent === '.' ? undefined : basename(parent);
-    // A login and host can hold a credential, and these names are stored, shown and logged.
-    if ([owner, repo].some(name => name && /:.*[@?#]|[@?#].*:/.test(name))) owner = undefined;
-  }
-  if (!isDirectoryName(owner) || !isDirectoryName(repo)) {
-    throw new Error(
-      'Failed to clone repository: cannot derive an owner and repository directory from the URL'
-    );
-  }
-  return { owner, repo };
-}
-
-/** One path component that stays inside its parent directory. */
-function isDirectoryName(name: string | undefined): name is string {
-  return !!name && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
 }
 
 /**

@@ -313,12 +313,17 @@ test.each(readiness)(
         await expect(prepare(allocated)).rejects.toThrow('not found');
         expect(clone).toHaveBeenCalledTimes(attempt);
       }
-      // The webhook repository's source/ is not this project's own storage, so nothing says
-      // Archon manages it for this project.
+      // A custom name does not say where the clone is, so the project's remote does: this
+      // source/ is where Archon clones it.
       clone.mockClear();
       const customName = projectRow('local-api', getProjectSourcePath('acme', 'api'));
       await mkdir(customName.default_cwd, { recursive: true });
-      await expect(prepare(customName)).rejects.toThrow('checkout is missing');
+      await expect(prepare(customName)).rejects.toThrow('not found');
+      expect(clone).toHaveBeenCalledTimes(1);
+      // With a remote that is cloned elsewhere, nothing says Archon manages it for this project.
+      clone.mockClear();
+      const elsewhere = { ...customName, repository_url: 'https://github.com/other/thing' };
+      await expect(prepare(elsewhere)).rejects.toThrow('checkout is missing');
       expect(clone).not.toHaveBeenCalled();
     } finally {
       clone.mockRestore();

@@ -92,6 +92,7 @@ async function sweepMerged(
 const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
 const { checkRemoval } = await import('./run-lock');
 const { completeBranch } = await import('../../operations/isolation-complete');
+const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
@@ -247,7 +248,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  project: { name: 'test/repo', storage_key: null },
+  project: { name: 'test/repo', storage_key: null, repository_url: null },
   workflowType: 'task' as const,
   identifier: 'release',
 });
@@ -352,7 +353,8 @@ beforeAll(async () => {
   template = join(base, 'template');
   await mkdir(root);
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
-  repo = join(root, 'repo');
+  // Named `source` so `asManagedClone` can link the project's storage folder to `root`.
+  repo = join(root, 'source');
   await initRepo(repo);
   await writeFile(join(repo, '.gitignore'), '*.secret\n');
   await writeFile(join(repo, 'file'), 'original');
@@ -1062,8 +1064,7 @@ describe('completed run worktree release', () => {
   );
 });
 
-test('both sweeps keep a worktree in a repository with no remote, reporting why', async () => {
-  await git(repo, 'remote', 'remove', 'upstream');
+test('every sweep keeps a worktree in a repository with no merge remote, reporting why', async () => {
   await writeFile(join(env.working_path, 'work'), 'work');
   await git(env.working_path, 'add', 'work');
   await git(env.working_path, 'commit', '-qm', 'work');
@@ -1071,7 +1072,11 @@ test('both sweeps keep a worktree in a repository with no remote, reporting why'
     `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
     [env.id]
   );
+  // Pushed to a remote nobody named for merges, so no unpushed commit keeps it from --days.
+  await git(env.working_path, 'push', '-q', 'upstream', `HEAD:refs/heads/${env.branch_name}`);
+  expect(await cleanByDays(14)).toEqual([NO_MERGE_REMOTE_REASON]);
 
+  await git(repo, 'remote', 'remove', 'upstream');
   const manual = await sweepMerged(codebaseId, repo);
   expect(manual).toMatchObject({
     errors: [],
@@ -1148,7 +1153,6 @@ test.each(['without its .git file', 'with a .git file that leads nowhere'] as co
   'every sweep says how to clear the rest of an unfinished removal: %s',
   async rest => {
     setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const dotGit = await readFile(join(env.working_path, '.git'), 'utf8');
     await git(repo, 'worktree', 'remove', env.working_path);
     await mkdir(env.working_path);
@@ -1464,12 +1468,42 @@ const NONE_OPEN = {
   ended: [],
   commits: { kind: 'answered' as const, unknown: false },
 };
+/** `isolation cleanup --days <days>` on the fixture's worktree: why it was not removed, if so. */
+async function cleanByDays(days: number): Promise<string[]> {
+  setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_by_platform = 'cli' WHERE id = $1`,
+    [env.id]
+  );
+  const { projects } = await sweepStaleCleanup(days);
+  return projects.flatMap(({ worktrees }) =>
+    worktrees.flatMap(tree => (tree.outcome === 'cleaned' ? [] : [tree.reason]))
+  );
+}
+/** Commit a new `file` in the fixture's worktree, dated `days` ago. */
+async function commitDaysAgo(file: string, days: number): Promise<void> {
+  await writeFile(join(env.working_path, file), file);
+  await git(env.working_path, 'add', file);
+  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  process.env.GIT_COMMITTER_DATE = date;
+  try {
+    await git(env.working_path, 'commit', '-qm', file, '--date', date);
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+}
 const FORGE_ROWS = [
   {
     row: 'a named branch, pushed and idle for six weeks, by the schedule',
     named: true,
     merged: false,
     clean: async () => (await runScheduledCleanup()).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch, pushed and idle for six weeks, by --days',
+    named: true,
+    merged: false,
+    clean: () => cleanByDays(14),
   },
   {
     row: 'a named branch already on the base branch, by the merged cleanup',
@@ -1503,7 +1537,7 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
     asked.length = 0;
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
     await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    await commitSixWeeksAgo('feature');
+    await commitDaysAgo('feature', 42);
     await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
     if (merged) await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
     await git(repo, 'fetch', '-q', 'origin');
@@ -1520,18 +1554,6 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
     );
   });
   afterEach(() => exec.mockRestore());
-
-  async function commitSixWeeksAgo(file: string): Promise<void> {
-    await writeFile(join(env.working_path, file), file);
-    await git(env.working_path, 'add', file);
-    const date = new Date(Date.now() - 42 * 24 * 60 * 60 * 1000).toISOString();
-    process.env.GIT_COMMITTER_DATE = date;
-    try {
-      await git(env.working_path, 'commit', '-qm', file, '--date', date);
-    } finally {
-      delete process.env.GIT_COMMITTER_DATE;
-    }
-  }
 
   const answers = (answer: BranchPullRequests): void =>
     setBranchPullRequestSource(() => async query => {
@@ -1572,11 +1594,27 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
   });
 
   test('no open pull request does not cover a commit that was never pushed', async () => {
-    await commitSixWeeksAgo('unpushed');
+    await commitDaysAgo('unpushed', 42);
     answers(NONE_OPEN);
     await clean();
     await expectKept(true);
   });
+});
+
+test('--days keeps an old worktree whose last commit is recent, and says so', async () => {
+  await git(repo, 'remote', 'rename', 'upstream', 'origin');
+  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  await commitDaysAgo('work', 7);
+  await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-42 days') WHERE id = $1`,
+    [env.id]
+  );
+
+  expect(await cleanByDays(14)).toEqual(['its last commit is newer than 14 day(s)']);
+  expect(await status()).toBe('active');
+  expect(existsSync(env.working_path)).toBe(true);
+  expect(await branchExists(env.branch_name)).toBe(true);
 });
 
 test('merged cleanup reports a gone checkout and leaves its worktrees and records alone', async () => {
@@ -2044,7 +2082,6 @@ describe('cleanup retires only the registration it observed', () => {
   // A window no worktree is stale in: the stale sweep only reconciles.
   test('stale cleanup reconciles only the observed missing registration', async () => {
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const acquire = isolationDb.withCheckoutRemoval;
     const update = isolationDb.updateStatus;
     let replacement: IsolationEnvironmentRow | undefined;
@@ -2486,7 +2523,6 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   test('stale cleanup keeps the record of a vanished checkout a run started on after the pre-check', async () => {
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
@@ -2519,6 +2555,16 @@ describe('a checkout someone holds is never removed', () => {
     );
   }
 
+  /** What `deleteProject` reads of the project, registered at `path`. */
+  const project = (path: string) => ({
+    id: codebaseId,
+    name: 'test/repo',
+    default_cwd: path,
+    kind: 'repo' as const,
+    storage_key: null,
+    repository_url: null,
+  });
+
   /** The refusal the assistant reads. */
   function refusalMessage(reply: OperationToolReply): string {
     if (reply.ok || !('refusal' in reply)) throw new Error('The removal was not refused.');
@@ -2536,9 +2582,9 @@ describe('a checkout someone holds is never removed', () => {
     const { deleteProject, ProjectWorktreeCleanupError } = await import(
       '../../operations/project-delete'
     );
-    const project = { id: codebaseId, name: 'test/repo', default_cwd: 'code/repo' };
+    const relative = project('code/repo');
     for (const force of [false, true]) {
-      const refused = await deleteProject(project, { force }).catch((error: unknown) => error);
+      const refused = await deleteProject(relative, { force }).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectWorktreeCleanupError);
       expect((refused as Error).message).toContain('archon project move --project test/repo');
     }
@@ -2555,11 +2601,7 @@ describe('a checkout someone holds is never removed', () => {
     await writeFile(join(env.working_path, 'file'), 'hidden edit');
     expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
 
-    const error = await deleteProject({
-      id: codebaseId,
-      name: 'test/repo',
-      default_cwd: repo,
-    }).catch((e: unknown) => e);
+    const error = await deleteProject(project(repo)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ProjectWorktreeCleanupError);
     expect((error as Error).message).toContain('git ls-files -v');
     expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
@@ -2568,16 +2610,17 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   /**
-   * The project as Archon's own clone: `default_cwd` names it under the workspaces root
-   * (`ARCHON_HOME/workspaces`, a link to the fixture's root here).
+   * The project as Archon's own clone: `default_cwd` names its managed `source/`
+   * (`ARCHON_HOME/workspaces/test/repo` is a link to the fixture's root here).
    */
   async function asManagedClone(): Promise<{ clone: string; restore: () => void }> {
     const home = join(base, `home-${randomUUID()}`);
-    await mkdir(home);
-    await symlink(root, join(home, 'workspaces'));
+    const projectRoot = join(home, 'workspaces', 'test', 'repo');
+    await mkdir(dirname(projectRoot), { recursive: true });
+    await symlink(root, projectRoot);
     const previous = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;
-    const clone = join(home, 'workspaces', 'repo');
+    const clone = join(projectRoot, 'source');
     await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
       clone,
       codebaseId,
@@ -2645,11 +2688,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('idle'),
     });
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCloneHoldsOtherCheckoutsError);
       expect((refused as Error).message).toContain('test/nested');
       expect((refused as Error).message).toContain(foreign.id);
@@ -2659,10 +2698,7 @@ describe('a checkout someone holds is never removed', () => {
       expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
 
       // Force removes the clone with what it holds, as before.
-      await deleteProject(
-        { id: codebaseId, name: 'test/repo', default_cwd: clone },
-        { force: true }
-      );
+      await deleteProject(project(clone), { force: true });
     } finally {
       restore();
     }
@@ -2689,7 +2725,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('loop'),
     });
     try {
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }
@@ -2703,24 +2739,20 @@ describe('a checkout someone holds is never removed', () => {
       '../../operations/project-delete'
     );
     const { clone, restore } = await asManagedClone();
-    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it. The sibling's
+    // Host paths: `source-sibling` shares the clone's prefix but is not inside it. The sibling's
     // run belongs to no project: any live run of the project itself holds it, wherever it works.
     const sibling = await seedRunAt(`${clone}-sibling`, 'running', null);
     await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
       expect((refused as Error).message).toContain(inside.slice(0, 8));
       expect((refused as Error).message).not.toContain(sibling.slice(0, 8));
       await db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [
         inside,
       ]);
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }
