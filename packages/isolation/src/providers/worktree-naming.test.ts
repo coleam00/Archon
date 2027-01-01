@@ -93,13 +93,12 @@ describe('getWorktreePath', () => {
   });
 
   test.each([
-    ['Windows-style', '\\owner\\repo'],
+    ['native', join('/', 'owner', 'repo')],
     ['mixed', '/owner\\repo'],
   ])('yields owner/repo for %s separators under workspaces/', (_label, suffix) => {
-    const path = pathFor(task(`${join(TEST_ARCHON_HOME, 'workspaces')}${suffix}`));
-    expect(path).toContain('owner');
-    expect(path).toContain('repo');
-    expect(path).toContain('task-42');
+    expect(pathFor(task(`${join(TEST_ARCHON_HOME, 'workspaces')}${suffix}`))).toBe(
+      join(TEST_ARCHON_HOME, 'workspaces', 'owner', 'repo', 'worktrees', 'archon/task-42')
+    );
   });
 });
 

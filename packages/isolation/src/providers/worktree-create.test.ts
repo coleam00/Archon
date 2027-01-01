@@ -528,15 +528,18 @@ describe('base branch and remote', () => {
   });
 
   test('uses request baseOverride over configured baseBranch and request baseBranch', async () => {
+    fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('epic/foo'));
+
     const env = await provider.create({
       ...taskRequest,
       baseBranch: git.toBranchName('develop'),
       baseOverride: git.toBranchName('epic/foo'),
     });
 
-    expect(env.resolvedBaseBranch).toBe('main');
+    expect(env.resolvedBaseBranch).toBe('epic/foo');
     // --base (baseOverride) is the top precedence level.
     baseFetched('epic/foo');
+    cutFrom('refs/remotes/origin/epic/foo');
   });
 
   test('fast-forwards a managed clone before cutting', async () => {
