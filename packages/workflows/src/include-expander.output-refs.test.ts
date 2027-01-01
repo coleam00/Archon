@@ -199,7 +199,8 @@ describe('expandWorkflowIncludes — nested includes sharing an include id (#914
     expect(errors).toEqual([]);
     const innerSeed = nodeById(workflows.get('top')!, 'one__one__seed')!;
     expect(innerSeed.when).toBe("$one__seed.output == 'mid'");
-    expect(readComposedMeta(innerSeed)?.boundaries?.[0]?.when).toBe("$one__seed.output == 'mid'");
+    const gates = readComposedMeta(innerSeed)?.boundaries?.flatMap(({ when }) => when ?? []);
+    expect(gates).toEqual(["$one__seed.output == 'mid'"]);
   });
 
   test('leaves reference-shaped quoted literals in when: unchanged while renaming LHS once', () => {
