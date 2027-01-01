@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { PROBLEM_MAX_LENGTH, storedProblem } from '../schemas/binding-refusal';
 import type { IWorkflowStore } from '../store';
 
@@ -23,7 +24,7 @@ export function describeEvaluatedBindingConformance(getStore: () => IWorkflowSto
       await store.acceptStartReceipt({
         receipt,
         outcome: 'unmatched',
-        reason: 'nothing started',
+        reason: `nothing started: ${reason}`,
         bindings: [],
         route,
         evaluatedBindings: [
@@ -36,22 +37,30 @@ export function describeEvaluatedBindingConformance(getStore: () => IWorkflowSto
               workflow: 'conformance',
               reason: 'inputs_unmapped',
               route: { kind: 'wake' },
+              binding: { file: 'b.json', reason, fix: 'fix b.json' },
             },
           },
           { ...evaluated, bindingId: 'c', status: 'unmatched', reason: 'no match' },
         ],
       });
-      const [source, handOff, unmatched] =
-        (await store.getStartReceipt(receipt.id))?.bindings ?? [];
+      const read = await store.getStartReceipt(receipt.id);
+      const [source, handOff, unmatched] = read?.bindings ?? [];
       expect(source?.refusal).toEqual({
         reason: 'rejected_by_source',
         route,
         fault,
         problem: storedProblem(reason),
       });
-      expect(source?.refusal?.problem).not.toContain('hunter2');
-      expect(source?.error).toBe(reason);
-      expect(handOff?.refusal).toEqual({ reason: 'inputs_unmapped', route: { kind: 'wake' } });
+      // Masked in every copy, and cut only in `problem`.
+      const masked = redactCredentialText(reason);
+      expect(source?.error).toBe(masked);
+      expect(read?.reason).toBe(`nothing started: ${masked}`);
+      expect(handOff?.refusal).toEqual({
+        reason: 'inputs_unmapped',
+        route: { kind: 'wake' },
+        binding: { file: 'b.json', reason: masked, fix: 'fix b.json' },
+      });
+      expect(JSON.stringify(read)).not.toContain('hunter2');
       expect(unmatched).toMatchObject({ bindingId: 'c', status: 'unmatched' });
       expect(unmatched?.refusal).toBeUndefined();
     });

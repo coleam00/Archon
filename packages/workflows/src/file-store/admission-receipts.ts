@@ -44,7 +44,11 @@ import {
   type OpenRestart,
   type StartStanding,
 } from '../schemas/start-acceptance';
-import { evaluatedBindingRefusal, rejectedPreparationRefusal } from '../schemas/binding-refusal';
+import {
+  evaluatedBindingRefusal,
+  maskedAcceptance,
+  rejectedPreparationRefusal,
+} from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
@@ -263,9 +267,10 @@ export function createReceiptOperations(
     completeHandOff: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    acceptStartReceipt: input =>
+    acceptStartReceipt: acceptance =>
       write(async tx => {
-        sourceReceiptAcceptanceSchema.parse(input);
+        sourceReceiptAcceptanceSchema.parse(acceptance);
+        const input = maskedAcceptance(acceptance);
         if (
           input.receipt.itemKey !== undefined ||
           input.bindings.some(

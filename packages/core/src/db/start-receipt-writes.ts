@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   evaluatedBindingRefusal,
+  maskedAcceptance,
   refusalRedelivers,
 } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
@@ -413,11 +414,12 @@ export async function insertCausedStarts(
  * when its content differs. `resolve`, when given, runs only once this write has claimed
  * the delivery and decides the bindings and outcome actually recorded. `keep` is kept when
  * one of those was rejected before a start was recorded. `projects` are the projects of its
- * bindings' folders, by binding id; without them see `projectWithoutFolder`.
+ * bindings' folders, by binding id; without them see `projectWithoutFolder`. Why nothing started
+ * is stored masked (`maskedAcceptance`), both as given and as `resolve` writes it.
  */
 export async function insertStartReceipt(
   query: Query,
-  input: SourceReceiptAcceptance,
+  acceptance: SourceReceiptAcceptance,
   resolve?: (
     claimed: SourceReceiptAcceptance,
     startIds: StartIds
@@ -425,6 +427,7 @@ export async function insertStartReceipt(
   keep?: KeptSourceMessage,
   projects?: ReadonlyMap<string, StartProject>
 ): Promise<{ receiptId: string; replay: boolean }> {
+  const input = maskedAcceptance(acceptance);
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
      (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id, fired_source)
@@ -462,7 +465,7 @@ export async function insertStartReceipt(
     return { receiptId: prior.id, replay: true };
   }
   const startIds = newStartIds(input);
-  const recorded = resolve === undefined ? input : await resolve(input, startIds);
+  const recorded = resolve === undefined ? input : maskedAcceptance(await resolve(input, startIds));
   if (recorded.outcome !== input.outcome || recorded.reason !== input.reason)
     await query('UPDATE remote_agent_start_receipts SET outcome = $2, reason = $3 WHERE id = $1', [
       input.receipt.id,

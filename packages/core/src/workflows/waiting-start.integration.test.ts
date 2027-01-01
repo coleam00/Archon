@@ -290,6 +290,35 @@ test('a pending start whose trigger file now reads an input the ended workflow d
   });
 });
 
+test('a start its changed trigger file refuses is stored, and answers a retry, with a login in the reason masked', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+
+  await trigger(afterA({ issue: { input: 'https://user:hunter2@example.com/x' } }));
+  await setupped.pass();
+
+  const receipt = await setupped.store.getStartReceipt(receiptId);
+  const stopped = await setupped.store.listStoppedItemRuns();
+  const stop = stopped.find(run => 'id' in run)?.metadata.item_stopped;
+  const retry = await retryRefusedStart(
+    setupped.host,
+    keptMessageRetry(setupped.host, {}),
+    receiptId
+  );
+  // Before any `toMatchObject`: Bun's replaces each string an asymmetric matcher matched.
+  expect(JSON.stringify([receipt, stop, retry])).not.toContain('hunter2');
+  const reason = expect.stringContaining("reads 'https://***@example.com/x'");
+  expect(receipt?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: reason,
+    refusal: { problem: reason, binding: { reason } },
+  });
+  expect(stop).toMatchObject({ refused: [{ binding: { reason } }] });
+  expect(retry).toMatchObject({ kind: 'not_retryable', message: reason });
+});
+
 test('an unchanged trigger file starts the start as its receipt froze it', async () => {
   const setupped = await setup();
   await stage(['issue']);
