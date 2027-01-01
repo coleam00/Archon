@@ -36,17 +36,40 @@ export async function releaseHasFile(
   return true;
 }
 
-export function githubRelease(repo: string, tag: string, githubUrl: string = GITHUB): Release {
+/** How long a download may receive nothing. A slow one that still moves is never cut off. */
+const STALL_MS = 60_000;
+
+/** The file at `url`, undefined when there is none; fails once nothing arrives for `stallMs`. */
+async function download(url: string, stallMs: number): Promise<Uint8Array | undefined> {
+  const stalled = new AbortController();
+  const timer = setTimeout(() => {
+    stalled.abort(new Error(`${url} sent nothing for ${stallMs / 1000} seconds. Try again`));
+  }, stallMs);
+  try {
+    const response = await fetch(url, { signal: stalled.signal });
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of response.body ?? []) {
+      timer.refresh();
+      chunks.push(chunk);
+    }
+    return new Uint8Array(Buffer.concat(chunks));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function githubRelease(
+  repo: string,
+  tag: string,
+  githubUrl: string = GITHUB,
+  stallMs: number = STALL_MS
+): Release {
   return {
     repo,
     tag,
-    file: async name => {
-      const url = assetUrl(repo, tag, name, githubUrl);
-      const response = await fetch(url);
-      if (response.status === 404) return undefined;
-      if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-      return new Uint8Array(await response.arrayBuffer());
-    },
+    file: name => download(assetUrl(repo, tag, name, githubUrl), stallMs),
   };
 }
 
