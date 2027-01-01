@@ -211,6 +211,7 @@ const stored = (
   timestamp,
   toolCalls,
   error: null,
+  files: [],
   category: null,
   dispatch: null,
   workflowResult: null,

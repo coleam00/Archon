@@ -94,6 +94,7 @@ const message: Message = {
   timestamp: '2026-10-02T10:00:00.000Z',
   toolCalls: [{ name: 'InlineOnly', input: {} }],
   error: null,
+  files: [],
   category: null,
   dispatch: null,
   workflowResult: null,
