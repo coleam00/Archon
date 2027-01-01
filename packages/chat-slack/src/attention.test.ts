@@ -429,6 +429,13 @@ test.each([2, 40])('a notice shows each of %s short choices with its command', a
   expect(buttons()).toHaveLength(count + 1);
 });
 
+test('a notice shows the files its question names', async () => {
+  const options = [{ id: 'approve' }];
+  const artifacts = ['Read plan.md: `archon workflow artifacts run-1 plan.md`'];
+  await notify({ ...wait('approval', options), cliAnswer: { ...cliAnswer(options), artifacts } });
+  expect(shownTexts().join('\n')).toContain('plan.md');
+});
+
 test('a long first label is cut, never its command or the next choice', async () => {
   const options = [{ id: 'long', label: 'x'.repeat(3100) }, { id: 'short' }];
   const answer = cliAnswer(options);

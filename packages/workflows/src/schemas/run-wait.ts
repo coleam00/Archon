@@ -16,6 +16,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
+import { questionArtifactSchema } from './artifact-pointer';
 import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
@@ -156,7 +157,8 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `artifacts` are the files
+ * it names, as the pause found them. `deadlineAt` is when a
  * question with a deadline expires. It is a key of its own because a binary from before it
  * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
@@ -169,6 +171,7 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  artifacts: z.array(questionArtifactSchema).optional(),
   deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),

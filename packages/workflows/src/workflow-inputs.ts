@@ -60,13 +60,17 @@ export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {
   );
 }
 
+/** A workflow with a session input runs only when another workflow includes it. */
+export function isIncludeOnly(inputs: DeclaredInputs): boolean {
+  return sessionInputNames(inputs).size > 0;
+}
+
 export function includeOnlyRefusal(inputs: DeclaredInputs, context: string): void {
+  if (!isIncludeOnly(inputs)) return;
   const names = [...sessionInputNames(inputs)];
-  if (names.length > 0) {
-    throw new WorkflowInputContractError(
-      `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
-    );
-  }
+  throw new WorkflowInputContractError(
+    `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
+  );
 }
 
 /** The input the start's message fills, when the workflow declares one. */

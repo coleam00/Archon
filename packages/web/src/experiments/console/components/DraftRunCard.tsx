@@ -58,11 +58,9 @@ function resolveDraftWorkflowName(
   sortedWorkflows: readonly { name: string }[],
   adoptRunId: string | null
 ): string {
-  const pick = sortedWorkflows[0];
-  if (pick === undefined) return current;
-  if (current.length > 0 && sortedWorkflows.some(w => w.name === current)) return current;
-  if (adoptRunId !== null && current.length > 0) return current;
-  return pick.name;
+  if (current.length > 0 && (adoptRunId !== null || sortedWorkflows.some(w => w.name === current)))
+    return current;
+  return sortedWorkflows[0]?.name ?? '';
 }
 
 function draftPromptPlaceholder(adoptRunId: string | null, workflowName: string): string {
@@ -216,22 +214,24 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // sending none would drop a re-run's inputs, so it does not start.
   const workflowsLoaded = workflowData !== undefined;
 
-  const allWorkflows = workflowData?.workflows ?? [];
+  const startable = (workflowData?.workflows ?? []).filter(w => !w.includeOnly);
   const recommendedNames = workflowData?.recommended ?? [];
 
   // Recommended workflows pinned on top in declared order, then the rest by
   // source/name. The picker draws a divider between the groups.
-  const { ordered: sortedWorkflows } = orderWithRecommended(allWorkflows, recommendedNames);
+  const { ordered: sortedWorkflows } = orderWithRecommended(startable, recommendedNames);
 
-  // Default workflow: last-used if still valid, else first available. When continuing a
-  // prior run (`adoptRunId !== null`), preserve the pre-filled workflow name even if missing
-  // so it does not silently fall back to an unrelated workflow.
+  // Default workflow: last-used if still valid, else first available, else none. When
+  // continuing a prior run (`adoptRunId !== null`), preserve the pre-filled workflow name even
+  // if missing so it does not silently fall back to an unrelated workflow. Until the list
+  // loads nothing can be judged missing, so the name stays.
   useEffect(() => {
+    if (!workflowsLoaded) return;
     setDraftTarget(current => {
       const next = resolveDraftWorkflowName(current.workflow, sortedWorkflows, current.adoptRunId);
       return next === current.workflow ? current : { ...current, workflow: next };
     });
-  }, [sortedWorkflows]);
+  }, [sortedWorkflows, workflowsLoaded, adoptRunId]);
 
   const unavailableContinuationWorkflow =
     adoptRunId !== null &&
@@ -513,12 +513,9 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
               <span>Continuing run {shortRunId(adoptRunId)}</span>
               <button
                 type="button"
-                onClick={() =>
-                  setDraftTarget(current => ({
-                    workflow: resolveDraftWorkflowName(current.workflow, sortedWorkflows, null),
-                    adoptRunId: null,
-                  }))
-                }
+                onClick={() => {
+                  setDraftTarget(current => ({ ...current, adoptRunId: null }));
+                }}
                 disabled={submitting}
                 aria-label="Clear continuation run"
                 className="rounded px-0.5 hover:bg-surface-hover disabled:opacity-50"

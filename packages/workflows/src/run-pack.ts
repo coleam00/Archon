@@ -43,3 +43,12 @@ export function readInstalledPack(
   const state = readWorkflowSourceState(run.metadata);
   return state.kind === 'recorded' ? state.record.installed_pack : undefined;
 }
+
+/**
+ * The run's workflow as the pack with `key` names it: null for another pack's run, whatever
+ * its workflow is called, and for a run that recorded no pack. Never recovered from the
+ * public name.
+ */
+export function workflowInPack(pack: RunPack | null, key: string): string | null {
+  return pack?.key === key ? pack.workflow : null;
+}
