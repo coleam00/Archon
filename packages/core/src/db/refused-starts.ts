@@ -46,13 +46,12 @@ import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import {
   closeRefusalsReplacedByStart,
-  hiddenByOlderRule,
-  laterStartOf,
   laterWorkOn,
   OPEN_REFUSAL,
   REFUSAL_COLUMNS,
   REFUSAL_SELECT,
   type RefusedStartRow,
+  replacedByStart,
   standsAlone,
   storedRefusal,
 } from './replaced-starts';
@@ -91,7 +90,7 @@ export interface StoredRefusedStart {
   causeCodebaseId: string | null;
   /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
   restartOf: string | null;
-  /** A timer made it, so its rule's next start replaces it (`laterStartOf`). */
+  /** A timer made it, so its rule's next start replaces it (`replacedByStart`). */
   timer: boolean;
   /** No later work replaces it (`standsAlone`). */
   standsAlone: boolean;
@@ -129,8 +128,7 @@ export async function listStoredRefusedStarts(itemKey?: string): Promise<StoredR
       row.item_key !== null || entries.has(row) || !refusalRedelivers(storedRefusal(row.refusal))
   );
   for (const row of shown) {
-    if ((await laterStartOf(query, row)) !== null || (await hiddenByOlderRule(query, row)))
-      continue;
+    if (await replacedByStart(query, row)) continue;
     const read = await storedRefusedStart(query, row);
     if (read === null || (await stopShowsRefusal(query, read.start, read.causing))) continue;
     const messages = entries.get(row);
@@ -280,6 +278,17 @@ function databaseQuery(): TransactionQuery {
   return (sql, params) => db.query(sql, params);
 }
 
+/** The run refused start `row` belongs to (`causingRunOf`), or undefined. */
+export const runCausing = (
+  query: TransactionQuery,
+  row: RefusedStartRow
+): ReturnType<typeof causingRunOf> =>
+  causingRunOf(query, {
+    receiptId: String(row.receipt_id),
+    bindingId: row.binding_id,
+    atLimit: storedRefusal(row.refusal)?.reason === 'start_limit',
+  });
+
 /** A refused start's row as stored, with the run that caused it; null when its refusal does not read. */
 async function storedRefusedStart(
   query: TransactionQuery,
@@ -299,11 +308,7 @@ async function storedRefusedStart(
     );
     return null;
   }
-  const causedBy = await causingRunOf(query, {
-    receiptId: String(row.receipt_id),
-    bindingId: row.binding_id,
-    atLimit: refusal.data.reason === 'start_limit',
-  });
+  const causedBy = await runCausing(query, row);
   const intent = heldIntent(row.intent);
   const cause = storedStartCause({
     id: String(row.receipt_id),
@@ -349,7 +354,7 @@ async function storedRefusedStart(
  * made. The refusal may come before its item row exists, or before its project is resolved,
  * so it copies the runs of every item with its key: run ids are unique, so another project's
  * runs never match one on this item. One on no item saw none, and the mark says only that this
- * binary's rules for it apply (`hiddenByOlderRule`). Then close it when a later start of its timer or
+ * binary's rules for it apply (`replaced-starts.ts`). Then close it when a later start of its timer or
  * restarted run was recorded already. A binding row with no refusal records nothing.
  */
 export async function recordRefusalFacts(

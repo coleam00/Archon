@@ -78,7 +78,7 @@ import {
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
-import type { QueuedStartRead } from '@archon/core/workflows/waiting-start-read';
+import type { WaitingStartStoreRead } from '@archon/core/workflows/waiting-start-read';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost } from './run-list-text';
@@ -105,7 +105,7 @@ import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
-import { getArchonVersion } from '../utils/archon-version';
+import { readArchonVersion } from '@archon/git/archon-build';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
@@ -118,7 +118,8 @@ export type OperationTextStore = Pick<
   | 'listQueuedStartsOffHosts'
   | 'getProjectByKey'
   | 'listEventsForRuns'
-  | QueuedStartRead
+  | 'getResourceStartRequest'
+  | WaitingStartStoreRead
 >;
 
 /**
@@ -513,7 +514,7 @@ function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedS
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
+  return { install: homeBackupInstall(readArchonVersion()), userOf: getUserById };
 }
 
 /**

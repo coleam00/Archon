@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
+    "./archon-build": "./src/archon-build.ts",
     "./archon-commit": "./src/archon-commit.ts",
     "./checkout-state": "./src/checkout-state.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
@@ -14,6 +15,7 @@
     "./exec": "./src/exec.ts",
     "./git-timeouts": "./src/git-timeouts.ts",
     "./lock-wait": "./src/lock-wait.ts",
+    "./push-commit": "./src/push-commit.ts",
     "./remote-urls": "./src/remote-urls.ts",
     "./worktree-command": "./src/worktree-command.ts"
   },
@@ -68,6 +70,9 @@
       "src/remote-branches.test.ts"
     ],
     [
+      "src/push-commit.test.ts"
+    ],
+    [
       "src/copy-record.test.ts"
     ],
     [
@@ -102,6 +107,12 @@
     ],
     [
       "src/archon-commit.binary.test.ts"
+    ],
+    [
+      "src/archon-build.test.ts"
+    ],
+    [
+      "src/archon-build.binary.test.ts"
     ]
   ]
 }

@@ -21,9 +21,9 @@ export const GIT_TIMEOUT_MS = 60_000;
 export const GIT_TREE_TIMEOUT_MS = 5 * 60_000;
 
 /**
- * The bound on a fetch that names none. A fetch moves network data that grows with the gap
- * since the last fetch and with link speed, so it gets five minutes, the bound worktree
- * fetches and cleanup's fetch already ran under (#1029, #1119).
+ * The bound on a fetch that names none, and on `pushCommit`'s push. Either moves network data
+ * that grows with the gap to the remote and with link speed, so it gets five minutes, the bound
+ * worktree fetches and cleanup's fetch already ran under (#1029, #1119).
  */
 export const GIT_FETCH_TIMEOUT_MS = 5 * 60_000;
 

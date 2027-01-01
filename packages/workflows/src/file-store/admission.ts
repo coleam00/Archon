@@ -290,6 +290,9 @@ export function createFileAdmissionStore(
       }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
+    listStartsWithoutRun: async () => {
+      throw new FileStoreUnsupportedError('a list of the starts without a run');
+    },
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listItemStarts: async () => [],

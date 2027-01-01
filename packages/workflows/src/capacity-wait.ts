@@ -54,9 +54,19 @@ export async function readSlot(
   resource: string,
   alsoRunId?: string
 ): Promise<{ slot: ResourceSlotInspection | null; runHolds: Hold[] }> {
-  const [slot = null] = await store.listResourceSlots({ resources: [resource] });
+  const slots = await store.listResourceSlots({ resources: [resource] });
+  return slotOf({ slots, holds: (await store.listHolds()).holds }, resource, alsoRunId);
+}
+
+/** `readSlot` from the slots and holds already read, for a read that asks for many starts. */
+export function slotOf(
+  read: { slots: readonly ResourceSlotInspection[]; holds: readonly Hold[] },
+  resource: string,
+  alsoRunId?: string
+): { slot: ResourceSlotInspection | null; runHolds: Hold[] } {
+  const slot = read.slots.find(candidate => candidate.resource === resource) ?? null;
   const runs = [...fullSlotRuns(slot), alsoRunId];
-  const runHolds = (await store.listHolds()).holds.filter(
+  const runHolds = read.holds.filter(
     ({ target }) => target.scope === 'run' && runs.includes(target.runId)
   );
   return { slot, runHolds };
