@@ -28,6 +28,13 @@ export interface TurnMessageQueue extends AsyncIterable<TurnMessage> {
   close(): void;
 }
 
+/**
+ * What a text that asks an agent for one more reply must tell it: the engine takes the last
+ * answer of a session as the node's result, so a short reply after the full answer replaces it.
+ */
+export const LAST_ANSWER_RULE =
+  "The last answer you give becomes this node's result and replaces any earlier one, even if it is only a short reply. When you are done, give your full answer again.";
+
 export function createTurnMessageQueue(): TurnMessageQueue {
   const buffered: TurnMessage[] = [];
   const unsettled = new Set<(outcome: TurnMessageOutcome) => void>();

@@ -140,7 +140,7 @@ export function describeStallMessage(
   return `[${where}] provider ${data.provider} cannot take an engine message; end the stalled turn with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}`;
 }
 
-const operatorMessageFields = {
+export const operatorMessageFields = {
   messageId: z.string().min(1),
   /** The node attempt the operator wrote to; the message reaches no other. */
   attemptId: z.string().min(1),
@@ -197,14 +197,14 @@ export function describeOperatorMessage(step: string, data: OperatorMessageEvent
       : step;
   const from =
     data.fromRun === null ? '' : ` from node ${data.fromRun.nodePath} of run ${data.fromRun.runId}`;
-  const message = `[${where}] message from ${claimHolderText(data.by, data.byProof)}${from}`;
+  const message = `[${where}] message from ${claimHolderText(data.by, data.byProof)} via ${data.via}${from}`;
   switch (data.state) {
     case 'requested':
-      return `${message} recorded for delivery`;
+      return `${message}, recorded for delivery`;
     case 'delivered':
-      return `${message} handed to the agent`;
+      return `${message}, handed to the agent`;
     case 'not_delivered':
-      return `${message} not handed over: ${undeliveredText(data)}`;
+      return `${message}, not handed over: ${undeliveredText(data)}`;
   }
 }
 

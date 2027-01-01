@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { TurnMessage } from '@archon/provider-contract';
+import { LAST_ANSWER_RULE, type TurnMessage } from '@archon/provider-contract';
 import {
   createAgentMessenger,
   type AgentMessengerOptions,
@@ -266,6 +266,7 @@ describe('operator messages', () => {
     expect(live.texts).toHaveLength(2);
     expect(second.texts).toEqual([]);
     expect(live.texts[0]).toContain('operator of this run (alice)');
+    expect(live.texts[0]).toContain(LAST_ANSWER_RULE);
     expect(live.texts[0]).toEndWith('\n\ntext of m1');
     expect(h.events()).toEqual([]);
     const delivered = [
@@ -279,11 +280,37 @@ describe('operator messages', () => {
       },
     ];
     expect(h.operatorEvents().slice(3)).toEqual(delivered);
-    expect(h.transcript()).toEqual(
-      delivered.map(data =>
+    // Both outcomes settle at once and each appends its own row, so their order is not fixed.
+    const transcript = h.transcript();
+    expect(transcript).toHaveLength(delivered.length);
+    for (const data of delivered)
+      expect(transcript).toContainEqual(
         expect.objectContaining({ type: 'operator_message', step: 'ci', operator_message: data })
-      )
-    );
+      );
+  });
+
+  test('one the provider refuses, or never confirms, is recorded as not delivered, with why', async () => {
+    const h = harness({ provider: 'codex' });
+    await h.request('m1');
+    const refusing = h.messenger.openPass();
+    await refusing.takeOperatorMessages();
+    await session(refusing, taken => {
+      taken.refused('no active turn to steer');
+    }).close();
+    await h.request('m2');
+    const silent = h.messenger.openPass();
+    await silent.takeOperatorMessages();
+    await session(silent, () => undefined).close();
+    const undelivered = { state: 'not_delivered', provider: 'codex' };
+    expect(h.operatorEvents().filter(data => data?.state !== 'requested')).toEqual([
+      {
+        ...message('m1'),
+        ...undelivered,
+        reason: 'provider_refused',
+        error: 'no active turn to steer',
+      },
+      { ...message('m2'), ...undelivered, reason: 'turn_ended' },
+    ]);
   });
 
   test('one for another attempt is never delivered, and one left when the step ends says so', async () => {

@@ -146,7 +146,11 @@ function CompactRow({
 
 function ContentEventItem({ event }: { event: TextEvent | ArtifactEvent }): ReactElement {
   return event.kind === 'text' ? (
-    <div className="whitespace-pre-wrap py-4 text-sm text-text-primary">{event.content}</div>
+    <div className="py-3">
+      <GutterRow timestamp={event.timestamp}>
+        <div className="whitespace-pre-wrap text-sm text-text-primary">{event.content}</div>
+      </GutterRow>
+    </div>
   ) : (
     <ArtifactItem event={event} />
   );

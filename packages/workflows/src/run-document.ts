@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { attentionQueueItemSchema, type RunAttentionQueueItem } from './attention-queue';
 import type { CapacityWait } from './capacity-wait';
 import { refusedResume, refusedResumeSchema } from './failed-run-way-on';
+import { shownOperatorMessages, shownOperatorMessageSchema } from './operator-message';
 import type { FailedRunWayOn } from './run-failed-text';
 import type { ListedProject } from './run-fields';
 import { runFailureReason } from './run-failure-reason';
@@ -117,6 +118,8 @@ export const runDocumentSchema = runSummarySchema
     }),
     /** What its nodes and the engine told whoever watches, oldest first. */
     notices: z.array(workflowNoticeDataSchema.extend({ at: z.string() })),
+    /** The messages operators sent its steps (`runSteer`), and what became of each, oldest first. */
+    operatorMessages: z.array(shownOperatorMessageSchema),
     /** The keys of the workflow file that Archon does not know and ignored. */
     ignoredKeys: z.array(z.string()),
     throughput: runThroughputSchema.optional().describe('Only when throughput was asked for'),
@@ -190,6 +193,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
       ...checkoutHandoffs(run),
     },
     notices: readWorkflowNotices(events),
+    operatorMessages: shownOperatorMessages(events),
     ignoredKeys: readIgnoredKeys(events),
     ...(read.throughput === undefined ? {} : { throughput: read.throughput }),
     unread: unreadFieldSchema.options.filter(field => facts[field] === undefined),

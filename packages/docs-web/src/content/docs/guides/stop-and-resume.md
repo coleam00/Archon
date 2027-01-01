@@ -43,13 +43,13 @@ Tell it, while it works:
 archon workflow steer --run <run-id> --node <step> --message "Skip the slow suite, CI runs it."
 ```
 
-`--node` is the step's name in the workflow, such as `review`, or `fix-loop.review` for a step inside the loop `fix-loop`. If no running step has that name, the refusal lists the steps that can take a message. The run must be running and the step too: a message is never kept for later. Claude and Codex take messages; Pi does not, and the command then refuses and says so. The agent reads at the top of the message that it comes from the operator of the run and is not part of its prompt.
+`--node` is the step's name in the workflow, such as `review`, or `fix-loop.review` for a step inside the loop `fix-loop`. If no running step has that name, the refusal lists the steps that can take a message. The run must be running and the step too: a message is never kept for later. Claude and Codex take messages; Pi does not, and the command then refuses and says so. The agent reads at the top of the message that it comes from the operator of the run and is not part of its prompt, and that its last answer becomes the step's result. An agent that had already answered must therefore give its full answer again.
 
-The command records the message, and the process that runs the run hands it over within about ten seconds. The run's page in the console and `archon workflow logs <run-id> --format text` then show who sent it, its text and what became of it:
+The command records the message, and the process that runs the run hands it over within about ten seconds. The run's page in the console and `archon workflow logs <run-id> --format text` then show who sent it, its text and what became of it. So does `archon workflow get <run-id> --json`, under `operatorMessages`; over HTTP, in chat and on MCP that read is `runGet`. The outcomes:
 
 - **Handed to the agent** means that its session has the text. It does not say that the agent has read it or follows it. An agent in the middle of a tool call sees it after that call.
 - **Not handed over** comes with the reason: the step ended first, the turn ended before the provider confirmed it, or the provider refused it.
-- A message that stays **recorded for delivery** on the run's page was not handled. The log shows a message only once it has an outcome. Check that [the process of the run is not gone](#the-process-of-a-run-is-gone).
+- A message that stays **recorded for delivery** on the run's page (`requested` in the run read) was not handled. The log shows a message only once it has an outcome. Check that [the process of the run is not gone](#the-process-of-a-run-is-gone).
 
 ## The run failed
 

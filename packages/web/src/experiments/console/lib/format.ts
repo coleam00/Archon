@@ -127,16 +127,3 @@ export function formatProjectLocator(project: {
   }
   return '';
 }
-
-/**
- * Who acted, as an engine record names them: a declared name with how it was established (an
- * operator token, or declared and unchecked), or a user id; null when the record names nobody.
- * `by` is the API's answerer, `{ declared }`, `{ userId }` or null, which the generated type
- * loses to `unknown`.
- */
-export function actorName(by: unknown, byProof: unknown): string | null {
-  if (typeof by !== 'object' || by === null) return null;
-  const name = 'declared' in by ? by.declared : 'userId' in by ? by.userId : null;
-  if (typeof name !== 'string') return null;
-  return typeof byProof === 'string' ? `${name} (${byProof})` : name;
-}

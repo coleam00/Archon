@@ -4,12 +4,17 @@
  * and must return the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
+import { descriptor as claude } from '@archon/providers/claude/descriptor';
+import { descriptor as pi } from '@archon/providers/pi/descriptor';
 import { finishNodeExecution, startNodeExecution } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { NodeExecutionRecord } from '@archon/workflows/schemas/node-execution';
-import { invokeOperation } from './operation';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import { operatorOperations } from './operator-operations';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
+import { signedIn } from './operator-permissions.conformance';
 import type { RunSteerRefusal } from './run-steer-operation';
 
 /** The steer operation's fixtures, over the install `host` opens. */
@@ -30,20 +35,20 @@ export function runSteerConformance(host: ConformanceHost): void {
       return run.id;
     }
 
-    /** Starts a step of `runId` on a provider that takes messages, or one that does not. */
+    /** Starts a step of `runId` on `provider`, as the engine records it. */
     async function startStep(
       runId: string,
       path: string,
-      { provider = 'claude', takesMessages = true } = {}
+      provider: typeof claude | typeof pi = claude
     ): Promise<NodeExecutionRecord> {
-      const started = startNodeExecution({
+      const execution = startNodeExecution({
         runId,
         path,
         node: { id: path, kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
         invocation: { id: crypto.randomUUID(), startedAt: new Date().toISOString(), loopPath: [] },
-        provider,
+        provider: provider.id,
+        capabilities: provider.capabilities,
       });
-      const execution = { ...started, binding: { ...started.binding, takesMessages } };
       await host.store.persistWorkflowEvent(serializeNodeStateRecord(execution));
       return execution;
     }
@@ -90,7 +95,7 @@ export function runSteerConformance(host: ConformanceHost): void {
           attemptId: attempt.id,
           text,
           via: expect.any(String),
-          by: { declared: expect.any(String) },
+          by: { declared: CONFORMANCE_OPERATOR },
           byProof: expect.any(String),
           fromRun: null,
         },
@@ -101,7 +106,7 @@ export function runSteerConformance(host: ConformanceHost): void {
     test('a step that is not running or takes no messages is refused, naming the steps that can', async () => {
       const runId = await runningRun();
       await startStep(runId, 'build');
-      await startStep(runId, 'pi-step', { provider: 'pi', takesMessages: false });
+      await startStep(runId, 'pi-step', pi);
       const ended = await startStep(runId, 'plan');
       await host.store.persistWorkflowEvent(
         serializeNodeStateRecord(finishNodeExecution(ended, { status: 'completed' }))
@@ -135,29 +140,20 @@ export function runSteerConformance(host: ConformanceHost): void {
       );
     });
 
-    test("a user who neither started the run nor is an admin is refused by the engine's own check", async () => {
-      const { getDatabase } = await import('../db/connection');
-      await getDatabase().query(
-        "INSERT INTO remote_agent_users (id, role) VALUES ('steer-starter', 'member')"
-      );
-      const runId = await runningRun({ userId: 'steer-starter' });
+    if (!host.signsIn) return;
+
+    test('a user who neither started the run nor is an admin is refused, and nothing is recorded', async () => {
+      const starter = await signedIn(host, 'member');
+      const other = await signedIn(host, 'member');
+      const user = await host.users.findUserByPlatformIdentity('web', starter);
+      const runId = await runningRun({ userId: user?.id });
       await startStep(runId, 'build');
-      // The surfaces' callers are the operator, so the caller goes in at the entry every surface
-      // shares, and the real `assertRunActionAllowed` decides.
-      const steerAs = (userId: string) =>
-        invokeOperation(
-          operatorOperations.runSteer,
-          host.deps,
-          { run: runId, node: 'build', message: 'm' },
-          { kind: 'user', userId },
-          'conformance'
-        );
-      expect(await steerAs('steer-other')).toMatchObject({
-        ok: false,
-        refusal: { code: 'not_permitted' },
-      });
+      const steerAs = (who: string) =>
+        host.callAs(who, 'runSteer', { run: runId, node: 'build', message: 'm' });
+      expect(await steerAs(other)).toEqual(refused('not_permitted'));
       expect(await messagesOf(runId)).toEqual([]);
-      expect(await steerAs('steer-starter')).toMatchObject({ ok: true });
+      expect(await steerAs(starter)).toMatchObject({ ok: true });
+      expect(await messagesOf(runId)).toMatchObject([{ data: { by: { userId: user?.id } } }]);
     });
   });
 }

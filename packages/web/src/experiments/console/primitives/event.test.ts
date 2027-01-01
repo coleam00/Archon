@@ -350,34 +350,20 @@ describe('toRunEvent — provider slot wait (#2817)', () => {
     expect(read('released').kind).toBe('system');
   });
 
-  test('an operator message is visible text with its step, sender, text and outcome', () => {
-    const sent = {
-      messageId: 'm1',
-      attemptId: 'a1',
-      text: 'Skip the slow suite.',
-      via: 'cli',
-      by: { declared: 'alice' },
-      byProof: 'declared',
-      fromRun: null,
-    };
-    const content = (data: Record<string, unknown>): string => {
-      const event = toRunEvent(
-        raw({ event_type: 'operator_message', step_name: 'review', data: { ...sent, ...data } })
-      );
-      if (event.kind !== 'text') throw new Error('unreachable');
-      return event.content;
-    };
-    const delivered = content({ state: 'delivered', provider: 'claude' });
-    for (const part of ['review', 'alice', 'Skip the slow suite.', 'handed to the agent'])
-      expect(delivered).toContain(part);
-    const refused = content({
-      state: 'not_delivered',
-      provider: 'codex',
-      reason: 'provider_refused',
-      error: 'no active turn',
+  test('an operator message is visible text: what the engine says of it, then its text', () => {
+    const event = toRunEvent({
+      ...raw({
+        event_type: 'operator_message',
+        step_name: 'review',
+        data: { state: 'delivered', text: 'Skip the slow suite.' },
+      }),
+      operator_message: '[review] message from alice, handed to the agent',
     });
-    expect(refused).not.toContain('handed to the agent');
-    expect(refused).toContain('no active turn');
+    expect(event).toMatchObject({
+      kind: 'text',
+      nodeId: 'review',
+      content: '[review] message from alice, handed to the agent:\nSkip the slow suite.',
+    });
   });
 });
 

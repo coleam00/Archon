@@ -391,7 +391,7 @@ describe('workflowLogsCommand', () => {
         '  Archon engine check-in.',
         '  Still open.',
         "[ci] provider codex refused the engine's message (1 of 2): no active turn",
-        '[ci] message from operator alice (declared) not handed over: provider codex refused it: no active turn:',
+        '[ci] message from operator alice (declared) via cli, not handed over: provider codex refused it: no active turn:',
         '  Skip the slow suite.',
         '[workflow] Resumed fix-issue',
         '[workflow] Notice: The worktree is still locked.',

@@ -71,6 +71,7 @@ export {
 export { awaitingTurnSettlement, providerSettledSchema, type ProviderSettled } from './settled';
 export {
   createTurnMessageQueue,
+  LAST_ANSWER_RULE,
   type TurnMessage,
   type TurnMessageOutcome,
   type TurnMessageQueue,

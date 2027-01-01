@@ -4770,7 +4770,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and the run's operator_message events say whether it was handed to the agent */
+    /** Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and runGet then says under operatorMessages whether it was handed to the agent */
     post: {
       parameters: {
         query?: never;
@@ -5103,7 +5103,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is */
+    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, the messages operators sent its steps, and where its checkout is */
     post: {
       parameters: {
         query?: never;
@@ -20665,6 +20665,40 @@ export interface components {
         node: string | null;
         at: string;
       }[];
+      operatorMessages: {
+        messageId: string;
+        text: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        node: string;
+        sentAt: string;
+        /**
+         * @description `requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`
+         * @enum {string}
+         */
+        state: 'requested' | 'delivered' | 'not_delivered';
+        settledAt: string | null;
+        reason: string | null;
+        error: string | null;
+      }[];
       ignoredKeys: string[];
       /** @description Only when throughput was asked for */
       throughput?: {
@@ -30224,6 +30258,8 @@ export interface components {
        * @enum {string}
        */
       cost_scope?: 'own' | 'total';
+      /** @description An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row. */
+      operator_message?: string;
     };
     ProviderEventsResponse: {
       events: components['schemas']['ProviderEventRecord'][];

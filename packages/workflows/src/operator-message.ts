@@ -7,12 +7,16 @@
  * outcome until another attempt of the step runs.
  */
 import { createLogger } from '@archon/paths';
+import { LAST_ANSWER_RULE } from '@archon/provider-contract';
+import { z } from 'zod';
 import { logWorkflowEvent } from './logger';
 import {
   operatorMessageEventDataSchema,
+  operatorMessageFields,
   type OperatorMessage,
   type OperatorMessageEventData,
   type UndeliveredOperatorMessage,
+  type WorkflowEventRow,
 } from './schemas/workflow-event';
 import type { IWorkflowStore } from './store';
 
@@ -27,6 +31,75 @@ export interface OperatorMessageStep {
   provider: string;
 }
 
+interface RecordedOperatorMessage {
+  node: string;
+  sentAt: string;
+  message: OperatorMessage;
+  outcome?: { at: string; data: Exclude<OperatorMessageEventData, { state: 'requested' }> };
+}
+
+/** The messages among `rows`, each with its outcome when it has one, in the order they were sent. */
+function recordedOperatorMessages(rows: readonly WorkflowEventRow[]): RecordedOperatorMessage[] {
+  const recorded = new Map<string, RecordedOperatorMessage>();
+  for (const row of rows) {
+    if (row.event_type !== 'operator_message' || row.step_name === null) continue;
+    // A row a newer binary wrote and this one cannot read is not this process's to act on.
+    const { data } = operatorMessageEventDataSchema.safeParse(row.data);
+    if (data === undefined) continue;
+    if (data.state !== 'requested') {
+      const sent = recorded.get(data.messageId);
+      if (sent !== undefined) sent.outcome = { at: row.created_at, data };
+      continue;
+    }
+    const { state: _state, ...message } = data;
+    recorded.set(message.messageId, { node: row.step_name, sentAt: row.created_at, message });
+  }
+  return [...recorded.values()];
+}
+
+const { attemptId: _attemptId, ...shownMessageFields } = operatorMessageFields;
+
+/** One message as a read of the run answers it: who sent it, its text and what became of it. */
+export const shownOperatorMessageSchema = z.object({
+  ...shownMessageFields,
+  node: z.string(),
+  sentAt: z.string(),
+  state: z
+    .enum(['requested', 'delivered', 'not_delivered'])
+    .describe(
+      "`requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`"
+    ),
+  /** When it was handed over, or found not to be; null while it is `requested`. */
+  settledAt: z.string().nullable(),
+  reason: z.string().nullable(),
+  /** The provider's report, when it refused the message. */
+  error: z.string().nullable(),
+});
+
+/** Every message operators sent the run's steps, oldest first. */
+export function shownOperatorMessages(
+  events: readonly WorkflowEventRow[]
+): z.infer<typeof shownOperatorMessageSchema>[] {
+  return recordedOperatorMessages(events).map(({ node, sentAt, message, outcome }) => {
+    const undelivered = outcome?.data.state === 'not_delivered' ? outcome.data : undefined;
+    const { messageId, text, via, by, byProof, fromRun } = message;
+    return {
+      messageId,
+      node,
+      text,
+      via,
+      by,
+      byProof,
+      fromRun,
+      sentAt,
+      state: outcome?.data.state ?? 'requested',
+      settledAt: outcome?.at ?? null,
+      reason: undelivered?.reason ?? null,
+      error: undelivered?.error ?? null,
+    };
+  });
+}
+
 /** The step's messages that have no outcome yet, in the order they were recorded. */
 export async function pendingOperatorMessages({
   store,
@@ -34,17 +107,9 @@ export async function pendingOperatorMessages({
   stepName,
 }: Pick<OperatorMessageStep, 'store' | 'runId' | 'stepName'>): Promise<OperatorMessage[]> {
   const rows = (await store.listEventsForRuns([runId], ['operator_message'])).get(runId) ?? [];
-  const pending = new Map<string, OperatorMessage>();
-  for (const row of rows) {
-    if (row.step_name !== stepName) continue;
-    // A row a newer binary wrote and this one cannot read is not this process's to act on.
-    const parsed = operatorMessageEventDataSchema.safeParse(row.data);
-    if (!parsed.success) continue;
-    const { state, ...message } = parsed.data;
-    if (state === 'requested') pending.set(message.messageId, message);
-    else pending.delete(message.messageId);
-  }
-  return [...pending.values()];
+  return recordedOperatorMessages(rows)
+    .filter(({ node, outcome }) => node === stepName && outcome === undefined)
+    .map(({ message }) => message);
 }
 
 /** Writes an outcome to the run's events and its transcript. Neither writer throws. */
@@ -99,7 +164,10 @@ export async function endOperatorMessages(step: OperatorMessageStep): Promise<vo
   }
 }
 
-/** The text the agent receives: a line that says who it is from, apart from the prompt, then the message. */
+/**
+ * The text the agent receives: who it is from, that it is not the prompt, and that a reply to
+ * it must not stand in for the answer, then the message.
+ */
 export function operatorMessageText({ by, fromRun, text }: OperatorMessage): string {
   const name = by !== null && 'declared' in by ? ` (${by.declared})` : '';
   const sender =
@@ -108,6 +176,6 @@ export function operatorMessageText({ by, fromRun, text }: OperatorMessage): str
       : `node ${fromRun.nodePath} of run ${fromRun.runId}, acting as the operator of this run${name}`;
   return (
     `Message from ${sender}, sent through Archon while you work. ` +
-    `It is not part of your original prompt:\n\n${text}`
+    `It is not part of your original prompt. ${LAST_ANSWER_RULE} The message:\n\n${text}`
   );
 }
