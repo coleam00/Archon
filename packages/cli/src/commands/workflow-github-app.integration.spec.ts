@@ -36,6 +36,7 @@ import {
   getRegisteredProviders,
   registerProvider,
 } from '@archon/providers';
+import type { NativeTool } from '@archon/providers/types';
 import { captureCli, captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
@@ -152,12 +153,14 @@ interface Fixture {
   mode: CredentialMode;
   deliveryMode: CredentialMode;
   mintFailure: boolean;
+  /** Registered as a repository project, not as a folder project. */
+  repository: boolean;
   codebaseId: string;
   triggerUserId: string;
   /** A loopback port nothing listens on, for the `dead` push. */
   deadPort: number;
   /** What the fake agent does with the env it was given, once its credentials are checked. */
-  act?: (env: Record<string, string>) => Promise<void>;
+  act?: (env: Record<string, string>, tools: readonly NativeTool[]) => Promise<void>;
 }
 interface RunRow {
   id: string;
@@ -228,6 +231,60 @@ function aiCredentialDelivered(f: Fixture, token: string | undefined): boolean {
   }
 }
 
+/**
+ * The password git gets for the fixture repository in an agent's shell, as the provider process
+ * hands its env on: the host's own git credential is blank there. The operator's own helper would
+ * answer if anything asked it, so a mode that must not use it shows. Undefined when git gets none.
+ */
+async function agentGitLogin(
+  f: Fixture,
+  env: Record<string, string> | undefined
+): Promise<string | undefined> {
+  const config = join(f.root, 'host.gitconfig');
+  writeFileSync(
+    config,
+    '[credential]\n\thelper = "!f() { echo username=operator; echo password=operator-login; }; f"\n'
+  );
+  const fill = Bun.spawn(['git', 'credential', 'fill'], {
+    cwd: f.root,
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: config,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      SSH_ASKPASS: '',
+      ARCHON_GIT_CREDENTIAL: '',
+      ...env,
+    },
+    stdin: new Blob([`url=${github.url.origin}${GIT_REPOSITORY}\n\n`]),
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
+  const answer = await new Response(fill.stdout).text();
+  await fill.exited;
+  return /^password=(.*)$/m.exec(answer)?.[1];
+}
+
+/** Whether git in an agent's shell acts as the mode says, as `aiCredentialDelivered` does for gh. */
+async function aiGitLoginDelivered(
+  f: Fixture,
+  env: Record<string, string> | undefined
+): Promise<boolean> {
+  const login = await agentGitLogin(f, env);
+  switch (f.mode) {
+    case 'user':
+      return login === 'stub-user-credential';
+    case 'scrub':
+      return login === undefined;
+    case 'absent':
+      return login === 'operator-login';
+    default:
+      // A folder project reaches only what `tokenRepositories` lists for it, which is nothing here.
+      return f.repository ? mintedTokens(f).includes(login ?? '') : login === undefined;
+  }
+}
+
 /** Replace the claude registration with one that checks the credentials an AI node got. */
 function useFakeClaude(f: Fixture): void {
   const registrations = getRegisteredProviders();
@@ -256,12 +313,14 @@ function useFakeClaude(f: Fixture): void {
             options?.env?.GITHUB_TOKEN !== options?.env?.GH_TOKEN
           )
             throw new Error('AI credential delivery failed');
+          if (!(await aiGitLoginDelivered(f, options?.env)))
+            throw new Error('AI git login delivery failed');
           if (
             f.deliveryMode !== 'absent' &&
             !['GH_TOKEN', 'GITHUB_TOKEN'].every(key => options?.protectedEnvKeys?.includes(key))
           )
             throw new Error('Injected credentials unprotected');
-          await f.act?.(options?.env ?? {});
+          await f.act?.(options?.env ?? {}, options?.nativeTools ?? []);
           appendFileSync(f.marker, 'ai\n');
           yield { type: 'result', text: 'verified', sessionId: 'fixture-session' };
           yield { type: 'settled' };
@@ -470,6 +529,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     mode,
     deliveryMode: options.mintFailure ? 'absent' : mode,
     mintFailure: options.mintFailure === true,
+    repository,
     codebaseId: '',
     triggerUserId: '',
     deadPort,
@@ -648,17 +708,23 @@ function titled(f: Fixture): boolean {
 }
 
 /** `archon chat --project <fixture>` through its CLI route, answered by the fake claude. */
-async function runChat(f: Fixture): Promise<{ status: number; output: string }> {
+async function runChat(
+  f: Fixture,
+  site: { cwd: string; project: string[] } = {
+    cwd: f.project,
+    project: ['--project', f.codebaseId],
+  }
+): Promise<{ status: number; output: string }> {
   await registerFakeClaude(f);
   const { act } = f;
-  f.act = async env => {
-    await act?.(env);
+  f.act = async (env, tools) => {
+    await act?.(env, tools);
     // The title is written in the background; it must not reopen the database after the command.
     while (!titled(f)) await Bun.sleep(10);
   };
   try {
-    const chat = await runRoute(coldEnv(f), f.project, route.chat, [
-      ...['chat', '--project', f.codebaseId, 'push the branch'],
+    const chat = await runRoute(coldEnv(f), site.cwd, route.chat, [
+      ...['chat', ...site.project, 'push the branch'],
     ]);
     const output = chat.stdout + chat.stderr;
     expect(output.includes('ghs_stub-')).toBe(false);
@@ -752,7 +818,7 @@ test('cold CLI resume resolves credentials again from captured workflow source',
 test.each(['user', 'scrub', 'fallback'] as const)(
   'CLI preserves per-user policy: %s',
   async mode => {
-    const f = await fixture({ mode });
+    const f = await fixture({ mode, git: true });
     const result = await runForeground(f);
     expect(result.status, result.output).toBe(0);
     expect(markers(f)).toBe('bash\nscript\nai\n');
@@ -1032,9 +1098,26 @@ test("a chat turn pushes as the App within its project's reach, and only while i
 test.each(['user', 'scrub', 'fallback', 'absent'] as const)(
   'a chat turn gets the GitHub access a run gets: %s',
   async mode => {
-    const f = await fixture({ mode });
+    const f = await fixture({ mode, git: true });
     const chat = await runChat(f);
     expect(chat.status, chat.output).toBe(0);
     expect(markers(f)).toBe('ai\n');
   }
 );
+
+test('a chat without a project has no git login, and adds a private repository by its address', async () => {
+  const f = await fixture({ githubOrigin: true, repositoryUrl: 'https://example.com/owner/repo' });
+  writeFileSync(join(f.home, 'config.yaml'), 'defaultAssistant: claude\n');
+  // The App is on, but without a project the agent is judged as a person who has not connected.
+  f.mode = f.deliveryMode = 'scrub';
+  let reply = '';
+  f.act = async (_env, tools) => {
+    const add = tools.find(tool => tool.name === 'projectAdd');
+    reply = (await add?.handler({ url: `${github.url.origin}${GIT_REPOSITORY}` })) ?? '';
+  };
+  const chat = await runChat(f, { cwd: f.root, project: [] });
+  expect(chat.status, chat.output).toBe(0);
+  const added = JSON.parse(reply) as { ok: boolean; project?: { path: string } };
+  expect(added.ok, reply).toBe(true);
+  expect(existsSync(join(added.project?.path ?? '', '.archon/workflows/app.yaml'))).toBe(true);
+});

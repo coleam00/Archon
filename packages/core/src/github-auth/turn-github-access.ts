@@ -3,6 +3,7 @@
  * (`resolveRunGithubIdentity`), for as long as the turn lasts.
  */
 import {
+  GITHUB_TOKEN_KEYS,
   GIT_CREDENTIAL_ENV_KEY,
   RUN_GITHUB_IDENTITY_HANDOFF_ENV,
 } from '@archon/paths/github-token-env';
@@ -65,7 +66,8 @@ export async function withTurnGithubAccess<T>(
   }
 }
 
-const noGithubAccess = (): TurnGithubAccess => handedOn(scrubbedGithubEnv(process.env), '', []);
+const noGithubAccess = (): TurnGithubAccess =>
+  handedOn(scrubbedGithubEnv(process.env), '', GITHUB_TOKEN_KEYS);
 
 /**
  * The marker tells an `archon` started from the turn's shell that the tokens are an identity,

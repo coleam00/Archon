@@ -40,7 +40,7 @@ describe('detachedChildEnv', () => {
     expect(detachedChildEnv(false).ARCHON_HOME).toBe(join(process.cwd(), 'install-home'));
   });
 
-  test('hands on no GitHub identity of the turn or run it outlives, and keeps a configured token', () => {
+  test('drops a GitHub identity handed on with the marker, and keeps the keys without it', () => {
     Object.assign(process.env, GITHUB_ENV, { ARCHON_RUN_GITHUB_IDENTITY: '1' });
     const env = detachedChildEnv(true);
     for (const key of [...Object.keys(GITHUB_ENV), 'ARCHON_RUN_GITHUB_IDENTITY'])

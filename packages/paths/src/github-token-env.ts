@@ -83,7 +83,8 @@ export const GIT_AUTHOR_EMAIL_ENV = 'GIT_AUTHOR_EMAIL';
  * `env` without the GitHub identity it was handed ({@link RUN_GITHUB_IDENTITY_HANDOFF_ENV}), for
  * a process that outlives the work that identity belongs to, and may start other people's runs.
  * Keys are removed rather than emptied, so Archon's env files supply the install's own values.
- * Without the marker the keys are install configuration, and `env` is returned as it is.
+ * Only the marker is read, so an env without it is returned as it is. Its keys are then install
+ * configuration or, in a run's node (`WORKFLOW_ID`), that run's identity, which is passed on.
  */
 export function withoutHandedOnGitHubIdentity(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] !== '1') return env;

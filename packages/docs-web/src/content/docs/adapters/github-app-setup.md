@@ -84,7 +84,7 @@ githubApp:
 - A repository cannot widen its own reach. The setting counts only in the install's file.
 - The App must be installed on every listed repository of the project's own owner. Otherwise the run stops before its first node, and a chat answers with the error.
 - **In chat, the access ends with the reply.** A process the assistant left running gets no new token.
-- **A chat without a project has no GitHub access,** and neither has one whose writer Archon cannot identify. Choose a project in the chat first.
+- **A chat without a project has no GitHub access,** and neither has one whose writer Archon cannot identify. Choose a project in the chat first. To add a private repository there, an admin gives the assistant its address: Archon clones it with the App and registers it.
 
 ## Long runs, and your own shell
 
