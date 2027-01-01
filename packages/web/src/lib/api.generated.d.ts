@@ -27120,6 +27120,11 @@ export interface components {
           receiptId: string;
           withdrawCommand?: string;
         };
+        /** @description What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed. */
+        refused_resume: {
+          lines: string[];
+          restartable: boolean;
+        } | null;
         usage: {
           totals: {
             usd: number | null;

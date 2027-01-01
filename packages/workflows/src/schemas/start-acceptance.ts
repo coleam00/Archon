@@ -32,6 +32,13 @@ export const openRestartSchema = startStandingSchema.extend({
 export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /**
+ * What does the work of a failed run again now (`IStartAcceptanceStore.readRunRepair`): a live
+ * `run`, or the open `restart` of run `of`, which is the failed run or another of the same failure.
+ */
+export type RunRepair =
+  { by: 'run'; runId: string } | { by: 'restart'; of: string; restart: OpenRestart };
+
+/**
  * An open restart as a surface reports it: `withdrawCommand` drops it while its start still
  * waits, and is absent once its run is admitted, which no withdraw takes.
  */
@@ -119,6 +126,12 @@ export interface IStartAcceptanceStore {
    * recorded several. No ids read nothing.
    */
   openRestarts(runIds: readonly string[]): Promise<ReadonlyMap<string, OpenRestart>>;
+  /**
+   * What holds the failure of run `runId` back from attention (`listStoppedItemRuns`,
+   * `listRunFailures`): a restart of it, a run that supersedes it, or one of theirs, that waits or
+   * runs. Null when nothing does, and in a store whose lists hold no failure back.
+   */
+  readRunRepair(runId: string): Promise<RunRepair | null>;
   /**
    * How many receipts name item key `itemKey`, on the receipt or on one of its bindings. Every
    * start on an item is a receipt and none is deleted, so the number moves whenever one

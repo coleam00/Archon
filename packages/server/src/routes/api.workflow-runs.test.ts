@@ -14,6 +14,7 @@ import {
   mockGetConversationById,
   mockObserveRunOwner,
   mockOpenRestarts,
+  mockRunsUnderRepair,
   mockGetCodebase,
   mockArchonHome,
   type MockWorkflowRun,
@@ -47,6 +48,7 @@ import { serializeNodeStateRecord } from '@archon/workflows/node-record-serializ
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
+import { tmpdir } from 'os';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
 import { z } from '@hono/zod-openapi';
@@ -287,9 +289,12 @@ describe('workflow run API wait metadata', () => {
     });
   });
 
-  test('the detail of a failed run says a resume fails again on its cancelled sub-run', async () => {
+  /** The detail of a run whose `hand-off` node failed with `failureKind` over `child`. */
+  async function detailOverChild(
+    child: typeof MOCK_FAILED_RUN,
+    failureKind: 'cancelled' | 'child_failed'
+  ) {
     const run = { ...MOCK_FAILED_RUN, working_path: '/work/run' };
-    const child = { ...MOCK_FAILED_RUN, id: 'kid-1', status: 'cancelled' as const };
     const start = startNodeExecution({
       runId: run.id,
       path: 'hand-off',
@@ -298,7 +303,7 @@ describe('workflow run API wait metadata', () => {
     });
     const end = finishNodeExecution(
       start,
-      { status: 'failed', error: 'was cancelled', failureKind: 'cancelled' },
+      { status: 'failed', error: 'the sub-run did not complete', failureKind },
       { diagnostics: { childUsage: [{ childRunId: child.id }] } }
     );
     const failure = {
@@ -312,8 +317,59 @@ describe('workflow run API wait metadata', () => {
     mockGetWorkflowRunsByIds.mockImplementationOnce(async () => [child]);
     const { app } = makeApp();
     const response = await app.request(`/api/workflows/runs/${run.id}`);
-    const body = workflowRunDetailSchema.parse(await response.json());
-    expect(body.run.resume_refusal).toBe('child_cancelled');
+    return workflowRunDetailSchema.parse(await response.json()).run;
+  }
+
+  test('the detail of a failed run says a resume fails again on its cancelled sub-run', async () => {
+    const run = await detailOverChild(
+      { ...MOCK_FAILED_RUN, id: 'kid-1', status: 'cancelled' },
+      'cancelled'
+    );
+    expect(run.resume_refusal).toBe('child_cancelled');
+    expect(run.refused_resume?.restartable).toBe(true);
+    expect(run.refused_resume?.lines[0]).toStartWith(
+      'it cannot be resumed: a sub-run was cancelled'
+    );
+  });
+
+  test('the detail names the limit an installed sub-run used up, and raises it before the restart', async () => {
+    const run = await detailOverChild(
+      {
+        ...MOCK_FAILED_RUN,
+        id: 'kid-1',
+        workflow_name: 'paid-kid',
+        metadata: {
+          dispatch: { base_branch: '', source: 'installed' },
+          stop_reason: { reason: 'budget_refused' },
+        },
+      },
+      'child_failed'
+    );
+    expect(run.resume_refusal).toBe('child_limit');
+    const restart = run.refused_resume?.lines.find(line =>
+      line.includes(`restart --run ${run.id}`)
+    );
+    expect(restart).toMatch(/raise or change the budget in paid-kid.*restart --run/);
+    expect(run.refused_resume?.lines[0]).toContain('paid-kid');
+  });
+
+  test('the detail offers no restart beside an open one, and no reason for a run that can be resumed', async () => {
+    const refusedResumeOf = async (run: typeof MOCK_FAILED_RUN) => {
+      mockGetWorkflowRun.mockImplementationOnce(async () => run);
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      return workflowRunDetailSchema.parse(await response.json()).run.refused_resume;
+    };
+    expect(await refusedResumeOf({ ...MOCK_FAILED_RUN, working_path: tmpdir() })).toBeNull();
+    const restart = { startId: 's', receiptId: 'r', status: 'queued', runId: 's' } as const;
+    const of = MOCK_FAILED_RUN.id;
+    mockRunsUnderRepair.mockImplementationOnce(
+      async () => new Map([[of, { by: 'restart', of, restart }]])
+    );
+    expect(await refusedResumeOf({ ...MOCK_FAILED_RUN, working_path: null })).toEqual({
+      lines: ['it cannot be resumed: it failed before its checkout was prepared'],
+      restartable: false,
+    });
   });
 
   test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {

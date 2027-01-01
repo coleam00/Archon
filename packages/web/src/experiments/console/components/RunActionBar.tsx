@@ -5,11 +5,13 @@ import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
 import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
+import { TextLines } from './AttentionEntryList';
 import {
   AbandonButton,
   ActionFeedback,
   CancelButton,
   PauseButton,
+  RestartButton,
   ResumeButton,
 } from './RunActionButtons';
 import { extractStructuredReturnEntries } from './RunReturnDetails';
@@ -29,16 +31,19 @@ interface RunActionBarProps {
  *               step, or when it reports the owner unreachable: that is how the operator
  *               releases a run whose process is gone. A paused run at a question or a
  *               provider limit offers it from the start (`offeredEndings`)
- *   failed    → Resume · Abandon · Re-run; no Resume for a run the server says cannot be
- *               resumed (`resumeRefusal`), nor while a restart of the run is
- *               open: the bar names that restart, with the command to withdraw it while it waits
+ *   failed    → Resume · Abandon · Re-run. A run the server says cannot be resumed
+ *               (`resumeRefusal`) has no Resume: its page says why and the way on in the server's
+ *               words, and has Restart there when that is the way on (`refusedResume`). Nor is
+ *               there a Resume while a restart of the run is open: the bar names
+ *               that restart, with the command to withdraw it while it waits
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  * A paused run with no action left keeps the bar while it has a message: a cancel's answer
  * must outlive the refetch that shows the run stopping.
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
-  const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
+  const { busy, error, notice, cancelOffersAbandon, resumeRefused, restarted, call } =
+    useRunActions(run);
 
   const endings = offeredEndings(run, cancelOffersAbandon);
   const silent = notice === null && error === null;
@@ -49,19 +54,32 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+      {run.refusedResume ? (
+        <div className="mb-2.75">
+          <TextLines lines={run.refusedResume.lines} />
+        </div>
+      ) : null}
       <OpenRestartNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
         <PauseAction run={run} busy={busy} onPause={() => void call('pause')} />
 
         {endings.cancel ? <CancelButton busy={busy} onClick={() => void call('cancel')} /> : null}
         {canResume ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
+        {run.refusedResume?.restartable ? (
+          <RestartButton primary busy={busy} onClick={() => void call('restart')} />
+        ) : null}
         {endings.abandon ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
         ) : null}
 
         <RerunAction run={run} />
 
-        <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
+        <ActionFeedback
+          notice={notice}
+          error={error}
+          resumeRefused={resumeRefused}
+          restarted={restarted}
+        />
       </div>
     </div>
   );

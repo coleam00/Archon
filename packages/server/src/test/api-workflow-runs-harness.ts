@@ -488,6 +488,14 @@ mock.module('@archon/core/db/resource-starts', () => ({
   listSkippedItemStarts: mockListSkippedItemStarts,
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
 }));
+const realRunRepairs = { ...(await import('@archon/core/db/run-repairs')) };
+export const mockRunsUnderRepair = mock<(typeof realRunRepairs)['runsUnderRepair']>(
+  async () => new Map()
+);
+mock.module('@archon/core/db/run-repairs', () => ({
+  ...realRunRepairs,
+  runsUnderRepair: mockRunsUnderRepair,
+}));
 // The item read reads the install hold; no hold is set here.
 const realHolds = { ...(await import('@archon/core/db/holds')) };
 mock.module('@archon/core/db/holds', () => ({

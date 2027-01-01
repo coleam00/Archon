@@ -20,6 +20,10 @@ interface ActionButtonProps {
   onClick: () => void;
 }
 
+/** The look of the action that leads a run's bar. */
+const PRIMARY =
+  'brand-bar rounded-lg px-5 py-2.5 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-50 disabled:shadow-none';
+
 export function PauseButton({ busy, onClick }: ActionButtonProps): ReactElement {
   return (
     <button
@@ -48,24 +52,30 @@ export function CancelButton({ busy, onClick }: ActionButtonProps): ReactElement
 
 export function ResumeButton({ busy, onClick }: ActionButtonProps): ReactElement {
   return (
-    <button
-      type="button"
-      onClick={own(onClick)}
-      disabled={busy !== null}
-      className="brand-bar rounded-lg px-5 py-2.5 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-50 disabled:shadow-none"
-    >
+    <button type="button" onClick={own(onClick)} disabled={busy !== null} className={PRIMARY}>
       {busy === 'resume' ? 'Resuming…' : 'Resume'}
     </button>
   );
 }
 
-export function RestartButton({ busy, onClick }: ActionButtonProps): ReactElement {
+export function RestartButton({
+  busy,
+  onClick,
+  primary = false,
+}: ActionButtonProps & {
+  /** It stands in the place of Resume, as the first way on. */
+  primary?: boolean;
+}): ReactElement {
   return (
     <button
       type="button"
       onClick={own(onClick)}
       disabled={busy !== null}
-      className="rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+      className={
+        primary
+          ? PRIMARY
+          : 'rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50'
+      }
     >
       {busy === 'restart' ? 'Restarting…' : 'Restart'}
     </button>

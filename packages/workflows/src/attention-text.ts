@@ -17,10 +17,10 @@ import {
   unreadTriggerFilesLines,
 } from './trigger-file-text';
 import {
-  checkThenResumeText,
   failedRunAdvice,
   RESTART_REPEATS,
   runFailedLines,
+  unknownOutcomeAdvice,
 } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -472,8 +472,8 @@ function stoppedItemLines(item: StoppedItem): string[] {
 
 /**
  * A failed step: its error, and what closes it: its resume or restart (`failedRunAdvice`), the
- * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed
- * or abandoned after checking what the node did; a restart would not close it.
+ * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed,
+ * when it can be, or abandoned after checking what the node did; a restart would not close it.
  */
 function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
   const { error, outcomeUnknown } = failure;
@@ -490,7 +490,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     return [
       ...failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-      `${checkThenResumeText(runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+      ...unknownOutcomeAdvice(runId, failure),
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
