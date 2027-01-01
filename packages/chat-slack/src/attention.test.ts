@@ -6,6 +6,7 @@ import type {
   ChatRunActionResponse,
 } from '@archon/chat-contract';
 import { SlackAdapter } from './adapter';
+import { buildComposeView } from './blocks';
 import { SlackPlugin } from './plugin';
 import { StubSlack } from './test/slack';
 
@@ -86,13 +87,17 @@ async function click(
     action: { type: 'button', action_id: control.action_id, value: control.value } as never,
   });
 }
+/** Submits the opened form, or one never opened with `metadata`, under the ids the form itself carries. */
 async function submit(text: string, metadata?: string): Promise<void> {
-  const view = slack.opened.at(-1)?.view;
-  const handler = slack.views.get('attention:compose');
-  if (!handler || (metadata === undefined && !view)) throw new Error('no open answer form');
+  const view = metadata === undefined ? slack.opened.at(-1)?.view : buildComposeView(metadata);
+  if (view?.type !== 'modal') throw new Error('no open answer form');
+  const handler = slack.views.get(view.callback_id ?? '');
+  if (!handler) throw new Error('no handler for the answer form');
+  const input = view.blocks.find((block): block is types.InputBlock => block.type === 'input');
+  if (!input?.block_id || !input.element.action_id) throw new Error('no input in the answer form');
   const submitted = {
-    private_metadata: metadata ?? view?.private_metadata ?? '',
-    state: { values: { 'attention:compose': { 'attention:compose': { type: 'x', value: text } } } },
+    private_metadata: view.private_metadata,
+    state: { values: { [input.block_id]: { [input.element.action_id]: { value: text } } } },
   } as never;
   await handler({
     ack: async () => {},
