@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { checkConnectedProviders, type ProviderDeps } from './doctor-connected-providers';
+import { checkConnectedProviders, type ProviderDeps } from './connected-providers';
 
 describe('checkConnectedProviders', () => {
   type Row = Awaited<ReturnType<ProviderDeps['listCredentials']>>[number];
@@ -17,29 +17,29 @@ describe('checkConnectedProviders', () => {
     rows: Row[],
     statuses: Record<string, Status> = {},
     selections: Record<string, Selection> = {}
-  ): { load: () => Promise<ProviderDeps>; selected: [string, null][] } {
+  ): { deps: ProviderDeps; selected: [string, null][] } {
     const selected: [string, null][] = [];
     return {
       selected,
-      load: async () => ({
+      deps: {
         listCredentials: async () => rows,
         getCredentialStatus: async id => statuses[id] ?? { state: 'usable', source: 'archon' },
         selectCredential: async (vendor, projectKey) => {
           selected.push([vendor, projectKey]);
           return selections[vendor] ?? { state: 'native' };
         },
-      }),
+      },
     };
   }
 
   it('skips with a store hint when no credential is stored', async () => {
-    const result = await checkConnectedProviders(depsWith([]).load);
+    const result = await checkConnectedProviders(depsWith([]).deps);
     expect(result.status).toBe('skip');
     expect(result.message).toContain('archon ai login <vendor> --name <name>');
   });
 
   it("passes with each credential and what the install spends per vendor, asking each vendor's install selection once", async () => {
-    const deps = depsWith(
+    const install = depsWith(
       [
         row('anthropic', 'work', 'oauth'),
         row('anthropic', 'home', 'api_key'),
@@ -48,7 +48,7 @@ describe('checkConnectedProviders', () => {
       {},
       { anthropic: { state: 'named', name: 'work' } }
     );
-    const result = await checkConnectedProviders(deps.load);
+    const result = await checkConnectedProviders(install.deps);
     expect(result.status).toBe('pass');
     expect(result.message).toBe(
       '3 stored' +
@@ -58,7 +58,7 @@ describe('checkConnectedProviders', () => {
         "\n    anthropic: the install spends 'work'" +
         "\n    openrouter: the install uses the provider's own login"
     );
-    expect(deps.selected).toEqual([
+    expect(install.selected).toEqual([
       ['anthropic', null],
       ['openrouter', null],
     ]);
@@ -73,7 +73,7 @@ describe('checkConnectedProviders', () => {
         {
           openrouter: { state: 'refused', message },
         }
-      ).load
+      ).deps
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain(`openrouter: runs refuse. ${message}`);
@@ -88,7 +88,7 @@ describe('checkConnectedProviders', () => {
           evidence: 'OpenAI token refresh failed (401): invalid_grant.',
         },
         'anthropic/work': { state: 'check_failed', source: 'archon', evidence: 'network down.' },
-      }).load
+      }).deps
     );
     expect(result.status).toBe('fail');
     expect(result.message).toContain(
@@ -104,7 +104,7 @@ describe('checkConnectedProviders', () => {
           source: 'archon',
           evidence: 'Request timed out.',
         },
-      }).load
+      }).deps
     );
     expect(result.status).toBe('warn');
     expect(result.message).toContain(
@@ -112,21 +112,13 @@ describe('checkConnectedProviders', () => {
     );
   });
 
-  it('returns skip (not fail) when loadDeps throws', async () => {
-    const result = await checkConnectedProviders(async () => {
-      throw new Error('module load failed');
-    });
-    expect(result.status).toBe('skip');
-    expect(result.message).toContain('module load failed');
-  });
-
   it('returns skip (not fail) when reading credentials throws', async () => {
-    const result = await checkConnectedProviders(async () => ({
-      ...(await depsWith([row('openrouter', 'ci', 'api_key')]).load()),
+    const result = await checkConnectedProviders({
+      ...depsWith([row('openrouter', 'ci', 'api_key')]).deps,
       getCredentialStatus: async () => {
         throw new Error('db down');
       },
-    }));
+    });
     expect(result.status).toBe('skip');
     expect(result.message).toContain('db down');
   });

@@ -4,14 +4,14 @@ import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { MergedConfig } from '@archon/core';
+import type { MergedConfig } from '../config/config-types';
 import { NoDefaultProviderError, type CredentialStatus } from '@archon/provider-contract';
 import {
   checkAssistantLogin,
   loadAssistantLoginDeps,
   type AssistantLoginDeps,
-} from './doctor-assistant-login';
-import type { ProviderSelectionResult } from './doctor-workflow-providers';
+} from './assistant-login';
+import type { ProviderSelectionResult } from './workflow-providers';
 
 /** What doctor's selection resolved: `models` for the assistant, and what it could not read. */
 const selected = (
@@ -24,6 +24,10 @@ const selected = (
 });
 const complete = selected('pi');
 
+/** The check as doctor makes it in `/project`, over the config and credentials of the install. */
+const checkInstalled = (selection: ProviderSelectionResult, env: NodeJS.ProcessEnv = {}) =>
+  checkAssistantLogin(env, selection, () => loadAssistantLoginDeps('/project', selection));
+
 type Stored = { vendor: string; name: string; kind: 'api_key' | 'oauth' };
 
 /**
@@ -32,13 +36,14 @@ type Stored = { vendor: string; name: string; kind: 'api_key' | 'oauth' };
  * and no default refuses; one with none is native, as `selectCredential` decides.
  */
 async function spyInstallCredentials() {
-  const core = await import('@archon/core');
+  const credentials = await import('../db/named-credentials');
+  const selecting = await import('../credentials/selection');
   let stored: Stored[] = [];
   let defaults: Record<string, string> = {};
-  const list = spyOn(core, 'listCredentials').mockImplementation(async () =>
+  const list = spyOn(credentials, 'listCredentials').mockImplementation(async () =>
     stored.map(row => ({ ...row, id: `${row.vendor}/${row.name}`, createdAt: '', updatedAt: '' }))
   );
-  const select = spyOn(core, 'selectCredential').mockImplementation(async vendor => {
+  const select = spyOn(selecting, 'selectCredential').mockImplementation(async vendor => {
     const name = defaults[vendor];
     const row = stored.find(entry => entry.vendor === vendor && entry.name === name);
     if (row) {
@@ -148,7 +153,7 @@ describe('checkAssistantLogin', () => {
   });
 
   it('checks the merged default assistant once, without consulting the Pi login', async () => {
-    const core = await import('@archon/core');
+    const core = await import('../config/config-loader');
     const { ClaudeProvider, PiProvider, registerBuiltinProviders, registerCommunityProviders } =
       await import('@archon/providers/in-process');
     registerBuiltinProviders();
@@ -163,12 +168,11 @@ describe('checkAssistantLogin', () => {
       // Several Claude tier models still make one check: Claude's credential does not
       // depend on the model, so the row is what it is without a selection.
       expect(
-        await checkAssistantLogin(
-          { DEFAULT_AI_ASSISTANT: 'pi' },
-          selected('claude', ['haiku', 'sonnet', 'opus'])
-        )
+        await checkInstalled(selected('claude', ['haiku', 'sonnet', 'opus']), {
+          DEFAULT_AI_ASSISTANT: 'pi',
+        })
       ).toEqual([{ label: 'Assistant login', status: 'pass', message: 'claude: usable' }]);
-      expect(load).toHaveBeenCalledWith(process.cwd());
+      expect(load).toHaveBeenCalledWith('/project');
       expect(pi).not.toHaveBeenCalled();
       expect(claude).toHaveBeenCalledTimes(1);
       expect(claude.mock.calls[0][0].model).toBeUndefined();
@@ -180,7 +184,7 @@ describe('checkAssistantLogin', () => {
   });
 
   it('checks a Pi key supplied only by merged assistant config', async () => {
-    const core = await import('@archon/core');
+    const core = await import('../config/config-loader');
     const { registerBuiltinProviders, registerCommunityProviders } = await import(
       '@archon/providers/in-process'
     );
@@ -209,9 +213,9 @@ describe('checkAssistantLogin', () => {
       },
     });
     try {
-      expect(
-        await checkAssistantLogin({}, selected('pi', ['anthropic/claude-sonnet-4-6']))
-      ).toEqual([{ label: 'Assistant login', status: 'pass', message: 'pi: usable' }]);
+      expect(await checkInstalled(selected('pi', ['anthropic/claude-sonnet-4-6']))).toEqual([
+        { label: 'Assistant login', status: 'pass', message: 'pi: usable' },
+      ]);
     } finally {
       load.mockRestore();
       for (const key of keys) {
@@ -223,7 +227,7 @@ describe('checkAssistantLogin', () => {
   });
 
   it('skips native login only for the vendor whose stored credential the install spends for the selected model', async () => {
-    const core = await import('@archon/core');
+    const core = await import('../config/config-loader');
     const { PiProvider, registerBuiltinProviders, registerCommunityProviders } = await import(
       '@archon/providers/in-process'
     );
@@ -238,7 +242,7 @@ describe('checkAssistantLogin', () => {
     let selection = selected('pi', ['anthropic/claude-sonnet-4-6']);
     // No CLI identity: the install's choice, not a user's, decides.
     const check = async () => {
-      const results = await checkAssistantLogin({}, selection);
+      const results = await checkInstalled(selection);
       expect(results).toHaveLength(1);
       return results[0];
     };
@@ -344,15 +348,15 @@ describe('checkAssistantLogin', () => {
   });
 
   it('refuses with the no-default-provider refusal when the install has no default assistant', async () => {
-    const core = await import('@archon/core');
+    const core = await import('../config/config-loader');
     const { registerBuiltinProviders } = await import('@archon/providers/in-process');
     registerBuiltinProviders();
     const load = spyOn(core, 'loadConfig').mockResolvedValue({ ...config, assistant: undefined });
     try {
-      await expect(loadAssistantLoginDeps({}, selected('claude'))).rejects.toBeInstanceOf(
+      await expect(loadAssistantLoginDeps(null, selected('claude'))).rejects.toBeInstanceOf(
         NoDefaultProviderError
       );
-      expect(await checkAssistantLogin({}, selected('claude'))).toEqual([
+      expect(await checkInstalled(selected('claude'))).toEqual([
         {
           label: 'Assistant login',
           status: 'warn',
@@ -379,7 +383,7 @@ describe('checkAssistantLogin', () => {
         source: 'native',
       })
     ) {
-      const core = await import('@archon/core');
+      const core = await import('../config/config-loader');
       const { PiProvider, registerBuiltinProviders, registerCommunityProviders } = await import(
         '@archon/providers/in-process'
       );
@@ -393,7 +397,7 @@ describe('checkAssistantLogin', () => {
         async request => native(request.model)
       );
       try {
-        const results = await checkAssistantLogin({}, selection);
+        const results = await checkInstalled(selection);
         return { results, models: check.mock.calls.map(([request]) => request.model) };
       } finally {
         check.mockRestore();

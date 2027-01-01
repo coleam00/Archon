@@ -8,8 +8,8 @@ import {
   checkBundledDefaults,
   checkInstallKind,
   checkTelemetry,
-} from './doctor-install';
-import { runningCheckout } from './update-entry';
+} from './install';
+import { runningCheckout } from '@archon/git/archon-commit';
 
 describe('checkWorkspaceWritable', () => {
   const TMP = join(tmpdir(), 'archon-doctor-test-' + Date.now());

@@ -27,7 +27,10 @@ import { resolveBashPath, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureCli, captureCommand } from '../test-support/command';
 import { doctorCommand } from './doctor';
-import { checkMovedRepositories, type MovedRepositoriesDeps } from './doctor-moved-repositories';
+import {
+  checkMovedRepositories,
+  type MovedRepositoriesDeps,
+} from '@archon/core/doctor/moved-repositories';
 
 const OLD = 'Widinglabs/sasha-demo';
 const NEW = 'sasharec/sasha';

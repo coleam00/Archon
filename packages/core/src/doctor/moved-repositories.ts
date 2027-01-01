@@ -1,24 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import {
-  hostForgeAccess,
-  publicError,
-  type ProjectForgeAccess,
-} from '@archon/adapters/project-forge-access';
-import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { planProjectFollow } from '@archon/core/services/project-follow';
-import {
-  readRemoteIdentities,
-  type RemoteIdentities,
-} from '@archon/core/services/registration-remote';
-import type { RemoteAliases } from '@archon/core/services/project-registration-identity';
-import type { Codebase } from '@archon/core';
 import { remoteWithoutCredentials } from '@archon/forge';
 import { repoCredentialSource } from '@archon/forge/dispatch';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
 import { shellWord } from '@archon/paths/shell-word';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { operatorDeclarations } from '../operations/operator-declarations';
+import type { Codebase } from '../schemas/codebase';
+import { publicError, type ProjectForgeAccess } from '../services/project-forge-access';
+import { planProjectFollow } from '../services/project-follow';
+import type { RemoteAliases } from '../services/project-registration-identity';
+import { readRemoteIdentities, type RemoteIdentities } from '../services/registration-remote';
+import { doctorLog } from './check';
+import type { CheckResult } from './report';
 
 const LABEL = 'Project repositories';
 const DOCS =
@@ -35,32 +29,6 @@ export interface MovedRepositoriesDeps {
   forge: () => Promise<{ access: ProjectForgeAccess; userId: string | undefined }>;
   /** Bounds the whole check; tests pass one already aborted. */
   signal?: AbortSignal;
-}
-
-async function loadMovedRepositoriesDeps(): Promise<MovedRepositoriesDeps> {
-  const [{ createCliCommandHost, createProjectCredentialEnv }, { loadStoreSelection }] =
-    await Promise.all([
-      import('../utils/command-host'),
-      import('@archon/core/config/store-selection'),
-    ]);
-  const { records } = await createCliCommandHost();
-  return {
-    projects: await records.codebases.listCodebaseClaims(),
-    renames: (await loadStoreSelection()) !== 'files',
-    forge: async () => {
-      const { resolveCliUser } = await import('../utils/cli-user');
-      const user = await resolveCliUser(cliId =>
-        records.users.findUserByPlatformIdentity('cli', cliId)
-      );
-      // Reading as nobody could spend the shared credential for a user who has their own.
-      if (user.kind === 'unresolved') throw user.error;
-      const credentialEnv = await createProjectCredentialEnv();
-      return {
-        access: { ...hostForgeAccess(), credentialEnv },
-        userId: user.kind === 'user' ? user.userId : undefined,
-      };
-    },
-  };
 }
 
 /** Where a project's recorded remote leads: `unknown` is never a move. */
@@ -82,7 +50,7 @@ const MAYBE_MOVED = `. A renamed or transferred repository can look like this: $
  * answer; whatever kept the forge from answering is one skipped result, never a move.
  */
 export async function checkMovedRepositories(
-  loadDeps: () => Promise<MovedRepositoriesDeps> = loadMovedRepositoriesDeps
+  loadDeps: () => Promise<MovedRepositoriesDeps>
 ): Promise<CheckResult[]> {
   let deps: MovedRepositoriesDeps;
   let located: Located[];

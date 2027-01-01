@@ -1,19 +1,10 @@
 import { afterEach, beforeEach, describe, it, expect } from 'bun:test';
-import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
-import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { setPlatformPolicies } from '../platforms/registry';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { captureCommand } from '../test-support/command';
-import { doctorCommand } from './doctor';
-import { listPlugins } from './plugin-installed';
-import {
-  checkChatConfig,
-  checkConfigFiles,
-  checkCwdEnvIsolation,
-  checkForgeConfig,
-} from './doctor-config';
+import { checkConfigFiles, checkCwdEnvIsolation, checkForgeConfig } from './config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
@@ -96,7 +87,7 @@ describe('checkConfigFiles', () => {
 
     it('names a streaming entry only when its platform is known to have no such setting', async () => {
       setPlatformPolicies([
-        ...defaultPlatformPolicies,
+        { id: 'github', workspaceRetention: 'retain' },
         {
           id: 'streams',
           workspaceRetention: 'age-based',
@@ -135,53 +126,6 @@ describe('checkForgeConfig', () => {
   it('passes a plain host key', async () => {
     const dir = home('forge:\n  hosts:\n    forge.example:8443: github\n');
     expect((await checkForgeConfig({ ARCHON_HOME: dir })).status).toBe('pass');
-  });
-});
-
-describe('plugins the config runs, in doctor and plugin list', () => {
-  const roots = trackTempRoots();
-
-  it('are named with their command, and their arguments are never printed', async () => {
-    const home = roots(mkdtempSync(join(tmpdir(), 'doctor-configured-plugins-')));
-    const marker = 'marker-6956-s3cret';
-    const command = process.execPath;
-    const args = [`--token=${marker}`];
-    writeFileSync(
-      join(home, 'config.yaml'),
-      JSON.stringify({
-        forge: {
-          plugins: [{ plugin: 'gitea', command, args }],
-          hosts: { [`me:${marker}@b.example`]: { plugin: 'other', command, args } },
-        },
-        chat: {
-          plugins: [
-            { plugin: 'matrix', command, args },
-            { plugin: 'bad', command: 'x' },
-          ],
-        },
-      })
-    );
-    const env = { ARCHON_HOME: home };
-    const results = [
-      await captureCommand(env, () =>
-        doctorCommand({
-          checks: { forge: () => checkForgeConfig(env), chat: () => checkChatConfig(env) },
-        })
-      ),
-      await captureCommand(env, () =>
-        listPlugins({
-          configPath: join(home, 'config.yaml'),
-          pluginsDir: join(home, 'plugins'),
-          archonVersion: '0.0.0',
-          projectDir: home,
-        })
-      ),
-    ];
-    for (const { stdout, output } of results) {
-      for (const identity of ['gitea', 'other', 'matrix', 'chat.plugins.1', command])
-        expect(stdout).toContain(identity);
-      expect(output).not.toContain(marker);
-    }
   });
 });
 

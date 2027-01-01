@@ -8,13 +8,14 @@ import {
 } from '@archon/provider-contract';
 import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
-import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
-import { loadProviderDeps } from './doctor-connected-providers';
+import { doctorLog, loadMergedConfig } from './check';
+import type { CheckResult } from './report';
+import { installProviderDeps } from './connected-providers';
 import {
   diagnosisFor,
   modelDecidesCredential,
   type ProviderSelectionResult,
-} from './doctor-workflow-providers';
+} from './workflow-providers';
 
 /** One credential check: a model selected for the assistant, or none. */
 export interface AssistantLoginTarget {
@@ -53,13 +54,10 @@ const LABEL = 'Assistant login';
 export async function checkAssistantLogin(
   env: NodeJS.ProcessEnv,
   selection: ProviderSelectionResult,
-  loadDeps: (
-    env: NodeJS.ProcessEnv,
-    selection: ProviderSelectionResult
-  ) => Promise<AssistantLoginDeps> = loadAssistantLoginDeps
+  loadDeps: () => Promise<AssistantLoginDeps>
 ): Promise<CheckResult[]> {
   try {
-    const deps = await loadDeps(env, selection);
+    const deps = await loadDeps();
     const named = deps.targets.length > 1;
     // A model-less check under incomplete selection says what kept the model from resolving.
     const reasons = diagnosisFor(selection, deps.assistant).unresolved;
@@ -160,11 +158,12 @@ async function checkTarget(
   }
 }
 
+/** What the check reads for the default assistant of the config in `cwd`, or the install's own. */
 export async function loadAssistantLoginDeps(
-  _env: NodeJS.ProcessEnv,
+  cwd: string | null,
   selection: ProviderSelectionResult
 ): Promise<AssistantLoginDeps> {
-  const config = await loadMergedConfig(process.cwd());
+  const config = await loadMergedConfig(cwd);
   const assistant = config.assistant;
   if (assistant === undefined)
     throw new NoDefaultProviderError(getArchonConfigPath(), providerRegistry);
@@ -216,7 +215,7 @@ async function storedCredentialRows(
 ): Promise<{ vendor: string; kind: StoredCredentialKind }[]> {
   if (credentials.kind !== 'static' || credentials.specs.length === 0) return [];
   try {
-    const deps = await loadProviderDeps();
+    const deps = installProviderDeps();
     const vendors = [...new Set(credentials.specs.map(spec => spec.vendor))];
     const rows = await deps.listCredentials();
     const selected = await Promise.all(

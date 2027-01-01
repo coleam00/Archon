@@ -5,14 +5,12 @@ import {
   RETIRED_ARCHON_SKILL_NAMES as RETIRED_SKILL_ROOTS,
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
-import type { CheckResult } from './doctor-check';
+import type { CheckResult } from './report';
 
-type LoadBundledSkillFiles = () => Promise<Record<string, string>>;
+/** The skill's files in this build, by path in the skill's folder. */
+export type BundledSkillFiles = Readonly<Record<string, string>>;
 
-const loadBundledSkillFiles: LoadBundledSkillFiles = async () =>
-  (await import('../bundled-skill')).BUNDLED_SKILL_FILES;
-
-function skillTreeMatches(skillRoot: string, bundledFiles: Record<string, string>): boolean {
+function skillTreeMatches(skillRoot: string, bundledFiles: BundledSkillFiles): boolean {
   const unmatched = new Set(Object.keys(bundledFiles));
   const pending = [{ absolute: skillRoot, relative: '' }];
 
@@ -63,8 +61,8 @@ function scanSkillRoots(skillsRoots: string[]): SkillRootScan {
  * `archon-cli` replacement. Skip when this project has never installed skills.
  */
 export async function checkArchonSkill(
-  cwd: string = process.cwd(),
-  loadFiles: LoadBundledSkillFiles = loadBundledSkillFiles
+  cwd: string,
+  bundledFiles: BundledSkillFiles
 ): Promise<CheckResult> {
   const label = 'Archon skill';
   const { retired, installedRoots, missingRoots } = scanSkillRoots(projectSkillSearchRoots(cwd));
@@ -93,7 +91,6 @@ export async function checkArchonSkill(
     };
   }
 
-  const bundledFiles = await loadFiles();
   for (const skillsRoot of installedRoots) {
     const currentRoot = join(skillsRoot, CURRENT_SKILL_ROOT);
     if (!skillTreeMatches(currentRoot, bundledFiles)) {

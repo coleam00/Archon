@@ -1,15 +1,17 @@
+// @archon-test-isolated
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { getLogLevel, setLogLevel } from '@archon/paths';
 import { chmod, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { loadConfig, clearConfigCache } from '@archon/core';
-import { closeDatabase } from '@archon/core/db/connection';
-import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
-import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
-import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
-import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
-import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { loadConfig, clearConfigCache } from '../config/config-loader';
+import * as codebases from '../db/codebases';
+import { closeDatabase } from '../db/connection';
+import { setUserAliases } from '../db/user-ai-prefs-store';
+import { saveCredential, setDefault } from '../db/named-credentials';
+import * as users from '../db/users';
+import { readActorAiPrefs } from '../operations/execution-user-ai-prefs';
+import { createWorkflowDeps } from '../workflows/store-adapter';
+import { setPlatformPolicies } from '../platforms/registry';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
@@ -18,66 +20,40 @@ import { descriptor } from '@archon/providers/claude/descriptor';
 import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import { assertRunCredentials, prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { captureStreams } from '../test-support/command';
-import type { DoctorReport } from './doctor';
-import type { CheckResult } from './doctor-check';
-import { checkInstalledProviders } from './doctor-providers';
+import type { DoctorDeps } from './run';
+import { checkInstalledProviders } from './providers';
 
-const hostCheck = async (): Promise<CheckResult> => ({
-  label: 'Host check',
-  status: 'skip',
-  message: 'isolated from workflow-provider acceptance tests',
-});
-mock.module('./doctor-database', () => ({ checkDatabase: hostCheck }));
-mock.module('./doctor-holds', () => ({ checkHolds: hostCheck }));
-mock.module('./doctor-folder-project', () => ({ checkFolderProject: hostCheck }));
-const connectedProviders = await import('./doctor-connected-providers');
-mock.module('./doctor-connected-providers', () => ({
-  ...connectedProviders,
-  checkConnectedProviders: hostCheck,
-}));
-mock.module('./doctor-install', () => ({
-  checkInstallKind: hostCheck,
-  checkWorkspaceWritable: hostCheck,
-  checkBundledDefaults: hostCheck,
-  checkTelemetry: hostCheck,
-}));
-mock.module('./doctor-skill', () => ({ checkArchonSkill: hostCheck }));
-mock.module('./doctor-platforms', () => ({
-  checkGitHubApp: hostCheck,
-  checkSlack: hostCheck,
-}));
-const providerChecks = await import('./doctor-providers');
+const providerChecks = await import('./providers');
 const { checkProviderDiagnostics } = providerChecks;
 // Only the Pi-like fixture runs real diagnostics; the built-in providers would probe this host.
 const diagnosed: string[] = [];
 const diagnosedWith = new Map<string, Parameters<typeof checkProviderDiagnostics>[1]>();
-mock.module('./doctor-providers', () => ({
+mock.module('./providers', () => ({
   ...providerChecks,
   checkProviderDiagnostics: async (
     id: string,
-    options?: Parameters<typeof checkProviderDiagnostics>[1]
+    options: Parameters<typeof checkProviderDiagnostics>[1]
   ) => {
     diagnosed.push(id);
     diagnosedWith.set(id, options);
     return id === 'fixture-pi' ? checkProviderDiagnostics(id, options) : [];
   },
 }));
-const { readInstallUserAiPrefs } = await import('../utils/install-user-ai-prefs');
+const workflowChecks = await import('./workflow-providers');
+const { diagnosisFor, inspectWorkflowSelection } = workflowChecks;
+const { doctorChecks, runDoctor } = await import('./run');
+
 let readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>;
-mock.module('../utils/install-user-ai-prefs', () => ({
-  readInstallUserAiPrefs: () => readPrefs(),
-}));
-const workflowChecks = await import('./doctor-workflow-providers');
-const { checkWorkflows, diagnosisFor } = workflowChecks;
-const { doctorCommand } = await import('./doctor');
-const { diagnoseWithSelectedModels } = await import('./setup-ai');
+/** The preferences stored in the database for the user the operator acts as. */
+const storedPrefs = () =>
+  readActorAiPrefs(
+    { getUserAiPrefs: createWorkflowDeps().getUserAiPrefs, users },
+    { kind: 'operator' }
+  );
 
 const savedEnv = { ...process.env };
-const savedCwd = process.cwd();
 let root: string;
 let project: string;
-let output: ReturnType<typeof spyOn<Console, 'log'>>;
 const configText = 'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n';
 
 beforeEach(async () => {
@@ -87,7 +63,6 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = join(root, 'home');
   process.env.DEFAULT_AI_ASSISTANT = '';
   process.env.LOG_LEVEL = 'silent';
-  process.chdir(project);
   readPrefs = async () => ({});
   diagnosed.length = 0;
   diagnosedWith.clear();
@@ -96,14 +71,11 @@ beforeEach(async () => {
   clearConfigCache();
   registerBuiltinProviders();
   await writeFile(join(project, '.archon/config.yaml'), configText);
-  output = spyOn(console, 'log').mockImplementation(() => {});
 });
 
 afterEach(async () => {
-  output.mockRestore();
   clearRegistry();
   clearConfigCache();
-  process.chdir(savedCwd);
   for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
   Object.assign(process.env, savedEnv);
   await removeTempTree(root);
@@ -198,30 +170,84 @@ function registerPiLikeProvider(nativeDefault?: string) {
   });
 }
 
+/** Doctor's deps in `project`, of a user whose preferences are `readPrefs`'. */
+const projectDoctor = (): DoctorDeps => ({
+  host: {
+    readHolds: async () => ({ holds: [], allows: [] }),
+    openRecords: async () => ({
+      codebases,
+      users,
+      getUserAiPrefs: async () => {
+        const prefs = await readPrefs();
+        if (prefs instanceof UserAiPrefsError) throw prefs;
+        return prefs;
+      },
+    }),
+    forgeAccess: () => Promise.reject(new Error('no check here reads a forge')),
+  },
+  actor: { kind: 'user', userId: 'doctor-user' },
+  env: process.env,
+  version: '0.0.0',
+  folder: {
+    cwd: project,
+    cwdEnvStrip: { cwd: project, files: [], keys: [], installKeys: [], telemetryKeys: [] },
+    bundledSkillFiles: {},
+  },
+});
+
+/** The checks that read what discovery found, without those of the host this test runs on. */
+function discoveryChecks(deps: DoctorDeps) {
+  return Object.fromEntries(
+    Object.entries(doctorChecks(deps)).filter(
+      ([check]) => READS_DISCOVERY.has(check) || check.startsWith('provider-')
+    )
+  );
+}
+const READS_DISCOVERY = new Set([
+  'workflow-files',
+  'workflow-providers',
+  'script-runtimes',
+  'model-efforts',
+  'installed-providers',
+  'assistant-login',
+]);
+
+/** What discovery found, the exit code doctor ends with, and its rows as text. */
 async function focusedDoctor() {
-  const checks = await checkWorkflows();
-  output.mockClear();
-  const exit = await doctorCommand();
-  return { ...checks, exit, printed: output.mock.calls.flat().join('\n') };
+  const selection = await inspectWorkflowSelection(project, readPrefs);
+  const deps = projectDoctor();
+  diagnosed.length = 0;
+  const { healthy, checks } = await runDoctor(deps, discoveryChecks(deps));
+  return {
+    ...selection,
+    exit: healthy ? 0 : 1,
+    printed: checks
+      .map(({ label, status, message }) => `${status} ${label}: ${message}`)
+      .join('\n'),
+  };
 }
 
-test('when workflow discovery throws, --json reports every check and the text run stops with the error', async () => {
-  const discovery = spyOn(workflowChecks, 'checkWorkflows').mockRejectedValue(new Error('blew up'));
-  const level = getLogLevel();
-  setLogLevel('silent');
+test('when workflow discovery throws, each check that reads it fails and the rest still report', async () => {
+  const discovery = spyOn(workflowChecks, 'inspectWorkflowSelection').mockRejectedValue(
+    new Error('blew up')
+  );
   try {
-    const { value: exit, stdout } = await captureStreams(() => doctorCommand({ json: true }));
-    expect(exit).toBe(1);
-    const { checks } = JSON.parse(stdout) as DoctorReport;
-    const threw = checks.filter(({ message }) => message === 'check threw: blew up');
+    const deps = projectDoctor();
+    const { healthy, checks } = await runDoctor(deps, {
+      ...discoveryChecks(deps),
+      other: () => ({ label: 'Other', status: 'pass', message: 'fine' }),
+    });
+    expect(healthy).toBe(false);
+    const didThrow = ({ message }: { message: string }) => message === 'check threw: blew up';
+    const threw = checks.filter(didThrow);
     expect(threw.map(({ check }) => check)).toEqual(
       expect.arrayContaining(['workflow-files', 'workflow-providers', 'assistant-login'])
     );
     expect(threw.every(({ status }) => status === 'fail')).toBe(true);
-    expect(checks).toContainEqual(expect.objectContaining({ check: 'database', status: 'skip' }));
-    await expect(doctorCommand()).rejects.toThrow('blew up');
+    expect(checks.filter(row => !didThrow(row))).toEqual([
+      { check: 'other', label: 'Other', status: 'pass', message: 'fine' },
+    ]);
   } finally {
-    setLogLevel(level);
     discovery.mockRestore();
   }
 });
@@ -237,9 +263,9 @@ test('missing default fails with the remedy; explicit provider scopes remain sup
     expect(result.providers.status).toBe('fail');
     expect(result.exit).toBe(1);
     expect(result.providers.message).toContain('probe');
-    expect(output.mock.calls.flat().join('\n')).toContain('archon ai default <provider>');
-    expect(output.mock.calls.flat().join('\n')).toContain('archon setup');
-    expect(output.mock.calls.flat().join('\n')).toContain('✗ Workflow providers: probe');
+    expect(result.printed).toContain('archon ai default <provider>');
+    expect(result.printed).toContain('archon setup');
+    expect(result.printed).toContain('fail Workflow providers: probe');
   }
   await rm(join(project, '.archon/workflows/probe.yaml'));
   await workflow('  - id: ai\n    prompt: hello\n', '', true);
@@ -275,8 +301,8 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
     expect(result.providers.status).toBe('pass');
     expect(result.exit).toBe(0);
     expect(result.allowEmptyProviderInventory).toBe(true);
-    expect(output.mock.calls.flat().join('\n')).toContain(
-      '○ Installed providers: Discovered workflows need no provider'
+    expect(result.printed).toContain(
+      'skip Installed providers: Discovered workflows need no provider'
     );
     const broken = await checkInstalledProviders(
       providerRegistry,
@@ -359,7 +385,7 @@ test('Script runtimes warns once per runtime a run would not find, counting work
     return focusedDoctor();
   };
   const notFound = (runtime: string, count: number) =>
-    `! Script runtimes: \`${runtime}\` was not found on the PATH a run from this directory gets on this host; ${count} workflow(s) have \`${runtime}\` script nodes and need it. Install ${runtime}: `;
+    `warn Script runtimes: \`${runtime}\` was not found on the PATH a run from this directory gets on this host; ${count} workflow(s) have \`${runtime}\` script nodes and need it. Install ${runtime}: `;
 
   const empty = await withPath(bin);
   expect(empty.files.message).toBe('3 workflow(s) load');
@@ -376,7 +402,7 @@ test('Script runtimes warns once per runtime a run would not find, counting work
 
   await stub('bun');
   expect((await withPath(bin)).printed).toContain(
-    '✓ Script runtimes: bun, uv found on the PATH a run from this directory gets on this host'
+    'pass Script runtimes: bun, uv found on the PATH a run from this directory gets on this host'
   );
 });
 
@@ -385,7 +411,7 @@ test('a workflow file that does not load fails Workflow files with or without a 
     expect(result.files.status).toBe('fail');
     expect(result.exit).toBe(1);
     expect(result.allowEmptyProviderInventory).toBe(false);
-    expect(result.printed).toContain('✗ Workflow files: probe.yaml');
+    expect(result.printed).toContain('fail Workflow files: probe.yaml');
   };
   clearRegistry();
   await workflow('  - id: invalid\n');
@@ -430,10 +456,14 @@ test("the CLI user's stored alias is read from the database", async () => {
   await workflow(aliased);
   await closeDatabase();
   try {
-    const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
+    const user = await users.findOrCreateUserByPlatformIdentity(
+      'cli',
+      'doctor-user',
+      'doctor-user'
+    );
     await setUserAliases(user.id, { '@reviewer': { provider: 'codex', model: 'gpt-5.5' } });
-    readPrefs = readInstallUserAiPrefs;
-    expect((await checkWorkflows()).providers.status).toBe('pass');
+    readPrefs = storedPrefs;
+    expect((await inspectWorkflowSelection(project, readPrefs)).providers.status).toBe('pass');
   } finally {
     await closeDatabase();
   }
@@ -458,7 +488,6 @@ test('preferences that cannot be used fail the row and the other rows still prin
     expect(providers.message).not.toContain('archon doctor');
     expect(printed).toContain(providers.message);
     expect(printed).toContain('Workflow files');
-    expect(printed).toContain('Host check');
     expect(printed).not.toContain('stored detail');
   }
 });
@@ -531,7 +560,7 @@ test.each([
     readPrefs = async () => prefs;
     const { exit, printed } = await focusedDoctor();
     expect(diagnosed).not.toContain('codex');
-    expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+    expect(printed).toContain('pass fixture-pi (x): backend credentials: usable for x');
     expect(exit).toBe(0);
   }
 );
@@ -546,9 +575,9 @@ test('a provider is diagnosed once per selected model, so a second backend witho
   );
   await workflow('  - id: shell\n    bash: "true"\n');
   const { exit, printed } = await focusedDoctor();
-  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+  expect(printed).toContain('pass fixture-pi (x): backend credentials: usable for x');
   expect(printed).toContain(
-    '✗ fixture-pi (nocred-y): backend credentials: Backend credential status: not_connected'
+    'fail fixture-pi (nocred-y): backend credentials: Backend credential status: not_connected'
   );
   expect(exit).toBe(1);
 });
@@ -587,7 +616,7 @@ test.each([
       ? 'fixture-pi'
       : 'fixture-pi (model not resolved: workflow files did not load (probe.yaml))';
     expect(printed).toContain(
-      `✗ ${subject}: backend credentials: requires a model Remedy: set assistants.fixture-pi.model`
+      `fail ${subject}: backend credentials: requires a model Remedy: set assistants.fixture-pi.model`
     );
     expect(exit).toBe(1);
   }
@@ -614,7 +643,7 @@ test('a broken workflow file does not hide the model a tier binds', async () => 
   await brokenWorkflowFile();
   const { exit, files, selection, printed } = await focusedDoctor();
   expect(files.status).toBe('fail');
-  expect(printed).toContain('✗ Workflow files: broken.yaml');
+  expect(printed).toContain('fail Workflow files: broken.yaml');
   expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
   expect(selection.unresolved).toEqual(['workflow files did not load (broken.yaml)']);
   // Every provider is still diagnosed, and Pi against the tier's model. Only a provider
@@ -624,17 +653,15 @@ test('a broken workflow file does not hide the model a tier binds', async () => 
   // although a tier names one.
   expect([...(selection.models.get('codex') ?? [])]).toEqual(['gpt-5.5']);
   expect(diagnosisFor(selection, 'codex')).toEqual({ unresolved: [] });
-  expect(diagnosedWith.get('codex')).toEqual({ unresolved: [] });
+  expect(diagnosedWith.get('codex')).toMatchObject({ unresolved: [] });
+  expect(diagnosedWith.get('codex')?.models).toBeUndefined();
   expect(diagnosisFor(selection, 'fixture-pi')).toEqual({
     models: new Set(['x']),
     unresolved: selection.unresolved,
   });
-  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+  expect(printed).toContain('pass fixture-pi (x): backend credentials: usable for x');
   expect(printed).not.toContain('requires a model');
   expect(exit).toBe(1);
-  expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
-    { label: 'fixture-pi (x): backend credentials', status: 'pass', message: 'usable for x' },
-  ]);
 });
 
 test('stored AI settings that cannot be used are named on a provider whose model did not resolve', async () => {
@@ -645,20 +672,15 @@ test('stored AI settings that cannot be used are named on a provider whose model
   readPrefs = async () => new UserAiPrefsError('unreadable', new Error('stored detail'));
   const { providers, selection, printed } = await focusedDoctor();
   expect(providers.status).toBe('fail');
-  expect(printed).toContain(`✗ Workflow providers: ${providers.message}`);
+  expect(printed).toContain(`fail Workflow providers: ${providers.message}`);
   // The reason carries the problem itself, since setup prints no Workflow providers row.
   expect(selection.unresolved).toHaveLength(1);
   expect(selection.unresolved[0]).toStartWith('stored AI settings cannot be used: ');
   expect(selection.unresolved[0]).toContain('Database');
   expect(diagnosed).toContain('codex');
   expect(printed).toContain(
-    `✗ fixture-pi (model not resolved: ${selection.unresolved[0]}): backend credentials: requires a model`
+    `fail fixture-pi (model not resolved: ${selection.unresolved[0]}): backend credentials: requires a model`
   );
-  const [setupRow] = await diagnoseWithSelectedModels(project)('fixture-pi');
-  expect(setupRow.status).toBe('fail');
-  expect(setupRow.label).toContain('stored AI settings cannot be used');
-  expect(setupRow.label).toContain('Database');
-  expect(setupRow.message).toContain('requires a model');
 });
 
 test('a workflow that does not resolve keeps the models of the ones discovered after it', async () => {
@@ -681,7 +703,7 @@ test('a workflow that does not resolve keeps the models of the ones discovered a
   expect(selection.unresolved).toEqual([
     'workflows did not resolve (probe); run `archon validate workflows --all`',
   ]);
-  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+  expect(printed).toContain('pass fixture-pi (x): backend credentials: usable for x');
 });
 
 // Which model and credential a run uses for a node with no model is run preflight's decision
@@ -695,7 +717,11 @@ test('a Pi node with no model adds no check that run preflight would not make', 
   await workflow('  - id: ai\n    provider: fixture-pi\n    prompt: hello\n');
   await closeDatabase();
   try {
-    const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
+    const user = await users.findOrCreateUserByPlatformIdentity(
+      'cli',
+      'doctor-user',
+      'doctor-user'
+    );
     await saveCredential({
       vendor: 'google',
       name: 'work',
@@ -703,7 +729,7 @@ test('a Pi node with no model adds no check that run preflight would not make', 
       apiKey: 'not-a-real-key',
     });
     await setDefault({ vendor: 'google', projectKey: null, name: 'work', setBy: 'operator' });
-    readPrefs = readInstallUserAiPrefs;
+    readPrefs = storedPrefs;
     const { exit, selection, printed } = await focusedDoctor();
 
     // The run's side, on the same fixture and the production dependencies.
@@ -721,10 +747,10 @@ test('a Pi node with no model adds no check that run preflight would not make', 
     expect(runModels).toEqual(['google/native-default']);
     // Doctor checks the tier it can name and nothing for the node, so it passes too.
     expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
-    expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
-    expect(printed).toContain('✓ Assistant login: fixture-pi: usable');
+    expect(printed).toContain('pass fixture-pi (x): backend credentials: usable for x');
+    expect(printed).toContain('pass Assistant login: fixture-pi: usable');
     expect(printed).not.toContain('google/native-default');
-    expect(printed).not.toContain('✗');
+    expect(printed).not.toContain('fail ');
     expect(exit).toBe(0);
   } finally {
     await closeDatabase();
@@ -737,24 +763,9 @@ test('the Assistant login row checks the model a tier binds to the default assis
   await writeFile(join(project, '.archon/config.yaml'), tierOnlyPi);
   await workflow('  - id: shell\n    bash: "true"\n');
   const { exit, printed } = await focusedDoctor();
-  expect(printed).toContain('✓ Assistant login: fixture-pi: usable');
+  expect(printed).toContain('pass Assistant login: fixture-pi: usable');
   expect(printed).not.toContain('requires a model');
   expect(exit).toBe(0);
-});
-
-test("setup's diagnostics check the model doctor resolves in the setup target", async () => {
-  registerFixtureProvider();
-  registerPiLikeProvider();
-  await homeConfig('fixture');
-  await writeFile(
-    join(project, '.archon/config.yaml'),
-    `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: x\n`
-  );
-  // `archon setup --cwd` targets a repository other than the process directory.
-  process.chdir(root);
-  expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
-    { label: 'fixture-pi (x): backend credentials', status: 'pass', message: 'usable for x' },
-  ]);
 });
 
 test('a provider nothing selects is listed as unused and not diagnosed', async () => {
@@ -765,6 +776,6 @@ test('a provider nothing selects is listed as unused and not diagnosed', async (
   const { exit, printed } = await focusedDoctor();
   expect(diagnosed).toContain('fixture');
   expect(diagnosed).not.toContain('fixture-pi');
-  expect(printed).toContain('○ fixture-pi diagnostics: present but unused');
+  expect(printed).toContain('skip fixture-pi diagnostics: present but unused');
   expect(exit).toBe(0);
 });

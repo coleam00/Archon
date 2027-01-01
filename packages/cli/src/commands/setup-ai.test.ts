@@ -2,15 +2,19 @@
  * Tests for the AI step of `archon setup`
  */
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { clearConfigCache } from '@archon/core/config/config-loader';
+import { clearRegistry, registerProvider } from '@archon/providers';
+import { descriptor } from '@archon/providers/claude/descriptor';
 import { buildAiProfile, TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
 import {
   buildDefaultModelChoices,
   confirmModelTiers,
+  diagnoseWithSelectedModels,
   readInstallDefaultModel,
   readInstallTiersConfigured,
   selectSetupProviders,
@@ -215,6 +219,58 @@ describe('setup provider selection', () => {
     );
     expect(install).not.toHaveBeenCalled();
     await expect(selectSetupProviders(['codex'], install)).rejects.toThrow('download failed');
+  });
+});
+
+describe('diagnoseWithSelectedModels', () => {
+  const savedHome = process.env.ARCHON_HOME;
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'setup-diagnose-'));
+    process.env.ARCHON_HOME = join(root, 'home');
+    clearConfigCache();
+    clearRegistry();
+  });
+
+  afterEach(async () => {
+    clearRegistry();
+    clearConfigCache();
+    if (savedHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = savedHome;
+    await removeTempTree(root);
+  });
+
+  // `archon setup --cwd` targets a repository other than the process directory.
+  it('diagnoses a provider with the model a tier of the setup target binds', async () => {
+    registerProvider({
+      ...descriptor,
+      id: 'fixture',
+      builtIn: false,
+      credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+      parseConfig: raw => raw,
+      factory: () => ({
+        diagnose: async ({ model }) => ({
+          checks: [{ id: 'model', label: 'Model', status: 'ok', message: `got ${String(model)}` }],
+        }),
+        checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' }),
+        getType: () => 'fixture',
+        getCapabilities: () => descriptor.capabilities,
+        async *sendQuery() {
+          throw new Error('unused');
+        },
+      }),
+    });
+    const target = join(root, 'target');
+    mkdirSync(join(target, '.archon'), { recursive: true });
+    writeFileSync(
+      join(target, '.archon/config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\ntiers:\n  large:\n    provider: fixture\n    model: x\n'
+    );
+    expect(await diagnoseWithSelectedModels(target)('fixture')).toEqual([
+      { label: 'fixture (x): Model', status: 'pass', message: 'got x' },
+    ]);
   });
 });
 

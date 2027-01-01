@@ -18,6 +18,7 @@ import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
 import { homeCompactOperationEntries } from './home-compact';
 import { databaseOperationEntries } from './database-operations';
+import { installHealthOperationEntries } from './install-health-operation';
 import { itemConfigOperationEntries } from './item-config-operations';
 import { itemOperationEntries } from './item-operations';
 import { itemRecordOperationEntries } from './item-record-operations';
@@ -91,6 +92,7 @@ export const operatorOperations = operatorTable({
   ...homeRestoreOperationEntries,
   ...homeCompactOperationEntries,
   ...databaseOperationEntries,
+  ...installHealthOperationEntries,
   ...holdOperationEntries,
   ...credentialOperationEntries,
   ...whoamiOperationEntries,

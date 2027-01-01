@@ -4,8 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { checkGitHubApp, checkSlack } from './doctor-platforms';
-import { doctorCommand } from './doctor';
+import { checkGitHubApp, checkSlack } from './platforms';
 
 describe('checkGitHubApp', () => {
   let execSpy: ReturnType<typeof spyOn<typeof Bun, 'spawnSync'>>;
@@ -72,44 +71,13 @@ describe('checkGitHubApp', () => {
   it('does not print a private key pasted into GITHUB_APP_PRIVATE_KEY_PATH', async () => {
     const sentinel = 'sentinel-private-key-material';
     const pastedKey = `-----BEGIN PRIVATE KEY-----\n${sentinel}\n-----END PRIVATE KEY-----`;
-    const log = spyOn(console, 'log').mockImplementation(() => {});
-    const error = spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      expect(
-        await doctorCommand({
-          checks: {
-            app: () =>
-              checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY_PATH: pastedKey }),
-          },
-        })
-      ).toBe(1);
-      const printed = JSON.stringify([log.mock.calls, error.mock.calls]);
-      expect(printed).toContain('GITHUB_APP_PRIVATE_KEY_PATH');
-      expect(printed).not.toContain(sentinel);
-    } finally {
-      log.mockRestore();
-      error.mockRestore();
-    }
-  });
-
-  it('renders App results and returns the corresponding doctor exit status', async () => {
-    const output = spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      expect(
-        await doctorCommand({
-          checks: {
-            app: () => checkGitHubApp({ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY: privateKey }),
-          },
-        })
-      ).toBe(0);
-      expect(JSON.stringify(output.mock.calls)).toContain('GitHub App');
-      expect(
-        await doctorCommand({ checks: { app: () => checkGitHubApp({ GITHUB_APP_ID: '123' }) } })
-      ).toBe(1);
-      expect(JSON.stringify(output.mock.calls)).not.toContain(privateKey);
-    } finally {
-      output.mockRestore();
-    }
+    const result = await checkGitHubApp({
+      GITHUB_APP_ID: '123',
+      GITHUB_APP_PRIVATE_KEY_PATH: pastedKey,
+    });
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain('GITHUB_APP_PRIVATE_KEY_PATH');
+    expect(result.message).not.toContain(sentinel);
   });
 });
 

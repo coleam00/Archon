@@ -4,7 +4,7 @@ import { expect, mock, test } from 'bun:test';
 import * as bundledBuild from '@archon/paths/bundled-build';
 
 mock.module('@archon/paths/bundled-build', () => ({ ...bundledBuild, BUNDLED_IS_BINARY: true }));
-const { checkScriptRuntimes } = await import('./doctor-script-runtimes');
+const { checkScriptRuntimes } = await import('./script-runtimes');
 
 const workflowRunning = (runtime: 'bun' | 'uv') =>
   ({
@@ -16,11 +16,12 @@ const workflowRunning = (runtime: 'bun' | 'uv') =>
   }) as unknown as Parameters<typeof checkScriptRuntimes>[0][number];
 
 test('a compiled Archon does not warn that bun is missing, though it still warns about uv', () => {
-  const host = { cwd: process.cwd(), envVars: { PATH: '' } };
-  expect(checkScriptRuntimes([workflowRunning('bun')], host)).toMatchObject({
+  const check = (...workflows: Parameters<typeof checkScriptRuntimes>[0]) =>
+    checkScriptRuntimes(workflows, process.cwd(), { PATH: '' });
+  expect(check(workflowRunning('bun'))).toMatchObject({
     status: 'pass',
     message: "bun runs on this Archon's own Bun",
   });
-  const withUv = checkScriptRuntimes([workflowRunning('bun'), workflowRunning('uv')], host);
+  const withUv = check(workflowRunning('bun'), workflowRunning('uv'));
   expect(withUv).toMatchObject([{ status: 'warn', message: expect.stringContaining('`uv`') }]);
 });

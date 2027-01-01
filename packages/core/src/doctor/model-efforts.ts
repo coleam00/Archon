@@ -1,4 +1,3 @@
-import type { MergedConfig } from '@archon/core';
 import type { ProviderModelCatalog } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import {
@@ -10,7 +9,13 @@ import {
   modelEffortIssue,
   storedModelEfforts,
 } from '@archon/workflows/run-model-efforts';
-import type { CheckResult } from './doctor-check';
+import type { MergedConfig } from '../config/config-types';
+import {
+  installStoredCredentials,
+  listModelsForConnection,
+  runConnection,
+} from '../services/provider-models';
+import type { CheckResult } from './report';
 
 /** The listing that judges a stored binding: what a run outside any project spends. */
 export type ListInstallModels = (provider: string) => Promise<ProviderModelCatalog>;
@@ -92,10 +97,6 @@ async function readListing(
 }
 
 async function listInstallModels(provider: string): Promise<ProviderModelCatalog> {
-  // Lazy: doctor does not pull the core graph for an unrelated check.
-  const { installStoredCredentials, listModelsForConnection, runConnection } = await import(
-    '@archon/core/services/provider-models'
-  );
   const stored = await installStoredCredentials(provider);
   if ('failed' in stored) return { state: 'failed', reason: stored.failed };
   // Doctor waits for the whole lookup; only run start caps its wait (`listRunModels`).

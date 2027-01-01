@@ -1,15 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach } from 'bun:test';
+import { describe, it, expect, afterEach } from 'bun:test';
 import { spawnSync } from 'child_process';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, symlinkSync } from 'fs';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import { findRepoRoot } from '@archon/git';
-import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
-import { createInMemoryWorkflowHostStore } from '../test-support/workflow-store';
-import { checkFolderProject, type FolderProjectDeps } from './doctor-folder-project';
+import { createFileWorkflowHost } from '../workflows/file-host';
+import { checkFolderProject } from './folder-project';
 
 function gitInit(path: string): void {
   mkdirSync(path, { recursive: true });
@@ -17,7 +15,7 @@ function gitInit(path: string): void {
   if (result.status !== 0) throw new Error(`git init failed: ${result.stderr.toString()}`);
 }
 
-// The real resolver runs against in-memory records: which project a directory
+// The real resolver runs against the records of a file store: which project a directory
 // resolves to is the decision under test, so it is not stubbed.
 describe('checkFolderProject', () => {
   const roots: string[] = [];
@@ -31,11 +29,8 @@ describe('checkFolderProject', () => {
     return root;
   }
 
-  async function makeDeps(
-    projects: { name: string; path: string; kind: 'repo' | 'folder' }[],
-    childRepos: string[] = []
-  ): Promise<FolderProjectDeps> {
-    const { codebases } = createInMemoryWorkflowHostStore();
+  async function recordsOf(...projects: { name: string; path: string; kind: 'repo' | 'folder' }[]) {
+    const { codebases } = (await createFileWorkflowHost(join(tempRoot(), 'store'))).records;
     for (const project of projects) {
       await codebases.createCodebase({
         name: project.name,
@@ -43,7 +38,7 @@ describe('checkFolderProject', () => {
         kind: project.kind,
       });
     }
-    return { codebases, listChildRepos: async () => childRepos };
+    return codebases;
   }
 
   it('reports a folder project and its contained repos, truncated at 10', async () => {
@@ -51,9 +46,13 @@ describe('checkFolderProject', () => {
     const cwd = join(folder, 'sub');
     mkdirSync(cwd);
     const many = Array.from({ length: 14 }, (_, i) => `svc-${String(i).padStart(2, '0')}`);
-    const deps = await makeDeps([{ name: 'platform', path: folder, kind: 'folder' }], many);
+    const records = await recordsOf({ name: 'platform', path: folder, kind: 'folder' });
 
-    const result = await checkFolderProject(cwd, async () => deps);
+    const result = await checkFolderProject(
+      cwd,
+      async () => records,
+      async () => many
+    );
 
     expect(result.status).toBe('pass');
     expect(result.message).toContain('"platform" (runs in place)');
@@ -64,26 +63,26 @@ describe('checkFolderProject', () => {
   it('skips a registered repository project', async () => {
     const repo = join(tempRoot(), 'repo');
     gitInit(repo);
-    const deps = await makeDeps([{ name: 'owner/repo', path: repo, kind: 'repo' }]);
+    const records = await recordsOf({ name: 'owner/repo', path: repo, kind: 'repo' });
 
-    const result = await checkFolderProject(repo, async () => deps);
+    const result = await checkFolderProject(repo, async () => records);
 
     expect(result.status).toBe('skip');
     expect(result.message).toContain('not a registered folder project');
   });
 
   it('skips an unregistered directory outside any repository', async () => {
-    const result = await checkFolderProject(tempRoot(), async () => makeDeps([]));
+    const result = await checkFolderProject(tempRoot(), () => recordsOf());
     expect(result.status).toBe('skip');
   });
 
   it('fails with the error a run here would hit when the records cannot be read', async () => {
-    const deps = await makeDeps([]);
-    deps.codebases.findCodebaseByDefaultCwd = async () => {
+    const records = await recordsOf();
+    records.findCodebaseByDefaultCwd = async () => {
       throw new Error('connection refused');
     };
 
-    const result = await checkFolderProject(tempRoot(), async () => deps);
+    const result = await checkFolderProject(tempRoot(), async () => records);
 
     expect(result.status).toBe('fail');
     expect(result.message).toContain('connection refused');
@@ -98,72 +97,29 @@ describe('checkFolderProject', () => {
     mkdirSync(target);
     // 'junction' is ignored on POSIX and needs no elevated privileges on Windows.
     symlinkSync(target, link, 'junction');
-    const deps = await makeDeps([{ name: 'platform', path: target, kind: 'folder' }]);
+    const records = await recordsOf({ name: 'platform', path: target, kind: 'folder' });
 
-    const result = await checkFolderProject(link, async () => deps);
+    const result = await checkFolderProject(link, async () => records);
 
     expect(result.status).toBe('pass');
     expect(result.message).toContain('"platform" (runs in place)');
   });
-});
-
-// Through doctor's own loader: it reads the project records of the store the install
-// configures, the same records a run resolves against.
-describe('checkFolderProject on the configured store', () => {
-  let root: string;
-  let saved: string | undefined;
-
-  beforeEach(() => {
-    saved = process.env.ARCHON_HOME;
-    root = mkdtempSync(join(tmpdir(), 'archon-doctor-store-'));
-    const home = join(root, 'home');
-    mkdirSync(home);
-    writeFileSync(join(home, 'config.yaml'), 'store: files\n');
-    process.env.ARCHON_HOME = home;
-  });
-
-  afterEach(async () => {
-    if (saved === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = saved;
-    await removeTempTree(root);
-  });
-
-  async function registerFolder(path: string): Promise<() => Promise<unknown>> {
-    const { codebases } = (await createFileWorkflowHost(getFileStoreRoot())).records;
-    await codebases.createCodebase({
-      name: 'myfolder',
-      default_cwd: await canonicalPath(path),
-      kind: 'folder',
-    });
-    return async () => codebases.listCodebaseClaims();
-  }
-
-  it('names the folder project registered in the store', async () => {
-    const folder = join(root, 'f');
-    mkdirSync(join(folder, 'sub'), { recursive: true });
-    await registerFolder(folder);
-
-    const result = await checkFolderProject(join(folder, 'sub'));
-
-    expect(result.status).toBe('pass');
-    expect(result.message).toContain('"myfolder" (runs in place)');
-  });
 
   it('names an unregistered repository nested in a folder project and registers nothing', async () => {
-    const folder = join(root, 'f');
+    const folder = tempRoot();
     const repo = join(folder, 'repoA');
     gitInit(repo);
     mkdirSync(join(repo, 'src'));
-    const listRecords = await registerFolder(folder);
-    const before = await listRecords();
+    const records = await recordsOf({ name: 'platform', path: folder, kind: 'folder' });
+    const before = await records.listCodebaseClaims();
 
-    const result = await checkFolderProject(join(repo, 'src'));
+    const result = await checkFolderProject(join(repo, 'src'), async () => records);
 
     expect(result.status).toBe('pass');
     // Git's spelling of the root, which is what a run records (forward slashes on Windows).
     expect(result.message).toBe(
       `a run here will use ${await findRepoRoot(repo)} (not registered yet)`
     );
-    expect(await listRecords()).toEqual(before);
+    expect(await records.listCodebaseClaims()).toEqual(before);
   });
 });

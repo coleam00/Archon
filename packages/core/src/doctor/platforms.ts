@@ -1,8 +1,8 @@
-import type { CheckResult } from './doctor-check';
+import { loadGitHubAppConfig } from '../github-auth/config';
+import type { CheckResult } from './report';
 
 export async function checkGitHubApp(env: NodeJS.ProcessEnv): Promise<CheckResult> {
   try {
-    const { loadGitHubAppConfig } = await import('@archon/core');
     if (loadGitHubAppConfig(env)) {
       return {
         label: 'GitHub App',

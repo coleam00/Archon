@@ -3,8 +3,8 @@
  * credential each read takes. The server and the CLI both read through here, so one project
  * and user get the same credential on either.
  */
-import { readForgeBlock } from '@archon/core/config/config-file';
-import type { Codebase } from '@archon/core';
+import { readForgeBlock } from '../config/config-file';
+import type { Codebase } from '../schemas/codebase';
 import type { ForgeError, ForgeRequest } from '@archon/forge/operations';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import {

@@ -1,4 +1,4 @@
-import { existsSync } from 'fs';
+import { existsSync, realpathSync } from 'fs';
 import { join } from 'path';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
@@ -12,6 +12,11 @@ function getLog(): ReturnType<typeof createLogger> {
 
 /** The Archon checkout this package runs from, when Archon runs from source. */
 const ARCHON_SOURCE_ROOT = join(import.meta.dir, '../../..');
+
+/** That checkout at its real path, so `archon` on PATH, which resolves through links, compares with it. */
+export function runningCheckout(): string {
+  return realpathSync(ARCHON_SOURCE_ROOT);
+}
 
 /** Git variables that select a repository other than the one at git's working directory. */
 const REPOSITORY_SELECTORS = new Set([

@@ -1,5 +1,7 @@
 import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
-import type { CheckResult } from './doctor-check';
+import { selectCredential } from '../credentials/selection';
+import { getCredentialStatus, listCredentials } from '../db/named-credentials';
+import type { CheckResult } from './report';
 
 /** A stored credential, metadata only. */
 interface StoredCredentialRow {
@@ -61,20 +63,10 @@ function describeSelection(vendor: string, selection: InstallSelection): string 
  * hiccup does not make `archon doctor` exit non-zero.
  */
 export async function checkConnectedProviders(
-  // Injected so tests can drive every branch without the dynamic @archon/core import.
-  loadDeps: () => Promise<ProviderDeps> = loadProviderDeps
+  // Injected so tests can drive every branch without stored credentials.
+  deps: ProviderDeps = installProviderDeps()
 ): Promise<CheckResult> {
   const label = 'AI credentials';
-  let deps: ProviderDeps;
-  try {
-    deps = await loadDeps();
-  } catch (err) {
-    return {
-      label,
-      status: 'skip',
-      message: `could not load credential module: ${(err as Error).message}`,
-    };
-  }
   let checked: { row: StoredCredentialRow; status: CredentialStatus }[];
   let selections: { vendor: string; selection: InstallSelection }[];
   try {
@@ -117,9 +109,7 @@ export async function checkConnectedProviders(
   return { label, status, message: `${checked.length} stored${lines.join('')}` };
 }
 
-export async function loadProviderDeps(): Promise<ProviderDeps> {
-  // Lazy imports so doctor doesn't pull the full @archon/core graph for an
-  // unrelated check.
-  const { listCredentials, getCredentialStatus, selectCredential } = await import('@archon/core');
+/** The install's stored credentials, and which of them it spends. */
+export function installProviderDeps(): ProviderDeps {
   return { listCredentials, getCredentialStatus, selectCredential };
 }

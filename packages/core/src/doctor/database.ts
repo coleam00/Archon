@@ -1,5 +1,8 @@
-import type { SchemaVersionInfo } from '@archon/core';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { getDatabase, getDatabaseType, getSchemaVersion, pool } from '../db/connection';
+import { findMissingTables, missingTablesMessage } from '../db/schema-tables';
+import type { SchemaVersionInfo } from '../db/schema-version';
+import { doctorLog } from './check';
+import type { CheckResult } from './report';
 
 export interface DatabaseDeps {
   pool: { query: (sql: string) => Promise<unknown> };
@@ -22,25 +25,10 @@ function describeSchemaVersion(info: SchemaVersionInfo | null): string {
 }
 
 export async function checkDatabase(
-  // Injected so tests can drive both code paths without mocking the dynamic
-  // import. Falls back to the lazy `@archon/core` import in production.
-  loadDeps: () => Promise<DatabaseDeps> = loadDatabaseDeps
+  // Injected so tests can drive every branch without a database.
+  deps: DatabaseDeps = installDatabaseDeps
 ): Promise<CheckResult> {
   const label = 'Database';
-  let deps: DatabaseDeps;
-  try {
-    deps = await loadDeps();
-  } catch (err) {
-    // Distinguish module-load failure from query failure — surfacing
-    // "not reachable" for an import error misleads the user into running
-    // `archon setup` when the real fix is a binary rebuild.
-    doctorLog().error({ err }, 'doctor.db_module_load_failed');
-    return {
-      label,
-      status: 'fail',
-      message: `failed to load database module: ${(err as Error).message}`,
-    };
-  }
   try {
     const dbType = deps.getDatabaseType();
     await deps.pool.query('SELECT 1');
@@ -77,19 +65,10 @@ export async function checkDatabase(
   }
 }
 
-async function loadDatabaseDeps(): Promise<DatabaseDeps> {
-  // Lazy import so doctor doesn't pull in the full @archon/core graph just to
-  // print --help or run a different check.
-  const { pool, getDatabaseType, getSchemaVersion } = await import('@archon/core');
-  // From subpaths, not the barrel: every `mock.module('@archon/core')` factory must
-  // list each barrel export, and this reader has one caller.
-  const { getDatabase } = await import('@archon/core/db/connection');
-  const { findMissingTables, missingTablesMessage } = await import('@archon/core/db/schema-tables');
-  return {
-    pool,
-    getDatabaseType,
-    getSchemaVersion,
-    getMissingTables: () => findMissingTables(getDatabase()),
-    describeMissingTables: tables => missingTablesMessage(getDatabase().dialect, tables),
-  };
-}
+const installDatabaseDeps: DatabaseDeps = {
+  pool,
+  getDatabaseType,
+  getSchemaVersion,
+  getMissingTables: () => findMissingTables(getDatabase()),
+  describeMissingTables: tables => missingTablesMessage(getDatabase().dialect, tables),
+};

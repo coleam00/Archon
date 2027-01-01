@@ -1,6 +1,5 @@
-import { describe, it, expect, mock, spyOn } from 'bun:test';
-import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
-import { doctorCommand } from './doctor';
+import { describe, it, expect, mock } from 'bun:test';
+import { checkInstalledProviders, checkProviderDiagnostics } from './providers';
 
 describe('provider diagnostics', () => {
   it('no registered providers fails and names the add command', async () => {
@@ -13,7 +12,6 @@ describe('provider diagnostics', () => {
       'No providers installed. Run: archon provider add <claude|codex|pi>'
     );
     expect(check.message).toContain('it does not install that CLI.');
-    expect(await doctorCommand({ checks: { providers: () => check } })).toBe(1);
   });
 
   it('maps provider statuses, preserves remedies, and forwards its configured defaults', async () => {
@@ -46,28 +44,21 @@ describe('provider diagnostics', () => {
     });
     expect(checks.map(check => check.status)).toEqual(['pass', 'fail', 'warn', 'skip']);
     expect(checks[1].message).toBe('broken Remedy: repair');
-    const output = spyOn(console, 'log').mockImplementation(() => undefined);
-    try {
-      expect(await doctorCommand({ checks: { custom: () => checks } })).toBe(1);
-      const rendered = output.mock.calls.flat().join('\n');
-      expect(rendered).toContain('✓ custom: One: healthy');
-      expect(rendered).toContain('✗ custom: Two: broken Remedy: repair');
-      expect(rendered).toContain('! custom: Three: warning');
-      expect(rendered).toContain('○ custom: Four: skipped');
-    } finally {
-      output.mockRestore();
-    }
+    expect(checks[0].label).toBe('custom: One');
   });
 
   it('an unavailable diagnostic hook skips, while a hook failure fails with its evidence', async () => {
-    expect((await checkProviderDiagnostics('custom', { provider: {} }))[0].status).toBe('skip');
+    const load = async () => ({ assistants: { claude: {}, codex: {} } });
+    expect((await checkProviderDiagnostics('custom', { provider: {}, load }))[0].status).toBe(
+      'skip'
+    );
     const checks = await checkProviderDiagnostics('custom', {
       provider: {
         diagnose: async () => {
           throw new Error('plugin failed');
         },
       },
-      load: async () => ({ assistants: { claude: {}, codex: {} } }),
+      load,
     });
     expect(checks).toEqual([
       { label: 'custom diagnostics', status: 'fail', message: 'plugin failed' },

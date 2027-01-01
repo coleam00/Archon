@@ -1,6 +1,6 @@
 import { isLoopbackHost } from '@archon/paths/loopback';
 import { publicUrl } from '@archon/paths/public-url';
-import type { CheckResult } from './doctor-check';
+import type { CheckResult } from './report';
 
 const label = 'Public URL';
 const DOCS = 'https://archon.diy/deployment/public-url/';

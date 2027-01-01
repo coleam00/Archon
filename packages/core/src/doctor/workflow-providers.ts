@@ -14,9 +14,10 @@ import {
   resolveWorkflowModelScope,
   userAiPrefsRefusals,
 } from '@archon/workflows/run-preflight';
-import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
-import { loadMergedConfig, type CheckResult } from './doctor-check';
-import { checkScriptRuntimes, scriptRuntimesSkipped } from './doctor-script-runtimes';
+import type { MergedConfig } from '../config/config-types';
+import { loadMergedConfig } from './check';
+import type { CheckResult } from './report';
+import { checkScriptRuntimes, scriptRuntimesSkipped } from './script-runtimes';
 
 /**
  * Each selected provider id, mapped to the distinct models named for it. A node that selects
@@ -67,7 +68,7 @@ export function diagnosisFor(
     : { models: selection.models.get(id), unresolved: [] };
 }
 
-interface WorkflowChecks {
+export interface WorkflowSelection {
   /** Whether every discoverable workflow file loads, regardless of provider configuration. */
   files: CheckResult;
   /**
@@ -94,9 +95,13 @@ const providers = (status: CheckResult['status'], message: string): CheckResult 
 
 /**
  * Discovers workflows once so the file, provider and script runtime checks cannot disagree
- * about what loaded.
+ * about what loaded. With `cwd` null it reads the install's own config, and the bundled, home
+ * and plugin workflows, of no project. `readPrefs` gives the AI preferences of whoever asks.
  */
-export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowChecks> {
+export async function inspectWorkflowSelection(
+  cwd: string | null,
+  readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>
+): Promise<WorkflowSelection> {
   const files = (status: CheckResult['status'], message: string): CheckResult => ({
     label: 'Workflow files',
     status,
@@ -138,19 +143,19 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       ? [`workflow files did not load (${errors.map(error => error.filename).join(', ')})`]
       : [];
   // Reports on the workflows that loaded; the files row names any that did not.
-  const scriptRuntimes = checkScriptRuntimes(workflows, { cwd, envVars: config.envVars });
+  const scriptRuntimes = checkScriptRuntimes(workflows, cwd, config.envVars);
   const withProviders = (
     check: CheckResult,
     selection: ProviderSelectionResult,
     allowEmptyProviderInventory = false
-  ): WorkflowChecks => ({
+  ): WorkflowSelection => ({
     files: filesCheck,
     providers: check,
     scriptRuntimes,
     allowEmptyProviderInventory,
     selection,
   });
-  const userAiPrefs = await readUserAiPrefs(readInstallUserAiPrefs);
+  const userAiPrefs = await readUserAiPrefs(readPrefs);
   const problems = userAiPrefsProblems(userAiPrefs);
   let aiProfile: ResolvedAiProfile;
   try {
@@ -179,7 +184,10 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     ],
   };
   const prefsCheck = checkUserAiPrefs(config, workflows, aiProfile, problems);
-  const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false): WorkflowChecks => ({
+  const withPrefs = (
+    check: CheckResult,
+    allowEmptyProviderInventory = false
+  ): WorkflowSelection => ({
     ...withProviders(
       prefsCheck && (prefsCheck.status === 'fail' || check.status !== 'fail') ? prefsCheck : check,
       selected,
@@ -238,7 +246,6 @@ function checkUserAiPrefs(
   return providers('warn', `No workflow that loaded needs this. ${problems.join('\n')}`);
 }
 
-type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
 type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 
 interface ProviderSelection {

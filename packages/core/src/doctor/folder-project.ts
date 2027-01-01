@@ -1,18 +1,9 @@
-import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { listChildRepos } from '@archon/git';
+import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
+import { doctorLog } from './check';
+import type { CheckResult } from './report';
 
-export interface FolderProjectDeps {
-  codebases: Parameters<typeof resolveCodebaseForPath>[1];
-  listChildRepos: (rootPath: string) => Promise<string[]>;
-}
-
-async function loadFolderProjectDeps(): Promise<FolderProjectDeps> {
-  const { createCliCommandHost } = await import('../utils/command-host');
-  const { listChildRepos } = await import('@archon/git');
-  // No execution context: a read-only host, as the CLI cwd gate builds.
-  const host = await createCliCommandHost();
-  return { codebases: host.records.codebases, listChildRepos };
-}
+export type FolderProjectRecords = Parameters<typeof resolveCodebaseForPath>[1];
 
 /**
  * Report the project a run started in `cwd` would use, as `resolveCodebaseForPath`
@@ -22,20 +13,23 @@ async function loadFolderProjectDeps(): Promise<FolderProjectDeps> {
  * fails with the same error.
  */
 export async function checkFolderProject(
-  cwd: string = process.cwd(),
-  loadDeps: () => Promise<FolderProjectDeps> = loadFolderProjectDeps
+  cwd: string,
+  /** The records of the store this install opens. */
+  openRecords: () => Promise<FolderProjectRecords>,
+  // Injected so tests need no nested repositories.
+  childReposOf: (rootPath: string) => Promise<string[]> = listChildRepos
 ): Promise<CheckResult> {
   const label = 'Folder project';
-  let deps: FolderProjectDeps;
+  let codebases: FolderProjectRecords;
   try {
-    deps = await loadDeps();
+    codebases = await openRecords();
   } catch (err) {
-    doctorLog().debug({ err }, 'doctor.folder_project_module_load_failed');
-    return { label, status: 'skip', message: 'unavailable (module load failed)' };
+    doctorLog().debug({ err }, 'doctor.folder_project_records_unavailable');
+    return { label, status: 'skip', message: "the install's projects could not be opened" };
   }
   let resolved: Awaited<ReturnType<typeof resolveCodebaseForPath>>;
   try {
-    resolved = await resolveCodebaseForPath(cwd, deps.codebases);
+    resolved = await resolveCodebaseForPath(cwd, codebases);
   } catch (err) {
     doctorLog().debug({ err, cwd }, 'doctor.folder_project_lookup_failed');
     return {
@@ -55,7 +49,7 @@ export async function checkFolderProject(
   if (codebase?.kind !== 'folder') {
     return { label, status: 'skip', message: 'cwd is not a registered folder project' };
   }
-  const childRepos = await deps.listChildRepos(codebase.default_cwd);
+  const childRepos = await childReposOf(codebase.default_cwd);
   const shown = childRepos.slice(0, 10);
   const remaining = childRepos.length - shown.length;
   let reposMsg: string;

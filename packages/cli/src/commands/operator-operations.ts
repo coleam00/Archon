@@ -62,6 +62,7 @@ import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calli
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { pairsValue, wholeNumber } from '../utils/command-flags';
+import { cliDoctorHost } from '../utils/doctor-host';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
@@ -104,6 +105,7 @@ import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
+import { INSTALL_HEALTH_TEXT } from './doctor-text';
 import { getArchonVersion } from '../utils/archon-version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -205,6 +207,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...OPERATOR_TOKEN_OPERATION_TEXT,
   ...OAUTH_GRANT_OPERATION_TEXT,
   ...WORKFLOW_VALIDATE_TEXT,
+  ...INSTALL_HEALTH_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -606,6 +609,7 @@ export async function cliOperatorDeps(
     operatorTokens,
     oauthGrants,
     ...(await cliInstallDeps()),
+    installHealth: cliDoctorHost,
     // A retry's starts are prepared here, before the operation reads them back.
     ...startRetryDeps(host, bundledSourcePlugins, startedHere(host, 'start_retry')),
     ...handOffRetryDeps(host, startedHere(host, 'trigger_retry_hand_off')),
@@ -646,6 +650,9 @@ export async function cliOperatorOperation(
 ): Promise<CliExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, caller } = context;
+  // As `archon doctor`: its checks would create a database in an install that keeps files.
+  if (name === 'installHealth' && (await loadStoreSelection()) === 'files')
+    throw new FileStoreUnsupportedError('home doctor');
   const execution =
     name === 'waitSignal'
       ? { forgeTrustedEnv }

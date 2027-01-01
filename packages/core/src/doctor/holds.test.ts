@@ -1,13 +1,12 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import {
   runHoldReason,
   type Hold,
   type HoldAllow,
   type HoldRead,
 } from '@archon/workflows/schemas/hold';
-import { doctorCommand } from './doctor';
-import type { CheckResult } from './doctor-check';
-import { checkHolds } from './doctor-holds';
+import type { CheckResult } from './report';
+import { checkHolds } from './holds';
 
 const setAt = '2026-12-01T10:00:00.000Z';
 const project = { id: 'p-1', name: 'sasha' };
@@ -180,17 +179,5 @@ describe('checkHolds', () => {
           'could not read the holds, so new runs may be held: no such table: remote_agent_holds',
       },
     ]);
-  });
-
-  it('leaves doctor at exit 0 on a held install without saying that all checks passed', async () => {
-    const log = spyOn(console, 'log').mockImplementation(() => undefined);
-    try {
-      expect(await doctorCommand({ checks: { holds: () => check(installHold) } })).toBe(0);
-      const output = log.mock.calls.flat().join('\n');
-      expect(output).toContain('! Holds: the hold on the install');
-      expect(output).not.toContain('All checks passed.');
-    } finally {
-      log.mockRestore();
-    }
   });
 });

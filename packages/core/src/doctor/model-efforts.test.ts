@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import type { MergedConfig } from '@archon/core';
+import type { MergedConfig } from '../config/config-types';
 import type { ProviderModelCatalog } from '@archon/provider-contract';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { buildAiProfile } from '@archon/workflows/model-validation';
-import { checkModelEfforts } from './doctor-model-efforts';
+import { checkModelEfforts } from './model-efforts';
 
 beforeAll(() => {
   registerBuiltinProviders();

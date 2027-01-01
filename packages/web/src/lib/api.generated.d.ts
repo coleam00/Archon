@@ -8219,6 +8219,78 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/install/health': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether this install is healthy, and its version: checks of provider logins, stored credentials, the database, holds and adapters. Each check has a status and a message that says what to do. A check that needs a folder or shell of the caller answers not_checked, which is not a pass, and no project is checked. It starts no run, and like a run it refreshes a stored login that has expired. It can take up to a minute */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/hold/set': {
     parameters: {
       query?: never;
@@ -24240,6 +24312,39 @@ export interface components {
           message: string;
         };
     DatabaseRecreateTablesInput: Record<string, never>;
+    InstallHealthResult: {
+      /** @description False exactly when a row has status fail */
+      healthy: boolean;
+      /** @description The version of the Archon that answered */
+      version: string;
+      checks: {
+        label: string;
+        /**
+         * @description warn: the install works, but something is wrong or worth knowing. skip: there is nothing to check, or the check could not find out. not_checked: the check needs the folder or shell of the caller and this call has none
+         * @enum {string}
+         */
+        status: 'pass' | 'warn' | 'fail' | 'skip' | 'not_checked';
+        /** @description What was found, and what to do when the check knows */
+        message: string;
+        /** @description The id of the check; one check can have several rows */
+        check: string;
+      }[];
+    };
+    InstallHealthRefusalError: {
+      error: string;
+      refusal: components['schemas']['InstallHealthRefusal'];
+    };
+    InstallHealthRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        };
     HoldSetResult: {
       hold: {
         id: string;

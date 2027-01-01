@@ -10,8 +10,8 @@ import { PluginRemoteError } from '@archon/provider-contract/plugin';
 import { isProviderReceipt } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { getPluginsPath, BUNDLED_VERSION, BUNDLED_IS_BINARY } from '@archon/paths';
-import type { MergedConfig } from '@archon/core';
-import { loadMergedConfig, type CheckResult } from './doctor-check';
+import type { MergedConfig } from '../config/config-types';
+import type { CheckResult } from './report';
 
 async function loadInstalledProviderInventory() {
   const { receipts, broken } = await scanReceipts(getPluginsPath());
@@ -90,15 +90,16 @@ export async function checkProviderDiagnostics(
     models = [],
     unresolved = [],
     provider,
-    load = () => loadMergedConfig(process.cwd()),
+    load,
     signal = AbortSignal.timeout(20_000),
   }: {
     models?: Iterable<string>;
     unresolved?: readonly string[];
     provider?: Pick<IAgentProvider, 'diagnose'>;
-    load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
+    /** The config whose `assistants.<id>` the provider is diagnosed with. */
+    load: () => Promise<Pick<MergedConfig, 'assistants'>>;
     signal?: AbortSignal;
-  } = {}
+  }
 ): Promise<CheckResult[]> {
   const failed = (label: string, error: unknown): CheckResult[] =>
     error instanceof PluginRemoteError && error.code === -32601

@@ -6,16 +6,16 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { getPluginsPath } from '@archon/paths';
 import { registerProvider, clearRegistry } from '@archon/providers';
 import { receiptPath } from '@archon/plugin-manifest/store';
-import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugins';
-import { processProviderRegistration } from '@archon/core';
-import { descriptor } from '../../../core/src/providers/fixtures/process-provider-data';
-import { checkAssistantLogin } from './doctor-assistant-login';
-import { checkProviderDiagnostics, checkInstalledProviders } from './doctor-providers';
+import { loadProviderPlugins } from '../providers/load-provider-plugins';
+import { processProviderRegistration } from '../providers/process-registration';
+import { descriptor } from '../providers/fixtures/process-provider-data';
+import { checkAssistantLogin } from './assistant-login';
+import { checkProviderDiagnostics, checkInstalledProviders } from './providers';
 
 test('doctor gets credential status through a process-backed registration', async () => {
   const registration = processProviderRegistration(descriptor, [
     process.execPath,
-    resolve(import.meta.dir, '../../../core/src/providers/fixtures/process-provider.ts'),
+    resolve(import.meta.dir, '../providers/fixtures/process-provider.ts'),
   ]);
   const load = async () => ({
     assistant: registration.id,
@@ -38,7 +38,7 @@ test('doctor renders diagnostics returned by a registered process provider', asy
   const registration = processProviderRegistration(descriptor, [
     process.execPath,
     '--no-env-file',
-    resolve(import.meta.dir, '../../../core/src/providers/fixtures/process-provider.ts'),
+    resolve(import.meta.dir, '../providers/fixtures/process-provider.ts'),
   ]);
   registerProvider(registration);
   try {
@@ -69,7 +69,7 @@ test.each([
     const registration = processProviderRegistration(descriptor, [
       process.execPath,
       '--no-env-file',
-      resolve(import.meta.dir, '../../../core/src/providers/fixtures/process-provider.ts'),
+      resolve(import.meta.dir, '../providers/fixtures/process-provider.ts'),
       mode,
     ]);
     const [check] = await checkProviderDiagnostics(registration.id, {

@@ -19,7 +19,7 @@ import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { setLogLevel } from '@archon/paths';
 import { processProviderRegistration } from '@archon/core/providers/process-registration';
-import { checkInstalledProviders } from './doctor-providers';
+import { checkInstalledProviders } from '@archon/core/doctor/providers';
 import { copyPlugin, listPlugins } from './plugin-installed';
 import { brokenReceiptNote, brokenReceiptRepair } from '@archon/core/plugins/common';
 import { removePlugin } from '@archon/core/plugins/remove';

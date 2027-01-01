@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { checkPublicUrl, type ProbeFetch } from './doctor-public-url';
+import { checkPublicUrl, type ProbeFetch } from './public-url';
 
 const PUBLIC = { ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon/' };
 

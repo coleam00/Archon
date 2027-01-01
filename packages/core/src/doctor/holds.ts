@@ -7,8 +7,8 @@ import {
   type HoldAllow,
   type Holds,
 } from '@archon/workflows/schemas/hold';
-import { createCliStoreReader } from '../utils/command-host';
-import { doctorLog, type CheckResult } from './doctor-check';
+import { doctorLog } from './check';
+import type { CheckResult } from './report';
 
 const label = 'Holds';
 
@@ -37,9 +37,7 @@ function runHeld(hold: Hold): CheckResult {
  * Name each hold on the install, a project or an ended run. Holds on single items can be many and
  * routine, so they are counted after the rest.
  */
-export async function checkHolds(
-  readHolds: () => Promise<Holds> = async () => (await createCliStoreReader()).listHolds()
-): Promise<CheckResult[]> {
+export async function checkHolds(readHolds: () => Promise<Holds>): Promise<CheckResult[]> {
   let holds: Hold[];
   let allows: HoldAllow[];
   try {

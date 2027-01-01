@@ -2,8 +2,9 @@ import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
 import { resolveInstallKind } from '@archon/paths/install-kind';
-import { doctorLog, type CheckResult } from './doctor-check';
-import { runningCheckout } from './update-entry';
+import { runningCheckout } from '@archon/git/archon-commit';
+import { doctorLog } from './check';
+import type { CheckResult } from './report';
 
 export async function checkWorkspaceWritable(): Promise<CheckResult> {
   const label = 'Workspace';

@@ -2,12 +2,14 @@ import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
-import type { CheckResult } from './doctor-check';
+import { describeConfigWarning } from '../config/config-file';
+import { inspectConfig } from '../config/config-inspect';
 import {
   configuredChatPlugins,
   configuredForgePlugins,
   type ConfiguredPlugin,
-} from '@archon/core/plugins/configured';
+} from '../plugins/configured';
+import type { CheckResult } from './report';
 
 /** The config-file view `archon doctor` reports from. */
 export interface ConfigFilesReport {
@@ -20,15 +22,10 @@ export interface ConfigFilesReport {
 }
 
 /**
- * Read both config files once each, fresh. Not deduplicated: the loaders log each warning
+ * Read the config files once each, fresh. Not deduplicated: the loaders log each warning
  * once per process, and this check is where an operator sees all of them every run.
  */
-async function inspectConfigFiles(cwd: string): Promise<ConfigFilesReport> {
-  // Lazy import so doctor loads core only for this check.
-  const [{ inspectConfig }, { describeConfigWarning }] = await Promise.all([
-    import('@archon/core/config/config-inspect'),
-    import('@archon/core/config/config-file'),
-  ]);
+async function inspectConfigFiles(cwd: string | null): Promise<ConfigFilesReport> {
   const inspection = await inspectConfig(cwd);
   return {
     ...(inspection.config ? { assistant: inspection.config.assistant } : {}),
@@ -42,11 +39,12 @@ async function inspectConfigFiles(cwd: string): Promise<ConfigFilesReport> {
 /**
  * Report whether the global and repository `.archon/config.yaml` load, and every key in
  * them that no reader uses, including the keys of a file that loaded when the other did not.
+ * With `cwd` null, only the global file.
  */
 export async function checkConfigFiles(
-  cwd: string = process.cwd(),
-  // Injected so tests can drive each branch without the dynamic @archon/core import.
-  inspect: (cwd: string) => Promise<ConfigFilesReport> = inspectConfigFiles
+  cwd: string | null,
+  // Injected so tests can drive each branch without config files.
+  inspect: (cwd: string | null) => Promise<ConfigFilesReport> = inspectConfigFiles
 ): Promise<CheckResult> {
   const label = 'Config files';
   let report: ConfigFilesReport;
