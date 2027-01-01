@@ -20,6 +20,8 @@ archon workflow get <run-id>          # one run
 
 Entries of attention print the commands that act on them, with the ids filled in. Copy the command, but read the table below first: an entry does not always print the cheapest one. Without `--all`, these commands read the project of the folder you are in.
 
+If Archon runs on another machine, send these commands [over SSH](/getting-started/operate-over-ssh/).
+
 Two facts about a run are separate. The **status** says whether it ran: `completed`, `failed`, `cancelled`, `paused`, `running`. The **outcome** is the verdict of the workflow on its work. A `completed` run can have the outcome `failed`, and then nothing broke but the work was not good enough.
 
 ## Stream the queue
@@ -59,7 +61,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
 | `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
-| `unreadable` | A paused run that Archon cannot continue | Read why, then make one of the moves the entry lists (in JSON, `cause` and `moves`). If its user has no GitHub connection, that user connects. If git does not link its worktree to the project, [repair the link](/guides/failure-and-resume/#what-a-resume-runs-again). If its directory is missing, put it back, or abandon the run. If its AI login or configuration cannot be used, log in or fix it. A waker or a resume then continues the run. A run that was waiting on its child runs needs the resume |
+| `unreadable` | A paused run that Archon cannot continue | Read why, then make one of the moves the entry lists (in JSON, `cause` and `moves`). If its user has no GitHub connection, that user connects. If git does not link its worktree to the project, [repair the link](/guides/failure-and-resume/#what-a-resume-runs-again). If its directory is missing, put it back, or abandon the run. If its AI login or configuration cannot be used, log in or fix it. If its workflow files are missing here, resume it on [the machine that started it](/guides/stop-and-resume/#the-run-was-started-on-another-machine), or abandon it if they are gone. A waker or a resume then continues the run. A run that was waiting on its child runs needs the resume |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |

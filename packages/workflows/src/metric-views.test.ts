@@ -192,6 +192,8 @@ test("a pack's item metrics are found where its views are, and a definition the 
   await write(declaration(join(roots.globalWorkflows, 'views-only')), { cards: [card('Views')] });
 
   const listing = await discoverItemMetrics(roots);
-  expect(listing.packs).toEqual([{ pack: 'factory', source: 'project', metrics: [mergeRate] }]);
+  expect(listing.packs).toEqual([
+    { pack: 'factory', key: 'factory', source: 'project', metrics: [mergeRate] },
+  ]);
   expect(listing.errors.map(({ pack, source }) => [pack, source])).toEqual([['clever', 'global']]);
 });

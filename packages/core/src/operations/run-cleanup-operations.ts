@@ -41,6 +41,7 @@ export interface RunCleanupDeps {
       | 'listOldWorkflowRuns'
       | 'pruneStateRevisions'
       | 'countPrunableStateRevisions'
+      | 'canBeShared'
       | 'getWorkflowRun'
       | 'getCodebase'
       | 'listRunFilesRetention'

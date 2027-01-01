@@ -67,8 +67,11 @@ export async function setProjectBaseBranch(
   });
 }
 
-export async function removeProject(id: string): Promise<void> {
-  await requestJson('/api/project/remove', 'post', {
+/** What removing a project answered with: the project, and what of it stays on disk. */
+export type RemovedProject = components['schemas']['ProjectRemoveResult'];
+
+export async function removeProject(id: string): Promise<RemovedProject> {
+  return requestJson('/api/project/remove', 'post', {
     body: { project: id } satisfies components['schemas']['ProjectRemoveInput'],
   });
 }

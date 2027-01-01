@@ -86,17 +86,20 @@ function checkRefused(
   name: string | undefined,
   source: string | undefined
 ): CommandRefused {
-  const { suggestions, available } = check;
+  const { suggestions, available, unloaded } = check;
   if (source !== undefined && available.length === 0)
     return refused(
       'validate workflows',
       {
         code: 'no_workflows',
-        message: `no workflows found in --workflow-source ${source}`,
+        message: [`no workflows found in --workflow-source ${source}`, ...unloaded].join('\n'),
       },
       { beside: { source } }
     );
-  const message = `Workflow '${String(name)}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}.`;
+  const message = [
+    `Workflow '${String(name)}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}.`,
+    ...unloaded,
+  ].join('\n');
   const refusal = { code: 'unknown_workflow' as const, message, suggestions, available };
   return refused('validate workflows', refusal, { text: unknownWorkflowText(refusal) });
 }

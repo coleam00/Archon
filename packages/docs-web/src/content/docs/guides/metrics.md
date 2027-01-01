@@ -167,6 +167,12 @@ Merge rate, lead time and review rounds need no records. Archon knows the runs, 
 
 `share` is the part of the items that match `where`. `count` is the mean per item of its `runs` or `answers`. `duration` is the mean in hours. All look at the items with a run that started in the window. `archon metrics --project <project>` prints them.
 
+A `workflow` value is the `name:` of a workflow in the same pack, never the public `owner/plugin:<entrypoint>` name. The pack therefore reads its own runs the same way in the project and installed. Runs of other packs do not match, whatever their workflow is called. Neither do runs recorded before Archon stored the pack's workflow name. A filter without `workflow` looks at every run on the item.
+
+`group_by` also gives the figure for each group of items: by `first_run.workflow`, `last_run.workflow` or `last_run.outcome`. The two workflow groups carry the same `name:`. An item whose first or last run is another pack's, or recorded no pack, is in the group `(none)`, which is `null` in JSON.
+
+A pack that moves from the project to an install counts as another pack, so its installed copy does not count the earlier runs.
+
 ## Cards in the console
 
 A pack chooses the cards on the console's metrics page in `<pack>/.shared/metric-views.json`:

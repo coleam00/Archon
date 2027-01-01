@@ -73,7 +73,7 @@ GH_TOKEN=ghp_...
 - **Codex with a ChatGPT subscription:** run `codex login` elsewhere and copy the values from `~/.codex/auth.json` into `ARCHON_CODEX_ID_TOKEN`, `ARCHON_CODEX_ACCESS_TOKEN`, `ARCHON_CODEX_REFRESH_TOKEN` and `ARCHON_CODEX_ACCOUNT_ID`. The container writes them into its Codex login at each start.
 - **The database host is `postgres`,** the service's name, not `localhost`.
 - `PORT` is 3000 by default. In a clone, `ARCHON_PUBLIC_URL` comes from `DOMAIN`. With the downloaded compose file, set it yourself when you add a proxy.
-- **GitHub settings, and the keys of a [GitHub App](/adapters/github-app-setup/), must be in this file.** The container's start script does not read `/.archon/.env`. `.env.example` has empty `GH_TOKEN=` and `GITHUB_TOKEN=` lines. Delete both if you use another GitHub login: an empty one blocks it.
+- **GitHub settings, and the keys of a [GitHub App](/adapters/github-app-setup/), must be in this file.** The container's start script does not read `/.archon/.env`. Delete empty `GH_TOKEN=` and `GITHUB_TOKEN=` lines, which an older `.env.example` had: one blocks the login of `gh`, and the App outside a run.
 - `ARCHON_HOME` has no effect. The home is always `/.archon`.
 - If `/.archon` is not on a volume, set `ARCHON_TRIGGER_HOST` to a fixed name. Otherwise work that waits is lost sight of when the container is recreated.
 

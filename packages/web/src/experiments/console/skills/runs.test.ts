@@ -41,7 +41,7 @@ describe('run responses', () => {
     ]);
   });
 
-  test("getRunGraph reads the run's own graph and leaves out loop body nodes", async () => {
+  test("getRunGraph reads the run's own graph, the nodes inside its loops too", async () => {
     const node = { blocks: [], fanOut: null, loopGroup: null };
     const graph: components['schemas']['WorkflowRunGraph'] = {
       nodes: [
@@ -58,9 +58,10 @@ describe('run responses', () => {
       },
       { preconnect: originalFetch.preconnect }
     );
-    expect(await getRunGraph('run-1')).toEqual([
-      { id: 'sh', dependsOn: [], kind: 'bash' },
-      { id: 'rounds', dependsOn: ['sh'], kind: 'loop_group' },
+    expect((await getRunGraph('run-1')).map(n => [n.id, n.loopGroup])).toEqual([
+      ['sh', null],
+      ['rounds', null],
+      ['rounds.inner', 'rounds'],
     ]);
     expect(requested).toEqual(['/api/workflows/runs/run-1/graph']);
   });

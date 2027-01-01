@@ -55,8 +55,10 @@ import { includeIssues } from './include';
 import {
   bindingInputIssues,
   loosePackFileResults,
+  loosePacks,
   nearestManifestDir,
   packBindingResults,
+  type LoosePack,
 } from './pack-bindings';
 import { packSettingsIssues, packSettingsResults, type RunSettingsDeps } from './pack-settings';
 
@@ -108,11 +110,13 @@ function reportedSources(
 
 /**
  * What a check answers: its report, or that there is nothing to report. That is a name none of
- * the `available` workflows has, or an explicit source that holds none at all.
+ * the `available` workflows has, or an explicit source that holds none at all. `unloaded` says
+ * of each workflow file that explains it why discovery does not load it and where it belongs: the
+ * files of that name, or all of them when nothing is available.
  */
 export type WorkflowCheck =
   | { kind: 'checked'; report: WorkflowCheckReport }
-  | { kind: 'nothing'; suggestions: string[]; available: string[] };
+  | { kind: 'nothing'; suggestions: string[]; available: string[]; unloaded: string[] };
 
 /**
  * Check one workflow by name, or without a name the project's and the Archon home's own
@@ -127,8 +131,9 @@ export async function checkWorkflows(
   const { cwd, pluginRoot, source } = target;
   const discovery = await discoverForValidation(target, request, deps);
   const selected = selectReported(discovery, request.name);
+  const loose = await loosePacks(source ?? cwd, source === undefined);
   if ((request.name || source !== undefined) && reportsNothing(selected))
-    return nothingToReport(request.name, discovery);
+    return nothingToReport(request.name, discovery, loose);
   const { workflowEntries, unreported } = discovery;
   const manifestDir = await nearestManifestDir(source ?? pluginRoot, source ?? cwd);
   let results = await collectWorkflowResults(cwd, selected, deps.discoverForgePlugins);
@@ -145,7 +150,7 @@ export async function checkWorkflows(
       carried
     )),
     ...(await packBindingResults(source ?? cwd, manifestDir, workflowEntries, selected.loadErrors)),
-    ...(await loosePackFileResults(source ?? cwd, source === undefined)),
+    ...loosePackFileResults(loose),
     ...(manifestDir === undefined
       ? []
       : [
@@ -213,10 +218,14 @@ function selectReported(
   };
 }
 
-/** The workflows a check may report, and those whose name comes close to `name`. */
+/**
+ * The workflows a check may report, those whose name comes close to `name`, and the files of
+ * `loose` that would have been found had discovery loaded them.
+ */
 function nothingToReport(
   name = '',
-  { reported, loadErrors }: ValidationDiscovery
+  { reported, loadErrors }: ValidationDiscovery,
+  loose: readonly LoosePack[]
 ): Extract<WorkflowCheck, { kind: 'nothing' }> {
   const available = [
     ...loadErrors.map(workflowLoadErrorName),
@@ -226,7 +235,14 @@ function nothingToReport(
     name,
     available.map(name => ({ name }))
   );
-  return { kind: 'nothing', suggestions, available };
+  const unloaded = loose
+    .flatMap(({ files }) => files)
+    .filter(
+      ({ unloadedName }) =>
+        unloadedName !== undefined && (available.length === 0 || unloadedName === name)
+    )
+    .map(({ message, hint }) => `${message} ${hint}`);
+  return { kind: 'nothing', suggestions, available, unloaded };
 }
 
 /**

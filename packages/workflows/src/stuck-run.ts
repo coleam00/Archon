@@ -50,6 +50,9 @@ function unreadableMoves(
     // continues the run.
     case 'checkout_missing':
       return ['abandon'];
+    // A resume from here is refused; the cause says to make it on the machine with the files.
+    case 'source_home_unknown':
+      return ['abandon'];
     case 'continuation_given_up':
       return checkoutGone ? ['abandon'] : ['resume', 'abandon'];
     case 'paused_without_wait':
@@ -122,6 +125,8 @@ function unreadableCause(
       return givenUpCause(run, parent) ?? detail;
     case 'requirement_unmet':
       return connectForResumeText(run.user_id);
+    case 'source_home_unknown':
+      return 'its workflow files were not found on the host that last tried to continue it, and it does not record which machine has them. Resume it on the machine that started it, or abandon it if the files are gone';
     case 'checkout_missing':
       return `its working directory (${run.working_path ?? 'not recorded'}) was not found on the host that last tried to continue it. ${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run, parent, { commands: false }).text}`;
     default:

@@ -69,6 +69,7 @@ describe('ownResumedRun — continuation and capture ownership (#2646)', () => {
       });
       const frozenContinuation = {
         workflow: frozen,
+        source: 'project' as const,
         roots: CAPTURED_SOURCE_ROOTS,
         workflows: [{ workflow: frozen, source: 'project' as const }],
         errors: [],

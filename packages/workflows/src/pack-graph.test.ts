@@ -634,12 +634,37 @@ describe('a pack graph', () => {
     });
     expect(graph.stages[0]?.nodes).toEqual([
       plain('start'),
-      { ...plain('rounds', ['start']), kind: 'loop_group' },
+      { ...plain('rounds', ['start']), kind: 'loop_group', maxIterations: 2 },
       inRounds('build'),
       { ...inRounds('pr__open', ['rounds.build']), blocks },
       { ...inRounds('pr__publish', ['rounds.pr__open']), blocks },
-      { ...inRounds('inner', ['rounds.pr__publish']), kind: 'loop_group' },
+      { ...inRounds('inner', ['rounds.pr__publish']), kind: 'loop_group', maxIterations: 2 },
       { ...plain('rounds.inner.check'), loopGroup: 'rounds.inner' },
+    ]);
+  });
+
+  test('an include nothing gates is still a block of its steps, first in a workflow or a loop body', () => {
+    const pr = wf('pr', [{ id: 'open', bash: 'true' }]);
+    const deliver = wf('deliver', [
+      { id: 'first', include: 'pr' },
+      {
+        id: 'rounds',
+        depends_on: ['first'],
+        loop_group: {
+          until_bash: 'false',
+          max_iterations: 2,
+          nodes: [{ id: 'pr', include: 'pr' }],
+        },
+      },
+    ]);
+    const graph = graphOf(
+      stages(pr, deliver).filter(s => s.name === 'deliver'),
+      { declared: undefined, installed: [] }
+    );
+    expect(graph.stages[0]?.nodes.map(n => [n.id, n.blocks])).toEqual([
+      ['first__open', [{ include: 'first', workflow: 'pr' }]],
+      ['rounds', []],
+      ['rounds.pr__open', [{ include: 'rounds.pr', workflow: 'pr' }]],
     ]);
   });
 

@@ -1,7 +1,7 @@
 /**
  * `archon validate workflows`' static checks of each pack's `.pack/pack.yaml` bindings: the
  * refusals `archon pack bindings` gives, and the inputs a start of a binding would refuse. Also
- * the workflow files beside that declaration which it does not apply to.
+ * the workflow files directly in a pack's folder, which are not workflows of the pack.
  */
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
@@ -21,8 +21,12 @@ import type {
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { liveFiles } from '@archon/workflows/workflow-files';
-import { loosePackFiles, readScopePacks } from '@archon/workflows/pack-layout';
-import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '@archon/workflows/workflow-source';
+import { loosePackFiles, readScopePacks, type LoosePackFile } from '@archon/workflows/pack-layout';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  loadablePackFolder,
+} from '@archon/workflows/workflow-source';
 import { makeWorkflowResult } from '@archon/workflows/validator';
 import type { ValidationIssue, WorkflowValidationResult } from '@archon/workflows/validator';
 import { startedWorkflowInputProblems } from '../binding-workflow';
@@ -79,18 +83,20 @@ function refusalResult(
   return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
 }
 
+/** A pack with workflow files directly in its folder. */
+export interface LoosePack {
+  readonly key: string;
+  readonly files: readonly LoosePackFile[];
+}
+
 /**
  * Each pack of `root`, the project or explicit source, and with `includeHome` of the Archon
- * home, that has workflow files directly in its folder (`loosePackFiles`). A warning, not an
- * error: such a file still loads and runs, as a workflow of no pack.
+ * home, that has workflow files directly in its folder (`loosePackFiles`).
  */
-export async function loosePackFileResults(
-  root: string,
-  includeHome: boolean
-): Promise<WorkflowValidationResult[]> {
-  const packs = new Map<string, { dir: string; key: string }>();
-  for (const { dir, key } of await rootPackDirs(root))
-    if (key !== undefined) packs.set(await canonicalPath(dir), { dir, key });
+export async function loosePacks(root: string, includeHome: boolean): Promise<LoosePack[]> {
+  const dirs = new Map<string, { dir: string; key: string }>();
+  for (const { dir, key = (await loadablePackFolder(dir))?.name } of await rootPackDirs(root))
+    if (key !== undefined) dirs.set(await canonicalPath(dir), { dir, key });
   if (includeHome) {
     const home = await readScopePacks(
       liveFiles,
@@ -98,17 +104,35 @@ export async function loosePackFileResults(
     );
     // A project at the home's parent folder reads the same packs in both scopes.
     for (const { path: dir, name: key } of home.packs)
-      packs.set(await canonicalPath(dir), { dir, key });
+      dirs.set(await canonicalPath(dir), { dir, key });
   }
-  const results: WorkflowValidationResult[] = [];
-  for (const { dir, key } of packs.values()) {
-    const issues = (await loosePackFiles(liveFiles, dir, key)).map(
-      (file): ValidationIssue => ({ level: 'warning', field: 'pack_layout', ...file })
-    );
-    if (issues.length > 0)
-      results.push(makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues));
+  const packs: LoosePack[] = [];
+  for (const { dir, key } of dirs.values()) {
+    const files = await loosePackFiles(liveFiles, dir, key);
+    if (files.length > 0) packs.push({ key, files });
   }
-  return results;
+  return packs;
+}
+
+/**
+ * One result per pack of `loosePacks`. A warning, not an error: without a manifest the file
+ * still loads and runs, and with one it is known only by its shape, which must not fail a pack
+ * whose own workflows are fine.
+ */
+export function loosePackFileResults(packs: readonly LoosePack[]): WorkflowValidationResult[] {
+  return packs.map(({ key, files }) =>
+    makeWorkflowResult(
+      `${key}/`,
+      files.map(
+        ({ message, hint }): ValidationIssue => ({
+          level: 'warning',
+          field: 'pack_layout',
+          message,
+          hint,
+        })
+      )
+    )
+  );
 }
 
 /**

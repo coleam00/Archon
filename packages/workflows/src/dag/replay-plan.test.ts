@@ -152,6 +152,24 @@ describe('planReplay', () => {
     expect(plan(dag, { gate: 'run', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'may_run' });
     expect(plan(dag, { gate: 'skip' })).toEqual({ gate: 'reuse', [entry]: 'run' });
   });
+
+  it('reuses a completed node of an include that nothing gates', () => {
+    const { workflows } = expandWorkflowIncludes(
+      new Map([
+        ['block', { name: 'block', description: 'block', nodes: nodes([{ id: 'a', bash: 'a' }]) }],
+        [
+          'parent',
+          {
+            name: 'parent',
+            description: 'parent',
+            nodes: [dagNodeSchema.parse({ id: 'first', include: 'block' })],
+          },
+        ],
+      ])
+    );
+    const dag = [...(workflows.get('parent')?.nodes ?? [])];
+    expect(plan(dag, { first__a: 'A' })).toEqual({ first__a: 'reuse' });
+  });
 });
 
 describe('a continued run executes the plan its preflight checked', () => {
