@@ -49,6 +49,10 @@ archon <command> --help          # one command: flags, refusals, exit codes, wha
   `archon skill add <folder>` replaces it whole.
 - No `archon docs` command? The install is older than this skill. Read the same pages on
   https://archon.diy/llms.txt, and tell the person.
+- Archon runs on another machine? Before your first command over SSH, read
+  `archon docs getting-started/operate-over-ssh`, or
+  https://archon.diy/getting-started/operate-over-ssh/ when there is no `archon` here. Send free
+  text as JSON on stdin, never as an argument: the other shell would read it again.
 - When nothing starts, look at `archon workflow attention --all` first. It shows a hold and refused
   starts. `archon doctor` is for a login, provider or install that is broken.
 
