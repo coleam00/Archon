@@ -1,9 +1,10 @@
 /**
- * What the forge last said of each pull request a condition waits for
- * (`remote_agent_pull_request_reads`): one row per awaited pull request, so conditions that wait
- * for the same one share a read, and processes share when it may be read again. The hold
- * judgement reads the rows (`holds.ts`); a host pass fills them outside every lock
- * (`readAwaitedPullRequests`), and so does setting a condition, from a read it made before.
+ * What the forge last said of each pull request read without a run
+ * (`remote_agent_pull_request_reads`): each one a condition waits for, and the recorded one of each
+ * item with no merge on record and no live step, whose merge no run's end will read. One row per
+ * pull request, so all that want the same one share a read, and processes share when it may be
+ * read again. The hold judgement reads the rows (`holds.ts`); a host pass fills them outside every
+ * lock (`readAwaitedPullRequests`), and so does setting a condition, from a read it made before.
  *
  * `failures`, `asks_since` and the backoff they set are the host's reads alone. A condition is set
  * with its caller's login, so a read that failed there does not say that the host's would.
@@ -12,16 +13,24 @@ import type { PullRequestRead } from '@archon/workflows/hold-condition';
 import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import type { DuePullRequest, PullRequestReadChange } from '@archon/workflows/resource-start-store';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { readUnmerged } from '@archon/workflows/work-order';
+import { readOwnClose, readUnmerged } from '@archon/workflows/work-order';
 import { isTemporaryForgeFailure, nextBackoff } from '../workflows/observe-read';
 import { getDatabase, pool } from './connection';
 import { itemsOfChange, readChange } from './item-changes';
+import { liveStepOn } from './item-step';
 import type { TransactionQuery } from './resource-slots';
 import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { workOrderStoreOnce } from './work-order-store';
 
 /** How often one pull request is read while its forge answers. */
 const READ_SECONDS = 60;
+/** The least time between two reads of a pull request no condition waits for. */
+const LEFT_READ_SECONDS = 60 * 60;
+/**
+ * How many pull requests no condition waits for are read per `READ_SECONDS`, by all hosts
+ * together, so an install with many stopped items sends its forge no burst.
+ */
+const LEFT_READS = 2;
 /** How many failures in a row need a person, unless the forge says the last one is temporary. */
 const ASKING_FAILURES = 3;
 
@@ -174,8 +183,8 @@ export async function writeSetterRead(
 }
 
 /**
- * What is awaited now: each pull request, the project to read it as, whether an item needs its
- * merge, and whether a condition names it itself.
+ * What conditions wait for now: each pull request, the project to read it as, whether an item
+ * needs its merge, and whether a condition names it itself.
  */
 type AwaitedSet = Map<string, { projectKey: string; byItem: boolean; named: boolean }>;
 
@@ -217,21 +226,11 @@ async function readAwaited(query: TransactionQuery): Promise<AwaitedSet> {
   return awaited;
 }
 
-/** See `IResourceStartStore.duePullRequests`. */
-export async function duePullRequests(now: Date): Promise<DuePullRequest[]> {
-  const { awaited, rows } = await getDatabase().withTransaction(
-    async query => ({
-      awaited: await readAwaited(query),
-      rows: (await query<ReadRow>('SELECT * FROM remote_agent_pull_request_reads')).rows,
-    }),
-    { readOnly: true }
-  );
-  for (const row of rows)
-    if (!awaited.has(row.pull_request))
-      await pool.query('DELETE FROM remote_agent_pull_request_reads WHERE pull_request = $1', [
-        row.pull_request,
-      ]);
-  const reads = new Map(rows.map(row => [row.pull_request, row]));
+function dueAwaited(
+  awaited: AwaitedSet,
+  reads: ReadonlyMap<string, ReadRow>,
+  now: Date
+): DuePullRequest[] {
   return [...awaited].flatMap(([pullRequest, { projectKey, byItem, named }]) => {
     const row = reads.get(pullRequest);
     // A merge is final, so it is read again only for an item it is not recorded on yet.
@@ -239,6 +238,91 @@ export async function duePullRequests(now: Date): Promise<DuePullRequest[]> {
     const waits = row !== undefined && toHydratedTimestamp(row.next_read_at) > now;
     return settled || waits ? [] : [{ pullRequest, projectKey, named }];
   });
+}
+
+interface LeftPullRequest {
+  change: string;
+  project_key: string;
+  id: string;
+}
+
+/**
+ * The recorded pull request of each item with no merge on record and no live step, ended items
+ * included. It goes by these facts and not by the stops attention lists: an item whose failed run
+ * was abandoned is no stop there, and its pull request can still merge.
+ */
+async function readLeft(query: TransactionQuery): Promise<readonly LeftPullRequest[]> {
+  const { rows } = await query<LeftPullRequest>(
+    `SELECT c.change, i.project_key, CAST(i.id AS TEXT) AS id
+       FROM remote_agent_item_changes c
+       JOIN remote_agent_items i ON i.id = c.item_id
+      WHERE NOT EXISTS (SELECT 1 FROM remote_agent_item_merges m WHERE m.item_id = c.item_id)
+        AND NOT ${liveStepOn('c.item_id')}
+      ORDER BY c.recorded_at, i.id`
+  );
+  return rows;
+}
+
+/**
+ * When a left pull request is due (`at`, in ms), and whether its last read still counts against
+ * `LEFT_READS`: it was made within `READ_SECONDS`, or a reader took it and has not recorded it.
+ */
+function leftRead(row: ReadRow | undefined, now: number): { at: number; counts: boolean } {
+  if (row === undefined) return { at: 0, counts: false };
+  const next = toHydratedTimestamp(row.next_read_at).getTime();
+  const read = row.read_at === null ? null : toHydratedTimestamp(row.read_at).getTime();
+  const slow = read === null ? 0 : read + LEFT_READ_SECONDS * 1000;
+  const counts = read === null || slow <= now ? next > now : read + READ_SECONDS * 1000 > now;
+  return { at: Math.max(next, slow), counts };
+}
+
+/** The left pull requests to read now, longest due first. Those of an ended item are not read. */
+async function dueLeft(
+  query: TransactionQuery,
+  left: readonly LeftPullRequest[],
+  reads: ReadonlyMap<string, ReadRow>,
+  now: number
+): Promise<DuePullRequest[]> {
+  const timed = left.map(item => ({ ...item, ...leftRead(reads.get(item.change), now) }));
+  const room = LEFT_READS - new Set(timed.flatMap(p => (p.counts ? [p.change] : []))).size;
+  const store = workOrderStoreOnce(query);
+  const chosen = new Map<string, DuePullRequest>();
+  for (const { change, project_key: projectKey, id } of timed
+    .filter(({ at }) => at <= now)
+    .sort((a, b) => a.at - b.at)) {
+    if (chosen.size >= room) break;
+    if (chosen.has(change) || (await readOwnClose(store, id)) !== null) continue;
+    chosen.set(change, { pullRequest: change, projectKey, named: false });
+  }
+  return [...chosen.values()];
+}
+
+/** See `IResourceStartStore.duePullRequests`. */
+export async function duePullRequests(now: Date): Promise<DuePullRequest[]> {
+  const { due, unwanted } = await getDatabase().withTransaction(
+    async query => {
+      const awaited = await readAwaited(query);
+      const left = await readLeft(query);
+      const { rows } = await query<ReadRow>('SELECT * FROM remote_agent_pull_request_reads');
+      const reads = new Map(rows.map(row => [row.pull_request, row]));
+      const wanted = new Set([...awaited.keys(), ...left.map(({ change }) => change)]);
+      // One a condition waits for too is read at the condition's pace.
+      const only = left.filter(({ change }) => !awaited.has(change));
+      return {
+        due: [
+          ...dueAwaited(awaited, reads, now),
+          ...(await dueLeft(query, only, reads, now.getTime())),
+        ],
+        unwanted: rows.filter(row => !wanted.has(row.pull_request)),
+      };
+    },
+    { readOnly: true }
+  );
+  for (const row of unwanted)
+    await pool.query('DELETE FROM remote_agent_pull_request_reads WHERE pull_request = $1', [
+      row.pull_request,
+    ]);
+  return due;
 }
 
 /** See `IResourceStartStore.claimPullRequestRead`. */
