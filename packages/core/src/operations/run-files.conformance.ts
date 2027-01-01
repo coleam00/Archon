@@ -160,6 +160,21 @@ export function runFilesConformance(host: ConformanceHost): void {
           expect(await joined('runArtifacts', { ...input, limit })).toEqual(bytes);
     });
 
+    test('a text with bytes that are not UTF-8 is read through to its end', async () => {
+      // One bad byte in the first part, and a last character cut in half.
+      const text = (bad: string, cut: string): string =>
+        `step 1${bad} ok\n${'x'.repeat(MODEL_PART_BYTES)}\ncaf${cut}`;
+      const bytes = Buffer.from(text('\xff', '\xc3'), 'latin1');
+      const { id } = await runWith({ 'cut.log': bytes });
+      const input = { run: id, path: 'cut.log' };
+      expect((await read('runArtifacts', input)).encoding).toBe(
+        host.transcribed ? 'utf-8' : 'base64'
+      );
+      expect(await joined('runArtifacts', input)).toEqual(
+        host.transcribed ? Buffer.from(text('\ufffd', '\ufffd')) : bytes
+      );
+    });
+
     test('a list a model reads names 200 files and counts the rest', async () => {
       const names = Array.from({ length: 203 }, (_, n) => `${String(n).padStart(3, '0')}.md`);
       const { id } = await runWith(Object.fromEntries(names.map(name => [name, 'x'])));

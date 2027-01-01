@@ -2,9 +2,11 @@
  * Reading what a run wrote: its artifacts (`archon workflow artifacts`) and its log (`archon
  * workflow logs`). The implementation of their declarations in `./operator-declarations`; the
  * operator table holds them. Where the files are, `../workflows/run-files-read` says; this module
- * owns how much of a file or a list one answer holds, and whether it is text.
+ * owns how much of a file or a list one answer holds, and how its content is given.
  */
+import { isUtf8 } from 'node:buffer';
 import {
+  isBinaryContent,
   listRunArtifactFiles,
   readRunArtifact,
   type RunArtifactContent,
@@ -60,7 +62,7 @@ const filePartSchema = z.object({
   encoding: z
     .enum(['utf-8', 'base64', 'binary'])
     .describe(
-      'How content holds the bytes. A part that is not UTF-8 text is base64, and in chat and over MCP binary: its content is left out'
+      'How content holds the bytes. Over HTTP and on the CLI it is exact: a part that is not UTF-8 text is base64. In chat and over MCP a part with a NUL byte is binary, its content left out, and in any other part a byte that is not UTF-8 reads as U+FFFD'
     ),
   content: z.string().nullable(),
 });
@@ -99,15 +101,18 @@ function openCharacter(bytes: Buffer): { held: number; lacks: number } {
   return { held: 0, lacks: 0 };
 }
 
-/** `bytes` as text, or undefined when they are not UTF-8 or hold a NUL byte. */
-function textOf(bytes: Buffer): string | undefined {
-  if (bytes.includes(0)) return undefined;
-  try {
-    // A byte order mark is kept, so that the text gives back the exact bytes.
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return undefined;
-  }
+/** `bytes` for a model: any text it can read, and nothing of a binary file. */
+function readableContent(bytes: Buffer): Pick<FilePart, 'encoding' | 'content'> {
+  return isBinaryContent(bytes)
+    ? { encoding: 'binary', content: null }
+    : { encoding: 'utf-8', content: bytes.toString('utf-8') };
+}
+
+/** `bytes` so that the content gives back each of them: as text where that is exact. */
+function exactContent(bytes: Buffer): Pick<FilePart, 'encoding' | 'content'> {
+  return isUtf8(bytes) && !isBinaryContent(bytes)
+    ? { encoding: 'utf-8', content: bytes.toString('utf-8') }
+    : { encoding: 'base64', content: bytes.toString('base64') };
 }
 
 /**
@@ -140,14 +145,10 @@ async function readPart(
   if (!atEnd) bytes = bytes.subarray(0, bytes.length - openCharacter(bytes).held);
   const at = { size, modifiedAt: read.modifiedAt.toISOString(), offset: start };
   const next = atEnd ? null : start + bytes.length;
-  const text = textOf(bytes);
-  if (text !== undefined)
-    return { kind: 'part', part: { ...at, next, encoding: 'utf-8', content: text } };
+  const content = forModel ? readableContent(bytes) : exactContent(bytes);
   return {
     kind: 'part',
-    part: forModel
-      ? { ...at, next: null, encoding: 'binary', content: null }
-      : { ...at, next, encoding: 'base64', content: bytes.toString('base64') },
+    part: { ...at, next: content.encoding === 'binary' ? null : next, ...content },
   };
 }
 

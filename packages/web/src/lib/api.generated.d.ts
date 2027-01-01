@@ -21211,7 +21211,7 @@ export interface components {
           /** @description The offset that reads on; null at the end of the file, and for a binary file without content */
           next: number | null;
           /**
-           * @description How content holds the bytes. A part that is not UTF-8 text is base64, and in chat and over MCP binary: its content is left out
+           * @description How content holds the bytes. Over HTTP and on the CLI it is exact: a part that is not UTF-8 text is base64. In chat and over MCP a part with a NUL byte is binary, its content left out, and in any other part a byte that is not UTF-8 reads as U+FFFD
            * @enum {string}
            */
           encoding: 'utf-8' | 'base64' | 'binary';
@@ -21279,7 +21279,7 @@ export interface components {
       /** @description The offset that reads on; null at the end of the file, and for a binary file without content */
       next: number | null;
       /**
-       * @description How content holds the bytes. A part that is not UTF-8 text is base64, and in chat and over MCP binary: its content is left out
+       * @description How content holds the bytes. Over HTTP and on the CLI it is exact: a part that is not UTF-8 text is base64. In chat and over MCP a part with a NUL byte is binary, its content left out, and in any other part a byte that is not UTF-8 reads as U+FFFD
        * @enum {string}
        */
       encoding: 'utf-8' | 'base64' | 'binary';

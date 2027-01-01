@@ -116,18 +116,24 @@ describe('resolveRunArtifact', () => {
 test('readRunArtifact returns the bytes unchanged', async () => {
   const bytes = Buffer.from('89504e47fffe00', 'hex');
   writeFileSync(join(dir, 'report.png'), bytes);
-  expect(await readRunArtifact(dir, 'report.png')).toMatchObject({
+  expect(await readRunArtifact(dir, 'report.png')).toEqual({
     kind: 'file',
     bytes,
     size: 7,
+    modifiedAt: expect.any(Date),
   });
   // One part of it, with the size of the whole.
-  expect(await readRunArtifact(dir, 'report.png', { offset: 2, length: 3 })).toMatchObject({
+  expect(await readRunArtifact(dir, 'report.png', { offset: 2, length: 3 })).toEqual({
+    kind: 'file',
     bytes: bytes.subarray(2, 5),
     size: 7,
+    modifiedAt: expect.any(Date),
   });
-  expect(await readRunArtifact(dir, 'report.png', { offset: 9 })).toMatchObject({
+  expect(await readRunArtifact(dir, 'report.png', { offset: 9 })).toEqual({
+    kind: 'file',
     bytes: Buffer.alloc(0),
+    size: 7,
+    modifiedAt: expect.any(Date),
   });
   expect(await readRunArtifact(dir, '../secret.txt')).toEqual({ kind: 'outside' });
 });

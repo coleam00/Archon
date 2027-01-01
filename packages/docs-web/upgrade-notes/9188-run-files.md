@@ -24,7 +24,7 @@ archon operator oauth-grant revoke --client-id <client-id> --user-id <user-id>
 | | `internalFiles`, and a line for it in the text | Gone. Archon's own files are not listed |
 | | | `ok: true`, `kind: "listing"` and `omitted`, which is 0 on the CLI |
 | `--json`, one file | `{ runId, path, content }` | Also `ok`, `kind: "file"`, `size`, `modifiedAt`, `offset`, `next` and `encoding` |
-| `--json`, a file that is not text | Failed with exit 1 | `encoding` is `base64`, and `content` holds the bytes that way |
+| `--json`, a file that is not UTF-8 text | Failed with exit 1 | `encoding` is `base64`, and `content` holds the bytes that way |
 | The run has no folder for its files, or retention removed them | An empty list, or `unknown_artifact` for a path | The refusal `files_absent`, exit 2. An empty list now always means that the run wrote nothing |
 | Where the files are is not known | Exit 1 | The refusal `location_unknown`, exit 2 |
 | `--chat-project-id` | Limited the command to one project | Refused: the command reads the run its id names, in any project |

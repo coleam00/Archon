@@ -164,6 +164,14 @@ export async function readRunArtifact(
   }
 }
 
+/**
+ * Whether `bytes` are no text to show a reader. Only a NUL byte makes them binary: a log cut in the
+ * middle of a character is still text a person or an agent can read.
+ */
+export function isBinaryContent(bytes: Uint8Array): boolean {
+  return bytes.includes(0);
+}
+
 function notRead(error: NodeJS.ErrnoException): NoRunArtifactFile {
   // ENOTDIR: a path that walks through a file, such as `plan.md/x`.
   if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { kind: 'missing' };
