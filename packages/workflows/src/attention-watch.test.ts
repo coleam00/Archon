@@ -688,7 +688,7 @@ describe('watchAttentionQueue', () => {
         ];
       }
       const reads = spyOn(store, 'readWorkflowEventsAfter');
-      const listRunning = spyOn(store, 'listWorkflowRuns');
+      const listRunning = spyOn(store, 'listUnfinishedRuns');
       const ownerLoss = mock(() => Promise.resolve(null));
       const doorbell = mock(async () => () => {});
       const entered = Promise.withResolvers<void>();
@@ -1495,10 +1495,8 @@ describe('watchAttentionQueue', () => {
     const onItem = <Run extends { id: string }>(run: Run) =>
       run.id === orphan ? { ...run, item_id: item.id } : run;
     const withItem: IWorkflowStore = Object.assign(Object.create(store), {
-      listWorkflowRuns: async (options: Parameters<IWorkflowStore['listWorkflowRuns']>[0]) => {
-        const page = await store.listWorkflowRuns(options);
-        return { ...page, runs: page.runs.map(onItem) };
-      },
+      listUnfinishedRuns: async () =>
+        splitAttentionRead(await store.listUnfinishedRuns()).values.map(onItem),
       getItem: async (id: string) => (id === item.id ? item : null),
     });
     const stream = await watch(
@@ -1742,10 +1740,7 @@ describe('watchAttentionQueue', () => {
     // The scan sees nothing until all three rows exist, so it meets them in one read.
     let held = true;
     const failing: IWorkflowStore = Object.create(store);
-    failing.listWorkflowRuns = async options => {
-      const page = await store.listWorkflowRuns(options);
-      return held ? { ...page, runs: [], total: 0 } : page;
-    };
+    failing.listUnfinishedRuns = async () => (held ? [] : store.listUnfinishedRuns());
     failing.getProjectIdentity = async id =>
       id === 'unreadable'
         ? Promise.reject(new Error('database unavailable'))
@@ -1958,13 +1953,10 @@ describe('watchAttentionQueue', () => {
     const signals: AbortSignal[] = [];
     const lines: AttentionStreamLine[] = [];
     const failing: IWorkflowStore = Object.create(store);
-    failing.listWorkflowRuns = async (
-      query?: Parameters<IWorkflowStore['listWorkflowRuns']>[0]
-    ) => {
-      const page = await store.listWorkflowRuns(query);
+    failing.listUnfinishedRuns = async () => {
+      const [first] = splitAttentionRead(await store.listUnfinishedRuns()).values;
       // A second run whose project read fails, after the first was armed.
-      const broken = { ...page.runs[0], id: 'broken', codebase_id: 'missing' };
-      return { ...page, runs: [...page.runs, broken], total: page.total + 1 };
+      return [first, { ...first, id: 'broken', codebase_id: 'missing' }];
     };
     failing.getProjectIdentity = () => Promise.reject(new Error('database unavailable'));
     const rejected = await watchAttentionQueue(

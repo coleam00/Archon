@@ -8,6 +8,7 @@ import {
 } from '@archon/workflows/schemas/checkout-observation';
 import { createLogger } from '@archon/paths';
 import { getDatabaseType } from './connection';
+import type { SettledEndColumn } from './settled-ends';
 import { toHydratedTimestamp } from './timestamps';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
@@ -22,7 +23,8 @@ type RawRunColumn =
   | 'last_activity_at'
   | 'checkout_baseline'
   | 'files_retired_at'
-  | 'owner_seen_at';
+  | 'owner_seen_at'
+  | SettledEndColumn;
 
 /**
  * A workflow-run row as either dialect returns it, before `normalizeWorkflowRun`.
@@ -42,7 +44,7 @@ export type WorkflowRunRow = Omit<WorkflowRun, RawRunColumn> & {
   checkout_baseline: unknown;
   files_retired_at: string | Date | null;
   owner_seen_at?: string | Date | null;
-};
+} & Partial<Record<SettledEndColumn, unknown>>;
 
 /** A JSON object column as either dialect returns it (text or parsed); null otherwise. */
 export function parseJsonObject(raw: unknown): Record<string, unknown> | null {
@@ -114,7 +116,8 @@ export function warnMetadataReplaced(raw: unknown, row: Record<string, string>):
 
 /**
  * Normalize a workflow-run row from the database into a public `WorkflowRun`, keeping
- * any extra projected columns, without rewriting stored values. Metadata that is not a
+ * any extra projected columns but the settled marks (`settled-ends.ts`), which only the background
+ * passes read, without rewriting stored values. Metadata that is not a
  * JSON object (malformed text, JSON null or SQL NULL) reads as {}. Timestamp hydration
  * prevents raw SQLite strings reaching Date readers such as resolveWorkflowAdoption (#2845). The public conversation columns are projected from
  * the origin, so the compatibility anchor never leaves this module.
@@ -124,7 +127,7 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
 ): Omit<T, RawRunColumn | 'conversation_id' | 'parent_conversation_id' | 'user_id'> & WorkflowRun {
   const status = readWorkflowRunStatus(row.id, row.status);
   const origin = readWorkflowRunOrigin(row);
-  return {
+  const run = {
     ...row,
     status,
     metadata: normalizeMetadata(row.metadata, { workflowRunId: row.id }),
@@ -143,6 +146,9 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
     parent_conversation_id: origin?.parentConversationId ?? null,
     user_id: origin?.userId ?? null,
   };
+  delete run.tracker_settled_end;
+  delete run.push_settled_end;
+  return run;
 }
 
 export function readWorkflowRunOrigin(

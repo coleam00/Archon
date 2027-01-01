@@ -44,12 +44,16 @@ interface CountedTable {
  *
  * A run's `last_activity_at` (`updateWorkflowActivity`) and `owner_seen_at` (`recordOwnerSeen`)
  * change while it runs well. An item shows them only once its owner on another host was not seen
- * for a while, which no write announces: the host's observer finds it. When
+ * for a while, which no write announces: the host's observer finds it. Its settled marks
+ * (`../settled-ends.ts`) are the background passes' own and no item shows them. When
  * an awaited pull request was read, and how often it failed, changes on every read; what an item
  * shows of it changes with its other columns (`asks_since` when the failures need a person).
  */
 export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
-  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at', 'owner_seen_at'] },
+  {
+    table: 'remote_agent_workflow_runs',
+    ignores: ['last_activity_at', 'owner_seen_at', 'tracker_settled_end', 'push_settled_end'],
+  },
   { table: 'remote_agent_items' },
   { table: 'remote_agent_item_links' },
   { table: 'remote_agent_item_priorities' },

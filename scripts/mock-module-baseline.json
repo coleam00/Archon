@@ -663,7 +663,6 @@
       "listConversationDetachBlockers",
       "listDashboardRuns",
       "listDueWorkflowContinuations",
-      "listNotifiedTerminalRuns",
       "listWorkflowEventSignalCandidates",
       "listWorkflowRuns",
       "pauseWorkflowRunForWait",
