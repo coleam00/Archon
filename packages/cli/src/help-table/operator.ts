@@ -33,7 +33,7 @@ const userCommands: CommandHelp[] = [
 
 const eventList = operationEntry(
   'eventList',
-  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its attention rules with\ntheir last start and what waits for the next; its fire-only bindings with\ntheir command; and the watchers"
+  "List each project's event bindings: what each starts, how it is served, its last read and\nfault; its clock rules with their next and last time; its attention rules with\ntheir last start and how many open entries wait, not counting any the last start\nwas told of; its fire-only bindings with their command; and the watchers"
 );
 
 const eventCommands: CommandHelp[] = [

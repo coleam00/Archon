@@ -1,11 +1,11 @@
 /**
  * Conformance for attention rules on the SQL stores, run by the SQLite and PostgreSQL integration
  * tests: one start for everything new, whoever looks; none while a start of the rule is at work or
- * in its gap; none for the rule's own work or another project's; and nothing lost when a start is
- * refused. What one look makes of a list is `workflows/attention-rules.test.ts`.
+ * in its gap; none for the rule's own work, another project's or a removed rule; and nothing lost
+ * when a start is refused. What one look makes of a list is `workflows/attention-rules.test.ts`.
  */
-import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { expect, spyOn, test } from 'bun:test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -18,8 +18,10 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import { type AttentionRules, attentionRules } from '../workflows/attention-rules';
 import { placeClockFile } from '../workflows/clock-rules.test-fixture';
+import { fireBinding } from '../workflows/fire-binding';
 import { retryRefusedStart } from '../workflows/retry-start';
 import { createWorkflowHostStore } from '../workflows/sql-host';
 import { getTriggersPath, readWatchedBindings } from '../workflows/trigger-files';
@@ -43,8 +45,14 @@ interface At {
   starts(): Promise<number>;
   /** Prepare the rule's latest start, or that of `receiptId`: its run, claimed. */
   runIt(receiptId?: string): Promise<string>;
+  /** Look, and refuse the start that look records: its receipt. */
+  refuseNext(): Promise<string>;
   /** Start for a new question, and refuse that start: its receipt. */
   refuseOne(): Promise<string>;
+  /** Fire the rule by hand, which is told of nothing. */
+  fireByHand(): Promise<void>;
+  /** A run that says it runs while no process holds it: listed as `owner_lost`. */
+  loseOwner(): Promise<string>;
   /** An operator's retry of a refused start: the retry's receipt. */
   retry(receiptId: string): Promise<string>;
   /** A run of some workflow on item `item` that ends leaving one question. */
@@ -110,8 +118,7 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
             (await store.listStartReceipts(50)).filter(
               ({ sourceInstanceId }) => sourceInstanceId === 'look'
             ).length,
-          refuseOne: async () => {
-            await at.leaveAsk('one');
+          refuseNext: async () => {
             const [first] = (await at.look()).started;
             if (!first) throw new Error('Expected a start');
             const owned = { receiptId: first.receiptId, bindingId: 'look', ownerId: 'owner' };
@@ -123,6 +130,25 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
             });
             expect((await latest()).bindings[0]?.status).toBe('rejected');
             return first.receiptId;
+          },
+          refuseOne: async () => {
+            await at.leaveAsk('one');
+            return at.refuseNext();
+          },
+          fireByHand: async () => {
+            const [rule] = (await readWatchedBindings(getTriggersPath())).attention;
+            if (!rule) throw new Error('Expected the rule');
+            const { file, config } = rule;
+            await fireBinding(host, { file, config, eventInputs: undefined, caller: null });
+          },
+          loseOwner: async () => {
+            const run = await store.createWorkflowRun({
+              workflow_name: 'plan',
+              user_message: '',
+              codebase_id: CONFORMANCE_CODEBASE_ID,
+            });
+            await store.claimPendingWorkflowRun(run.id);
+            return run.id;
           },
           retry: async receiptId => {
             const retried = await retryRefusedStart(
@@ -383,6 +409,106 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
         ['ask', 'two'],
       ]);
       expect(await starts()).toBe(2);
+    }
+  );
+
+  attentionRule(
+    'what a refused start was told of starts the rule later, when only another machine lists it now',
+    async ({ harness: { store }, retry, ...at }) => {
+      const { addRule, look, told, starts, runIt, leaveAsk, refuseNext, loseOwner } = at;
+      await addRule();
+      await look();
+      const lost = await loseOwner();
+      const refused = await refuseNext();
+      expect(await told()).toMatchObject([{ kind: 'owner_lost', ref: lost }]);
+
+      // This process as the other machine: the entry was listed elsewhere, and it cannot see it.
+      const memory = await store.readAttentionRule('look');
+      if (memory === null) throw new Error('Expected a memory');
+      const entries = memory.entries.map(entry => ({ ...entry, host: 'elsewhere' }));
+      expect(await store.saveAttentionRule('look', memory.revision, { ...memory, entries })).toBe(
+        true
+      );
+      const owner = await startRunLiveOwner(lost);
+      try {
+        await leaveAsk('two');
+        expect((await look(later(2 * HOUR))).started).toMatchObject([{ changes: 1 }]);
+        expect(await told()).toMatchObject([{ kind: 'ask', item: 'two' }]);
+      } finally {
+        await owner.close();
+      }
+      // The next start took it over, so a retry cannot tell of it a second time.
+      await expect(retry(refused)).rejects.toThrow();
+
+      // The machine that lists it looks again.
+      await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
+      expect((await look(later(2 * HOUR))).started).toMatchObject([{ changes: 1 }]);
+      expect(await told()).toMatchObject([{ kind: 'owner_lost', ref: lost }]);
+      await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
+      expect((await look(later(2 * HOUR))).started).toEqual([]);
+      expect(await starts()).toBe(3);
+    }
+  );
+
+  attentionRule(
+    'what a refused start was told of starts the rule later, when its run did not read meanwhile',
+    async ({ harness: { store, db }, ...at }) => {
+      const { addRule, look, told, runIt, leaveAsk, refuseNext, loseOwner } = at;
+      const setOrigin = (origin: string | null) =>
+        db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [origin, lost]);
+      await addRule();
+      await look();
+      const lost = await loseOwner();
+      await refuseNext();
+
+      await setOrigin(JSON.stringify({ conversationId: 7 }));
+      await leaveAsk('two');
+      expect(await look(later(2 * HOUR))).toMatchObject({
+        started: [{ changes: 1 }],
+        failures: [],
+      });
+      expect(await told()).toMatchObject([{ kind: 'ask', item: 'two' }]);
+
+      await setOrigin(null);
+      await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
+      expect((await look(later(2 * HOUR))).started).toMatchObject([{ changes: 1 }]);
+      expect(await told()).toMatchObject([{ kind: 'owner_lost', ref: lost }]);
+    }
+  );
+
+  attentionRule(
+    'a fire by hand that replaces a refused start settles nothing it was told of',
+    async ({ addRule, look, told, refuseOne, fireByHand }) => {
+      await addRule();
+      await look();
+      await refuseOne();
+      await fireByHand();
+      expect((await look(later(2 * HOUR))).started).toMatchObject([{ changes: 1 }]);
+      expect(await told()).toMatchObject([{ kind: 'ask', item: 'one' }]);
+    }
+  );
+
+  attentionRule(
+    'a rule removed while a look at it is under way starts nothing',
+    async ({ harness: { store }, addRule, rules, starts, leaveAsk }) => {
+      await addRule();
+      const following = await rules();
+      await following.look();
+      await leaveAsk('one');
+      // The look stores what waits before it decides on a start: the file goes right then.
+      const save = store.saveAttentionRule.bind(store);
+      const saving = spyOn(store, 'saveAttentionRule').mockImplementation(async (...args) => {
+        const saved = await save(...args);
+        await rm(join(getTriggersPath(), 'look.json'));
+        return saved;
+      });
+      try {
+        expect(await following.look()).toEqual({ started: [], failures: [], news: [] });
+        expect(saving).toHaveBeenCalledTimes(1);
+      } finally {
+        saving.mockRestore();
+      }
+      expect(await starts()).toBe(0);
     }
   );
 

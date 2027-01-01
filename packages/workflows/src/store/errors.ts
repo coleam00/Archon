@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { hostname } from 'node:os';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
 import { restartFrom } from '../schemas/restart-from';
 import { START_AGAIN_WITH } from '../run-failed-text';
@@ -362,10 +363,15 @@ export class ResumeOutcomeUnknownError extends Error {
   }
 }
 
+/** Why a directory that was not found may still exist, and what continues the run then. */
+export const CHECKOUT_MAY_BE_ELSEWHERE =
+  'The directory may be on another host or on a disk that is not mounted: a resume, or the wake pass of a due wait, continues the run where the directory exists.';
+
 /**
- * A resume refused a run whose working path does not exist on this host. Unlike
- * `ResumeCheckoutReleasedError`, no record says it was removed: the directory is simply gone.
- * Nothing was written and the run keeps `status`.
+ * A resume refused a run whose working path is not a directory on this host. Unlike
+ * `ResumeCheckoutReleasedError`, no record says it was removed. Nothing was written and the run
+ * keeps `status`. A wake pass stores the message on the run, where another host may read it, so
+ * it names this one.
  */
 export class ResumeCheckoutMissingError extends Error {
   public readonly runId: string;
@@ -377,8 +383,8 @@ export class ResumeCheckoutMissingError extends Error {
     public readonly path: string
   ) {
     super(
-      `Run ${run.id} cannot resume: its working path no longer exists: ${path}. It stays ${run.status}. ` +
-        checkoutGoneAdvice(run)
+      `Run ${run.id} cannot resume: its working directory does not exist on host ${hostname()}: ${path}. It stays ${run.status}. ` +
+        `${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run)}`
     );
     this.name = 'ResumeCheckoutMissingError';
     this.runId = run.id;
@@ -390,21 +396,19 @@ export class ResumeCheckoutMissingError extends Error {
 type CheckoutRun = GoneCheckoutRun & Pick<WorkflowRun, 'working_path'>;
 
 /**
- * The refusal of a resume of `run` when its recorded working path is gone from this host, or
- * undefined. Only absence refuses; any other stat failure (a permission error, a symlink loop)
- * is the operator's to fix and is thrown as it is.
+ * The refusal of a resume of `run` when its recorded working path is not a directory on this
+ * host, or undefined. Any stat failure but absence (a permission error, a symlink loop) is the
+ * operator's to fix and is thrown as it is.
  */
 export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingError | undefined {
-  if (!run.working_path || existsSync(run.working_path)) return undefined;
-  // `existsSync` is false for any failure; only a stat tells absence from a denied read.
+  if (!run.working_path) return undefined;
   try {
-    statSync(run.working_path);
-    return undefined;
+    if (statSync(run.working_path).isDirectory()) return undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    return new ResumeCheckoutMissingError(run, run.working_path);
   }
+  return new ResumeCheckoutMissingError(run, run.working_path);
 }
 
 /** Refuse to resume `run` when {@link missingResumeCheckout} does, before anything claims it. */

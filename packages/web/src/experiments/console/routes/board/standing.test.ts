@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../../skills/items';
 import { itemStartWait } from '../../lib/start-wait';
+import { CANNOT_CONTINUE_LABEL } from '../../primitives/run';
 import { decisionReason, stageAt, startHolder, stateChip } from './standing';
 
 const STAGES = ['plan', 'build'].map(workflow => ({ name: `acme/flow:${workflow}`, workflow }));
@@ -148,7 +149,7 @@ test('a cancelled run says it was cancelled, not that it ended', () => {
 
 test('an item whose run no host continues says what the server says about it', () => {
   const cause = 'the worktree it runs in was removed';
-  for (const reason of ['continuation_given_up', 'requirement_unmet', 'checkout_unlinked'])
+  for (const reason of Object.keys(CANNOT_CONTINUE_LABEL))
     expect(reasonFor({ kind: 'unreadable', reason, cause, run: { id: 'r1' } })).toBe(
       `build cannot continue: ${cause}`
     );

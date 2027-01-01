@@ -5,7 +5,8 @@
  * A look reads the list, compares it with what the rule remembers (`IAttentionRuleStore`) and
  * records one start for everything that waits, unless a start of the rule is still at work or its
  * gap is not over. What the rule remembers is written against the revision it was read at, and a
- * start in the same write, so two processes that see one change record one start.
+ * start in the same write, so two processes that see one change record one start. The rule's file is
+ * read again just before, so a rule removed since the process read it starts nothing.
  *
  * Nothing polls: a process looks when the attention signal moved or a gap ended, and with no rule to
  * follow it holds no subscription and never reads the list.
@@ -57,7 +58,7 @@ import { registeredProjectForPath } from '../services/codebase-checkout-resolver
 import { failureNews, type RulePass } from './clock-pass';
 import { fireBinding } from './fire-binding';
 import type { WorkflowHost } from './host-store';
-import type { AttentionBinding } from './trigger-files';
+import { type AttentionBinding, getTriggersPath, readWatchedBindings } from './trigger-files';
 
 /** An open attention item of a rule's project, as a look sees it. */
 export interface OpenItem {
@@ -171,6 +172,17 @@ export function rememberedAfter(
   };
 }
 
+/** The entries as a start is owed for them: what one that never ran was told of waits again. */
+export function owedAfter(
+  entries: readonly AttentionRuleEntry[],
+  latest: LatestStart
+): readonly AttentionRuleEntry[] {
+  if (latest !== 'never_ran') return entries;
+  return entries.map(entry =>
+    entry.standing === 'handed' ? { ...entry, standing: 'waiting' } : entry
+  );
+}
+
 /** The entries once a start was told of `told`: what the start before it was told of is settled. */
 export function handed(
   entries: readonly AttentionRuleEntry[],
@@ -223,19 +235,22 @@ type LatestStart = 'at_work' | 'never_ran' | 'over';
 /** How a start stands by its record alone; `admitted` is for its run to say. */
 function recordedStanding({
   withdrawn,
+  replaced,
   requestStatus,
   status,
 }: StartBindingInspection): LatestStart | 'admitted' {
   if (withdrawn) return 'over';
-  if (requestStatus === 'skipped' || status === 'rejected') return 'never_ran';
+  if (replaced !== undefined || requestStatus === 'skipped' || status === 'rejected')
+    return 'never_ran';
   if (requestStatus === 'queued' || OWED_START_BINDING_STATUSES.includes(status)) return 'at_work';
   return 'admitted';
 }
 
 /**
  * How the rule's latest start stands: `at_work` while it, or any run of the rule, waits or runs;
- * `never_ran` when it was refused and nobody withdrew it; else `over`. Throws when the start or its
- * run does not read, since it may still be at work.
+ * `never_ran` when it was refused and nobody withdrew it, also once a fire by hand replaced it, which
+ * was told of nothing; else `over`. Throws when the start or its run does not read, since it may
+ * still be at work.
  */
 async function latestStart(
   rule: RunTimer,
@@ -282,6 +297,16 @@ interface RuleState {
   memory: AttentionRuleMemory | null;
 }
 
+/** What makes two reads of a trigger file the same rule. */
+const ruleIdentity = ({ file, since, config }: AttentionBinding): string =>
+  JSON.stringify([file, since, config]);
+
+/** Whether the triggers directory still holds `rule` as the process read it. */
+async function isStillThere(rule: AttentionBinding): Promise<boolean> {
+  const { attention } = await readWatchedBindings(getTriggersPath());
+  return attention.some(read => ruleIdentity(read) === ruleIdentity(rule));
+}
+
 /** One rule's look: the start it recorded, or when to look again with nothing moved. */
 async function lookAt(
   host: LookHost,
@@ -309,18 +334,19 @@ async function lookAt(
   });
   // Saved apart from the start, so what waits is kept whatever becomes of it.
   const revision = await remember(rule.sourceInstanceId, memory, after, store);
-  // What a start that never ran was told of waits too, but is not stored so: a retry or a
-  // withdrawal of that start still settles it.
-  const owed = after.entries.filter(
-    ({ standing }) => standing === 'waiting' || (standing === 'handed' && latest === 'never_ran')
-  );
-  const waiting = listed.filter(({ entry }) => owed.some(names(entry)));
+  // Stored only with the next start: until then a retry or a withdrawal of a start that never ran
+  // still settles what it was told of.
+  const owed = owedAfter(after.entries, latest);
+  const owedNow = owed.filter(({ standing }) => standing === 'waiting');
+  const waiting = listed.filter(({ entry }) => owedNow.some(names(entry)));
   if (waiting.length === 0 || latest === 'at_work') return {};
   const gapMs = rule.attention.minIntervalSeconds * 1000;
   const gapEnds = lastStart === null ? 0 : Date.parse(lastStart.at) + gapMs;
   if (gapEnds > now.getTime()) return { againAt: gapEnds };
+  // By time, since a file that only failed to read for a moment reads as before and wakes nobody.
+  if (!(await isStillThere(rule))) return { againAt: now.getTime() + ATTENTION_RETRY_MS };
   const entries = handed(
-    after.entries,
+    owed,
     waiting.map(({ entry }) => entry)
   );
   const told = waiting.map(({ change }) => change);
@@ -378,7 +404,7 @@ async function lookReads(
   return { list, unfinished, claimOf: id => claims.get(id) ?? null, now };
 }
 
-/** How long after a look that failed the next one comes, when attention does not move before. */
+/** How long after a look that failed, or did not find its rule, the next one comes at the latest. */
 export const ATTENTION_RETRY_MS = 60_000;
 
 /** The attention rules one process follows. */
@@ -473,7 +499,7 @@ export async function attentionRules(
   return {
     follow: read => {
       const mine = read.filter(({ binding }) => drains(binding.hostId));
-      const now = JSON.stringify(mine.map(({ file, since, config }) => [file, since, config]));
+      const now = JSON.stringify(mine.map(ruleIdentity));
       if (now === followed) return;
       rules = mine;
       followed = now;

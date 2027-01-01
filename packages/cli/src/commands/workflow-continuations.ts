@@ -1,7 +1,6 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { stat } from 'node:fs/promises';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
@@ -71,17 +70,6 @@ async function admit(
           kind: 'unavailable',
           reason: `CLI cannot deliver results to '${origin}'; use its server host`,
         };
-      }
-      let workingPathError: string | undefined;
-      try {
-        if (!freshRun.working_path || !(await stat(freshRun.working_path)).isDirectory()) {
-          workingPathError = 'recorded working path is not a directory';
-        }
-      } catch (error) {
-        workingPathError = `recorded working path is unavailable: ${errorMessage(error)}`;
-      }
-      if (workingPathError) {
-        return { kind: 'unavailable', reason: workingPathError };
       }
       return {
         kind: 'ready',

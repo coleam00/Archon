@@ -95,6 +95,7 @@ For one Claude node, use `maxBudgetUsd` on the node.
 - Files that nodes changed in the worktree are still there.
 - A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.
+- A run whose directory does not exist on this machine is not resumed either, and stays as it was. It may be on another machine, or on a disk that is not mounted. If a wake pass found a paused run like that, `archon workflow attention` lists it with the path. Put the directory back, and a later wake continues the run. If it is gone for good, end the run with `archon workflow abandon --run <run-id>` and start it again with `archon workflow restart --run <run-id>`.
 - When a failed run cannot be resumed, `archon workflow get`, `archon workflow attention` and the run's page in the console say why and what to do instead. The page has a **Restart** button when a restart is the way on.
 - A cancelled or abandoned run cannot resume. `archon workflow restart --run <run-id>` starts a new run from its record.
 
