@@ -500,7 +500,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ...failed,
     ...failedRunAdvice(runId, failure, item.restart, [
       // A start by hand does not read the pull request's head the run was on.
-      ...(item.restart === 'record'
+      ...(item.restart !== 'binding' && item.restart !== 'operator'
         ? [
             `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} ${projectFlag(item)} --supersedes ${runId} --input <name>=<value>`)}`,
           ]

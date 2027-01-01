@@ -50,6 +50,7 @@ describe('storeFailure', () => {
     new ResumeCheckoutHeldError('run-1', 'failed', 'run-2'),
     new ResumeCheckoutReleasedError(
       { id: 'run-1', status: 'failed', parent_run_id: null, metadata: {} },
+      undefined,
       true
     ),
   ])('passes $name through unchanged and unlogged', passed => {

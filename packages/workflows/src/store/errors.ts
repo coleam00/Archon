@@ -5,9 +5,11 @@ import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
-import { restartFrom } from '../schemas/restart-from';
-import { START_AGAIN_WITH } from '../run-failed-text';
+import { readParentRecord } from '../item-of-run';
+import { startAgainOf, type RunRecord } from '../schemas/restart-from';
+import { startWorkAgainWith } from '../run-failed-text';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
+import type { IWorkflowStore } from '../store';
 
 /**
  * A write refused because the run is missing or not in the state the write needs. Nothing was
@@ -220,52 +222,106 @@ const abandonStep = (runId: string): string =>
 const restartStep = (runId: string): string =>
   `runRestart (on the CLI: \`${restartRunCommand(runId)}\`)`;
 
-/** What the advice for a gone checkout reads of a run. */
-type GoneCheckoutRun = Pick<WorkflowRun, 'id' | 'status' | 'parent_run_id' | 'metadata'>;
+/** What the advice for a run that cannot resume reads of it. */
+type StartAgainRun = Pick<WorkflowRun, 'id' | 'status' | 'parent_run_id' | 'metadata'>;
 
-/**
- * The restart `checkoutGoneAdvice` names for a run: its own, or for a sub-run its parent's, which
- * is ended first (the advice says so). Never the sub-run's own: alone it runs outside its parent.
- * None for a run that does not start again from its record (`restartFrom`).
- */
-const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
-  run.parent_run_id === null && restartFrom(run) !== 'record'
-    ? undefined
-    : restartRunCommand(run.parent_run_id ?? run.id);
+/** How work is started again, and the restart command the text names, if any. */
+export interface StartAgainAdvice {
+  text: string;
+  restartCommand?: string;
+}
 
 /** What to do with `run` once its checkout is gone ({@link startAgainAdvice}). */
 export const checkoutGoneAdvice = (
-  run: GoneCheckoutRun,
+  run: StartAgainRun,
+  parent: RunRecord | undefined,
   options?: { commands?: boolean }
-): string => startAgainAdvice(run, 'If the checkout is gone', options);
+): StartAgainAdvice => startAgainAdvice(run, parent, 'If the checkout is gone', options);
 
 /**
- * How to start the work of `run`, which cannot resume, again when `condition` holds ("If ...").
- * A `workflow:` sub-run restarted alone would run outside its parent, and a resumed parent does not move it: it
- * waits on a paused child again, and a failed child meets the same refusal. So the parent is
- * ended and restarted. A run on a pull request's head is started again by what started it.
+ * How to start the work of `run`, which cannot resume, again when `condition` holds ("If ..."), by
+ * the rule the restart decides by (`startAgainOf`). `parent` is the record of a sub-run's parent
+ * (`readParentRecord`), undefined when it was not read: a resumed parent does not move the sub-run,
+ * since it waits on a paused child again, and a failed child meets the same refusal.
  * Without `commands` its end and restart steps name no operation or command, and the parent is
  * named by its id.
  */
 export function startAgainAdvice(
-  run: GoneCheckoutRun,
+  run: StartAgainRun,
+  parent: RunRecord | undefined,
   condition: string,
   { commands = true }: { commands?: boolean } = {}
-): string {
-  const { id: runId, status, parent_run_id: parentRunId } = run;
-  const by = (step: string): string => (commands ? ` with ${step}` : '');
-  if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. ${condition}, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
-  const restart = restartFrom(run);
-  if (restart !== 'record') {
-    const again = `start its work again with ${START_AGAIN_WITH[restart]}`;
-    return status === 'failed'
-      ? `${condition}, ${again}`
-      : `${condition}, end it${by(abandonStep(runId))}, then ${again}`;
+): StartAgainAdvice {
+  const { id: runId, status } = run;
+  const by = stepWording(commands);
+  const end = status === 'failed' ? '' : `end it${by(abandonStep(runId))}, then `;
+  const again = startAgainOf(run);
+  switch (again.from) {
+    case 'parent': {
+      const { text, ...restart } = parentStartAgain(again.parentRunId, parent, { commands });
+      return {
+        text:
+          again.parentRunId === null
+            ? `It is a workflow: sub-run, and is not restarted alone. ${condition}, ${end}${text}`
+            : `It is a workflow: sub-run, and resuming its parent does not continue it. ${condition}, ${text}`,
+        ...restart,
+      };
+    }
+    case 'record':
+      return {
+        text: `${condition}, ${end}start ${status === 'failed' ? 'the run' : 'it'} again from its record${by(restartStep(runId))}`,
+        restartCommand: restartRunCommand(runId),
+      };
+    case 'binding':
+    case 'operator':
+    case 'superseding_run':
+      return { text: `${condition}, ${end}${startWorkAgainWith(again.from)}` };
   }
-  return status === 'failed'
-    ? `${condition}, start the run again from its record${by(restartStep(runId))}`
-    : `${condition}, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
+}
+
+const stepWording =
+  (commands: boolean) =>
+  (step: string): string =>
+    commands ? ` with ${step}` : '';
+
+/**
+ * How the work of a sub-run is started again through its parent `parentRunId`, null once that was
+ * deleted, as a clause. `restartCommand` is the parent's, set only when the record of the parent
+ * lets it be restarted.
+ */
+export function parentStartAgain(
+  parentRunId: string | null,
+  parent: RunRecord | undefined,
+  { commands = true }: { commands?: boolean } = {}
+): StartAgainAdvice {
+  if (parentRunId === null)
+    return {
+      text: 'start the work again from the top run if one is left, or as a new run, since its parent was deleted',
+    };
+  const by = stepWording(commands);
+  const named = commands ? '' : ` (run ${parentRunId})`;
+  const end = `end the parent${named}${by(abandonStep(parentRunId))}`;
+  const top = 'if the parent is a sub-run too, do this with the top run';
+  if (parent === undefined)
+    return {
+      text: `${end}, which names its restart when its record allows one; otherwise start its work again as it was first started (the record was not read here; ${top})`,
+    };
+  const again = startAgainOf(parent);
+  switch (again.from) {
+    case 'record':
+      return {
+        text: `${end}, then start it again from its record${by(restartStep(parentRunId))} (${top})`,
+        restartCommand: restartRunCommand(parentRunId),
+      };
+    case 'binding':
+    case 'operator':
+    case 'superseding_run':
+      return { text: `${end}, unless it has ended, then ${startWorkAgainWith(again.from)}` };
+    case 'parent':
+      return {
+        text: `end the top run and start its work again, since the parent (run ${parentRunId}) is a sub-run too`,
+      };
+  }
 }
 
 /**
@@ -282,25 +338,27 @@ export function startAgainAdvice(
 export class ResumeCheckoutReleasedError extends Error {
   public readonly runId: string;
   public readonly status: WorkflowRunStatus;
-  /** The restart the message names, if any (`goneCheckoutRestart`). */
+  /** The restart the message names, if any. */
   public readonly restartCommand: string | undefined;
 
   constructor(
-    run: GoneCheckoutRun,
+    run: StartAgainRun,
+    parent: RunRecord | undefined,
     public readonly gone: boolean
   ) {
     const { id: runId, status } = run;
+    const advice = checkoutGoneAdvice(run, parent);
     super(
       (gone
         ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
         : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
           'Resuming again can work if the removal fails and leaves its checkout in place. ') +
-        checkoutGoneAdvice(run)
+        advice.text
     );
     this.name = 'ResumeCheckoutReleasedError';
     this.runId = runId;
     this.status = status;
-    this.restartCommand = goneCheckoutRestart(run);
+    this.restartCommand = advice.restartCommand;
   }
 }
 
@@ -379,41 +437,50 @@ export class ResumeCheckoutMissingError extends Error {
   public readonly restartCommand: string | undefined;
 
   constructor(
-    run: GoneCheckoutRun,
+    run: StartAgainRun,
+    parent: RunRecord | undefined,
     public readonly path: string
   ) {
+    const advice = checkoutGoneAdvice(run, parent);
     super(
       `Run ${run.id} cannot resume: its working directory does not exist on host ${hostname()}: ${path}. It stays ${run.status}. ` +
-        `${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run)}`
+        `${CHECKOUT_MAY_BE_ELSEWHERE} ${advice.text}`
     );
     this.name = 'ResumeCheckoutMissingError';
     this.runId = run.id;
-    this.restartCommand = goneCheckoutRestart(run);
+    this.restartCommand = advice.restartCommand;
   }
 }
 
-/** What {@link missingResumeCheckout} reads of a run. */
-type CheckoutRun = GoneCheckoutRun & Pick<WorkflowRun, 'working_path'>;
-
 /**
- * The refusal of a resume of `run` when its recorded working path is not a directory on this
- * host, or undefined. Any stat failure but absence (a permission error, a symlink loop) is the
- * operator's to fix and is thrown as it is.
+ * Whether the recorded working path of `run` is not a directory on this host. Any stat failure but
+ * absence (a permission error, a symlink loop) is the operator's to fix and is thrown as it is.
  */
-export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingError | undefined {
-  if (!run.working_path) return undefined;
+export function isResumeCheckoutMissing(run: Pick<WorkflowRun, 'working_path'>): boolean {
+  if (!run.working_path) return false;
   try {
-    if (statSync(run.working_path).isDirectory()) return undefined;
+    return !statSync(run.working_path).isDirectory();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    return true;
   }
-  return new ResumeCheckoutMissingError(run, run.working_path);
+}
+
+/** The refusal of a resume of `run` when {@link isResumeCheckoutMissing}, or undefined. */
+export async function missingResumeCheckout(
+  store: Pick<IWorkflowStore, 'getWorkflowRun'>,
+  run: StartAgainRun & Pick<WorkflowRun, 'working_path'>
+): Promise<ResumeCheckoutMissingError | undefined> {
+  if (!run.working_path || !isResumeCheckoutMissing(run)) return undefined;
+  return new ResumeCheckoutMissingError(run, await readParentRecord(store, run), run.working_path);
 }
 
 /** Refuse to resume `run` when {@link missingResumeCheckout} does, before anything claims it. */
-export function assertResumeCheckoutExists(run: CheckoutRun): void {
-  const missing = missingResumeCheckout(run);
+export async function assertResumeCheckoutExists(
+  ...resume: Parameters<typeof missingResumeCheckout>
+): Promise<void> {
+  const missing = await missingResumeCheckout(...resume);
   if (missing) throw missing;
 }
 

@@ -561,8 +561,8 @@ export interface StoppedEntry extends EntryFacts {
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
    * The stop offers restarting its run (`restartable` on the item): it failed with a known
-   * outcome, or a restart of it was refused, and it did not run on a pull request's head. Its
-   * text names `archon workflow restart` then.
+   * outcome, or a restart of it was refused, and its record allows a restart. Its text names
+   * `archon workflow restart` then.
    */
   restartable: boolean;
   /**
@@ -584,6 +584,7 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   /** Whether the run can be resumed (`failed.resumeRefusal` is null on the item). */
   resumable: boolean;
+  /** Absent for a run nothing starts again from its record or its trigger. */
   restart: RunFailedItem['restart'];
   /** The timer whose failures these are, with how many are open; absent for any other run. */
   timer: RunFailedItem['timer'];

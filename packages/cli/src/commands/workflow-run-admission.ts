@@ -111,7 +111,7 @@ async function locateContinuation(request: OwnedRunRequest): Promise<{
   await assertInheritedWorkflowCodebase(host, continuationRun.codebase_id);
   // Before anything reads the run's checkout: codebase resolution on a removed
   // worktree fails with a raw git error that reads as a database fault.
-  assertResumeCheckoutExists(continuationRun);
+  await assertResumeCheckoutExists(host.deps.store, continuationRun);
   const continuation = await resolveContinuationWorkflow(host.deps, continuationRun, cwd);
   return { continuationRun, continuation };
 }

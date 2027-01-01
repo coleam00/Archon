@@ -8,7 +8,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './d
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
-import type { RestartFrom } from './schemas/restart-from';
+import type { RestartFrom, StartAgain } from './schemas/restart-from';
 import type { OpenRestart, RunRepair } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
@@ -68,20 +68,36 @@ const raiseEach = (
     )
     .join(' and ');
 
+/** What starts a top-level run again when its record does not (`startAgainOf`). */
+export type NotFromRecord = Exclude<StartAgain['from'], 'record' | 'parent'>;
+
 const ON_HEAD = "it ran on a pull request's head, which a restart from its record cannot read";
 
+/** Why a restart from a run's record is refused. */
+const WHY_NOT_FROM_RECORD: Record<NotFromRecord, string> = {
+  binding: ON_HEAD,
+  operator: ON_HEAD,
+  superseding_run:
+    'its recorded workflow source cannot be read, so a restart from its record is refused',
+};
+
 /**
- * What starts a run again that `restartFrom` does not start from its record, to follow "with". The
+ * What starts a run again that `startAgainOf` does not start from its record, to follow "with". The
  * record of an operator's start does not say whether a comment or a direct call made it.
  */
-export const START_AGAIN_WITH: Record<Exclude<RestartFrom, 'record'>, string> = {
+export const START_AGAIN_WITH: Record<NotFromRecord, string> = {
   binding: 'a new event its binding matches',
   operator:
     'a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest)',
+  superseding_run: 'a new run of its workflow that supersedes it (runStart with supersedes)',
 };
 
-const startAgainOnHead = (restart: Exclude<RestartFrom, 'record'>, run = 'it'): string =>
-  `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${ON_HEAD}`;
+/** The same as a clause for a run that cannot resume. */
+export const startWorkAgainWith = (from: NotFromRecord): string =>
+  `start its work again with ${START_AGAIN_WITH[from]}${from === 'superseding_run' ? `: ${WHY_NOT_FROM_RECORD[from]}` : ''}`;
+
+const startAgainText = (from: NotFromRecord, run = 'it'): string =>
+  `start ${run} again with ${START_AGAIN_WITH[from]}, ${RESTART_REPEATS}: ${WHY_NOT_FROM_RECORD[from]}`;
 
 /** Whether a failed run can be resumed, and its children's used-up limits (`readFailedResume`). */
 export type FailedResume = Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>;
@@ -133,8 +149,8 @@ const waysToClear = (ways: readonly string[]): string[] =>
 export function failedRunAdvice(
   runId: string,
   resume: FailedResume,
-  /** Where it is started again (`restartFrom`). */
-  restart: RestartFrom,
+  /** Where it is started again (`restartValueOf`); undefined when its source record does not read. */
+  restart: RestartFrom | undefined,
   others: readonly string[],
   {
     run = 'it',
@@ -143,18 +159,20 @@ export function failedRunAdvice(
     /** What the advice calls the run: an entry that stands for several names the newest. */
     run?: string;
     /**
-     * The run is on no item, so a new run that is not a restart from its record is other work and
-     * does not close this entry.
+     * The run is on no item, so a new run that neither restarts nor supersedes it is other work
+     * and does not close this entry.
      */
     separate?: boolean;
   } = {}
 ): string[] {
+  const from = restart ?? 'superseding_run';
+  const unlinked = separate && from !== 'record' && from !== 'superseding_run' ? from : undefined;
   const again =
-    restart === 'record'
+    from === 'record'
       ? `start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : separate
-        ? undefined
-        : startAgainOnHead(restart, run);
+      : unlinked === undefined
+        ? startAgainText(from, run)
+        : undefined;
   const ways = [
     ...(resume.resumeRefusal === null ? [resumeText(runId, resume, run)] : []),
     ...(again === undefined ? [] : [`${raiseFirst(resume)}${again}`]),
@@ -163,11 +181,11 @@ export function failedRunAdvice(
   return [
     ...limitsAndRefusal(resume),
     ...waysToClear(ways),
-    ...(separate && restart !== 'record'
-      ? [
-          `${ON_HEAD}; ${raiseFirst(resume)}${START_AGAIN_WITH[restart]} does its work again and leaves this listed`,
-        ]
-      : []),
+    ...(unlinked === undefined
+      ? []
+      : [
+          `${WHY_NOT_FROM_RECORD[unlinked]}; ${raiseFirst(resume)}${START_AGAIN_WITH[unlinked]} does its work again and leaves this listed`,
+        ]),
   ];
 }
 
@@ -195,8 +213,8 @@ export type FailedRunWay =
   | { way: 'closed' }
   /** Run `runId` did its work again and failed too, so what is left is that run's. */
   | { way: 'carried_on'; runId: string }
-  /** `separate` as `failedRunAdvice` takes it. */
-  | { way: 'start_again'; restart: RestartFrom; separate: boolean };
+  /** `restart` and `separate` as `failedRunAdvice` takes them. */
+  | { way: 'start_again'; restart: RestartFrom | undefined; separate: boolean };
 
 /** Whether a failed run can be resumed, and how its work goes on. */
 export interface FailedRunWayOn {
@@ -270,11 +288,11 @@ export function failedRunWayOnLines(
   }
 }
 
-/** What starts a cancelled run again: no resume takes one. */
-export const restartCancelledText = (runId: string, restart: RestartFrom): string =>
+/** What starts a cancelled top-level run again (`restartValueOf`): no resume takes one. */
+export const restartCancelledText = (runId: string, restart: RestartFrom | undefined): string =>
   restart === 'record'
     ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-    : startAgainOnHead(restart);
+    : startAgainText(restart ?? 'superseding_run');
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at

@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
+import { readParentRecord } from '../item-of-run';
 import type { IWorkflowStore } from '../store';
 import {
   movedCheckoutRefusal,
@@ -92,7 +93,11 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run, true)
+      ? new ResumeCheckoutReleasedError(
+          run,
+          await readParentRecord({ getWorkflowRun: id => readRun(root, id) }, run),
+          true
+        )
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,

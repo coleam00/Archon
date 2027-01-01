@@ -226,10 +226,11 @@ export async function definitionsStartCommit(
     remoteIdentity,
   });
   if (branch !== definitions.branch)
+    // A resource start, the only run this reads, is top-level, so it has no parent to read.
     throw new BaseChangedRefusedError(
       `Run '${run.id}' read its definitions from ${baseRefName(definitions)}, ` +
         `but its base is now '${branch}', so it was not started. ` +
-        (restartRefusalOf(run)?.message ??
+        (restartRefusalOf(run, undefined)?.message ??
           `Start it again on its current base: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}`)
     );
   return { commit: definitions.commit, branch: toBranchName(definitions.branch) };
