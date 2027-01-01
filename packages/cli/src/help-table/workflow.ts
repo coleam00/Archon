@@ -1,4 +1,5 @@
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { STATUS_PAGE } from '../utils/status-page';
 import { inputFlagRows, OPERATION_FLAG_ROWS, operationEntry } from './options';
 import type { HelpGroup } from './types';
 
@@ -62,8 +63,12 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status [--json]',
       description: 'Show running/paused workflows for this project',
-      prints:
-        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, the document of `workflow runs --json` for these runs, with ownerFilter, holds and\nheldStarts, and on each run notice, attentionItems, waits and unread',
+      prints: `each active run with its owner and what it waits for, after any holds and the starts they keep:
+the newest ${String(STATUS_PAGE)}, or with --lost every lost one;
+with --json, the document of \`workflow runs --json\` for these runs, with ownerFilter, holds and
+heldStarts, and on each run notice, attentionItems, waits and unread. When there are more runs,
+total counts them, next is not null, and the rest, with the same project or --all, is
+\`workflow runs --status running --status paused --after <next> --json\``,
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
     operationEntry(

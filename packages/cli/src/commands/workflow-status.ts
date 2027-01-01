@@ -29,6 +29,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
 import type { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
 import type { CliReaders } from '../utils/command-host';
+import { STATUS_PAGE } from '../utils/status-page';
 import { writeJsonLine } from '../utils/stdout';
 import { unreadableRunLines } from './run-list-text';
 import { printStatusRun } from './workflow-inspect';
@@ -58,9 +59,6 @@ export async function resolveStatusCodebase(
 
 /** The active runs `workflow status` lists, each with its row, and what the list says beside them. */
 export type ActiveRuns = Awaited<ReturnType<typeof readRunList>>;
-
-/** How many runs a page of `workflow status` holds. */
-const STATUS_PAGE = 50;
 
 /**
  * The running and paused runs of `projectId`, or of the install: the first page. With `lost`, every
