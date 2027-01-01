@@ -1,4 +1,3 @@
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import * as chatScope from '../workflow-scope';
 import {
   mockCreateWorkflowEvent,
@@ -10,7 +9,6 @@ import {
 } from '../test-support/workflow-command-harness';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { answered } from '../test-support/answered';
 import { workflowEventEmitCommand } from './workflow';
 import { getRun } from '../test-support/get-run';
@@ -18,7 +16,6 @@ import { workflowLogsCommand, workflowWaitCommand } from './workflow-query';
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
 import { resolveAttentionRunId, workflowAttentionCommand } from './workflow-attention';
-import { executeResumedRun } from './workflow-run-owned';
 import { commandHostOf } from '../utils/command-host';
 import type { CommandRefused } from '../utils/print-refusal';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
@@ -615,49 +612,5 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     expect(codebaseDb.findCodebaseByDefaultCwd).not.toHaveBeenCalled();
     expect(workflowDb.findWorkflowRunsByIdPrefix).not.toHaveBeenCalled();
     expect(code).toBe(2);
-  });
-});
-
-describe('executeResumedRun — continuation conversation lookup', () => {
-  it('refuses before opening a new conversation when the lookup fails', async () => {
-    const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    (
-      workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>
-    ).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'resume-thread' })],
-      errors: [],
-    });
-    (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      preCreatedRun: { id: 'run-prior', workflow_name: 'resume-thread' },
-      priorCompletedNodes: new Map([['node-a', 'done']]),
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-resume',
-      default_cwd: '/repo/root',
-      default_branch: 'develop',
-    });
-    (conversationDb.getConversationById as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('database busy')
-    );
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockClear();
-
-    await expect(
-      executeResumedRun(createTestWorkflowHost(), '/repo/root', 'resume-thread', 'go', {
-        continuationRun: makeContinuationRun({
-          id: 'run-prior',
-          working_path: null,
-          workflow_name: 'resume-thread',
-          conversation_id: 'conv-prior',
-          codebase_id: null,
-        }),
-      })
-    ).rejects.toThrow(
-      "Failed to load conversation 'conv-prior' for workflow run 'run-prior': database busy"
-    );
-    expect(conversationDb.getOrCreateConversation).not.toHaveBeenCalled();
   });
 });

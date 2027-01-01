@@ -50,7 +50,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `schedules`: timer definitions on Windows
 - `install.json`: the path and version of the installed `archon`
 - `telemetry-id`: the random id of anonymous telemetry
-- `tier-notice.json`: which notices were shown
+- `tier-notice.json`: which notices an earlier version showed
 - `update-check.json`: the last look for a newer release
 - `restores`: what `archon home restore` replaced; delete it when you no longer need it
 

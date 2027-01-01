@@ -12,10 +12,9 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { missingInputsText } from '@archon/workflows/workflow-inputs';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
-import { workflowDryRunCommand } from './workflow-run-owned';
+import { workflowDryRunCommand, type DryRunOptions } from './workflow-dry-run';
 import { dryRunDefinitions } from './workflow-run-definitions';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import type { WorkflowRunOptions } from './workflow-shared';
 
 /** `workflow dry-run` on `host`: the command builds its own host, so the test hands it this one. */
 async function dryRunOn(
@@ -23,7 +22,7 @@ async function dryRunOn(
   cwd: string,
   workflowName: string,
   message: string,
-  options: WorkflowRunOptions
+  options: DryRunOptions
 ): Promise<number> {
   const created = spyOn(workflowHost, 'createCliWorkflowHost').mockResolvedValue(host);
   try {
