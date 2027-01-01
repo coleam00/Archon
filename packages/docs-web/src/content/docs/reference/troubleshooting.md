@@ -45,6 +45,8 @@ assistants:
 
 `CLAUDE_BIN_PATH` and `CODEX_BIN_PATH` do the same. A wrong path there is an error. Archon does not go on searching.
 
+On Windows, Archon does not start the `codex.cmd` that npm installs. Install Codex with [OpenAI's installer](/getting-started/agents/#codex).
+
 **The provider plugin has the wrong version.** Each provider is a plugin that must match Archon's version. After you update Archon by any other way than `archon update`, add them again: `archon provider add claude codex`.
 
 ## Claude uses the wrong account
