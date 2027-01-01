@@ -39,7 +39,7 @@ import {
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { isCheckoutGuarded } from './checkout-guard';
+import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
@@ -102,8 +102,7 @@ async function runLayer(
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in
   // it may write: the writer still sees its own write and fails, and a sibling
   // whose window overlapped fails with it, its error naming the siblings.
-  const guardedCount = layer.filter(isCheckoutGuarded).length;
-  const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
+  const serializeLayer = hasMixedCheckoutGuards(layer);
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.

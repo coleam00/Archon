@@ -4,6 +4,7 @@ import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { writeArtifactFile } from '../artifact-writes';
 import { writeNodeArtifactsListing } from '../artifacts-index';
 import type { InvocationListings } from '../invocation-listings';
+import { nodeInvocationKey } from '../node-record-reader';
 import { templateToken, type TemplateToken } from '../output-ref';
 import type { NodeOutput } from '../schemas';
 import type { NodeOutcome } from '../schemas/node-outcomes';
@@ -59,11 +60,10 @@ export async function writeDryRunInvocationListings(
     'node-outcomes',
     `${randomUUID()}.json`
   );
-  const nodes = dryRunNodeOutcomes(ctx, nodeId);
   const listing = nodeOutcomesListingSchema.parse({
     run_id: DRY_RUN_ID,
-    first_failed_node: nodes.find(node => node.state === 'failed')?.node_id ?? null,
-    nodes,
+    first_failed_node: ctx.nodeOutcomes.firstFailedNode,
+    nodes: dryRunNodeOutcomes(ctx, nodeId),
   });
   await writeArtifactFile(nodeOutcomesFile, JSON.stringify(listing, null, 2));
   return { typedArtifactsFile, nodeOutcomesFile };
@@ -76,27 +76,17 @@ export async function writeDryRunInvocationListings(
  * `$NODE_OUTCOMES_FILE` takes a different route in a fixture than it does live.
  */
 function dryRunNodeOutcomes(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
-  const nodes: NodeOutcome[] = ctx.workflow.nodes.map(node => ({
-    node_id: node.id,
-    state: 'pending',
-  }));
-  const index = new Map(nodes.map(node => [outcomeKey(node), node]));
-  for (const outcome of ctx.nodeOutcomes) {
-    const key = outcomeKey(outcome);
-    const existing = index.get(key);
-    if (existing === undefined) {
-      nodes.push(outcome);
-      index.set(key, outcome);
-    } else {
-      Object.assign(existing, outcome);
-    }
+  const nodes = new Map<string, NodeOutcome>();
+  for (const { id } of ctx.workflow.nodes) {
+    nodes.set(nodeInvocationKey(id, []), { node_id: id, state: 'pending' });
+  }
+  for (const [key, outcome] of ctx.nodeOutcomes.byInvocation) {
+    if (outcome !== undefined) nodes.set(key, outcome);
   }
   for (const running of runningInvocations(ctx, nodeId)) {
-    const existing = index.get(outcomeKey(running));
-    if (existing === undefined) nodes.push(running);
-    else Object.assign(existing, running);
+    nodes.set(nodeInvocationKey(running.node_id, running.loop_group_path ?? []), running);
   }
-  return nodes;
+  return [...nodes.values()];
 }
 
 /** The loop groups around node `nodeId`, outermost first, then the node itself. */
@@ -106,8 +96,4 @@ function runningInvocations(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
     state: 'running',
     ...(depth > 0 ? { loop_group_path: ctx.loopGroupPath.slice(0, depth) } : {}),
   }));
-}
-
-function outcomeKey(outcome: Pick<NodeOutcome, 'node_id' | 'loop_group_path'>): string {
-  return `${outcome.node_id}\u0000${JSON.stringify(outcome.loop_group_path ?? [])}`;
 }

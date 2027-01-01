@@ -193,4 +193,33 @@ describe('a loop ends in a dry run as it does in a run', () => {
     // Out of rounds, the dry run also says how the last check exited.
     if (error !== undefined) expect(ending.error).toStartWith(error);
   });
+
+  test('reports a failing loop-group body before a slower failing sibling in both run and dry run', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'parity-first-failed-loop-peer',
+      nodes: [
+        { id: 'slow', bash: 'sleep 0.25; exit 1' },
+        {
+          id: 'rounds',
+          loop_group: {
+            max_iterations: 1,
+            until_bash: 'true',
+            nodes: [{ id: 'work', bash: 'exit 1' }],
+          },
+        },
+        {
+          id: 'step',
+          depends_on: ['slow', 'rounds'],
+          trigger_rule: 'all_done',
+          runtime: 'bun',
+          script:
+            "import { outcomes } from 'archon:script';\nconsole.log(outcomes().first_failed_node);",
+        },
+      ],
+    });
+    const run = await inRun(workflow, checkout());
+    const { ending } = await inDryRun(workflow, checkout());
+    expect(run).toMatchObject({ state: 'completed', output: 'rounds.work' });
+    expect(ending).toEqual(run);
+  });
 });

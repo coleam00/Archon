@@ -215,7 +215,7 @@ function createDryRunContext(
     loopBodyScopes: [],
     loopGroupPath: [],
     typedOutputs: [],
-    nodeOutcomes: [],
+    nodeOutcomes: { byInvocation: new Map(), firstFailedNode: null },
     unlistedNodes: new Set(),
     generatedOutputs: new WeakSet(),
     // Laid out as a run's own, so a pointer into it is checked by the run's check.
