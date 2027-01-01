@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { writeArtifactFile } from './artifact-writes';
 import { writeNodeArtifactsListing } from './artifacts-index';
+import type { RunLayersContext } from './dag/run-context';
+import type { DagNode } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
 import { buildNodeOutcomes } from './terminal-record';
@@ -24,22 +26,23 @@ export interface InvocationListings {
   nodeOutcomesFile: string;
 }
 
-export interface InvocationListingsSource {
+export interface InvocationListingsSource
+  extends Pick<RunLayersContext, 'stepNamePrefix' | 'loopGroupPath'> {
   deps: { store: Pick<IWorkflowStore, 'listEventsForRuns'> };
   artifactsDir: string;
   workflowRun: Pick<WorkflowRun, 'id' | 'metadata'>;
 }
 
 /**
- * Write this invocation's observations. Each call writes unique files, so a later
- * observation never overwrites an earlier one. A read or write failure propagates as a
- * provisioning error, never as an empty listing.
+ * Write the observations `node`'s invocation reads. The outcomes list that invocation as
+ * `running`, so a caller may write them before or after it records the node's start. Each
+ * call writes unique files, so a later observation never overwrites an earlier one. A read
+ * or write failure propagates as a provisioning error, never as an empty listing.
  */
-export async function writeInvocationListings({
-  deps,
-  artifactsDir,
-  workflowRun,
-}: InvocationListingsSource): Promise<InvocationListings> {
+export async function writeInvocationListings(
+  { deps, artifactsDir, workflowRun, stepNamePrefix, loopGroupPath }: InvocationListingsSource,
+  node: Pick<DagNode, 'id'>
+): Promise<InvocationListings> {
   const typedArtifactsFile = await writeNodeArtifactsListing(artifactsDir, workflowRun.id);
   const events =
     (await deps.store.listEventsForRuns([workflowRun.id], NODE_STATE_EVENT_TYPES)).get(
@@ -48,7 +51,14 @@ export async function writeInvocationListings({
   const nodeOutcomesFile = join(artifactsDir, NODE_OUTCOMES_SUBDIR, `${randomUUID()}.json`);
   await writeArtifactFile(
     nodeOutcomesFile,
-    JSON.stringify(buildNodeOutcomes(workflowRun, events), null, 2)
+    JSON.stringify(
+      buildNodeOutcomes(workflowRun, events, {
+        path: stepNamePrefix + node.id,
+        loopPath: loopGroupPath,
+      }),
+      null,
+      2
+    )
   );
   return { typedArtifactsFile, nodeOutcomesFile };
 }

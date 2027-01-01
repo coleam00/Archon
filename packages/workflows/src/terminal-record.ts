@@ -244,6 +244,18 @@ function keepFailedExecOutput(
   });
 }
 
+/** A node that has not ended has no error, output or place among the failures. */
+function foldUnsettled(
+  { nodes, outputs, failureOrder }: Pick<NodeEventFold, 'nodes' | 'outputs' | 'failureOrder'>,
+  key: string,
+  nodeId: string,
+  state: RunNodeState['state']
+): void {
+  nodes.set(key, { node_id: nodeId, state });
+  outputs.delete(key);
+  failureOrder.delete(key);
+}
+
 function foldNodeRecord(
   {
     nodes,
@@ -276,9 +288,7 @@ function foldNodeRecord(
     case 'node_retry_scheduled':
     case 'node_always_run_reset':
     case 'node_prior_cache_invalidated':
-      nodes.set(key, { node_id: nodeId, state });
-      outputs.delete(key);
-      failureOrder.delete(key);
+      foldUnsettled({ nodes, outputs, failureOrder }, key, nodeId, state);
       break;
     case 'node_completed':
       nodes.set(key, withFanOutOutcome({ node_id: nodeId, state }, record.data.fan_out_outcome));
@@ -419,13 +429,19 @@ export function buildRunSteps(
 /**
  * What a running node observes as `$NODE_OUTCOMES_FILE`: every node invocation the run
  * has recorded, in the order each first appeared, with a completed node's structured
- * output. Graph nodes that have recorded nothing yet are `pending`.
+ * output. Graph nodes that have recorded nothing yet are `pending`. The invocation that
+ * reads the listing is `running` whatever it last recorded: a resumed node may read it
+ * before its new start is recorded. With no `reader` the listing is the recorded state only.
  */
 export function buildNodeOutcomes(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
-  events: readonly TerminalRecordEvent[]
+  events: readonly TerminalRecordEvent[],
+  reader?: { path: string; loopPath: NodeInvocation['loopPath'] }
 ): NodeOutcomesListing {
-  const { nodes, outputs, failureOrder } = foldNodeEvents(run, events, nodeInvocationKey);
+  const folded = foldNodeEvents(run, events, nodeInvocationKey);
+  if (reader)
+    foldUnsettled(folded, nodeInvocationKey(reader.path, reader.loopPath), reader.path, 'running');
+  const { nodes, outputs, failureOrder } = folded;
   const outcomes = [...nodes].map(([key, state]): NodeOutcome => {
     const { loopPath } = parseNodeInvocationKey(key);
     // The fold keeps output only for a completed entry and drops it on every later

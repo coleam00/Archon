@@ -82,7 +82,7 @@ export async function runUntilBash(
   // an unmet condition. The listings are observed after the iteration ran, so the check
   // sees the typed artifacts it recorded.
   const bashPath = resolveBashPath();
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const site = { node, iteration: check.iteration, bashPath, execContext: ctx.execContext };
   return settleUntilBash(site, async () => {
     const script = substituteWorkflowVariables(

@@ -64,7 +64,7 @@ export async function dispatchAgentNode(
   const iteration = ctx.loopGroupPath.at(-1)?.iteration;
   // Agent nodes reach a provider, so AI-configuration text gets this
   // observation; the body prompt is substituted per attempt below.
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const {
     provider,
     model: resolvedNodeModel,
@@ -108,7 +108,7 @@ export async function dispatchAgentNode(
         // Fresh per attempt: an attempt after a transient failure observes
         // artifacts published in the interval, and never reuses the
         // listing handed to AI-configuration substitution above.
-        const attemptListings = await writeInvocationListings(ctx);
+        const attemptListings = await writeInvocationListings(ctx, node);
         return executeAgentNode(
           ctx,
           node,

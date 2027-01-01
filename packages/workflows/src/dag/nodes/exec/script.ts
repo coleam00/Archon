@@ -26,7 +26,7 @@ export async function executeScriptNode(
 ): Promise<NodeExecutionResult> {
   const nodeStartTime = Date.now();
   // Fresh per call: one attempt, one observation.
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   // Read at the same moment as the listings, so both describe one view of the run.
   const bound: ExecNode = {
     ...node,
@@ -62,7 +62,7 @@ export async function prepareToolScript(
   credentialValues: readonly string[];
 }> {
   const site = runExecSite(ctx, node);
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const source = await captureExecSource(site, node, node.script);
   const invocation = resolveScriptInvocation(site, node, source, 'tool');
   if ('errorMsg' in invocation) throw new Error(invocation.errorMsg);
