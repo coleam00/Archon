@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { fireItemKey, fireItemWithoutInstall } from '@archon/core/workflows/fire-binding';
+import {
+  FireRefusedError,
+  fireItemKey,
+  fireItemWithoutInstall,
+} from '@archon/core/workflows/fire-binding';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
@@ -112,18 +116,81 @@ describe('the item of a fire that has no install to read', () => {
     expect(await fireItemWithoutInstall({ eventInputs, ...fired })).toEqual(expected);
   });
 
-  test('refuses priority on no item, and a file that needs the checkout of an ended or a failed run', async () => {
+  test('refuses priority on no item', async () => {
     await expect(
       fireItemWithoutInstall({ ...rule, eventInputs, noItem: true, priority: true })
     ).rejects.toThrow('--priority needs an item');
-    const ended = { ...unmapped, on: { runEnded: { checkout: 'continue' } } } as never;
-    await expect(fireItemWithoutInstall({ ...file(ended), eventInputs })).rejects.toThrow(
-      'on.runEnded.checkout'
+  });
+
+  /** The refusal of a fire of a file with `on`, whose launch has the fixed `inputs`. */
+  const refusalOf = async (on: object, inputs: object = {}): Promise<FireRefusedError> => {
+    const launch = { ...binding.launch, inputs, isolation: { kind: 'default' } };
+    const config = triggerConfigSchema.parse({
+      version: 1,
+      sourceInstanceId: 'fire',
+      binding: { ...binding, launch },
+      on,
+    });
+    const refusal = await fireItemWithoutInstall({ ...file(config), eventInputs }).catch(
+      (error: unknown) => error
     );
-    const failed = { ...unmapped, on: { runFailed: { checkout: 'ended-run' } } } as never;
-    await expect(fireItemWithoutInstall({ ...file(failed), eventInputs })).rejects.toThrow(
-      'on.runFailed.checkout'
+    if (!(refusal instanceof FireRefusedError)) throw new Error('The fire was not refused');
+    expect(refusal.code).toBe('fire_refused');
+    return refusal;
+  };
+  const ended = { workflowName: 'check', outcome: 'return', checkout: 'ended-run' };
+
+  test('a refused run-ended rule names each input it gives the stage and where to read it', async () => {
+    const inputs = {
+      issue: { input: 'number' },
+      answers: { item: 'answers' },
+      returned: { result: '' },
+    };
+    const { message } = await refusalOf(
+      { runEnded: { ...ended, inputs } },
+      { repo_host: 'fixed.example', issue: 'replaced by the mapped one' }
     );
+    for (const part of [
+      'on.runEnded.checkout',
+      'issue: metadata.inputs.number in archon workflow get <ended-run-id> --json',
+      'returned: terminal_record.returns.value in archon workflow get <ended-run-id> --json',
+      'answers: the answers in archon workflow runs --item <key> --json',
+      'repo_host: binding.launch.inputs',
+    ])
+      expect(message).toContain(part);
+    expect(message).not.toContain('fixed.example');
+    expect(message.split('issue: ')).toHaveLength(2);
+  });
+
+  test('a refused asks-settled or run-failed rule reads its values from its own run', async () => {
+    const asks = await refusalOf({
+      asksSettled: {
+        workflowName: 'check',
+        settled: 'answered',
+        checkout: 'asking-run',
+        inputs: { returned: { result: '/verdict' }, set: { answers: true } },
+      },
+    });
+    expect(asks.message).toContain('on.asksSettled.checkout');
+    expect(asks.message).toContain(
+      "'/verdict' in terminal_record.returns.value in archon workflow get <asking-run-id> --json"
+    );
+    expect(asks.message).toContain('whose runId is <asking-run-id>');
+    const failed = await refusalOf({
+      runFailed: {
+        workflowName: 'check',
+        checkout: 'ended-run',
+        inputs: { issue: { input: 'issue' } },
+      },
+    });
+    expect(failed.message).toContain('on.runFailed.checkout');
+    expect(failed.message).toContain(
+      'metadata.inputs.issue in archon workflow get <failed-run-id> --json'
+    );
+  });
+
+  test('a refused rule that gives the stage no inputs asks for none', async () => {
+    expect((await refusalOf({ runEnded: ended })).message).not.toContain('--input');
   });
 });
 

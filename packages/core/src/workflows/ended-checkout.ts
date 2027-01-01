@@ -1,10 +1,11 @@
 /**
  * The worktree a run is held to and whether it ended on the run's own branch. Read twice:
  * by the completion, which fails a run that changed its checkout and left it on another
- * branch (`createEndedOffBranch`), and for a run-ended binding with `checkout: "ended-run"`
- * or an asks-settled binding with `checkout: "asking-run"`, which takes its worktree's branch
- * and the commit it ended on (`createEndedCheckout`). Both are resolved in the completion,
- * before the write that ends the run, so a start records the commit the run actually ended on.
+ * branch (`createEndedOffBranch`), and for a run-ended or run-failed binding with
+ * `checkout: "ended-run"` or an asks-settled binding with `checkout: "asking-run"`, which takes
+ * its worktree's branch and the commit it ended on (`createEndedCheckout`). Both are resolved in
+ * the completion, before the write that ends the run, so a start records the commit the run
+ * actually ended on.
  */
 import { existsSync } from 'node:fs';
 import { commitOf, getCurrentBranchStrict, toRepoPath } from '@archon/git';
