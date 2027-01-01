@@ -12552,6 +12552,7 @@ export interface components {
     WorkflowListEntry: {
       workflow: components['schemas']['WorkflowListDefinition'];
       source: components['schemas']['WorkflowSource'];
+      includeOnly: boolean;
       parseWarnings?: string[];
     };
     WorkflowListDefinition: {
