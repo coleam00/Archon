@@ -18,6 +18,9 @@ import {
   CapturedWorkflowLoadError,
 } from './workflow-source/integrity';
 
+// Modules under `./workflow-source` and `./workflow-discovery` are imported where they are used: both
+// reach back to the readers of this module.
+
 type CaptureDiscovery = Pick<WorkflowLoadResult, 'errors'> & { names: ReadonlySet<string> };
 
 /**
@@ -28,7 +31,6 @@ type CaptureDiscovery = Pick<WorkflowLoadResult, 'errors'> & { names: ReadonlySe
 const discoveries = new Map<string, Promise<CaptureDiscovery | null>>();
 
 async function discoverCapture({ root, digest }: WorkflowSourceMetadata) {
-  // Loaded here: both modules reach back to the readers of this one.
   const { capturedSourceRoots, readManifest } = await import('./workflow-source');
   const manifest = await readManifest(root);
   // Every source checkout has the same version, so only a release's tells anything.
@@ -44,13 +46,16 @@ async function discoverCapture({ root, digest }: WorkflowSourceMetadata) {
 
 /**
  * Why `run` can never continue: its captured workflow no longer loads. Undefined when it loads, and
- * when that cannot be told (no capture, or one that does not read), which the resume reports.
+ * when that cannot be told (no capture, one that does not read, or another home's), which the
+ * resume reports.
  */
 export async function capturedWorkflowLoadError(
   run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata'>
 ): Promise<CapturedWorkflowLoadError | undefined> {
   const source = readWorkflowSourceState(run.metadata);
   if (source.kind !== 'recorded') return undefined;
+  const { isOtherHomesSource } = await import('./workflow-source/whereabouts');
+  if (isOtherHomesSource(source.record)) return undefined;
   const key = source.record.store_key ?? source.record.root;
   try {
     const discovery = discoveries.get(key) ?? discoverCapture(source.record);

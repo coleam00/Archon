@@ -110,9 +110,11 @@ test.each([
 });
 
 test.each([
-  ['a captured workflow that no longer loads', 'loop_group', 'workflow_not_loadable'],
-  ['one that loads', 'loop', null],
-])('the resume of a failed run: %s', async (_case, key, refusal) => {
+  ['a captured workflow that no longer loads', 'loop_group', 'workflow_not_loadable', {}],
+  ['one that loads', 'loop', null, {}],
+  // Its files can be readable here, but that home may have a version that loads them.
+  ["another home's", 'loop_group', 'other_home', { home_id: 'another' }],
+])('the resume of a failed run: %s', async (_case, key, refusal, home) => {
   write('parent', '  - id: last\n    bash: exit 1\n');
   await parentFails();
   // What the run started from, by the version that started it: its loop ended before the failure.
@@ -124,7 +126,12 @@ test.each([
   );
   const captureRoot = join(cwd, 'capture');
   const { manifest } = await captureWorkflowSource({ sourceRoot: cwd, captureRoot });
-  runOf('parent').metadata.workflow_source = { ...manifest, version: 1, root: captureRoot };
+  runOf('parent').metadata.workflow_source = {
+    ...manifest,
+    ...home,
+    version: 1,
+    root: captureRoot,
+  };
   expect(await resumeRefusal()).toBe(refusal);
 });
 
