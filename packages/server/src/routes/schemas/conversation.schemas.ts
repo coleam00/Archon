@@ -80,6 +80,17 @@ export const messageSchema = messageRowSchema
   })
   .openapi('Message');
 
+/**
+ * What a user message's `metadata` JSON holds when files were sent with it. There is no path:
+ * the upload is deleted after the turn.
+ */
+export const messageAttachmentsSchema = z
+  .object({
+    files: z.array(z.object({ name: z.string(), mimeType: z.string(), size: z.number() })),
+  })
+  .openapi('MessageAttachments');
+export type MessageAttachments = z.infer<typeof messageAttachmentsSchema>;
+
 /** GET /api/conversations/:id/messages query params. */
 export const listMessagesQuerySchema = z.object({
   limit: pageLimitSchema({ fallback: 200, max: 500 }),

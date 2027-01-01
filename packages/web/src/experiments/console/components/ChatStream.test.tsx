@@ -11,6 +11,7 @@ const message = (overrides: Partial<Message> = {}): Message => ({
   timestamp: '2026-10-02T10:00:00.000Z',
   toolCalls: [],
   error: null,
+  files: [],
   category: null,
   dispatch: null,
   workflowResult: null,

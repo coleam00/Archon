@@ -30,9 +30,11 @@ name remains in place to avoid a mechanical move.
 
 ## Chat behavior
 
-The composer accepts up to five files of 10 MB each. A new conversation must be
-created with a text-only first message because conversation creation uses JSON;
-the UI asks the operator to attach files on the next turn.
+Attach files with the paperclip, by dropping them on the composer or by pasting
+them into it. All three apply the same limits: up to five files of 10 MB each.
+A sent message shows the name and size of each of its files. A new conversation
+must be created with a text-only first message because conversation creation uses
+JSON; the UI asks the operator to attach files on the next turn.
 
 On authenticated installations, the console requests the signed-in user's
 project conversation and sends the active identity with each turn. Solo

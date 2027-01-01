@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import rehypeHighlight from 'rehype-highlight';
 import { AgentAvatar } from './AgentAvatar';
+import { FileChip } from './FileChip';
 import { formatClock } from '../lib/format';
 import type { Message } from '../primitives/message';
 
@@ -139,6 +140,14 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
         >
           {content}
         </div>
+        {message.files.length > 0 ? (
+          <div className="mt-2 flex max-w-[76%] flex-wrap justify-end gap-1.5">
+            {message.files.map((file, index) => (
+              // Two files can share a name, and a sent message's files never change.
+              <FileChip key={index} name={file.name} size={file.size} />
+            ))}
+          </div>
+        ) : null}
         {message.error !== null ? ERROR_BLOCK(message.error.message) : null}
       </div>
     );
