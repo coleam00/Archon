@@ -155,7 +155,7 @@ function useRunDetailData(runId: string | undefined) {
   // it stops the moment the run hits a terminal state. A failed run's page keeps it
   // while something does its work again (`repair`): the repairing run's events do not name
   // this run, so nothing else would bring Resume back once that run fails or is cancelled,
-  // or the restart is withdrawn, or say that nothing is left to do once it completes.
+  // or what waits is withdrawn, or say that nothing is left to do once it completes.
   const status = detail?.run.status;
   const live = status === 'running' || status === 'paused' || Boolean(detail?.run.repair);
   useEffect(() => {

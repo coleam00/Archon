@@ -96,6 +96,7 @@ const restart = { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-
 const ownRestart: RunRepair = { by: 'restart', of: 'run-9', restart };
 const laterRestart: RunRepair = { by: 'restart', of: 'run-10', restart };
 const supersedingRun: RunRepair = { by: 'run', runId: 'run-10' };
+const supersedingStart: RunRepair = { by: 'start', start: restart };
 
 describe('what a failed run that cannot be resumed says on its page', () => {
   test.each(failedResumeRefusalSchema.options)(
@@ -206,6 +207,10 @@ describe('what a failed run says where the console shows nothing beside it', () 
   test('one whose work is being done again names what does it', async () => {
     for (const [repair, line] of [
       [supersedingRun, 'run run-10 is already doing its work again: archon workflow get run-10'],
+      [
+        supersedingStart,
+        'a superseding start will do its work again, and is queued as s-1: archon workflow get s-1',
+      ],
       [
         laterRestart,
         'a later restart does its work again, and is queued as s-1: archon workflow get s-1',

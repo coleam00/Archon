@@ -850,6 +850,22 @@ const workDone = 'nothing is left to do for this failure';
 
 test.each([
   ['a superseding run does its work', { repair: { by: 'run', runId: 'run-3' } }, 'run-3'],
+  [
+    'a superseding start waits to do its work',
+    {
+      repair: {
+        by: 'start',
+        start: {
+          startId: 'run-3',
+          receiptId: 'receipt-1',
+          status: 'queued',
+          runId: 'run-3',
+          withdrawCommand: 'archon start withdraw --start run-3',
+        },
+      },
+    },
+    'run-3',
+  ],
   ['its work was finished elsewhere', { failure_closed: workDone }, workDone],
 ] satisfies [string, Partial<DetailRun>, string][])(
   'Restart on a card drawn before %s starts nothing and says why once the card closes',

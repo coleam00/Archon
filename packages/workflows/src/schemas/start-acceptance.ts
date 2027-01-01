@@ -33,11 +33,23 @@ export const openRestartSchema = startStandingSchema.extend({
 export type OpenRestart = z.infer<typeof openRestartSchema>;
 
 /**
- * What does the work of a failed run again now (`IStartAcceptanceStore.readRunRepair`): a live
- * `run`, or the open `restart` of run `of`, which is the failed run or another of the same failure.
+ * A start that supersedes a run and still waits, so it has no run: an admitted one is that run.
+ * `receiptId` is its own.
+ */
+export const supersedingStartSchema = openRestartSchema.extend({
+  status: openRestartSchema.shape.status.exclude(['admitted']),
+});
+export type SupersedingStart = z.infer<typeof supersedingStartSchema>;
+
+/**
+ * What does the work of a failed run again, or waits to (`IStartAcceptanceStore.readRunRepair`): a
+ * live `run`, a `start` that supersedes a run of the same failure and still waits, or the open
+ * `restart` of run `of`, which is the failed run or another of the same failure.
  */
 export type RunRepair =
-  { by: 'run'; runId: string } | { by: 'restart'; of: string; restart: OpenRestart };
+  | { by: 'run'; runId: string }
+  | { by: 'start'; start: SupersedingStart }
+  | { by: 'restart'; of: string; restart: OpenRestart };
 
 /**
  * An open restart as a surface reports it: `withdrawCommand` drops it while its start still
@@ -58,6 +70,10 @@ export function reportOpenRestart(restart: OpenRestart): ReportedOpenRestart {
 /** A `RunRepair` as a surface reports it. */
 export const reportedRunRepairSchema = z.discriminatedUnion('by', [
   z.object({ by: z.literal('run'), runId: z.string() }),
+  z.object({
+    by: z.literal('start'),
+    start: supersedingStartSchema.extend({ withdrawCommand: z.string() }),
+  }),
   z.object({ by: z.literal('restart'), of: z.string(), restart: reportedOpenRestartSchema }),
 ]);
 export type ReportedRunRepair = z.infer<typeof reportedRunRepairSchema>;
@@ -66,6 +82,11 @@ export function reportRunRepair(repair: RunRepair): ReportedRunRepair {
   switch (repair.by) {
     case 'run':
       return repair;
+    case 'start':
+      return {
+        ...repair,
+        start: { ...repair.start, withdrawCommand: withdrawCommand(repair.start) },
+      };
     case 'restart':
       return { ...repair, restart: reportOpenRestart(repair.restart) };
   }

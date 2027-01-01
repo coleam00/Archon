@@ -668,6 +668,12 @@ test.each([
     "Run run-3 is doing this run's work again.",
     '/console/r/run-3',
   ],
+  [
+    'a superseding start that waits',
+    { by: 'start', start: queuedRestart },
+    `A superseding start (run-2) waits to start. To drop it: ${withdraw} run-2`,
+    null,
+  ],
 ] as const)(
   'a failed run whose work is done again by %s offers Resume only without one, and names it',
   async (_, repair, note, href) => {
