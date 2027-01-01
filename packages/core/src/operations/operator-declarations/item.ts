@@ -1,5 +1,6 @@
 /** The `item` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import type { ITEM_GET_CLI_COMMAND, ITEM_GET_OPERATION } from '@archon/workflows/item-get-command';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
@@ -290,3 +291,15 @@ export const itemDeclarations = declareOperations({
     },
   },
 });
+
+// Attention and refusals name the item read and spell its CLI command from
+// `@archon/workflows/item-get-command`: a rename here fails the build rather than leaving them
+// naming what is gone. Type-only, so the declarations stay plain data.
+type ItemGetDeclared =
+  typeof itemDeclarations.itemGet.cli.command extends typeof ITEM_GET_CLI_COMMAND
+    ? typeof ITEM_GET_OPERATION extends keyof typeof itemDeclarations
+      ? true
+      : never
+    : never;
+const itemGetDeclared: ItemGetDeclared = true;
+void itemGetDeclared;

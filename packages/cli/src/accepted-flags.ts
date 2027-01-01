@@ -17,6 +17,7 @@ import { forgeSubcommands } from './help-table/forge-operations';
 import {
   type Declarations,
   isPathDefault,
+  operationCall,
   operationFlags,
   operationOf,
 } from './routes/operator-operations';
@@ -248,14 +249,15 @@ const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags:
 
 /**
  * The command that took over from a flag its path no longer reads, by path and flag. The refusal
- * of the flag names it (`rejectUndeclaredFlag`).
+ * of the flag names it (`rejectUndeclaredFlag`). Spelled from the declaration: CLI startup loads
+ * this file and may load no workflow code, so not through `getItemCommand`.
  */
 export const REPLACED_FLAGS: Readonly<
   Record<string, Readonly<Partial<Record<CliFlag, string>>> | undefined>
 > = {
   'workflow runs': {
-    item: 'archon item get --project <project> --item <key>',
-    'item-of': 'archon item get --run <run-id>',
+    item: operationCall(operatorDeclarations.itemGet.cli, ['project', 'item']),
+    'item-of': operationCall(operatorDeclarations.itemGet.cli, ['run']),
   },
 };
 

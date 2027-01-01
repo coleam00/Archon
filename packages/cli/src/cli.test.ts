@@ -1052,7 +1052,7 @@ describe('flags a command does not read (#7443)', () => {
   it.each([
     [['--failed'], '--failed does not apply to this command. It goes with --since.'],
     [['--throughput'], '`archon workflow get <id> --throughput --json`'],
-    [['--item', 'issue-7'], 'archon item get --project <project> --item <key>'],
+    [['--item', 'issue-7'], 'archon item get --project <id|name|key> --item <key>'],
     [['--item-of', 'run'], 'archon item get --run <run-id>'],
     [['--chat-project-id', 'a'], '--chat-project-id does not apply to this command'],
     [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
