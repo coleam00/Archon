@@ -14,7 +14,7 @@ import {
 } from './fixtures';
 
 /** The ids a cleanup deleted, sorted so stores that delete in any order compare equal. */
-const deletedIds = async (deleted: ReturnType<IWorkflowStore['deleteOldWorkflowRuns']>) =>
+const deletedIds = async (deleted: Promise<{ runs: { id: string }[] }>) =>
   (await deleted).runs.map(run => run.id).sort();
 
 /**
@@ -387,7 +387,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         last_run_id: failed.id,
       });
       // Pending adopters read the source's artifacts, so it stays until they end.
-      expect(await store.deleteOldWorkflowRuns(2)).toEqual({ runs: [] });
+      expect((await store.deleteOldWorkflowRuns(2)).runs).toEqual([]);
       expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
       await store.cancelWorkflowRun(first.id);
       await harness.backdate(first.id, { completed_at: old });

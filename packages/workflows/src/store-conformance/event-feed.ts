@@ -132,21 +132,37 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
         ).toEqual(committed);
       }
     );
-    test('feed retains terminal events after cleanup from an earlier cursor', async () => {
+    test('feed continues cleanly across old-run cleanup from earlier cursors', async () => {
       const run = await running(store);
       const head = await store.getWorkflowEventHead();
       await store.completeWorkflowRun(run.id, { duration_ms: 1 });
       const committed = await store.listWorkflowEvents(run.id);
+      const midCursor = await store.getWorkflowEventHead();
+      const kept = await running(store);
+      await store.persistWorkflowEvent({
+        workflow_run_id: kept.id,
+        event_type: 'workflow_started',
+      });
       await harness.backdate(run.id, {
         started_at: new Date('2000-01-01'),
         last_activity_at: new Date('2000-01-01'),
         completed_at: new Date('2000-01-01'),
       });
-      await store.deleteOldWorkflowRuns(1);
+      const deleted = await store.deleteOldWorkflowRuns(1);
       expect(await store.getWorkflowRun(run.id)).toBeNull();
-      expect(
-        (await store.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-      ).toEqual(committed);
+      const fromStart = (await store.readWorkflowEventsAfter(head, { limit: 10 })).events.map(
+        row => row.event
+      );
+      if (deleted.events.kind === 'append_only') {
+        expect(fromStart.slice(0, committed.length)).toEqual(committed);
+      } else {
+        expect(fromStart.some(event => event.workflow_run_id === run.id)).toBe(false);
+      }
+      expect(fromStart.some(event => event.workflow_run_id === kept.id)).toBe(true);
+      const fromMid = (await store.readWorkflowEventsAfter(midCursor, { limit: 10 })).events.map(
+        row => row.event
+      );
+      expect(fromMid.map(event => event.workflow_run_id)).toEqual([kept.id]);
     });
     test('feed never reuses a position after fan-out recovery deletes the newest event', async () => {
       const run = await running(store);

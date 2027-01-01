@@ -138,6 +138,8 @@ export type TransactionView = Omit<
   | 'readFailureCarrier'
   | 'withdrawItemWaits'
   | 'recordItemWaitReason'
+  | 'countDeletedRunEvents'
+  | 'deleteOrphanedArchivedEvents'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
 > & {
@@ -563,7 +565,7 @@ export function createTransactionView(
         if (run.adopted_from_run_id !== null && deleted.has(run.adopted_from_run_id))
           run.adopted_from_run_id = null;
       }
-      return { runs: removed };
+      return { runs: removed, events: { kind: 'append_only' } };
     },
     listOldWorkflowRuns: async days => ({
       runs: oldRuns(runs, await heldRuns(), days),

@@ -40,6 +40,7 @@ export interface RunCleanupDeps {
       IWorkflowStore,
       | 'deleteOldWorkflowRuns'
       | 'listOldWorkflowRuns'
+      | 'countDeletedRunEvents'
       | 'pruneStateRevisions'
       | 'countPrunableStateRevisions'
       | 'canBeShared'
@@ -98,20 +99,26 @@ function pathsLeft(failed: readonly { path: string; error: string }[]): string {
 // ---------------------------------------------------------------------------
 
 const oldRunSchema = z.object({ id: z.string(), codebaseId: z.string().nullable() });
+const deletedRunEventsSchema = z.union([
+  z.object({ removed: z.number() }),
+  z.object({ kept: z.literal('append_only_store') }),
+]);
 
 export const deleteOldResultSchema = z.discriminatedUnion('applied', [
-  /** Without `yes`: the runs the delete would remove now, and the revisions it would prune. */
+  /** Without `yes`: the runs the delete would remove now, the events it would remove, and the revisions it would prune. */
   z.object({
     days: z.number(),
     applied: z.literal(false),
     runs: z.array(oldRunSchema),
+    events: deletedRunEventsSchema,
     stateRevisions: z.number(),
   }),
-  /** With `yes`: the runs deleted, what removing their files did, and the revisions pruned. */
+  /** With `yes`: the runs deleted, their removed events, what removing their files did, and the revisions pruned. */
   z.object({
     days: z.number(),
     applied: z.literal(true),
     runs: z.array(oldRunSchema),
+    events: deletedRunEventsSchema,
     files: runFilesReportSchema,
     stateRevisions: z.number(),
   }),
@@ -126,6 +133,7 @@ export const deleteOldRefusalSchema = z.discriminatedUnion('code', [
     z.object({
       days: z.number(),
       runs: z.array(oldRunSchema),
+      events: deletedRunEventsSchema,
       files: runFilesReportSchema,
       stateRevisions: z.number().optional(),
     })
@@ -158,19 +166,35 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
   run: async ({ runCleanup: { store } }, { days = DEFAULT_DELETE_OLD_DAYS, yes }) => {
     const named = (runs: readonly { id: string; codebase_id: string | null }[]) =>
       runs.map(run => ({ id: run.id, codebaseId: run.codebase_id }));
+    const toEvents = (
+      counted: { kind: 'events'; events: number } | { kind: 'append_only' }
+    ): z.infer<typeof deletedRunEventsSchema> =>
+      counted.kind === 'append_only'
+        ? { kept: 'append_only_store' as const }
+        : { removed: counted.events };
     if (yes !== true) {
-      const { runs } = await store.listOldWorkflowRuns(days);
-      const { count } = await store.countPrunableStateRevisions(days);
+      const [{ runs }, countedEvents, { count }] = await Promise.all([
+        store.listOldWorkflowRuns(days),
+        store.countDeletedRunEvents(days),
+        store.countPrunableStateRevisions(days),
+      ]);
       return {
         ok: true,
-        result: { days, applied: false as const, runs: named(runs), stateRevisions: count },
+        result: {
+          days,
+          applied: false as const,
+          runs: named(runs),
+          events: toEvents(countedEvents),
+          stateRevisions: count,
+        },
       };
     }
     // The delete selects its runs under its own lock, so nothing is listed first: a listing
     // passed to it would open a gap between the two.
-    const { runs } = await store.deleteOldWorkflowRuns(days);
+    const { runs, events: deletedEvents } = await store.deleteOldWorkflowRuns(days);
+    const events = toEvents(deletedEvents);
     const files = await removeRunFiles(runs, store);
-    const deleted = { days, runs: named(runs), files };
+    const deleted = { days, runs: named(runs), events, files };
     const what = `Deleted ${String(runs.length)} run(s) older than ${String(days)} days`;
     let stateRevisions: number;
     try {

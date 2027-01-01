@@ -90,6 +90,7 @@ type Store = RunCleanupDeps['runCleanup']['store'];
 function fakeStore(
   options: {
     old?: DeletedWorkflowRun[];
+    oldEvents?: number;
     eligible?: DeletedWorkflowRun[];
     kept?: RunFilesRetention['kept'];
     events?: number;
@@ -100,16 +101,23 @@ function fakeStore(
 ) {
   const calls: string[] = [];
   let old = options.old ?? [];
+  let oldEvents = options.oldEvents ?? 0;
   let revisions = options.revisions ?? 0;
   const retired = new Set<string>();
   let events = options.events ?? 0;
   const store = {
     listOldWorkflowRuns: async () => ({ runs: old }),
+    countDeletedRunEvents: async (): Promise<RunEventRetention> => ({
+      kind: 'events',
+      events: oldEvents,
+    }),
     deleteOldWorkflowRuns: async () => {
       calls.push('delete');
       const runs = old;
+      const removedEvents = oldEvents;
       old = [];
-      return { runs };
+      oldEvents = 0;
+      return { runs, events: { kind: 'events' as const, events: removedEvents } };
     },
     countPrunableStateRevisions: async () => ({ count: revisions }),
     pruneStateRevisions:
@@ -171,7 +179,7 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
   const deleted = await writeRunFiles(id(1));
   // A run the store keeps (recent, or a parent whose sub-run is live) is not among its old runs.
   const kept = await writeRunFiles(id(2));
-  const { store, calls } = fakeStore({ old: [owner(id(1))], revisions: 3 });
+  const { store, calls } = fakeStore({ old: [owner(id(1))], oldEvents: 14, revisions: 3 });
 
   const listed = await call('runDeleteOld', store, {});
   expect(listed).toEqual({
@@ -180,6 +188,7 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
       days: 7,
       applied: false,
       runs: [{ id: id(1), codebaseId: null }],
+      events: { removed: 14 },
       stateRevisions: 3,
     },
   });
@@ -190,6 +199,7 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
   if (!applied.ok || !applied.result.applied) throw new Error('expected an applied delete');
   expect(calls).toEqual(['delete', 'prune']);
   expect(applied.result.runs).toEqual([{ id: id(1), codebaseId: null }]);
+  expect(applied.result.events).toEqual({ removed: 14 });
   expect(applied.result.stateRevisions).toBe(3);
   expect(applied.result.files.removedBytes).toBeGreaterThan(2048);
   for (const path of deleted) expect(existsSync(path)).toBe(false);

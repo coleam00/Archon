@@ -614,6 +614,8 @@ export async function createFileWorkflowStore(
     deleteOldWorkflowRuns: days =>
       write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
     listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
+    countDeletedRunEvents: fileStoreEventRetention,
+    deleteOrphanedArchivedEvents: fileStoreEventRetention,
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
