@@ -100,9 +100,11 @@ export function describeScheduleHealth(
 
 /**
  * That the scheduler could not start the job `noun` names the last time it tried, and how to
- * start it again, with `repair` for when that does not help; undefined when it reports no failed
- * start. Kept out of `describeScheduleHealth`, which `archon update` refuses over for the wake
- * job: a refused start there is over within seconds, when the scheduler starts that job again.
+ * start it again; undefined when it reports no failed start. `repair` is for when that does not
+ * help or the failure returns: on macOS, each update can stop the next start of a job an earlier
+ * release installed, until it is installed again. Kept out of `describeScheduleHealth`, which
+ * `archon update` refuses over for the wake job: a refused start there is over within seconds,
+ * when the scheduler starts that job again.
  */
 export function describeFailedStart(
   noun: string,
@@ -113,6 +115,6 @@ export function describeFailedStart(
   return (
     `The ${noun} is installed, but the scheduler could not start its job the last time it tried (${startFailure.reason}). ` +
     'This can follow an update that replaced the executable. ' +
-    `Start it again with \`${startFailure.startAgain}\`. If status still says this afterwards: ${repair}`
+    `Start it again with \`${startFailure.startAgain}\`. If status still says this afterwards, or says it again after another update: ${repair}`
   );
 }

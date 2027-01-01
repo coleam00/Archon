@@ -15,6 +15,15 @@ import {
 
 const LAUNCHCTL = '/bin/launchctl';
 
+/**
+ * What launchd starts for every job, in front of the job's own command, whose arguments reach
+ * `exec` unread by the shell. launchd holds a job it loads at login to the code hash of the program
+ * it starts, and refuses the first start after that program changed. Each Archon release has
+ * another hash; an update of Archon does not change `/bin/sh`. `exec` keeps the process, so
+ * signals and the exit code stay the job's own.
+ */
+const LAUNCHER = ['/bin/sh', '-c', 'exec "$@"', 'archon'] as const;
+
 function escapeXml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -41,7 +50,7 @@ function xmlString(value: string): string {
 }
 
 export function renderMacosLaunchAgent(job: ScheduledJob): string {
-  const programArguments = job.programArguments
+  const programArguments = [...LAUNCHER, ...job.programArguments]
     .map(argument => `      ${xmlString(argument)}`)
     .join('\n');
   // launchd creates and appends to these files; without them it discards the output.
@@ -88,7 +97,10 @@ ${output}  </dict>
 `;
 }
 
-/** The inverse of `renderMacosLaunchAgent` for what check needs; undefined for any other plist. */
+/**
+ * The inverse of `renderMacosLaunchAgent` for what check needs; undefined for any other plist.
+ * A job an earlier release installed has no launcher, and its arguments are returned as they are.
+ */
 export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)?.[1];
   const value = (key: string) =>
@@ -97,9 +109,11 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   const path = value('PATH');
   const key = value(SCHEDULE_KEY_ENV);
   if (array === undefined || home === undefined) return undefined;
-  const programArguments = [...array.matchAll(/<string>([^<]*)<\/string>/g)].map(match =>
+  const started = [...array.matchAll(/<string>([^<]*)<\/string>/g)].map(match =>
     unescapeXml(match[1])
   );
+  const launched = LAUNCHER.every((argument, index) => started[index] === argument);
+  const programArguments = launched ? started.slice(LAUNCHER.length) : started;
   return {
     archonHome: unescapeXml(home),
     programArguments,
@@ -110,8 +124,8 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
 
 /**
  * Why launchd could not start the job the last time it tried, from what `launchctl print` says;
- * undefined when it reports no failed start. After an update replaced the executable, macOS can
- * refuse the first start of a job it loaded at login, because it pinned the old code signature.
+ * undefined when it reports no failed start. A job an earlier release installed starts archon
+ * without `LAUNCHER`, so macOS can refuse its first start after an update.
  *
  * This reads vendor text because launchd says it nowhere else: `launchctl list` gives only a
  * signal number. So it may only add to a report, never decide an action, and text it does not

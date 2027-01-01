@@ -131,6 +131,8 @@ describe('launchd', () => {
 
   it('renders escaped arguments as an argv array and logs output only when asked', () => {
     const plist = renderMacosLaunchAgent(scheduledJob(config(), 'darwin'));
+    // launchd holds a job to the hash of the program it starts, which a release must not change.
+    expect(plist).toMatch(/<array>\s*<string>\/bin\/sh<\/string>/);
     expect(plist).toContain('<string>/tmp/a&amp;b.json</string>');
     expect(plist).toContain('<string>/Users/example/Project &lt;one&gt;</string>');
     expect(plist).toContain('<integer>37</integer>');
@@ -167,6 +169,62 @@ describe('launchd', () => {
         const { stdout } = await execFileAsync('/usr/bin/plutil', ['-extract', key, 'raw', path]);
         expect(stdout.trim()).toBe(`/Users/example/.archon/schedules/${LABEL}.log`);
       }
+    }
+  );
+
+  it.skipIf(process.platform !== 'darwin')(
+    "runs the job's command with its arguments unchanged, as macOS reads them",
+    async () => {
+      const directory = await scratchDirectory();
+      const command = join(directory, 'print arguments');
+      await writeFile(command, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+      const given = ['two words', '$HOME `id` $(id)', `"q" 'x' \\`, 'a&b <c>', '--flag=*'];
+      const path = join(directory, 'job.plist');
+      await writeFile(
+        path,
+        renderMacosLaunchAgent(
+          scheduledJob(config({ programArguments: [command, ...given] }), 'darwin')
+        )
+      );
+      const { stdout } = await execFileAsync('/usr/bin/plutil', [
+        ...['-extract', 'ProgramArguments', 'json', '-o', '-', path],
+      ]);
+      const [program, ...args] = JSON.parse(stdout) as [string, ...string[]];
+      expect((await execFileAsync(program, args)).stdout.trimEnd().split('\n')).toEqual(given);
+    }
+  );
+
+  itOnPosixHost(
+    'reads and removes a job an earlier release installed, and refuses to install over it',
+    async () => {
+      const directory = await scratchDirectory();
+      const archonHome = await scratchDirectory();
+      const path = join(directory, `${LABEL}.plist`);
+      // That release let launchd start archon itself.
+      const earlier = `<plist version="1.0"><dict>
+        <key>ProgramArguments</key>
+        <array><string>/opt/archon/bin/archon</string><string>trigger</string><string>fire</string>
+          <string>--config</string><string>/tmp/a&amp;b.json</string></array>
+        <key>EnvironmentVariables</key>
+        <dict><key>ARCHON_HOME</key><string>${archonHome}</string></dict>
+        <key>StartInterval</key><integer>37</integer>
+      </dict></plist>`;
+      await writeFile(path, earlier);
+      const { commands, runCommand } = recorder();
+      const scheduler = darwin(directory, runCommand);
+      const job = config({ archonHome });
+
+      expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
+        expect.objectContaining({ label: LABEL, programArguments: [...job.programArguments] }),
+      ]);
+      await expect(installNativeSchedule(job, scheduler)).rejects.toThrow(
+        /Refusing to replace.*trigger schedule remove.*trigger schedule install/
+      );
+      expect(commands).toEqual([]);
+      expect(await readFile(path, 'utf8')).toBe(earlier);
+
+      expect(await removeNativeSchedule(job, scheduler)).toBe(true);
+      expect(await exists(path)).toBe(false);
     }
   );
 

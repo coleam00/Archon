@@ -40,7 +40,7 @@ export interface NativeScheduleConfig {
   output: 'log' | 'discard';
   /**
    * Whether the definition carries a launch key (`ScheduledJob.key`) in its environment, as
-   * `SCHEDULE_KEY_ENV`. An unkeyed job renders as it always has.
+   * `SCHEDULE_KEY_ENV`. An unkeyed job's definition has none.
    */
   keyed: boolean;
   /** The commands a refused reinstall tells the operator to run, in order; not part of the job. */
