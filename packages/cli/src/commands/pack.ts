@@ -100,7 +100,7 @@ import {
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
-import { installedTimers } from '../triggers/installed-timers';
+import { installedTimers, unreadableJobReport } from '../triggers/installed-timers';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { refused } from '../utils/print-refusal';
 import { defaultedLines, type PackBindingsOptions, type Target, targetFrom } from './pack-target';
@@ -738,7 +738,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
   if (graph.unreadTriggerFiles.length > 0)
     lines.push(
       '',
-      'Trigger files that do not read (each starts nothing; an arrow among them may be missing above):',
+      'Trigger files and timer jobs that do not read (an arrow or a rule among them is missing above):',
       ...graph.unreadTriggerFiles.flatMap(f => [`  ${f.file}: ${f.reason}`, `    fix: ${f.fix}`])
     );
   return lines.join('\n');
@@ -759,8 +759,15 @@ async function packGraph(
       providers: deps.providers,
       getUserAiPrefs: deps.getUserAiPrefs,
       triggersDirectory: getTriggersPath,
-      timerFiles: async () =>
-        (await installedTimers(schedules)).flatMap(({ configPath }) => configPath ?? []),
+      timers: async () => {
+        const timers = await installedTimers(schedules);
+        return {
+          files: timers.flatMap(({ configPath }) => configPath ?? []),
+          unread: timers.flatMap(timer =>
+            timer.configPath === null ? [unreadableJobReport(timer)] : []
+          ),
+        };
+      },
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, records.codebases)),
       projectOf: cwd => registeredProjectForPath(cwd, records.codebases),
       isKnownUser: knownUserIn(records.users),

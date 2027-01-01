@@ -75,7 +75,7 @@ function roleText(
  * The model each role runs on, by stage: one line for each distinct answer. A line names its
  * rules only when another rule that starts the stage has another answer.
  */
-export function roleLines({ stages, rules }: PackGraph): string[] {
+export function roleLines({ stages, rules, unreadTriggerFiles }: PackGraph): string[] {
   const lines: string[] = [];
   const started = [...new Set(rules.map(rule => rule.starts))];
   for (const name of started) {
@@ -93,9 +93,11 @@ export function roleLines({ stages, rules }: PackGraph): string[] {
       );
   }
   const unstarted = stages.filter(stage => stage.roles.length > 0 && !started.includes(stage.name));
+  const unread =
+    unreadTriggerFiles.length === 0 ? '' : ' (a file below that does not read may be one)';
   for (const { name, roles } of unstarted)
     lines.push(
-      `  ${name}: no registered rule starts it; it names ${roles.map(role => `${role.names.join(' or ')}${role.fallback === null ? '' : ` (else ${role.fallback})`}`).join(', ')}`
+      `  ${name}: no rule found here starts it${unread}; it names ${roles.map(role => `${role.names.join(' or ')}${role.fallback === null ? '' : ` (else ${role.fallback})`}`).join(', ')}`
     );
   return lines.length === 0 ? [] : ['', 'Models, for a start by a registered rule:', ...lines];
 }

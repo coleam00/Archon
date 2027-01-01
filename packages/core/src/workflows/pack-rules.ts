@@ -12,6 +12,7 @@
 import type { ProviderRegistry } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import type { PackGraph } from '@archon/workflows/pack-graph';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
 import { resolveStageRoles, type StageRule } from '@archon/workflows/stage-roles';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
@@ -21,7 +22,7 @@ import { selectStartedWorkflow } from './binding-workflow';
 import { type BindingDefinitionsDeps, discoverBindingWorkflows } from './definition-source';
 import { readEventStarts } from './event-files';
 import { bindingProjectKey, type RunEndedStartsDependencies } from './run-ended';
-import { readRegisteredBindings, type StartFile } from './trigger-files';
+import { readRegisteredBindings, type StartFile, type UnreadTriggerFile } from './trigger-files';
 
 export interface PackRulesDeps
   extends BindingDefinitionsDeps,
@@ -29,8 +30,8 @@ export interface PackRulesDeps
   providers: ProviderRegistry;
   /** Absent on a store that holds none (`store: files`), as for its runs. */
   getUserAiPrefs?: (userId: string) => Promise<UserAiPrefsLayer>;
-  /** The files installed timers fire, from a caller that can read the scheduler. */
-  timerFiles?: () => Promise<readonly string[]>;
+  /** The files installed timers fire and the jobs that do not read, from a caller that can read the scheduler. */
+  timers?: () => Promise<{ files: readonly string[]; unread: readonly TriggerFileReport[] }>;
   /** Where event bindings are read from; the install's own when absent. */
   eventsDirectory?: () => string;
 }
@@ -51,17 +52,39 @@ export async function rulePlace(
   return launches === project ? 'here' : 'elsewhere';
 }
 
-/** The rules of `project` that start a workflow `touches` says is the pack's. */
+/**
+ * The reports of the files that do not read and may be about the workflows `touches` names:
+ * the file's `on` or its binding names one loosely, or one of them names none a reader can tell.
+ */
+export function unreadAbout(
+  files: readonly (TriggerFileReport & {
+    loose: Pick<UnreadTriggerFile['loose'], 'on' | 'starts'>;
+  })[],
+  touches: (workflowName: string) => boolean
+): TriggerFileReport[] {
+  return files
+    .filter(({ loose: { on, starts } }) =>
+      (on === undefined ? [starts] : [on.workflowName, starts]).some(
+        name => name === undefined || touches(name)
+      )
+    )
+    .map(({ file, reason, fix }) => ({ file, reason, fix }));
+}
+
+/**
+ * The rules of `project` that start a workflow `touches` says is the pack's, and the files and
+ * timer jobs that do not read and may be one (`unreadAbout`).
+ */
 export async function readPackRules(
   project: string,
   touches: (workflowName: string) => boolean,
   deps: PackRulesDeps
-): Promise<Pick<PackGraph, 'rules' | 'timerRulesRead'>> {
-  const registered = await readRegisteredBindings(
-    deps.triggersDirectory(),
-    (await deps.timerFiles?.()) ?? []
-  );
-  const files = [...registered.bindings, ...(await readEventStarts(deps.eventsDirectory?.()))];
+): Promise<Pick<PackGraph, 'rules' | 'timerRulesRead'> & { unread: TriggerFileReport[] }> {
+  const timers = await deps.timers?.();
+  const registered = await readRegisteredBindings(deps.triggersDirectory(), timers?.files ?? []);
+  const events = await readEventStarts(deps.eventsDirectory?.());
+  const files = [...registered.bindings, ...events.bindings];
+  const unread = unreadAbout([...registered.unread, ...events.unread], touches);
   const rules: StageRule[] = [];
   for (const file of files) {
     const { bindingId, runAsUserId, launch } = file.binding;
@@ -77,7 +100,11 @@ export async function readPackRules(
       ...(place === 'here' ? await ruleRoles(file, deps) : { roles: [], problems: place.problems }),
     });
   }
-  return { rules, timerRulesRead: deps.timerFiles !== undefined };
+  return {
+    rules,
+    timerRulesRead: timers !== undefined,
+    unread: [...unread, ...(timers?.unread ?? [])],
+  };
 }
 
 /** What the roles of the stage a rule starts resolve to, or why its start would be refused. */

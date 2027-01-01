@@ -379,4 +379,35 @@ describe('readPackGraph', () => {
       labelled,
     });
   });
+
+  test('a rule file that does not read and may be about the pack is reported, whatever fires it', async () => {
+    const { root, project, write, deps } = await fixture('project');
+    const broken = (id: string, to: string) => {
+      const { on: _, ...file } = trigger(id, project, { to });
+      return { ...file, binding: { ...file.binding, overlap: 'never' } };
+    };
+    await write('ours', broken('ours', 'chain-b'));
+    await write('theirs', broken('theirs', 'other-stage'));
+    const bindings = join(root, 'events', 'bindings');
+    await mkdir(bindings, { recursive: true });
+    // Its source is not configured.
+    const { binding } = trigger('labelled', project);
+    await writeFile(
+      join(bindings, 'labelled.json'),
+      JSON.stringify({ version: 1, sourceInstanceId: 'gone', binding })
+    );
+    const job = { file: '/jobs/broken', reason: 'not a job', fix: 'remove it' };
+
+    const graph = await readPackGraph(project, 'chain', {
+      ...deps,
+      timers: async () => ({ files: [], unread: [job] }),
+    });
+
+    expect(graph.rules).toEqual([]);
+    expect(graph.unreadTriggerFiles.map(({ file }) => file)).toEqual([
+      join(root, 'triggers', 'ours.json'),
+      join(bindings, 'labelled.json'),
+      job.file,
+    ]);
+  });
 });

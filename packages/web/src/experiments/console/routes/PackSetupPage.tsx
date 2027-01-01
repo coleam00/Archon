@@ -549,7 +549,10 @@ export function RolesSection({
   graph,
   heading,
 }: {
-  graph: Pick<PackGraph, 'pack' | 'stages' | 'rules' | 'timerRulesRead' | 'entries'>;
+  graph: Pick<
+    PackGraph,
+    'pack' | 'stages' | 'rules' | 'timerRulesRead' | 'entries' | 'unreadTriggerFiles'
+  >;
   heading: string;
 }): ReactElement | null {
   const stages = stageModels(graph);
@@ -568,6 +571,15 @@ export function RolesSection({
           <span className="font-mono">archon pack graph {graph.pack}</span> shows them too.
         </p>
       ) : null}
+      {graph.unreadTriggerFiles.length === 0 ? null : (
+        <ul data-unread-rules className="mt-1 text-console-12 text-error">
+          {graph.unreadTriggerFiles.map(({ file, reason, fix }) => (
+            <li key={file}>
+              This file does not read, so a rule may be missing here: {reason}. Fix: {fix}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul className="mt-2 flex flex-col gap-2 text-console-12 text-text-secondary">
         {stages.map(({ stage, answers, unstarted }) => (
           <li key={stage} data-roles={stage}>

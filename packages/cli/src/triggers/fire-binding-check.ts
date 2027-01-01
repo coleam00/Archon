@@ -21,7 +21,7 @@ import {
   discoverBindingWorkflows,
   type BindingDefinitionsDeps,
 } from '@archon/core/workflows/definition-source';
-import { installedTimers } from './installed-timers';
+import { installedTimers, unreadableJobReport } from './installed-timers';
 import type { InstalledSchedule, NativeScheduleOptions } from './native-schedule';
 
 /** One binding without `on`, as `trigger check` lists it; null where the file cannot say. */
@@ -146,15 +146,13 @@ async function readFireBindingFiles(
   const files = await readDirectoryBindings(unread);
   // Kept apart, so that a second job on the same file does not find the first one's entry.
   const leftover: FireBindingFile[] = [];
-  for (const { job, configPath } of await installedTimers(schedules)) {
-    if (configPath === null) {
-      files.push({
-        file: job.definition,
-        timer: job.definition,
-        problem: `${job.unreadable}, so check cannot tell what it runs. Fix it, or remove the job by hand: ${job.removeByHand}`,
-      });
+  for (const timer of await installedTimers(schedules)) {
+    if (timer.configPath === null) {
+      const { file, reason, fix } = unreadableJobReport(timer);
+      files.push({ file, timer: file, problem: reason, fix });
       continue;
     }
+    const { job, configPath } = timer;
     const listed = files.find(entry => entry.file === configPath);
     const fired = listed ?? (await readTimerConfig(job, configPath));
     if (!('problem' in fired) && fired.config.schedule === undefined)

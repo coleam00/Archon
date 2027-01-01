@@ -3,6 +3,7 @@
  * scheduler for `trigger check`, `pack bindings --apply` and a rule fired by name.
  */
 import { getArchonHome } from '@archon/paths';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import {
   type InstalledJob,
   type InstalledSchedule,
@@ -21,6 +22,15 @@ export interface TimerJob {
 export interface UnreadableJob {
   job: InstalledSchedule & { unreadable: string };
   configPath: null;
+}
+
+/** What is wrong with a job that does not read, and its fix. */
+export function unreadableJobReport({ job }: UnreadableJob): TriggerFileReport {
+  return {
+    file: job.definition,
+    reason: `${job.unreadable}, so what it runs cannot be told`,
+    fix: `fix it, or remove the job by hand: ${job.removeByHand}`,
+  };
 }
 
 export async function installedTimers(
