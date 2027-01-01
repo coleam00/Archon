@@ -1,6 +1,7 @@
 import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
+import type { RoundPath } from './event';
 
 /** The outcome the server says to show: `succeeded` or `failed` for the boolean form, or a named one. */
 export type RunOutcome = components['schemas']['WorkflowRun']['displayed_outcome'];
@@ -10,8 +11,13 @@ type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
 type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
   'owner' | 'nodeId' | 'bodyWaitId' | 'iteration' | 'sessionId' | 'sessionProvider';
+/** The step a wait holds the run at, by its step name, and its round when a loop's body has it. */
+export interface WaitingStep {
+  nodeId: string;
+  loopPath?: RoundPath;
+}
 type NormalizedWorkflowWait<T extends WorkflowWait = WorkflowWait> = T extends WorkflowWait
-  ? Omit<T, WorkflowWaitOwnerField> & { nodeId: string }
+  ? Omit<T, WorkflowWaitOwnerField> & WaitingStep
   : never;
 
 /** A run's cost, and whether it may still grow (`not_final`) or lack a step (`may_be_partial`). */
@@ -246,10 +252,14 @@ function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   }
   const { owner, nodeId, bodyWaitId, iteration, sessionId, sessionProvider, ...normalized } = wait;
   void owner;
-  void iteration;
   void sessionId;
   void sessionProvider;
-  return { ...normalized, nodeId: `${nodeId}.${bodyWaitId}` };
+  return {
+    ...normalized,
+    nodeId: `${nodeId}.${bodyWaitId}`,
+    // The engine refuses a wait in a loop inside a loop, so this loop is the only one around it.
+    loopPath: [{ groupId: nodeId, iteration }],
+  };
 }
 
 /** The usage report's figure, which only the run page sends. */
@@ -565,8 +575,8 @@ export interface StoppedEntry extends EntryFacts {
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
    * The stop offers restarting its run (`restartable` on the item): it failed with a known
-   * outcome, or a restart of it was refused, and it did not run on a pull request's head. Its
-   * text names `archon workflow restart` then.
+   * outcome, or a restart of it was refused, and its record allows a restart. Its text names
+   * `archon workflow restart` then.
    */
   restartable: boolean;
   /**
@@ -588,6 +598,7 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   /** Whether the run can be resumed (`failed.resumeRefusal` is null on the item). */
   resumable: boolean;
+  /** Absent for a run nothing starts again from its record or its trigger. */
   restart: RunFailedItem['restart'];
   /** The timer whose failures these are, with how many are open; absent for any other run. */
   timer: RunFailedItem['timer'];

@@ -70,6 +70,14 @@ export function itemListConformance(host: ConformanceHost): void {
         at: '2026-12-01T10:00:00Z',
       });
       expect(merged.ok).toBe(true);
+      const url = 'https://example.test/pull/2';
+      const opened = await host.call('itemChangeRecord', {
+        project: 'conformance',
+        item: 'list-checks',
+        change: url,
+        number: 2,
+      });
+      expect(opened.ok).toBe(true);
       await completedStep('list-ended');
       const ended = await host.call('itemEnd', {
         project: 'conformance',
@@ -87,6 +95,7 @@ export function itemListConformance(host: ConformanceHost): void {
         item: expect.objectContaining({ key: 'list-asking' }),
         standing: { runId: asking, state: 'waiting', pack: null },
         run: expect.objectContaining({ id: asking, workflow: 'build', status: 'completed' }),
+        pullRequest: null,
         waitsOn: [
           { on: 'attention', kind: 'ask', ref: expect.any(String), text: 'Keep the flag?' },
         ],
@@ -94,6 +103,7 @@ export function itemListConformance(host: ConformanceHost): void {
       });
       expect(unsettled.items.find(entry => entry.item.key === 'list-checks')).toMatchObject({
         standing: { state: 'waiting' },
+        pullRequest: { url, number: 2, merged: false },
         waitsOn: [{ on: 'event', event: 'checks', about: 'abc123', overdue: false }],
       });
       expect(standing(unsettled, 'list-merged')).toBeUndefined();

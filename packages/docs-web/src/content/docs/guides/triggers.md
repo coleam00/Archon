@@ -209,10 +209,10 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` places nothing and fails when the file does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a missing workflow, an input that is not declared, and a `runAsUserId` that this install does not know. It also lists the outcomes that no rule follows.
-- A clean check does not prove that a start will be accepted. It does not test the forge access that a pack requires, for example, nor the run-as user of a rule for an [event source](/guides/event-sources/).
+- `trigger add` refuses a file that does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a missing workflow, an undeclared input, and an unknown `runAsUserId`. It also lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- A clean check does not prove that a start is accepted. It tests neither the forge access that a pack requires nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
-- Removing a rule cancels nothing that it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
+- Removing a rule cancels nothing it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
 
 ## What a timer needs
 
@@ -273,8 +273,8 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
 | Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
-| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. For a run on a pull request's head, the new event it names replaces the restart |
-| Its run was cancelled | Fails, and names the run | `archon workflow restart`, or for a run on a pull request's head the new event it names |
+| Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. When the run's record [refuses a restart](/guides/stop-and-resume/#the-run-failed), what it names instead |
+| Its run was cancelled | Fails, and names the run | `archon workflow restart`, or what it names instead when the run's record refuses one |
 | Was refused, and [later work replaced it](/guides/starts/#what-replaces-a-refused-start) | Fails, and names what replaced it | A fire with a new delivery id |
 | Was withdrawn | Fails | A fire with a new delivery id |
 | Was skipped (`overlap: skip`) | Succeeds, and `disposition.status` is `skipped` | A fire with a new delivery id |

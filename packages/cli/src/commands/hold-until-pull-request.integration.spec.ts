@@ -162,6 +162,7 @@ test('an item held until another lands starts after a person merges that item’
       projectKey: found.project.key,
       key: 'issue-2',
       change: url(6),
+      number: null,
       fromRun: null,
     });
   });

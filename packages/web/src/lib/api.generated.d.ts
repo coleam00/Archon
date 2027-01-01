@@ -3324,6 +3324,89 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflow/validate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Check a project's workflows, or one by name, as the files are in a checkout now: each problem with its workflow, node, field and how to fix it, and in checked the commit and the uncommitted files it read. Nothing is started. A start normally reads the project's base branch with the uncommitted files of its registered checkout on top, so a workflow that is only committed on another branch, or only in another worktree, can pass here and not be what a start finds */
+    get: {
+      parameters: {
+        query: {
+          project: string;
+          workflow?: string;
+          checkout?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_checkout`: The checkout is no checkout of the project, or the project's registered one cannot be used. The message says which.
+         *     - `unknown_workflow`: No workflow has this name. suggestions lists those that come close, available all of them.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /** @description - `config_refused`: A config file the check reads cannot be used. The message says what is wrong. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/start/retry': {
     parameters: {
       query?: never;
@@ -4391,9 +4474,9 @@ export interface paths {
          *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
-         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
+         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.
          *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest).
-         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
+         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known. Start its work again with a new run of its workflow that supersedes it (runStart with supersedes).
          *     - `source_missing`: The path the run read its workflow from is no longer a directory.
          *     - `project_missing`: The run's project no longer exists.
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
@@ -6130,7 +6213,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it */
     post: {
       parameters: {
         query?: never;
@@ -9787,7 +9870,7 @@ export interface paths {
     };
     /**
      * Get the nodes and dependencies of the workflow a run ran
-     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup. The states of the nodes are in the run detail.
+     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup, and the loop group carries its round limit as maxIterations. The states of the nodes are in the run detail.
      */
     get: {
       parameters: {
@@ -12819,6 +12902,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -13881,7 +13966,7 @@ export interface components {
       /** @enum {boolean} */
       restartable?: true;
       /** @enum {string} */
-      restart: 'record' | 'binding' | 'operator';
+      restart?: 'record' | 'binding' | 'operator';
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -14042,7 +14127,7 @@ export interface components {
         lastFailedAt: string;
       };
       /** @enum {string} */
-      restart: 'record' | 'binding' | 'operator';
+      restart?: 'record' | 'binding' | 'operator';
     };
     /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
@@ -15659,6 +15744,84 @@ export interface components {
       /** @enum {boolean} */
       force?: true;
     };
+    WorkflowValidateResult: {
+      checked: {
+        checkout: string;
+        commit: string | null;
+        uncommitted:
+          | {
+              path: string;
+              /** @enum {string} */
+              change: 'modified' | 'added' | 'deleted' | 'ignored';
+            }[]
+          | null;
+        problem?: string;
+      };
+      results: {
+        workflowName: string;
+        filename?: string;
+        valid: boolean;
+        issues: {
+          /** @enum {string} */
+          level: 'error' | 'warning' | 'info';
+          /** @enum {string} */
+          code?: 'shell_output_ref';
+          nodeId?: string;
+          field: string;
+          message: string;
+          hint?: string;
+          suggestions?: string[];
+        }[];
+      }[];
+      summary: {
+        total: number;
+        valid: number;
+        errors: number;
+        warnings: number;
+        unchecked: number;
+      };
+    };
+    WorkflowValidateRefusalError: {
+      error: string;
+      refusal: components['schemas']['WorkflowValidateRefusal'];
+    };
+    WorkflowValidateRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_checkout';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_workflow';
+          message: string;
+          suggestions: string[];
+          available: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     StartRetryResult:
       | {
           /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -18991,6 +19154,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -20869,6 +21038,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -21072,6 +21247,12 @@ export interface components {
       item: {
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       reason?: string[];
@@ -22118,6 +22299,7 @@ export interface components {
     };
     ItemChangeRecordResult: {
       change: string;
+      number: number | null;
       /** Format: date-time */
       recordedAt: string;
       fromRun: {
@@ -22158,6 +22340,7 @@ export interface components {
       project: string;
       item: string;
       change: string;
+      number?: number;
     };
     ItemMergeRecordResult: {
       merge: {
@@ -22175,7 +22358,7 @@ export interface components {
       };
       recorded: boolean;
       /**
-       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)
        * @enum {string}
        */
       outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
@@ -22378,6 +22561,12 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       waitsOn: (
         | {
@@ -26778,6 +26967,12 @@ export interface components {
           nodePath: string;
         } | null;
       } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
       landing: {
         branch: string;
         from:
@@ -27902,6 +28097,12 @@ export interface components {
           nodePath: string;
         } | null;
       } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
       landing: {
         branch: string;
         from:
@@ -28540,6 +28741,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -28705,6 +28908,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -29743,6 +29948,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -29916,6 +30123,7 @@ export interface components {
         fanOut: {
           workflow: string;
         } | null;
+        maxIterations?: number;
         display?: {
           label: string;
           text?: string;
@@ -30437,6 +30645,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;
@@ -30678,6 +30887,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;

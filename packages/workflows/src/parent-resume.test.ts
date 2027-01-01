@@ -24,6 +24,7 @@ test('auto-resume propagates a published-pause error without failing the success
   );
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
+    source: 'project',
     roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
@@ -67,6 +68,7 @@ test('auto-resume notifies the operator when parent hydration fails', async () =
   });
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
+    source: 'project',
     roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
@@ -123,6 +125,7 @@ test('a parent whose user lacks a required connection stays paused, with the rea
   });
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
+    source: 'project',
     roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],

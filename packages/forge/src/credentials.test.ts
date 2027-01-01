@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
-import { dispatchForge } from './dispatch';
+import { dispatchForge, type GitHubAppForHost } from './dispatch';
 
 const skip = skipCompiledBinaryTests();
 const test = bunTest.skipIf(skip);
@@ -41,7 +41,8 @@ async function read(
   metadataTokens = ['GITHUB_TOKEN', 'GH_TOKEN'],
   host = 'github.com',
   pathKey = 'PATH',
-  appRefreshInCredentialEnv?: boolean
+  appRefreshInCredentialEnv?: boolean,
+  githubApp?: GitHubAppForHost
 ) {
   writeFileSync(join(root, 'expected'), expected);
   writeFileSync(join(root, 'token-env'), JSON.stringify(metadataTokens));
@@ -71,6 +72,7 @@ async function read(
       },
       credentialEnv: env,
       appRefreshInCredentialEnv,
+      githubApp,
     }
   );
 }
@@ -255,6 +257,73 @@ test('personal tokens and credential scrubs never use App refresh or the host lo
   const scrubbed = await read({ ...app, GH_TOKEN: '', GITHUB_TOKEN: '' }, 'unused', 'app');
   expect(scrubbed.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
   expect(readFileSync(join(root, 'calls'), 'utf8')).toBe('');
+});
+
+/** A read on a host whose App serves `github.com`, and the repositories the App was used for. */
+async function readWithApp(
+  mode: string,
+  {
+    env = {},
+    tokenEnv,
+    path,
+    served = 'github.com',
+  }: { env?: NodeJS.ProcessEnv; tokenEnv?: string; path?: string; served?: string } = {}
+) {
+  const used: string[] = [];
+  const app: GitHubAppForHost = host =>
+    host === served
+      ? {
+          source: 'GitHub App test-app',
+          withToken: async (repo, call) => {
+            used.push(repo.path);
+            return { response: await call('app-secret') };
+          },
+        }
+      : undefined;
+  const expected = mode === 'ok' ? 'cli-secret' : 'app-secret';
+  const result = await read(
+    env,
+    expected,
+    mode,
+    tokenEnv,
+    path,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    app
+  );
+  return { result, used };
+}
+
+test('with no gh login, or no gh, the GitHub App is used and named', async () => {
+  const cases = [
+    await readWithApp('no-login'),
+    await readWithApp('no-login', { path: join(root, 'missing-bin') }),
+  ];
+  for (const { result, used } of cases) {
+    expect(result.response.ok).toBe(true);
+    expect(result.credentialSource).toBe('GitHub App test-app');
+    expect(used).toEqual(['coleam00/Archon']);
+  }
+});
+
+test('a working gh login keeps its identity beside an App', async () => {
+  const { result, used } = await readWithApp('ok');
+  expect(result.credentialSource).toBe('gh auth token');
+  expect(used).toEqual([]);
+});
+
+test.each([
+  ['a login that fails', 'error', {}, 'process_failed'],
+  ['a login state gh cannot read', 'unreadable', {}, 'process_failed'],
+  ['a host the App does not serve', 'no-login', { served: 'ghe.test' }, 'process_failed'],
+  ['an emptied token', 'no-login', { env: { GH_TOKEN: '' } }, 'no_credential'],
+  ['a missing token_env', 'no-login', { tokenEnv: 'COMPANY_TOKEN' }, 'no_credential'],
+])('the App does not stand in for %s', async (_case, mode, options, kind) => {
+  const { result, used } = await readWithApp(mode, options);
+  expect(result.response).toMatchObject({ ok: false, error: { kind } });
+  expect(used).toEqual([]);
 });
 
 test('resolve never consults a logged-out gh login', async () => {

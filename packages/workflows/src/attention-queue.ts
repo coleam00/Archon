@@ -29,7 +29,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from './schemas/workflow-run';
-import { readRootRun } from './item-of-run';
+import { readParentRecord, readRootRun } from './item-of-run';
 import {
   elsewhereFacts,
   observeElsewhere,
@@ -310,6 +310,9 @@ async function itemsFor(
   return toAttentionQueueItems(run, attention, {
     ...(await itemSources(source, run, codebases)),
     ...(attention.kind === 'usage_limit' ? { limit: await readRunLimit(source.store, run) } : {}),
+    ...(attention.kind === 'unreadable'
+      ? { parent: await readParentRecord(source.store, run) }
+      : {}),
   });
 }
 

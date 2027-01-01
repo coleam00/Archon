@@ -17,7 +17,7 @@ test('a repeated merge says the first one was kept, naming its change', async ()
   expect(await text({ merge, recorded: true }, store)).toBe(
     'Recorded the item as merged (https://example.test/pull/1).'
   );
-  expect(await text({ merge, recorded: false }, store)).toBe(
-    'The item was already recorded as merged (https://example.test/pull/1); kept that.'
+  expect(await text({ merge, recorded: false }, store)).toContain(
+    `keeps its first recorded merge (${merge.change})`
   );
 });

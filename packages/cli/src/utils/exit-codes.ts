@@ -79,6 +79,12 @@ export const OPERATION_EXITS = {
   },
   runRemoveOrphanFiles: { unchecked: UNCHECKED_EXIT },
   runRetireFiles: { unchecked: UNCHECKED_EXIT },
+  workflowValidate: {
+    errors: {
+      code: 1,
+      means: 'A workflow has an error, or the command failed or was used wrongly',
+    },
+  },
 } as const satisfies Partial<Record<OperatorOperationName, Exits>>;
 
 /** The codes a command of its own ends with, by path. A command's key covers its subcommands. */

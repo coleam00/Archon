@@ -252,6 +252,9 @@ const installationTokenProvider = {
   withApiToken: async () => {
     throw new Error('Unexpected GitHub call');
   },
+  withRepositoryToken: async () => {
+    throw new Error('Unexpected GitHub call');
+  },
   primeInstallationLookup: () => {},
 } satisfies IGitHubAppAuthProvider;
 
@@ -459,7 +462,6 @@ const credentialRun = {
   status: 'running',
 };
 mock.module('@archon/core/workflows/store-adapter', () => ({
-  registeredGitHubAppAuth: () => null,
   // Read only for a forge credential, which no test here needs.
   createWorkflowDeps: () => ({}),
   createWorkflowStore: () => ({

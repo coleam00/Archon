@@ -5,7 +5,7 @@ import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
-import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { operatorPause, operatorPauseWho } from '@archon/workflows/schemas/operator-pause';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
@@ -93,6 +93,11 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
     : attention;
 }
 
+function toApiOperatorPause(row: WorkflowRun): ApiWorkflowRun['operator_pause'] {
+  const pause = operatorPause(row);
+  return pause && { ...pause, who: operatorPauseWho(pause.requested) };
+}
+
 function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {
   const projected = { ...metadata };
   for (const [key, schema] of Object.entries(runCostMetadataShape)) {
@@ -115,7 +120,7 @@ function toApiRunFields<T extends WorkflowRun>({ owner_seen_at: _ownerSeenAt, ..
   return {
     ...row,
     attention: toApiRunAttention(row),
-    operator_pause: operatorPause(row),
+    operator_pause: toApiOperatorPause(row),
     stop_request: runStopRequest(row) ?? null,
     event_wait_ref: eventWaitRef(row) ?? null,
     resume_refusal: recordedResumeRefusal(row) ?? null,

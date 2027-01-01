@@ -958,6 +958,8 @@ describe("a queued start's worktree base", () => {
     );
     const run = {
       id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: null,
       parent_run_id: null,
       metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
     };
