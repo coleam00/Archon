@@ -202,6 +202,26 @@ describe('publishCapture', () => {
     await loadWorkflowSource(join(at.runsDir, 'run-b'), b.manifest.digest, CONFIG);
   });
 
+  test('an existing entry is verified without holding the store lock', async () => {
+    const at = await projectSource();
+    const first = await publish(at, 'run-a');
+    const { staging } = await stage(at, 'run-b');
+    const digest = manifestModule.digestEntries;
+    const lockedAtVerification: boolean[] = [];
+    const watched = spyOn(manifestModule, 'digestEntries').mockImplementation(async root => {
+      if (root === join(at.storeDir, first.key))
+        lockedAtVerification.push((await readdir(at.storeDir)).includes('lock'));
+      return digest(root);
+    });
+    try {
+      await publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') });
+    } finally {
+      watched.mockRestore();
+    }
+    expect(lockedAtVerification).toContain(false);
+    expect(lockedAtVerification).not.toContain(true);
+  });
+
   test('a damaged entry refuses a new run of the same source, and hands its staging back writable', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
@@ -447,14 +467,13 @@ describe('withdrawUnreferencedEntries', () => {
     const at = await projectSource();
     const old = await publish(at, 'run-old');
     await rm(old.runRoot, { recursive: true, force: true });
-    // Pause the real publication after it has chosen the existing entry and before it links
-    // the run to it, and sweep the store in that moment.
-    const link = fsp.symlink;
+    // Sweep the store while the real publication verifies the existing entry it chose.
+    const entry = join(at.storeDir, old.key);
+    const digest = manifestModule.digestEntries;
     let sweep: Promise<string[]> | undefined;
-    const paused = spyOn(fsp, 'symlink').mockImplementationOnce(async (...args) => {
-      sweep = withdrawUnreferencedEntries(at);
-      await Bun.sleep(50);
-      return link(...args);
+    const paused = spyOn(manifestModule, 'digestEntries').mockImplementation(async root => {
+      if (root === entry) await (sweep ??= withdrawUnreferencedEntries(at));
+      return digest(root);
     });
     let run: Awaited<ReturnType<typeof publish>>;
     try {
