@@ -8,6 +8,7 @@
     "./base-ai-profile": "./src/base-ai-profile.ts",
     "./run-ai-configuration": "./src/run-ai-configuration.ts",
     "./run-preflight": "./src/run-preflight.ts",
+    "./start-ids": "./src/start-ids.ts",
     "./run-preflight-refusal": "./src/run-preflight-refusal.ts",
     "./run-model-efforts": "./src/run-model-efforts.ts",
     "./run-records": "./src/run-records.ts",
