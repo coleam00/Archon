@@ -223,7 +223,7 @@ async function prepareBinding(
     const selected = selectBindingWorkflow(intent.launch, captured.discovered);
     const { workflow } = selected;
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
-    const { message, inputs: bindingInputs } = await tellOfFiles(
+    const told = await tellOfFiles(
       host.deps,
       codebase,
       source.runId,
@@ -231,6 +231,7 @@ async function prepareBinding(
       workflow,
       { message: started.run.user_message, inputs: resolveBindingInputs(intent, workflow) }
     );
+    const bindingInputs = told.inputs;
     const restarted = replay?.aiConfigurationRun.metadata;
     const given = givenInputNames(restarted) ?? Object.keys(bindingInputs);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
@@ -282,7 +283,7 @@ async function prepareBinding(
         origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
         ...started.run,
-        user_message: message,
+        user_message: told.message,
         metadata: {
           ...bindingRunMetadata(
             selected,
@@ -293,6 +294,7 @@ async function prepareBinding(
             chosen
           ),
           ...started.metadata,
+          ...told.metadata,
         },
         ...(isolation.kind === 'worktree' ? {} : { working_path: cwd }),
       },

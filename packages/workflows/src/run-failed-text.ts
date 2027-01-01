@@ -119,7 +119,7 @@ const supersedeRunCommand = (run: RunRecord): string =>
 
 /**
  * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
- * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
+ * (`takenOver` in core), not the message. A chat or MCP caller reads it in a refusal, so it
  * names operations and labels their CLI forms.
  */
 const supersedeLeavesMessage = (runId: string): string =>

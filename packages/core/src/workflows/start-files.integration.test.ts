@@ -1,7 +1,8 @@
 // @archon-test-isolated
 /**
  * The files sent with the message a start is made from, through the real `runStart` and drain:
- * the run has its own copies and is told of them, and a start that cannot have them is refused.
+ * the run has its own copies and is told of them, also when it repeats another run, and a start
+ * that cannot have them is refused.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -14,10 +15,11 @@ import { resolveProjectPaths } from '@archon/workflows/run-paths';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { registerFolder } from '../handlers/clone';
 import { invokeOperation } from '../operations/operation';
-import { operatorOperations } from '../operations/operator-operations';
+import { type OperatorDeps, operatorOperations } from '../operations/operator-operations';
+import { runRestartDeps } from '../operations/run-restart-operation';
 import { runStartDeps } from '../operations/run-start-operation';
 import { setPlatformPolicies } from '../platforms/registry';
-import { operatorDepsWith } from '../test/operator-deps';
+import { depsWith, operatorDepsWith } from '../test/operator-deps';
 import type { AttachedFile } from '../types';
 import { keptMessageRetry } from './kept-message-retry';
 import { drainResourceStartHost } from './resource-start-host';
@@ -77,6 +79,17 @@ async function upload(name: string, content: string): Promise<AttachedFile> {
 const drain = () =>
   drainResourceStartHost({ ...host, hostId: HOST, startAdmitted: async () => null });
 
+/** What `runStart` and `runRestart` both read. */
+const shared = () => ({
+  runTargets: { store: host.deps.store, codebases: host.records.codebases },
+  operations: depsWith<OperatorDeps['operations']>(
+    { assertRunActionAllowed: async () => undefined },
+    'run operation'
+  ),
+  drainsHost: () => true,
+  hostWaking: 'wakes' as const,
+});
+
 /** `runStart` from a message with `files`, drained by `started`. */
 const start = (
   input: Record<string, unknown>,
@@ -87,9 +100,7 @@ const start = (
   invokeOperation(
     operatorOperations.runStart,
     operatorDepsWith({
-      runTargets: { store: host.deps.store, codebases: host.records.codebases },
-      drainsHost: () => true,
-      hostWaking: 'wakes',
+      ...shared(),
       runStart: {
         ...runStartDeps(host, {
           hostId: async () => HOST,
@@ -104,6 +115,27 @@ const start = (
     { kind: 'user', userId: USER_ID },
     'chat'
   );
+
+const restart = (run: string) =>
+  invokeOperation(
+    operatorOperations.runRestart,
+    operatorDepsWith({
+      ...shared(),
+      ...runRestartDeps(host, {
+        hostId: async () => HOST,
+        started: () => drain().catch(() => undefined),
+      }),
+    }),
+    { run },
+    { kind: 'user', userId: USER_ID },
+    'chat'
+  );
+
+/** End run `id`, which nothing executes, so that it can be repeated. */
+const end = (id: string) =>
+  getDatabase().query(`UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1`, [
+    id,
+  ]);
 
 async function runsFolder(): Promise<string> {
   const { artifactsRoot } = await resolveProjectPaths(host.deps, project, 'x', codebaseId);
@@ -196,4 +228,65 @@ test('the input a message fills tells of the files when it is given directly, an
   const { inputs } = run?.metadata as { inputs: { task: string } };
   expect(inputs.task).toContain('fix it');
   expect(inputs.task).toContain(folder);
+});
+
+/** An ended run of workflow `task`, started from the message `fix it` with one file. */
+async function endedRunWithFile(): Promise<string> {
+  await workflow('task', 'inputs:\n  task: { required: true, from: message }\n');
+  await start({ workflow: 'task', message: 'fix it' }, [await upload('a.txt', 'first')]);
+  const { startId } = await onlyStart();
+  await end(startId);
+  return startId;
+}
+
+/** The message of run `id` and the input it filled. */
+async function told(id: string): Promise<{ message: string; task: string }> {
+  const run = await host.deps.store.getWorkflowRun(id);
+  const { inputs } = run?.metadata as { inputs: { task: string } };
+  return { message: run?.user_message ?? '', task: inputs.task };
+}
+
+test('a restart has its own copies and is told only of them, also once the first run is cleaned up', async () => {
+  const first = await endedRunWithFile();
+  expect(await restart(first)).toMatchObject({ ok: true });
+  const { startId: second } = await onlyStart();
+  await end(second);
+  await rm(await filesOf(first), { recursive: true });
+  expect(await restart(second)).toMatchObject({ ok: true });
+  const { startId: third } = await onlyStart();
+
+  const folder = await filesOf(third);
+  expect(await readFile(join(folder, '1-a.txt'), 'utf8')).toBe('first');
+  for (const text of Object.values(await told(third))) {
+    expect(text).toContain('fix it');
+    expect(text).toContain(folder);
+    for (const earlier of [first, second]) expect(text).not.toContain(earlier);
+  }
+});
+
+test('a restart is refused when the files of its run are gone', async () => {
+  const first = await endedRunWithFile();
+  await rm(await filesOf(first), { recursive: true });
+  expect(await restart(first)).toMatchObject({ ok: false, refusal: { code: 'refused' } });
+  const { startId } = await onlyStart();
+  expect(startId).not.toBe(first);
+  expect(await host.deps.store.getWorkflowRun(startId)).toBeNull();
+});
+
+test('a start that supersedes a run takes its files with the input they came with, and not with a new message', async () => {
+  const first = await endedRunWithFile();
+  await start({ workflow: 'task', supersedes: first }, []);
+  const { startId: second } = await onlyStart();
+  const folder = await filesOf(second);
+  expect(await readFile(join(folder, '1-a.txt'), 'utf8')).toBe('first');
+  const { task } = await told(second);
+  expect(task).toContain('fix it');
+  expect(task).toContain(folder);
+  expect(task).not.toContain(first);
+
+  await end(second);
+  await start({ workflow: 'task', supersedes: second, message: 'do this' }, []);
+  const { startId: third } = await onlyStart();
+  expect(await told(third)).toEqual({ message: 'do this', task: 'do this' });
+  expect(existsSync(await filesOf(third))).toBe(false);
 });

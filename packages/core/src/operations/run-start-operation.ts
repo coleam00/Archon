@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
-import { type JsonValue, jsonValueSchema } from '@archon/workflows/output-ref';
+import { jsonValueSchema } from '@archon/workflows/output-ref';
 import type { ProjectRef } from '@archon/workflows/project-ref';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -22,10 +22,9 @@ import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { givenInputNames } from '@archon/workflows/schemas/given-inputs';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { assertInputNames } from '@archon/workflows/workflow-inputs';
+import { assertInputNames, messageText } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
 import { isConversationVisible } from '../db/conversation-visibility';
@@ -35,7 +34,7 @@ import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
 import { resolveProjectRun } from '../workflows/run-id';
 import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
-import { recordWithFiles } from '../workflows/start-files';
+import { givenToRun, recordWithFiles } from '../workflows/start-files';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -366,14 +365,26 @@ async function runAsUser(
 }
 
 /**
- * The inputs a start takes over from the run it supersedes: those that run was given
- * (`givenInputNames`), with their types.
+ * What a start takes over from the run it supersedes: the inputs that run was given
+ * (`givenInputNames`), with their types, and the files sent with its message when the start also
+ * takes over the input that message filled, giving neither a message nor that input itself.
  */
-export function takenOverInputs(metadata: WorkflowRun['metadata']): Record<string, JsonValue> {
-  const { inputs = {} } = readSubrunMetadata(metadata);
-  const given = givenInputNames(metadata);
-  if (given === undefined) return inputs;
-  return Object.fromEntries(Object.entries(inputs).filter(([name]) => given.includes(name)));
+export function takenOver(
+  run: Pick<WorkflowRun, 'id' | 'user_message' | 'metadata'>,
+  start: Pick<RunStartInput, 'message' | 'inputs'>
+): Pick<StartOverrides, 'takenOverInputs' | 'files'> {
+  const { inputs, files, filled } = givenToRun(run);
+  const given = givenInputNames(run.metadata);
+  const takesMessage =
+    filled !== undefined &&
+    messageText({ text: start.message ?? '', implied: false }) === undefined &&
+    !Object.hasOwn(start.inputs ?? {}, filled);
+  return {
+    takenOverInputs: Object.fromEntries(
+      Object.entries(inputs).filter(([name]) => given === undefined || given.includes(name))
+    ),
+    ...(takesMessage ? { files } : {}),
+  };
 }
 
 /**
@@ -390,7 +401,7 @@ function overridesOf(
     declared?.stamp.mode === 'supersede' && declared.run.workflow_name === input.workflow;
   return {
     message: input.message ?? '',
-    ...(takesOver ? { takenOverInputs: takenOverInputs(declared.run.metadata) } : {}),
+    ...(takesOver ? takenOver(declared.run, input) : {}),
     ...(declared === undefined
       ? {}
       : { continuation: { runId: declared.run.id, mode: declared.stamp.mode } }),
