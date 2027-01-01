@@ -494,7 +494,7 @@ describe('trigger durable execution', () => {
     });
     const forgeRun = readRows<RunRow>(
       archonHome,
-      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
+      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
     )[0];
     expect(forgeRun?.status).toBe('completed');
     if (!forgeRun?.output_root) throw new Error('Forge run has no output root');
@@ -696,7 +696,7 @@ nodes:
 
     const standardRun = readRows<RunRow>(
       archonHome,
-      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
+      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
     )[0];
     expect(standardRun?.status).toBe('completed');
     expect(JSON.parse(standardRun?.metadata ?? '{}')).toMatchObject({

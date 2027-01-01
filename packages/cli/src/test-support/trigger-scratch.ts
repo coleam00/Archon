@@ -322,7 +322,7 @@ export async function heldTriggerRun(label: string, holdPrefix = '') {
   const runs = (): RunRow[] =>
     readRows<RunRow>(
       archonHome,
-      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
+      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
     );
   return {
     root,

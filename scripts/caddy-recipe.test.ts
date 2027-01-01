@@ -189,7 +189,7 @@ test.skipIf(!composeAvailable)(
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'form-login-')));
     const compose = join(root, 'docker-compose.yml');
     await copyFile(new URL('../docker-compose.yml', import.meta.url), compose);
-    const config = async (env: string): Promise<{ exitCode: number; stderr: string }> => {
+    const config = async (env: string): Promise<{ exitCode: number | null; stderr: string }> => {
       await writeFile(join(root, '.env'), env);
       const result = Bun.spawnSync(
         [dockerBinary, 'compose', '-f', compose, '--profile', 'cloud', 'config', '--quiet'],

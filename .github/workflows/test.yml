@@ -48,7 +48,7 @@ on:
     - cron: '17 4 * * *'
 
 env:
-  BUN_VERSION: '1.4.5'
+  BUN_VERSION: '1.5.0'
 
 # A pull request's newer push replaces its older run. Pushes to `dev` share one group and are
 # never cancelled in progress: GitHub keeps one `dev` run going and one pending, and a newer

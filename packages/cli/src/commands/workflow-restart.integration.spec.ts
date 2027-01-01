@@ -142,7 +142,7 @@ function readRows(archonHome: string): Row[] {
   return readArchonDb(archonHome, database =>
     database
       .query<Row, []>(
-        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at'
+        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
       )
       .all()
   );
