@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as gitModule from '@archon/git';
 import { execFileSync } from 'node:child_process';
@@ -61,15 +62,15 @@ nodes:
 `;
 const PARENT = `name: parent
 description: merges one child
+inputs:
+  entries:
+    default: '["pushed","none","merged","failed","unheld"]'
 nodes:
-  - id: entries
-    bash: echo '["pushed","none","merged","failed","unheld"]'
   - id: each
     workflow: child
     isolation: worktree
-    depends_on: [entries]
     fan_out:
-      items: $entries.output
+      items: $INPUTS.entries
       as: entry
       max_parallel: all
   - id: merge
@@ -86,17 +87,17 @@ beforeEach(async () => {
   repo = join(root, 'repo');
   remote = join(root, 'remote.git');
   await mkdir(join(repo, '.archon', 'workflows'), { recursive: true });
+  await writeFile(
+    process.env.GIT_CONFIG_GLOBAL,
+    '[user]\nname = Test\nemail = test@example.com\n[maintenance]\nauto = false\n'
+  );
   git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'commit.gpgsign', 'false');
   await writeFile(join(repo, '.archon/workflows/child.yaml'), CHILD);
   await writeFile(join(repo, '.archon/workflows/parent.yaml'), PARENT);
   git(repo, 'add', '.archon');
   git(repo, 'commit', '-qm', 'workflows');
-  git(repo, 'init', '--bare', '-q', '-b', 'main', remote);
+  git(repo, 'clone', '-q', '--bare', repo, remote);
   git(repo, 'remote', 'add', 'origin', remote);
-  git(repo, 'push', '-q', 'origin', 'main');
 });
 afterEach(() => {
   configureIsolation(async () => null);
@@ -164,22 +165,29 @@ test('a completed parent leaves only the children that failed or whose work noth
   );
 
   expect(result.success).toBe(true);
-  const subjects = (cwd: string): string[] =>
-    git(cwd, 'for-each-ref', '--format=%(contents:subject)', 'refs/heads/archon').split('\n');
-  expect(subjects(repo).sort()).toEqual(['failed', 'unheld']);
+  const branches = (cwd: string): Map<string, string> =>
+    new Map(
+      git(
+        cwd,
+        'for-each-ref',
+        '--format=%(contents:subject)%09%(worktreepath)',
+        'refs/heads/archon'
+      )
+        .split('\n')
+        .map(line => line.split('\t') as [string, string])
+    );
+  const left = branches(repo);
+  expect([...left.keys()].sort()).toEqual(['failed', 'unheld']);
   const worktrees = git(repo, 'worktree', 'list', '--porcelain')
     .split('\n')
     .filter(line => line.startsWith('worktree '))
-    .map(line => line.slice('worktree '.length))
-    .filter(path => path !== repo)
-    .map(path => ({ path, subject: git(path, 'log', '-1', '--format=%s') }));
-  expect(worktrees.map(wt => wt.subject).sort()).toEqual(['failed', 'unheld']);
-  expect(subjects(remote)).toContain('pushed');
-  const unheld = worktrees.find(wt => wt.subject === 'unheld')!;
+    .map(line => line.slice('worktree '.length));
+  expect(worktrees.sort()).toEqual([repo, ...left.values()].sort());
+  expect([...branches(remote).keys()]).toContain('pushed');
   // The parent's own transcript, which `workflow run` prints: the child's has a notice too.
   const project = getProjectRoot('test', 'repo');
   const notices = readFileSync(getRunLogPathForRoot(project, result.workflowRunId!), 'utf8')
     .split('\n')
     .filter(line => line.includes('"type":"notice"'));
-  expect(notices.some(line => line.includes(unheld.path))).toBe(true);
+  expect(notices.some(line => line.includes(left.get('unheld')!))).toBe(true);
 });

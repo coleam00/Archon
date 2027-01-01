@@ -374,9 +374,16 @@ describe('resolveWorkflowAdoption', () => {
         run: runRow({
           status: 'completed',
           working_path: '/ws/repo/.worktrees/released',
-          metadata: { worktree_disposition: { disposition: 'release' } },
+          metadata: {
+            owned_worktree: {
+              envId: 'env-released',
+              creationId: '00000000-0000-4000-8000-000000000001',
+            },
+            worktree_disposition: { disposition: 'release' },
+          },
         }),
         environment: envRow({
+          id: 'env-released',
           working_path: '/ws/repo/.worktrees/released',
           branch_name: 'held-branch',
           status: 'destroyed',
