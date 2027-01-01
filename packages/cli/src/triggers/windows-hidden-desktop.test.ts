@@ -8,6 +8,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
+const RUN_JOB_ESCAPE = join(import.meta.dir, '..', 'utils', 'run-job-escape.ts');
 const tempRoots: string[] = [];
 
 afterEach(async () => {
@@ -37,19 +38,36 @@ it.skipIf(process.platform !== 'win32')(
   }
 );
 
-// The run a tick starts outlives the wrapper. A process the wrapper leaves running must still
-// start programs on the desktop after the launcher has exited (#6735: Git Bash and git exited
-// 66 at startup once the desktop was gone).
+// The run a tick starts outlives the wrapper. A detached Archon process must still start
+// programs on the desktop after the launcher has exited (#6735: Git Bash and git exited 66 at
+// startup once the desktop was gone). It is started as `trigger fire` starts one, because what
+// Bun passes to a child is the part that broke.
 it.skipIf(process.platform !== 'win32')(
-  'a process the wrapper leaves running can start git after the launch ends',
+  'a detached process the wrapper starts can start git after the launch ends',
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'archon-schedule-launch-'));
     tempRoots.push(directory);
     const wrapper = join(directory, 'com.archon.trigger.outlive.cmd');
     const out = join(directory, 'git.txt');
+    const survivor = join(directory, 'survivor.ts');
+    await writeFile(
+      survivor,
+      `await Bun.sleep(2000);
+const git = Bun.spawnSync(['git', '--version']);
+await Bun.write(${JSON.stringify(out)}, \`exit \${git.exitCode}: \${git.stdout.toString()}\`);
+`
+    );
+    const starter = join(directory, 'starter.ts');
+    await writeFile(
+      starter,
+      `import { spawnDetachedCli } from ${JSON.stringify(RUN_JOB_ESCAPE)};
+await spawnDetachedCli([process.execPath, ${JSON.stringify(survivor)}], ${JSON.stringify(directory)}, process.env, ${JSON.stringify(join(directory, 'survivor.log'))});
+process.exit(0);
+`
+    );
     await writeFile(
       wrapper,
-      `@echo off\r\nstart "" /b cmd /d /c "ping -n 3 127.0.0.1 >nul & git --version > "${out}" 2>&1"\r\nexit /b 0\r\n`
+      `@echo off\r\n"${process.execPath}" "${starter}"\r\nexit /b %ERRORLEVEL%\r\n`
     );
 
     const result = spawnSync(process.execPath, [CLI_ENTRY, SCHEDULE_LAUNCH_FLAG, wrapper], {
@@ -61,7 +79,7 @@ it.skipIf(process.platform !== 'win32')(
     expect(result.status).toBe(0);
 
     let text = '';
-    for (let attempt = 0; attempt < 40 && !text.includes('git version'); attempt++) {
+    for (let attempt = 0; attempt < 40 && text === ''; attempt++) {
       await Bun.sleep(250);
       text = await readFile(out, 'utf8').catch(() => '');
     }

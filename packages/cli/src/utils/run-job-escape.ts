@@ -9,6 +9,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
+import { keepDesktopForDetachedChild } from './windows-desktop-handoff';
 
 /*
  * The way a detached launch made inside a Windows run leaves that run's job object.
@@ -181,6 +182,7 @@ export async function spawnDetachedCli(
       windowsHide: true,
       env,
     });
+    keepDesktopForDetachedChild(child.pid);
     // Node sets `pid` before `spawn` fires, so a missing pid means nothing started.
     pid = await new Promise<number>((resolveSpawn, reject) => {
       child.once('error', reject);
@@ -409,6 +411,7 @@ export async function startRunJobEscapeBroker(): Promise<string> {
       windowsHide: true,
     }
   );
+  keepDesktopForDetachedChild(broker.pid);
   await waitForRunJobEscapeBroker(broker);
   return pipe;
 }
