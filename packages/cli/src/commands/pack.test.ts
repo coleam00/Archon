@@ -2262,6 +2262,9 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
     const projectKeyOf = (path: string) => registeredProjectKeyForPath(path, codebaseDb);
     const projectKey = await projectKeyOf(cwd);
     const { bindings } = await readOnBindings(triggers());
+    const metadata: WorkflowRun['metadata'] = {
+      dispatch: { base_branch: '', pack: 'fixture', pack_workflow: 'fixture-plan' },
+    };
     const { receipts } = await runEndStarts(
       bindings,
       {
@@ -2269,9 +2272,7 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
           id: runId,
           item_id: 'item-1',
           workflow_name: 'fixture-plan',
-          metadata: {
-            dispatch: { base_branch: '', pack: 'fixture', pack_workflow: 'fixture-plan' },
-          },
+          metadata,
         } as WorkflowRun,
         declaredInputs: ['issue'],
         outcomeForm: { kind: 'enum', values: ['planned', 'blocked'] },
