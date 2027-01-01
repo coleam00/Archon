@@ -325,7 +325,7 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
 
 /**
  * The commands off the operator table that a chat member's turn credential may run: reads of
- * runs, and the CLI's own version and help. This list is the only owner of what a member's
+ * runs, and the CLI's own docs, version and help. This list is the only owner of what a member's
  * shell may run outside the table; every operation on the table runs, and the table decides
  * it, as the member. An entry covers every mode of its command.
  */
@@ -337,7 +337,10 @@ export const MEMBER_OPEN_READS: readonly string[] = [
   'workflow wait',
   'workflow attention',
   'workflow artifacts',
+  'workflow result',
+  'workflow items',
   'workflow list',
+  'docs',
   'version',
   'help',
 ];

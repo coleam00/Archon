@@ -22,7 +22,7 @@ stdout are unchanged.
 | | `slot.resource` and `slot.queued`, the starts queued for the slot |
 | | `preparing`, for a start still to be prepared: whether a process prepares it now |
 
-With `--item`, a start that an older version recorded without an id still has `id: null`. Its
-`receiptId` and `bindingId` name it.
+With `--item`, a start that an older version recorded without an id still has `id: null`, and its
+`project` and `hostId` are null too. Its `receiptId` and `bindingId` name it.
 
 **What to do.** Change each name as the table says.
