@@ -5,9 +5,13 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import {
+  attentionQueueSource,
+  readAwaitingExecution,
+} from '@archon/core/operations/attention-queue';
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { listedStartsSchema, readListedStarts } from '@archon/core/workflows/listed-starts';
 import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
@@ -17,6 +21,7 @@ import {
   refusedResume,
   type RefusedResume,
 } from '@archon/workflows/failed-run-way-on';
+import { launchError } from '@archon/workflows/run-failure-reason';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
@@ -61,7 +66,10 @@ import {
   workflowRunListResponseSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
-import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
+import {
+  dashboardRunsResponseSchema,
+  dashboardStartsQuerySchema,
+} from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -72,6 +80,24 @@ const getDashboardRunsRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: dashboardRunsResponseSchema } },
+      description: 'OK',
+    },
+    400: jsonError('Bad request'),
+    500: jsonError('Server error'),
+  },
+});
+
+const getDashboardStartsRoute = createRoute({
+  method: 'get',
+  path: '/api/dashboard/starts',
+  tags: ['Workflows'],
+  summary: 'List the starts that have no run yet, and the refused ones nothing ended',
+  description:
+    'Where each start stands, as `runGet` and `archon start inspect` read it. `waiting` is whole on every page; `limit` and `offset` page `refused`. A start keeps its id when it becomes a run, which `GET /api/dashboard/runs` then lists.',
+  request: { query: dashboardStartsQuerySchema },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: listedStartsSchema } },
       description: 'OK',
     },
     400: jsonError('Bad request'),
@@ -157,9 +183,16 @@ async function runKnownPaths(
   return paths;
 }
 
+/** `readAwaitingExecution` for a run of any status: only a pending one costs the read. */
+const pendingExecution = async (
+  store: RouteStores['store'],
+  run: WorkflowRun
+): ReturnType<typeof readAwaitingExecution> =>
+  run.status === 'pending' ? readAwaitingExecution(store, run) : null;
+
 export function registerDashboardRunsRoute(
   app: OpenAPIHono,
-  { store }: Pick<RouteStores, 'store'>
+  { store, records }: Pick<RouteStores, 'store' | 'records'>
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -183,12 +216,30 @@ export function registerDashboardRunsRoute(
               progress.get(run.id) ?? null
             ),
             start_origin: run.start_origin === null ? null : startOriginWithText(run.start_origin),
+            awaiting_execution: await pendingExecution(store, run),
+            launch_error: launchError(run),
           }))
         ),
       });
     } catch (error) {
       getLog().error({ err: error }, 'list_dashboard_runs_failed');
       return apiError(c, 500, 'Failed to list dashboard runs');
+    }
+  });
+
+  // GET /api/dashboard/starts - The starts the run list cannot show: they have no run
+  registerOpenApiRoute(getDashboardStartsRoute, async c => {
+    try {
+      const { search, ...query } = getValidatedQuery(c, dashboardStartsQuerySchema);
+      return c.json(
+        await readListedStarts(
+          { store, codebases: records.codebases },
+          { ...query, search: search?.trim() || undefined }
+        )
+      );
+    } catch (error) {
+      getLog().error({ err: error }, 'list_dashboard_starts_failed');
+      return apiError(c, 500, 'Failed to list starts');
     }
   });
 }
@@ -375,6 +426,7 @@ export function registerWorkflowRunReadRoutes(
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: owner,
+          awaiting_execution: await pendingExecution(store, run),
           attention_items: await readAttentionItems({ store, records }, run, owner),
           terminal_record: terminalRecord,
           continued_from_run_id: await readContinuedFromRunId(run),

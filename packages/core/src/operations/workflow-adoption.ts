@@ -169,7 +169,7 @@ async function loadAdoptableRun(
     throw new WorkflowAdoptionError(
       `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. ` +
         `${operatorDeclarations.runList.name} lists each run with its id ` +
-        '(on the CLI: `archon workflow runs --json`).'
+        '(on the CLI: `archon workflow runs`).'
     );
   }
   if (!TERMINAL_WORKFLOW_STATUSES.includes(adoptedRun.status)) {

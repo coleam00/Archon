@@ -10,6 +10,7 @@ import {
   reportedOpenRestartSchema,
   reportedRunRepairSchema,
 } from '@archon/workflows/schemas/start-acceptance';
+import { awaitingExecutionSchema } from '@archon/workflows/schemas/start-executor';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -151,6 +152,11 @@ const nullableRunAttentionSchema = z.union([runAttentionSchema, z.literal(null)]
 const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
   description:
     "What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.",
+});
+
+export const awaitingExecutionFieldSchema = awaitingExecutionSchema.nullable().openapi({
+  description:
+    'Set while a pending run is admitted and its execution has not begun: its worktree and setup are being prepared. `state` is what this server observes of the process that does so: `starting` (it answers), `unowned` (no process does; `archon start execute <requestId> --host <hostId>` runs it once) or `unknown`. Null for any other run. Observed per request; never stored.',
 });
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
@@ -303,6 +309,7 @@ export const workflowRunDetailSchema = z
       parent_platform_id: z.string().optional(),
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
+      awaiting_execution: awaitingExecutionFieldSchema,
       attention_items: z.array(attentionQueueItemSchema).openapi({
         description:
           'The attention items this run itself holds, as `GET /api/runs/attention` serves them. They say what `attention`, the pause its row records, does not: that no host resumes the run, or that its owner is gone. Empty when it holds none; an item of a sub-run is on the sub-run.',

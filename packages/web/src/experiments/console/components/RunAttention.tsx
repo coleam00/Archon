@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { AnsweredRunNotice } from './AnsweredRunNotice';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OwnerObservationHint } from './OwnerObservationHint';
@@ -92,8 +93,9 @@ function PausedRunEndings({ run }: { run: Run }): ReactElement | null {
 
 /**
  * What an active run needs from its operator, in either run view and whatever "Show
- * details" says: why it is not live, an operator pause, an overdue tool call, and a paused
- * run's wait and the actions that end it. Each part renders nothing when it does not apply.
+ * details" says: why it is not live, an operator pause, an overdue tool call, a paused run's
+ * wait, what continues it once answered, and the actions that end it. Each part renders nothing
+ * when it does not apply.
  */
 export function RunAttention({ run }: { run: Run }): ReactElement {
   // A run nothing moves says why and offers what does, as on Needs you; its stored wait would
@@ -112,6 +114,7 @@ export function RunAttention({ run }: { run: Run }): ReactElement {
       <OperatorPauseHint run={run} className="mt-1" />
       <ToolCallAttentionSection run={run} />
       <PausedRunSection run={run} />
+      <AnsweredRunNotice run={run} className="mt-2" />
       {run.status === 'paused' ? <PausedRunEndings run={run} /> : null}
     </>
   );

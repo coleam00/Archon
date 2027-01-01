@@ -77,6 +77,8 @@ Without web login or `ARCHON_WEB_AUTH_HEADER`, the console acts as the operator,
 
 The assistant in chat has a full shell as the install's user. With web login on, or `ARCHON_WEB_AUTH_HEADER` set, its `archon` commands act as the person who writes, so a member's assistant is refused what the member may not do. **Without either, they act as the operator, whoever writes**, also from Slack and GitHub. Even the first is a guard, not a wall: a shell command can still open the database file. **Do not give chat to people you would not give that shell.**
 
+With a [GitHub App](/adapters/github-app-setup/), its `git` and `gh` get the access that a run of the same person on the chat's project gets, until the reply ends. A chat without a project gets none. Without an App, they use the login of the machine.
+
 ## Operator tokens
 
 A program that calls the HTTP API or `/mcp` uses a token. The token acts as the operator, under its own name:
@@ -99,7 +101,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 - **Replies on a public repository are public.** Archon masks the credentials it knows there, and any text in a common vendor's key format, also in what a workflow posts through `archon forge`, and shortens the paths of its own folders. Other paths and the rest of an error are posted as written.
 - **A backup** holds all of these.
 
-In [GitHub App mode](/adapters/github-app-setup/) a run's token reaches only its own project's repository. That limits mistakes. It does not stop hostile code on the same machine, since processes of one user can read each other's environment.
+In [GitHub App mode](/adapters/github-app-setup/) the token of a run or a chat reaches only its own project's repository, and the repositories you list for it. That limits mistakes. It does not stop hostile code on the same machine, since processes of one user can read each other's environment.
 
 ## Telemetry
 

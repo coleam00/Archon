@@ -31,7 +31,7 @@ archon workflow logs <run-id> --format text
 archon workflow resume --run <run-id>
 ```
 
-All seven take the full run id, not the short one. `archon workflow runs --json` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart`, `steer` and `end-turn`.
+All seven take the full run id, not a short one. `archon workflow runs` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart`, `steer` and `end-turn`.
 
 `resume` and `restart` return while the run goes on in the background. Follow it with `archon workflow wait <run-id>`.
 
