@@ -137,8 +137,9 @@ function mayBeFileValue(fileValue: string | undefined, value: string | undefined
  * user's provider setup. Pattern-matched (not hardcoded) so new CLAUDE_CODE_* markers added
  * by future Claude Code versions are automatically handled.
  *
- * CLAUDE_CODE_USE_* is kept by prefix: those keys are the operator's choice of Claude backend,
- * and a new one needs no edit here. CLAUDE_CODE_API_KEY_HELPER_FD and
+ * CLAUDE_CODE_USE_* is kept by prefix: it holds the operator's choice of Claude backend, and a
+ * new selector needs no edit here. A few other Claude Code switches share the prefix, such as
+ * CLAUDE_CODE_USE_POWERSHELL_TOOL, and are kept with them. CLAUDE_CODE_API_KEY_HELPER_FD and
  * CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR are credential inputs but still count as markers:
  * a descriptor number from a parent process means nothing in this one.
  */
