@@ -1,8 +1,8 @@
 /**
  * What is said about a sub-run whose process ran on another host, for every surface that says
  * it: the attention entry, the console's card of it, and the views of the parent that waits
- * (`workflow get`, `workflow resume`). Commands are spelled for the CLI, because each names the
- * machine to run it on.
+ * (`workflow get`, `workflow status`, `workflow resume`). Commands are spelled for the CLI,
+ * because each names the machine to run it on.
  */
 import { formatAge } from '@archon/paths/duration';
 import { childBlockLines } from './attention-text';
@@ -81,15 +81,16 @@ export function resumedOverElsewhereLines(subRuns: readonly UnfinishedSubRun[]):
 }
 
 /**
- * What `workflow get` says of a run blocked on sub-runs (`block`): the text every surface has
- * for it, then each unfinished sub-run. While the process of one is quiet on another host,
- * nobody can say that the run goes on by itself, so that text gives way.
+ * `workflow get` lists every unfinished sub-run. `workflow status` already shows them, so it
+ * repeats the list only when a quiet process on another host may need someone to act.
  */
 export function blockedParentLines(
   block: Parameters<typeof childBlockLines>[0],
-  subRuns: readonly UnfinishedSubRun[]
+  subRuns: readonly UnfinishedSubRun[],
+  list: 'always' | 'when_quiet' = 'always'
 ): string[] {
   const isQuiet = subRuns.some(subRun => subRun.elsewhere?.quiet === true);
+  if (list === 'when_quiet' && !isQuiet) return childBlockLines(block);
   return [
     ...(isQuiet
       ? [

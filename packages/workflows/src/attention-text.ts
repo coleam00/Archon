@@ -553,6 +553,11 @@ export function stalledCallLines(
 
 const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+export function operatorPauseLines(run: RunAttentionInput): string[] {
+  const pause = operatorPause(run);
+  return pause === null ? [] : [capitalize(describeOperatorPause(pause))];
+}
+
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
  * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps
@@ -571,10 +576,8 @@ export function runAttentionLines(
 ): string[] {
   if (runStopRequest(run) !== undefined) return [];
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
-  const pause = operatorPause(run);
-  if (pause?.state === 'paused')
-    return [capitalize(describeOperatorPause(pause)), `Resume: ${resume}`];
-  const lines = pause === null ? [] : [capitalize(describeOperatorPause(pause))];
+  const lines = operatorPauseLines(run);
+  if (run.status === 'paused' && lines.length > 0) return [...lines, `Resume: ${resume}`];
   const attention = runAttention(run);
   switch (attention?.kind) {
     case undefined:

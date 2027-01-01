@@ -20,6 +20,7 @@ import type {
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { buildNodeSummaries, fetchVerboseEvents } from './workflow-node-summaries';
+import { readRunInspectContext, type RunInspectContext } from './workflow-inspect-attention';
 import { printStatusRun } from './workflow-inspect';
 import type { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -173,7 +174,15 @@ export async function printStatusText(
 
   console.log(`\nActive workflows (${runs.length}):\n`);
   for (const run of runs) {
-    const owner = await ownerText(host, run, owners.get(run.id));
-    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner);
+    const observation = owners.get(run.id);
+    const owner = await ownerText(host, run, observation);
+    let inspect: RunInspectContext | null;
+    try {
+      inspect = await readRunInspectContext(host, run, observation);
+    } catch (error) {
+      getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_status_inspect_failed');
+      inspect = null;
+    }
+    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner, inspect);
   }
 }
