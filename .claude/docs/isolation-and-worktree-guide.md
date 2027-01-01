@@ -155,11 +155,12 @@ Same worktree always gets the same port (deterministic hash).
 
 ## Stale Environment Detection
 
-`isEnvironmentStale(env, staleDays)` in `services/cleanup/scheduled-sweep.ts`:
-1. Check `getLastCommitDate()` (`git log -1 --format=%ci`)
-2. If recent commit exists and within threshold → not stale
-3. Otherwise check `env.created_at` against threshold
-4. Default threshold: 14 days (`STALE_THRESHOLD_DAYS`)
+`services/cleanup/stale-verdict.ts` decides whether age may remove a worktree, for the scheduled sweep and for `archon isolation cleanup --days <n>` (`cleanupStaleWorktree` in `operations/isolation-operations.ts`):
+1. `judgeSweptBranch()` resolves the merge remote, fetches it once per sweep and judges the branch (see "How cleanup decides a branch is merged"). No merge remote → kept
+2. `judgeStaleness(env, verdict, staleDays)`: open PR, failed PR lookup, or unverifiable merge state → kept
+3. Last commit (`getLastCommitDate()`) or `env.created_at` newer than the threshold → not stale
+
+The schedule's threshold is 14 days by default (`STALE_THRESHOLD_DAYS`). `--days` takes its candidates from `findStaleEnvironments()`, which also leaves out worktrees with recent conversation activity, and never removes a merged worktree before it is old.
 
 ---
 
@@ -186,7 +187,7 @@ After environment cleanup: `sessionDb.deleteOldSessions(30)` (session retention)
 
 ### How cleanup decides a branch is merged
 
-`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for the scheduled sweep (`scheduled-sweep.ts`) and the merged cleanup above. It first checks base-branch ancestry and `git cherry` patch equivalence, requiring Git integration to cover both the worktree HEAD and local branch ref where they exist.
+`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for both cleanups by age (through `judgeSweptBranch()`) and the merged cleanup above. It first checks base-branch ancestry and `git cherry` patch equivalence, requiring Git integration to cover both the worktree HEAD and local branch ref where they exist.
 
 An open PR, or a PR lookup that could not run, keeps the worktree even when Git proves integration (`readBranchPrEvidence`). Every remote is asked through the forge plugin that serves its host, by the reader the host sets (`services/branch-pull-requests.ts`, implemented in `packages/adapters/src/pull-request-reader.ts`). With no plugin for the host only Git decides, except on a GitHub host, where the worktree is kept and the reason says how to install or map the plugin.
 

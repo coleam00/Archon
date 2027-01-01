@@ -4,31 +4,22 @@
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
 import type { RetentionReport } from './reports';
-import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
-import {
-  getLastCommitDate,
-  toBranchName,
-  toRepoPath,
-  toWorktreePath,
-  worktreeExists,
-} from '@archon/git';
+import { toRepoPath, toWorktreePath, worktreeExists } from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
-import { loadRepoConfig } from '../../config/config-loader';
 import { assertAbsoluteDefaultCwd } from '../../utils/codebase-path';
-import { judgeBranchForRemoval, NO_MERGE_REMOTE_REASON, resolveMergeRemote } from './merge-verdict';
 import {
   checkOnRemoteRemoval,
   checkRemoval,
   countUnpushedCommits,
   toUnpushedLock,
-  type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import type { ReleasedFailedRun } from './reports';
+import { judgeStaleness, judgeSweptBranch, type SweepReads } from './stale-verdict';
 import { getLog } from './log';
 
 export interface CleanupReport {
@@ -43,12 +34,8 @@ export interface CleanupReport {
 }
 
 /** State one scheduled cycle shares across every environment it sweeps. */
-export interface ScheduledSweep {
+export interface ScheduledSweep extends SweepReads {
   staleDays: number;
-  /** Asks forge plugins, found once per cycle (branchPullRequestReads). */
-  readBranchPullRequests: ReadBranchPullRequests;
-  /** Each repository's remote tips, listed once per cycle (sweepRemoteTips). */
-  remoteTips: RemoteTipsReader;
   report: CleanupReport;
 }
 
@@ -108,30 +95,9 @@ export async function sweepScheduledEnvironment(
   if (!pathExists && (await sweepMissingPath(env, sweep))) return;
 
   const mainRepoPath = toRepoPath(env.codebase_default_cwd);
-  const remote = await resolveMergeRemote(
-    mainRepoPath,
-    await loadRepoConfig(env.codebase_default_cwd)
-  );
-  // Kept, not handed to the stale sweep, as it was when the judgment below failed
-  // against an absent origin: nothing has judged this work unmerged.
-  if (!remote) {
-    sweep.report.skipped.push({ id: env.id, reason: NO_MERGE_REMOTE_REASON });
-    return;
-  }
   // A throw here reaches the caller, which records the failure and leaves the
-  // environment for the next cycle. It must not fall through to the staleness
-  // sweep: an unresolved merge check would then be indistinguishable from
-  // confirmed-unmerged work and lose its branch to age.
-  // Fetches the remote once per cycle, so the judgment's base is current.
-  await sweep.remoteTips(mainRepoPath);
-  const verdict = await judgeBranchForRemoval({
-    repoPath: mainRepoPath,
-    branchName: toBranchName(env.branch_name),
-    codebaseId: env.codebase_id,
-    readBranchPullRequests: sweep.readBranchPullRequests,
-    remote,
-    worktreePath: toWorktreePath(env.working_path),
-  });
+  // environment for the next cycle.
+  const verdict = await judgeSweptBranch(env, mainRepoPath, sweep);
 
   if (verdict.kind === 'merged' || verdict.kind === 'pr-closed') {
     await sweepMerged(env, mainRepoPath, sweep);
@@ -141,17 +107,12 @@ export async function sweepScheduledEnvironment(
     return;
   }
 
-  // The staleness sweep below deletes the branch on age alone, so only work
-  // git or the PR settled as unmerged may reach it. An open PR or an
-  // unverifiable merge state is reported and kept. The exception is a failed
-  // run's environment with both worktree and branch gone: nothing local is
-  // left to lose, so only the stale window settles its lock.
-  if (verdict.kind === 'kept' || (verdict.kind === 'unjudgeable' && pathExists)) {
-    sweep.report.skipped.push({ id: env.id, reason: verdict.reason });
+  const staleness = await judgeStaleness(env, verdict, sweep.staleDays);
+  if (staleness.kind === 'kept') {
+    sweep.report.skipped.push({ id: env.id, reason: staleness.reason });
     return;
   }
-
-  if (retainsWorkspace(env.created_by_platform)) return;
+  if (staleness.kind === 'recent' || retainsWorkspace(env.created_by_platform)) return;
   await sweepStale(env, mainRepoPath, sweep);
 }
 
@@ -249,7 +210,6 @@ async function sweepStale(
   mainRepoPath: RepoPath,
   sweep: ScheduledSweep
 ): Promise<void> {
-  if (!(await isEnvironmentStale(env, sweep.staleDays))) return;
   const check = await checkRemoval(env, mainRepoPath, {
     kind: 'stale',
     staleDays: sweep.staleDays,
@@ -278,23 +238,4 @@ function logStaleBlocker(envId: string, blocker: RemovalBlocker): void {
       getLog().warn({ envId }, 'skip_stale_uncommitted_changes');
       break;
   }
-}
-
-/**
- * Check if an environment is stale based on activity
- */
-async function isEnvironmentStale(env: SweptEnvironment, staleDays: number): Promise<boolean> {
-  // Check last commit date in the worktree
-  const lastCommit = await getLastCommitDate(toWorktreePath(env.working_path));
-  if (lastCommit) {
-    const daysSinceCommit = (Date.now() - lastCommit.getTime()) / (1000 * 60 * 60 * 24);
-    if (daysSinceCommit < staleDays) {
-      return false; // Recent commit activity
-    }
-  }
-
-  // Check environment creation date as fallback
-  const daysSinceCreation =
-    (Date.now() - new Date(env.created_at).getTime()) / (1000 * 60 * 60 * 24);
-  return daysSinceCreation >= staleDays;
 }
