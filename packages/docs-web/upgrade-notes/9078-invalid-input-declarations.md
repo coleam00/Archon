@@ -4,7 +4,8 @@
 dropped the declaration, and a run could start without a value marked as required.
 
 - A name that does not start with a letter or `_`, or has anything but letters, digits, `_`
-  and `-` after it, such as `my.areas`. The name `__proto__` is refused too.
+  and `-` after it, such as `my.areas`. The name `__proto__` is refused too,
+  here and in `with:` and `fan_out.as`.
 - A key with a value that does not fit, such as `required: "yes"`.
 - `required: true` together with a `default`, including `default: null`.
 - A name with nothing after it, such as `areas:`.

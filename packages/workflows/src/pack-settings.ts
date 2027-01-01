@@ -42,7 +42,7 @@ import { parsePackBindings } from './pack-bindings';
 import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import type { JsonValue } from './output-ref';
-import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE } from './schemas/node-bindings';
 import type { ResolvedWorkflow } from './schemas';
 import type { PackBinding } from './schemas/pack-bindings';
 import {
@@ -210,12 +210,8 @@ function parseSettingSpec(
   fail: Fail
 ): PackSettingSpec {
   if (!INPUT_NAME_PATTERN.test(name)) {
-    fail(
-      `input '${name}' is not a valid name: start with a letter or underscore, then letters, digits, underscores or hyphens`
-    );
+    fail(`input '${name}' is not a valid name: ${INPUT_NAME_RULE}`);
   }
-  // Assigning `__proto__` to a plain object sets its prototype, so the value would vanish.
-  if (name === '__proto__') fail(`'__proto__' cannot be a setting name`);
   const authored =
     isPlainObject(rawSpec) && Object.hasOwn(rawSpec, 'default')
       ? { ...rawSpec, default: asWritten(rawSpec.default, 'inputs', name, 'default') }

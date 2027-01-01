@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
-import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
@@ -326,13 +326,7 @@ function readInput(
 ): { spec: WorkflowInputSpec } | { error: string; admittedRunDrops: boolean } {
   if (!INPUT_NAME_PATTERN.test(name))
     return {
-      error: `Input '${name}' has an invalid name: a name must start with a letter or underscore and contain only letters, digits, underscores, and hyphens`,
-      admittedRunDrops: true,
-    };
-  // Assigning `__proto__` to a plain object sets its prototype, so the input would vanish.
-  if (name === '__proto__')
-    return {
-      error: "Input '__proto__' has an invalid name: '__proto__' is reserved",
+      error: `Input '${name}' has an invalid name: ${INPUT_NAME_RULE}`,
       admittedRunDrops: true,
     };
   const sessionConflict = sessionInputContradiction(name, authored);
