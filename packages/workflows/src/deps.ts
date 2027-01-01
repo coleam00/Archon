@@ -145,7 +145,14 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  */
 export function spellRunCommand(
   surface: WorkflowCommandSurface,
-  verb: 'cancel' | 'abandon' | 'resume' | 'restart' | 'end-turn' | 'release-container',
+  verb:
+    | 'cancel'
+    | 'abandon'
+    | 'resume'
+    | 'restart'
+    | 'end-turn'
+    | 'release-container'
+    | 'end-processes',
   runId: string
 ): string {
   return spellWorkflowCommand(surface, `${verb} --run ${runId}`);
@@ -344,8 +351,10 @@ export interface GitHubAppInstallations {
 
 export interface WorkflowDeps {
   /**
-   * Releases a terminal run's recorded verification images; retains live writers and returns
-   * non-fatal warnings. Container cleanup requires a supplied effect or a bound resource owner.
+   * What a host does once a run has ended, after its own process trees are stopped: looks for
+   * processes its agents left, then releases its recorded verification images. Retains live
+   * writers and returns non-fatal warnings. Container cleanup requires a supplied effect or a
+   * bound resource owner.
    */
   releaseRunResources?: (
     runId: string,

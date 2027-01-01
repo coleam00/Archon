@@ -4772,6 +4772,114 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/end-processes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** End the processes an ended run left running, all that attention lists for it or some of them */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunEndProcessesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndProcessesResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndProcessesRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndProcessesRefusalError'];
+          };
+        };
+        /** @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndProcessesRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_ended`: The run has not ended, so its processes are its own.
+         *     - `none_listed`: Attention lists no process this run left.
+         *     - `not_listed`: A process id you gave is not one attention lists for this run. None was signalled.
+         *     - `unreadable`: Archon cannot read which processes are left, so none was signalled. The message gives the cause.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndProcessesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/list': {
     parameters: {
       query?: never;
@@ -13012,7 +13120,8 @@ export interface components {
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
       | components['schemas']['AttentionQueueOverdueClockItem']
       | components['schemas']['AttentionQueueEventSourcesItem']
-      | components['schemas']['AttentionQueueContainerLeakedItem'];
+      | components['schemas']['AttentionQueueContainerLeakedItem']
+      | components['schemas']['AttentionQueueProcessesLeftItem'];
     /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
     AttentionQueueAskItem: {
       /** @enum {string} */
@@ -14296,6 +14405,50 @@ export interface components {
       };
       error: string;
     };
+    /** @description Processes that an agent of an ended run started and left running. Archon ends none by itself: `runEndProcesses` ends them, and the item closes once they are gone. Or why Archon could not look for them. */
+    AttentionQueueProcessesLeftItem: {
+      /** @enum {string} */
+      kind: 'processes_left';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      found:
+        | {
+            /** @enum {string} */
+            state: 'processes';
+            run: {
+              runId: string;
+              workflow: string;
+            };
+            processes: {
+              pid: number;
+              startedAt: string;
+              command: string;
+              cwd: string | null;
+            }[];
+          }
+        | {
+            /** @enum {string} */
+            state: 'unreadable';
+            reason: string;
+          };
+    };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
       degraded?: {
@@ -14399,7 +14552,8 @@ export interface components {
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
             | components['schemas']['AttentionQueueOverdueClockItem']
             | components['schemas']['AttentionQueueEventSourcesItem']
-            | components['schemas']['AttentionQueueContainerLeakedItem'];
+            | components['schemas']['AttentionQueueContainerLeakedItem']
+            | components['schemas']['AttentionQueueProcessesLeftItem'];
         }
       | {
           /** @enum {string} */
@@ -18483,6 +18637,60 @@ export interface components {
     RunReleaseContainerInput: {
       run: string;
     };
+    RunEndProcessesResult: {
+      runId: string;
+      processes: {
+        pid: number;
+        /** @enum {string} */
+        outcome: 'ended' | 'already_gone' | 'changed' | 'still_running';
+        detail?: string;
+      }[];
+    };
+    RunEndProcessesRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunEndProcessesRefusal'];
+    };
+    RunEndProcessesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_ended';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'none_listed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_listed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unreadable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunEndProcessesInput: {
+      run: string;
+      /** @description Only these processes, by the ids attention lists; all of them when left out */
+      processes?: string[];
+    };
     RunListResult: {
       project: {
         id: string;
@@ -20073,7 +20281,8 @@ export interface components {
               | 'unread_trigger_files'
               | 'overdue_clock'
               | 'event_sources'
-              | 'container_leaked';
+              | 'container_leaked'
+              | 'processes_left';
             ref: string;
             text: string;
           }

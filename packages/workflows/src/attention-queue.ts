@@ -127,7 +127,8 @@ export type AttentionQueueItemWithoutRun =
           | 'unread_trigger_files'
           | 'overdue_clock'
           | 'event_sources'
-          | 'container_leaked';
+          | 'container_leaked'
+          | 'processes_left';
       }
     >;
 /** An overdue wait's queue item. */
@@ -142,6 +143,8 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** A leaked managed container's queue item. */
 export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'container_leaked' }>;
+/** The queue item of the processes an ended run left. */
+export type ProcessesLeftQueueItem = Extract<AttentionQueueItem, { kind: 'processes_left' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
 /** The queue item of a queued request on a host this install does not drain. */

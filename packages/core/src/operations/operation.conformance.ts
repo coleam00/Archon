@@ -58,6 +58,7 @@ import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
 
@@ -134,6 +135,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
   eventConformance,

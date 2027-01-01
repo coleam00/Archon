@@ -63,10 +63,12 @@ import {
   containerLeakedItems,
   type ContainerLeakedItemStore,
 } from '@archon/workflows/container-leaked-item';
+import { processesLeftItems } from '@archon/workflows/processes-left-item';
 import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
+import { readLeftovers, type LeftoverStore } from '../services/leftover-processes';
 import {
   observeRunOwner,
   observeStartExecutor,
@@ -108,6 +110,7 @@ type QueueStore = AttentionQueueSource['store'] &
   WaitingStartStore &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
+  LeftoverStore &
   OverdueClockStore &
   Pick<
     IWorkflowStore,
@@ -173,6 +176,7 @@ export function attentionQueueSource<Store extends QueueStore>(
           store,
           (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
         )),
+        ...(await processesLeftItems(store, await readLeftovers(store))),
       ];
     },
     branchOf: async run =>

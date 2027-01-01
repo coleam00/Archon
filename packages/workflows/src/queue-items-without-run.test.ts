@@ -13,6 +13,7 @@ import {
   unreadTriggerFilesItems,
   type RunFailedItemStore,
 } from './queue-items-without-run';
+import { processesLeftItems } from './processes-left-item';
 import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
 import { attentionItemWithoutRunLines } from './attention-text';
@@ -253,6 +254,22 @@ describe('a managed container an ended run left behind', () => {
       'archon isolation cleanup --days 0'
     );
   });
+});
+
+test.each([
+  ['with its time', '2027-01-01T00:00:00.000Z'],
+  // As a stored listing that does not read gives it.
+  ['without a time', null],
+])('a search for left processes that fails is listed in every scope, %s and why', async (_, at) => {
+  const [item] = await processesLeftItems(
+    { getProjectIdentity: async () => null },
+    { left: [], failure: { at, reason: 'no table today' } }
+  );
+  if (item === undefined) throw new Error('no item');
+  expect(item).toMatchObject({ pausedAt: at, found: { state: 'unreadable' } });
+  const project = { key: 'acme/widgets', codebaseId: null, name: 'widgets' };
+  expect(inQuery(item, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+  expect(attentionItemWithoutRunLines(item).join('\n')).toContain('no table today');
 });
 
 describe('a refused restart', () => {
