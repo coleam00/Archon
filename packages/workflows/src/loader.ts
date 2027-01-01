@@ -63,8 +63,8 @@ export interface ParseContext {
    * The workflow is read to continue a run already admitted. Its graph is returned as
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
    * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name, an engine
-   * variable where bash expands nothing) is not applied, and the run meets it at the node instead. An input declaration that cannot be
-   * honoured is dropped with a warning.
+   * variable where bash expands nothing) is not applied, and the run meets it at the node
+   * instead. An input declaration that cannot be honoured is dropped with a warning.
    */
   admittedRun?: boolean;
 }

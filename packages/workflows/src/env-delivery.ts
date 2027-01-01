@@ -3,8 +3,8 @@
  * `ARCHON_ENV_FILES` lists under its key, and also inline in the environment when it fits in
  * one environment string. `archon:script`'s `input()` reads through that map. A literal
  * environment read of a value too large to be inline is refused before spawn, and so is a
- * `$INPUTS.<name>` or engine variable that cannot get a value. Both the run (`buildNodeShellEnvironment`) and
- * the dry run compose their env through it.
+ * `$INPUTS.<name>` or engine variable that cannot get a value. Both the run
+ * (`buildNodeShellEnvironment`) and the dry run compose their env through it.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -98,9 +98,9 @@ export interface EnvDeliveryTarget {
  * inline. `bag` is the engine-built part of the env only: project env and the host's
  * environment are the operator's configuration and are not measured.
  *
- * @throws before writing anything when the body names `$INPUTS.<name>` or an engine variable where
- *   it cannot get a value, when it reads an oversized key literally through the environment, or when there is
- *   no scratch directory to deliver into; the node fails.
+ * @throws before writing anything when the body names `$INPUTS.<name>` or an engine variable
+ *   where it cannot get a value, when it reads an oversized key literally through the
+ *   environment, or when there is no scratch directory to deliver into; the node fails.
  */
 export async function deliverNodeEnvironment(
   bag: NodeJS.ProcessEnv,
