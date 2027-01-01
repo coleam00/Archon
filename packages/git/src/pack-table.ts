@@ -4,8 +4,8 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 
 /**
  * Whether git's pack table at `path` (`objects/pack/multi-pack-index`) names a pack that is not
- * beside it. Git then reports objects as missing that are in another pack. False without a
- * table.
+ * beside it. Git before 2.56 then reports objects as missing that are in another pack. False
+ * without a table.
  */
 export async function packTableIsStale(path: string): Promise<boolean> {
   let table: Buffer;

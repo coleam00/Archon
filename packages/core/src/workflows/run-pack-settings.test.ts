@@ -1,8 +1,7 @@
 import { execFileAsync } from '@archon/git';
-import { hideBehindStalePackTable } from '@archon/git/test-utils';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeSettingFiles } from './run-pack-settings';
@@ -28,6 +27,7 @@ test('a settings file git cannot read on the base commit is not reported as abse
   expect(await files.alsoHas?.('policy/new.md')).toBe(true);
   expect(await files.alsoHas?.('policy')).toBe(false);
   expect(await files.alsoHas?.('policy/old.md')).toBe(false);
-  await hideBehindStalePackTable(clone, ['HEAD:policy']);
+  const tree = await git('rev-parse', 'HEAD:policy');
+  await rm(join(clone, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
   await expect(files.alsoHas?.('policy/new.md')).rejects.toThrow();
 });

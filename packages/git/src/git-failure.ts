@@ -188,8 +188,8 @@ export async function toGitFailure(
 }
 
 /**
- * What to do about the clone at `dir` when its pack table names packs that are gone: git then
- * misses objects that are there, and its own message reads like a damaged repository. Undefined
+ * What to do about the clone at `dir` when its pack table names packs that are gone: git before
+ * 2.56 then misses objects that are there, and its own message reads like a damaged repository. Undefined
  * when the table is sound. A failed call gets this in its message only, never as its kind: it
  * may have failed for another reason.
  */
@@ -218,8 +218,8 @@ export async function stalePackTableReport(
         ? `Remove-Item -Force -LiteralPath ${shellWord(table)}`
         : `rm -f ${shellWord(table)}`;
     return (
-      "Git's pack table (multi-pack-index) in this clone names packs that are gone, so git does " +
-      `not find objects that are there. Delete the table with \`${remove}\`, then start again. ` +
+      "Git's pack table (multi-pack-index) in this clone names packs that are gone. Git before " +
+      `2.56 then does not find objects that are there. Delete the table with \`${remove}\`, then start again. ` +
       'Git reads the packs without it.'
     );
   } catch {

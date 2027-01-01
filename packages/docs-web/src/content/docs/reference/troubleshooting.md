@@ -155,7 +155,7 @@ An older registration or a manual change can leave a worktree of another clone a
 
 ### Git cannot read objects that are there
 
-Git says `Could not read <id>`, `unable to read tree` or `unable to read sha1 file`, in a refused start, a worktree that cannot be created, or a command in a run. Archon adds the cause when it finds it: git's pack table (`multi-pack-index`) names packs that are gone. Delete the table in the clone, then start again:
+Git says `Could not read <id>`, `unable to read tree` or `unable to read sha1 file`, in a refused start, a worktree that cannot be created, or a command in a run. Archon adds the cause when it finds it: git's pack table (`multi-pack-index`) names packs that are gone. Git 2.56 and newer read past such a table. Delete the table in the clone, then start again:
 
 ```bash
 rm -f "$(git rev-parse --git-path objects/pack/multi-pack-index)"
@@ -165,9 +165,9 @@ The table holds no objects, and git reads the packs without it.
 
 If git still cannot read, run `git fsck --connectivity-only`. What it reports as missing is really gone from this clone. Do no more work in it until you have the commits back: fetch pushed ones into a fresh clone, and take the others from another clone that has them.
 
-**How it happens.** Git packs a clone by itself after a commit or a fetch. Since git 2.54 that work drops its lock when it moves to the background, so two worktrees can repack one clone at the same time. That can leave a wrong table, and it can lose new commits for good. Git that Archon or a run on the host starts uses `git gc` for it, as older versions do, and the lock of `git gc` holds. This goes for every repository they commit or fetch in.
+**How it happens.** Git packs a clone by itself after a commit or a fetch. In git 2.54 that work drops its lock when it moves to the background (git 2.55 corrects it), so two worktrees can repack one clone at the same time. That can leave a wrong table, and it can lose new commits for good. Git that Archon or a run on the host starts uses `git gc` for it, as versions before 2.54 do, and the lock of `git gc` holds. This goes for every repository they commit or fetch in.
 
-Your own shell is not covered, and Archon does not change a repository's settings. If you commit or fetch by hand in a clone that runs share, set the same there:
+Your own shell is not covered, and Archon does not change a repository's settings. If you use git 2.54 by hand in a clone that runs share, set the same there:
 
 ```bash
 git config maintenance.strategy gc

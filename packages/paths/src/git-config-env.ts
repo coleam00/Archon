@@ -32,10 +32,11 @@ const GC_STRATEGY = gitConfigParameter('maintenance.strategy', 'gc');
  * default before 2.54.
  *
  * Git starts maintenance by itself after a commit or a fetch, and detaches it. The default since
- * 2.54 relies on `objects/maintenance.lock`, which belongs to the parent and goes when that
- * exits. Worktrees of one clone then repack it at the same time, and objects are lost. `git gc`
- * also holds `gc.pid`, which names the detached process itself: a second one does nothing while
- * that process lives, and one that was killed does not block the next.
+ * 2.54 relies on `objects/maintenance.lock` alone. In 2.54 that lock belongs to the parent and
+ * goes when it exits, so worktrees of one clone repack it at the same time, and objects are lost.
+ * Git's notes say 2.55 corrects this. `git gc` also holds `gc.pid`, which names the detached
+ * process itself: a second one does nothing while that process lives, and a `gc.pid` whose process
+ * is dead does not block the next.
  *
  * Settings that look like the fix and are not:
  * - `maintenance.autoDetach=false` keeps the first lock, but a run stopped with SIGKILL leaves it
