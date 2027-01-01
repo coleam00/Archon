@@ -124,7 +124,7 @@ export type MappedSources =
     }
   | { gone: string; answers?: JsonValue; itemAnswers?: ItemAnswers };
 
-type BindingInputSource = RunEndedInputSource | AsksSettledInputSource;
+export type BindingInputSource = RunEndedInputSource | AsksSettledInputSource;
 
 /**
  * The target inputs a binding maps, or why they do not: it reads an input the run's workflow
