@@ -34,7 +34,7 @@ export const completeBranchResultSchema = z.object({
   /** What the removal left for the operator to inspect. */
   warnings: z.array(z.string()),
   /**
-   * What the checks let through and why, such as a missing remote branch already on base,
+   * What the checks let through and why, such as the base or pull request that has the work,
    * and the remote branch Archon kept, when it is on the remote.
    */
   notes: z.array(z.string()),

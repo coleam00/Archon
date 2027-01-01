@@ -26,7 +26,7 @@ mix-ups between plain strings and typed git paths.
 ### 3. Understand Low-Level Git Operations
 
 Skim the exports of `packages/git/src/worktree.ts`: `listWorktrees`, `worktreeExists`,
-`findWorktreeByBranch`, `worktreeRemovalBlocker` and `removeWorktree`.
+`worktreeRemovalBlocker` and `removeWorktree`.
 
 Skim the exports of `packages/git/src/branch.ts`: `getDefaultBranch`, `isBranchMerged` and
 `hasUncommittedChanges`.

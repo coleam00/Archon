@@ -89,6 +89,10 @@ export const forgeSubjectRefSchema = z.discriminatedUnion('kind', [
 export type ForgeSubjectRef = z.infer<typeof forgeSubjectRefSchema>;
 
 export const gitObjectIdSchema = nonEmpty;
+/** A full object id: a branch name or a short id could name another commit later. */
+export const fullObjectIdSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'a full lowercase commit id of 40 or 64 hex digits');
 /**
  * A sha256 hex digest, as every digest field of a forge write receipt is. The host does not
  * recompute every one, so the shape is what keeps a plugin from carrying text into the audit.

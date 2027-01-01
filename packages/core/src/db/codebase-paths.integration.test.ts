@@ -185,7 +185,6 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
       codebaseId: project.id,
       project: { name: project.name, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(currentPath),
-      workflowType: 'task' as const,
       identifier: 'live',
     };
     const currentWorktree = provider.getWorktreePath(request, 'live', currentConfig);

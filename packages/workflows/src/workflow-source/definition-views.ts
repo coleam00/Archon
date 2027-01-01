@@ -128,7 +128,11 @@ export async function readBlobs(
   while (at < data.length) {
     const end = data.indexOf(0x0a, at);
     const [oid, type, size] = data.subarray(at, end).toString('utf8').split(' ');
-    if (type === 'missing' || size === undefined) throw new Error(`git object ${oid} is missing`);
+    if (type === 'missing' || size === undefined) {
+      // `--batch` exits 0 for an object it cannot find; asked alone, git fails and says why.
+      await git(repo, ['cat-file', '-s', oid]);
+      throw new Error(`git object ${oid} is missing`);
+    }
     const start = end + 1;
     blobs.set(oid, data.subarray(start, start + Number(size)));
     at = start + Number(size) + 1;
@@ -164,7 +168,7 @@ async function submoduleRepo(
   } catch (error) {
     throw new DefinitionViewError(
       {
-        problem: `The submodule at ${path} lacks commit ${commit.slice(0, 12)}, which this run's definitions need`,
+        problem: `The submodule at ${path} lacks commit ${commit.slice(0, 12)}, which this run's definitions need: ${(error as Error).message}`,
         fix: 'fetch it in the submodule (git submodule update), then start again',
       },
       { cause: error }

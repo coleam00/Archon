@@ -23941,8 +23941,7 @@ export interface components {
               | 'remote_unverified'
               | 'open_pull_request'
               | 'pull_request_unverified'
-              | 'remote_branch_missing'
-              | 'remote_branch_unverified'
+              | 'landing_unverified'
               | 'unpushed_commits'
               | 'unique_commits'
               | 'commits_unverified';
@@ -31577,7 +31576,11 @@ export interface components {
               | 'invalid_response'
               | 'duplicate_host'
               | 'process_failed'
-              | 'timeout';
+              | 'timeout'
+              | 'maintainer_edits_disabled'
+              | 'organization_fork'
+              | 'head_moved'
+              | 'head_branch_deleted';
             message: string;
           };
         }
@@ -31755,7 +31758,11 @@ export interface components {
                     | 'invalid_response'
                     | 'duplicate_host'
                     | 'process_failed'
-                    | 'timeout';
+                    | 'timeout'
+                    | 'maintainer_edits_disabled'
+                    | 'organization_fork'
+                    | 'head_moved'
+                    | 'head_branch_deleted';
                   message: string;
                 };
                 remedy?: string;

@@ -1,5 +1,5 @@
 import type { IsolationEnvironmentRow } from '@archon/isolation';
-import { toBranchName, toRepoPath, toWorktreePath } from '@archon/git';
+import { toRepoPath } from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import { loadRepoConfig } from '../../config/config-loader';
@@ -193,10 +193,12 @@ async function sweepMergedEnvironment(
     sweep.result.skipped.push({ branchName: env.branch_name, reason: verdict.reason });
     return;
   }
-  const unread = verdict.unread === undefined ? '' : `; ${verdict.unread}`;
   const kept = await removeOnRemoteEnvironment(env, sweep);
   if (kept !== null)
-    sweep.result.skipped.push({ branchName: env.branch_name, reason: kept + unread });
+    sweep.result.skipped.push({
+      branchName: env.branch_name,
+      reason: [kept, ...verdict.unread].join('; '),
+    });
 }
 
 /**
@@ -226,17 +228,7 @@ async function judgeMergedEnvironment(
   sweep: MergedSweep
 ): Promise<MergeVerdict | null> {
   try {
-    // Fetches the remote once per sweep, so the judgment's base is current.
-    await sweep.remoteTips(sweep.repoPath);
-    return await judgeBranchForRemoval({
-      repoPath: sweep.repoPath,
-      branchName: toBranchName(env.branch_name),
-      codebaseId: env.codebase_id,
-      readBranchPullRequests: sweep.readBranchPullRequests,
-      remote: sweep.remote,
-      includeClosed: sweep.includeClosed,
-      worktreePath: toWorktreePath(env.working_path),
-    });
+    return await judgeBranchForRemoval({ env, ...sweep });
   } catch (error) {
     const err = error as Error;
     getLog().warn(

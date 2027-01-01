@@ -73,7 +73,6 @@ async function worktree(identifier: string): Promise<string> {
       codebaseId: project.id,
       project,
       canonicalRepoPath: toRepoPath(original),
-      workflowType: 'task',
       identifier,
     },
     createdByPlatform: 'test',
