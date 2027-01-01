@@ -2121,6 +2121,38 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     expect(formatFixtureReport(report)).toContain('Authored outcome: failed');
   });
 
+  it('reports the failed body step to outcomes() in an executable fixture', async () => {
+    const { cwd } = writeTempProject({
+      cwd: callerFrom(trackedOnlyRepo),
+      workflowYaml: `name: test-wf
+description: Report the first failure
+nodes:
+  - id: rounds
+    loop_group:
+      max_iterations: 1
+      until_bash: 'true'
+      nodes:
+        - id: work
+          bash: exit 1
+  - id: report
+    depends_on: [rounds]
+    trigger_rule: all_done
+    runtime: bun
+    script: |
+      import { outcomes } from 'archon:script';
+      console.log(outcomes().first_failed_node);
+`,
+      body: `fixture:
+  expect: failed
+  fail-node: [work, rounds]
+  outputs: { report: rounds.work }
+exec-code: true
+`,
+    });
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results[0]?.pass, formatFixtureReport(report)).toBe(true);
+  });
+
   it('ends timeouts, listings and loop results as a run does', async () => {
     const { cwd } = writeTempProject({
       workflowYaml: `name: test-wf

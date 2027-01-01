@@ -1,5 +1,7 @@
 /** Walks a graph plan node by node: the reach checks every node shares, then its kind's simulator. */
 import { peerAdmissions } from '../interaction-admission';
+import { hasMixedCheckoutGuards } from '../dag/checkout-guard';
+import { settledValuesOrThrow } from '../dag/node-source';
 import {
   checkComposedBlockBoundaries,
   checkTriggerRule,
@@ -23,8 +25,8 @@ import {
   firstOperationalFailure,
   executesCode,
   recordFailed,
+  recordNodeOutcome,
   recordSkipped,
-  recordsStructuredOutput,
   simulatedNodePath,
   type DryRunContext,
 } from './context';
@@ -154,27 +156,14 @@ async function simulateNode(
     );
     return;
   }
+  const invocationId = randomUUID();
   try {
     const packDir = await nodePackDir(ctx.sourceRoots, ctx.workflow.pack, node);
-    // Released when the simulated node ends, as in a live run, so a dependent that adds a
-    // worktree on the same branch behaves as it would live.
-    const invocationId = randomUUID();
-    try {
-      await runWithNodeScratch(getNodeScratchDir(ctx.artifactsDir, invocationId), () =>
-        runWithPackDir(packDir, async () =>
-          simulateNodeKind(node, outputs, ctx, iteration, execution)
-        )
-      );
-    } finally {
-      if (!ctx.survivingProbeTree)
-        await releaseNodeScratch({
-          artifactsDir: ctx.artifactsDir,
-          invocationId,
-          repoPath: ctx.execWorkspace,
-          execContext: { kind: 'host' },
-          logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
-        });
-    }
+    await runWithNodeScratch(getNodeScratchDir(ctx.artifactsDir, invocationId), () =>
+      runWithPackDir(packDir, async () =>
+        simulateNodeKind(node, outputs, ctx, iteration, execution)
+      )
+    );
   } catch (error) {
     recordFailed(
       node,
@@ -185,6 +174,16 @@ async function simulateNode(
       iteration,
       error instanceof DryRunProbeOperationalError ? { kind: 'operational' } : {}
     );
+  } finally {
+    // Record the result before cleanup, but release the branch before a dependent starts.
+    if (!ctx.survivingProbeTree)
+      await releaseNodeScratch({
+        artifactsDir: ctx.artifactsDir,
+        invocationId,
+        repoPath: ctx.execWorkspace,
+        execContext: { kind: 'host' },
+        logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
+      });
   }
 }
 
@@ -195,12 +194,13 @@ export async function simulateNodes(
   iteration?: number
 ): Promise<void> {
   for (const layer of plan.layers) {
+    const parallelCode = ctx.execCode && !hasMixedCheckoutGuards(layer);
     const phases = ctx.interactionAdmission
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
       if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-      await simulatePhase(phase, outputs, ctx, iteration);
+      await simulatePhase(phase, outputs, ctx, parallelCode, iteration);
     }
   }
 }
@@ -209,6 +209,7 @@ async function simulatePhase(
   phase: readonly DagNode[],
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
+  parallelCode: boolean,
   iteration?: number
 ): Promise<void> {
   if (ctx.interactionAdmission && phase.some(canSuspend)) {
@@ -225,12 +226,44 @@ async function simulatePhase(
         }
       })
     );
-  } else {
-    for (const node of phase) {
-      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-      await simulateLayerNode(node, outputs, ctx, iteration);
+    return;
+  }
+
+  const batches = parallelCode ? simulationBatches(phase, ctx) : phase.map(node => [node]);
+  for (const batch of batches) {
+    if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
+    if (batch.length === 1) {
+      await simulateLayerNode(batch[0], outputs, ctx, iteration);
+      continue;
+    }
+    // All peers settle before the simulation can release their shared scratch.
+    const results = await Promise.allSettled(
+      batch.map(node => {
+        if (ctx.loopGroupPath.length > 0) recordNodeOutcome(node, undefined, ctx);
+        return simulateLayerNode(node, outputs, ctx, iteration);
+      })
+    );
+    settledValuesOrThrow(results, DRY_RUN_ID);
+  }
+}
+
+/** Execute sibling commands together, keeping stops and loop scope changes sequential. */
+function simulationBatches(phase: readonly DagNode[], ctx: DryRunContext): DagNode[][] {
+  const batches: DagNode[][] = [];
+  let peers: DagNode[] = [];
+  for (const node of phase) {
+    if (isExecNode(node) || isAgentNode(node)) {
+      peers.push(node);
+    } else {
+      if (peers.length) batches.push(peers);
+      peers = [];
+      batches.push([node]);
     }
   }
+  if (peers.length) batches.push(peers);
+  return batches.flatMap(batch =>
+    batch.filter(node => executesCode(node, ctx)).length > 1 ? [batch] : batch.map(node => [node])
+  );
 }
 
 async function simulateLayerNode(
@@ -248,7 +281,7 @@ async function simulateLayerNode(
     recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
     result = outputs.get(node.id);
   }
-  if (ctx.execCode && result !== undefined) {
+  if (ctx.execCode && result !== undefined && result.state !== 'failed') {
     if (ctx.generatedOutputs.has(result)) ctx.unlistedNodes.add(simulatedNodePath(node.id, ctx));
     else recordNodeOutcome(node, result, ctx);
   }
@@ -279,23 +312,6 @@ async function publishTypedOutput(
     await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: DRY_RUN_ID }, text);
   }
   ctx.typedOutputs.push({ recorded, output: result });
-}
-
-function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext): void {
-  ctx.nodeOutcomes.push({
-    node_id: simulatedNodePath(node.id, ctx),
-    state: result.state,
-    ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
-    ...(result.state === 'failed' ? { error: result.error } : {}),
-    ...(result.state === 'skipped'
-      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
-      : {}),
-    ...(result.state === 'completed' &&
-    recordsStructuredOutput(node) &&
-    'structuredOutput' in result
-      ? { output: result.structuredOutput }
-      : {}),
-  });
 }
 
 /**

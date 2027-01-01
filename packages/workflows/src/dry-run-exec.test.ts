@@ -141,6 +141,22 @@ describe('dry-run code execution', () => {
     });
   });
 
+  test('a pause still stops later code in the same layer', async () => {
+    const result = await dryRunWorkflow({
+      cwd: temporaryDirectory(),
+      execCode: true,
+      workflow: makeTestWorkflow({
+        name: 'paused-layer',
+        nodes: [
+          { id: 'hold', wait: { attention: 'Continue?' } },
+          { id: 'left', bash: 'echo left' },
+          { id: 'right', bash: 'echo right' },
+        ],
+      }),
+    });
+    expect(result.trace.map(entry => entry.nodeId)).toEqual(['hold']);
+  });
+
   test('shares the live output limit: the limit completes, past it fails naming it', async () => {
     // A small limit, so the overflow does not take a 64 MiB write.
     const limitBytes = 64 * 1024;
@@ -535,6 +551,112 @@ process.exit(9);`,
       ].join(' && '),
     };
 
+    function listingAt(cwd: string) {
+      return nodeOutcomesListingSchema.parse(
+        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
+      );
+    }
+
+    function rounds(nodes: unknown[]) {
+      return { id: 'rounds', loop_group: { max_iterations: 1, until_bash: 'true', nodes } };
+    }
+
+    test('names the failed loop body before its group without reordering the listing', async () => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'loop-failure',
+          nodes: [rounds([{ id: 'work', bash: 'exit 1' }]), { ...reads, depends_on: ['rounds'] }],
+        }),
+      });
+      const listing = listingAt(cwd);
+      expect(listing.nodes).toEqual([
+        { node_id: 'rounds', state: 'failed', error: 'Loop group body failed at iteration 1' },
+        { node_id: 'reads', state: 'running' },
+        {
+          node_id: 'rounds.work',
+          state: 'failed',
+          loop_group_path: [{ groupId: 'rounds', iteration: 1 }],
+          error: `Bash node 'work' failed [exit 1] running '${git.resolveBashPath()}': no diagnostic output`,
+        },
+      ]);
+      expect(listing.first_failed_node).toBe('rounds.work');
+    });
+
+    const steps = [
+      { id: 'slow', bash: 'sleep 0.2; exit 1' },
+      { id: 'fast', bash: 'exit 1' },
+    ];
+
+    test.each([false, true])('names the first parallel failure (in loop: %s)', async inLoop => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'parallel-failures',
+          nodes: inLoop
+            ? [rounds(steps), { ...reads, depends_on: ['rounds'] }]
+            : [...steps, { ...reads, depends_on: ['slow', 'fast'] }],
+        }),
+      });
+      const listing = listingAt(cwd);
+      const prefix = inLoop ? 'rounds.' : '';
+      const failures = listing.nodes.filter(node => node.state === 'failed');
+      expect(failures.map(node => node.node_id)).toEqual([
+        ...(inLoop ? ['rounds'] : []),
+        `${prefix}slow`,
+        `${prefix}fast`,
+      ]);
+      expect(listing.first_failed_node).toBe(`${prefix}fast`);
+    });
+
+    test('a wait in the same layer keeps checkout-guarded steps sequential', async () => {
+      const cwd = temporaryDirectory();
+      const guarded = steps.map(step => ({ ...step, mutates_checkout: false }));
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'mixed-guards',
+          nodes: [
+            rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }]),
+            { ...reads, depends_on: ['rounds'] },
+          ],
+        }),
+      });
+      expect(listingAt(cwd).first_failed_node).toBe('rounds.slow');
+    });
+
+    test('keeps the first simulated failure after an all_done join accepts it', async () => {
+      const cwd = temporaryDirectory();
+      const workflow = makeTestWorkflow({
+        name: 'simulated-failures',
+        nodes: [
+          { id: 'later', prompt: 'later', depends_on: ['join'] },
+          { id: 'first', prompt: 'first' },
+          { id: 'join', prompt: 'join', depends_on: ['first'], trigger_rule: 'all_done' },
+          { ...reads, depends_on: ['later'] },
+        ],
+      });
+      const stubs = { join: 'accepted' };
+      const preview = await dryRunWorkflow({
+        cwd,
+        workflow,
+        stubs: { ...stubs, reads: 'preview' },
+      });
+      expect(preview.trace.map(({ nodeId, state }) => [nodeId, state])).toEqual([
+        ['first', 'failed'],
+        ['join', 'stubbed'],
+        ['later', 'failed'],
+        ['reads', 'stubbed'],
+      ]);
+      await dryRunWorkflow({ cwd, workflow, stubs, execCode: true });
+      expect(listingAt(cwd).first_failed_node).toBe('first');
+    });
+
     test('hold stubbed, failed and executed steps, in its text and its environment', async () => {
       const cwd = temporaryDirectory();
       const result = await dryRunWorkflow({
@@ -579,9 +701,7 @@ process.exit(9);`,
       const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
       expect(entry('reads')?.state).toBe('completed');
       expect(entry('script')?.output).toBe('broken');
-      const { nodes } = nodeOutcomesListingSchema.parse(
-        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
-      );
+      const { nodes } = listingAt(cwd);
       expect(nodes).toMatchObject([
         { node_id: 'judge', state: 'completed', output: { ok: true } },
         { node_id: 'broken', state: 'failed' },
@@ -642,9 +762,8 @@ process.exit(9);`,
         execCode: true,
       });
       expect(result.outcome).toBe('completed');
-      const { nodes } = nodeOutcomesListingSchema.parse(
-        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
-      );
+      const { nodes, first_failed_node } = listingAt(cwd);
+      expect(first_failed_node).toBeNull();
       const outer = { groupId: 'outer', iteration: 1 };
       const inner = { groupId: 'inner', iteration: 1 };
       expect(nodes).toEqual([

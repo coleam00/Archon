@@ -215,7 +215,7 @@ function createDryRunContext(
     loopBodyScopes: [],
     loopGroupPath: [],
     typedOutputs: [],
-    nodeOutcomes: [],
+    nodeOutcomes: { byInvocation: new Map(), firstFailedNode: null },
     unlistedNodes: new Set(),
     generatedOutputs: new WeakSet(),
     artifactsDir: join(tempRoot, 'artifacts'),

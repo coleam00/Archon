@@ -9,6 +9,8 @@ import {
   type RequiredOutputRefContext,
 } from '../dag/references';
 import type { InvocationListings } from '../invocation-listings';
+import { skipReasonForCause } from '../dag/trigger-rule';
+import { nodeInvocationKey } from '../node-record-reader';
 import type { NodeOutcome } from '../schemas/node-outcomes';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { resolveIncludeOutputAliases } from '../compiled-command';
@@ -94,7 +96,11 @@ export interface DryRunContext
    * With execution enabled, authored and executed outputs are also published once.
    */
   typedOutputs: { recorded: RecordedTypedOutput; output: NodeOutput }[];
-  nodeOutcomes: NodeOutcome[];
+  /** Shared by parallel peers. An unfinished body step can reserve its place in the listing. */
+  nodeOutcomes: {
+    byInvocation: Map<string, NodeOutcome | undefined>;
+    firstFailedNode: string | null;
+  };
   /**
    * Paths of the reached nodes that `nodeOutcomes` leaves out because their output is a
    * generated placeholder. A Set, so the context copies of parallel peers share it.
@@ -308,7 +314,11 @@ export function recordFailed(
 ): void {
   // Masked before a later node can quote it, as a real run records it.
   const error = maskFailureText(reason);
-  outputs.set(node.id, { state: 'failed', output: '', error });
+  const failed: NodeOutput = { state: 'failed', output: '', error };
+  outputs.set(node.id, failed);
+  // A dry run never retries a failed invocation. Capture it before asynchronous scratch
+  // cleanup can reverse the order in which two peers finish.
+  if (ctx.execCode) recordNodeOutcome(node, failed, ctx);
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),
@@ -346,6 +356,35 @@ export const TOLERATED_STUB_REASON =
 /** The path a real run records for a node: its enclosing loop groups, then its id. */
 export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
   return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].join('.');
+}
+
+export function recordNodeOutcome(
+  node: DagNode,
+  result: NodeOutput | undefined,
+  ctx: DryRunContext
+): void {
+  const path = simulatedNodePath(node.id, ctx);
+  const frames = [...ctx.loopGroupPath];
+  const key = nodeInvocationKey(path, frames);
+  if (result === undefined) {
+    ctx.nodeOutcomes.byInvocation.set(key, undefined);
+    return;
+  }
+  if (result.state === 'failed') ctx.nodeOutcomes.firstFailedNode ??= path;
+  ctx.nodeOutcomes.byInvocation.set(key, {
+    node_id: path,
+    state: result.state,
+    ...(frames.length > 0 ? { loop_group_path: frames } : {}),
+    ...(result.state === 'failed' ? { error: result.error } : {}),
+    ...(result.state === 'skipped'
+      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
+      : {}),
+    ...(result.state === 'completed' &&
+    recordsStructuredOutput(node) &&
+    'structuredOutput' in result
+      ? { output: result.structuredOutput }
+      : {}),
+  });
 }
 
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
