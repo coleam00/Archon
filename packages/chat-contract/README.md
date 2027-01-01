@@ -70,8 +70,10 @@ options (each with an optional `does`) and an optional recommendation; an option
 the host. `command` answers the pause by its ref, `see` lists the full question and every
 choice, and `choices` holds each choice the pause accepts with its label, optional `does`
 and whole command. A plugin shows commands whole, never cut; where it cannot fit every
-choice it shows `command` and `see` and summarises the rest. A host from before the field
-sends none. A `terminal` notice closes a run the route was told about, with the
+choice it shows `command` and `see` and summarises the rest. `artifacts`, when the question
+names files to read, holds one line of text for each: its path and the command that prints it,
+or why there was nothing to read. A plugin shows each line whole or leaves it out; `see` lists
+them all. A host from before either field sends none. A `terminal` notice closes a run the route was told about, with the
 `conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
 notice says a running run's open tool calls report no progress: the node, the time of the
 last progress and the tool names, never a title or command line. It is sent once per stall,

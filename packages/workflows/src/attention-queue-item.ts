@@ -9,7 +9,7 @@ import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { restartFromSchema } from './schemas/restart-from';
 import { startIdSchema } from './schemas/start-id';
-import { artifactPointerSchema } from './schemas/artifact-pointer';
+import { questionArtifactSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
 import {
   attentionFormSchema,
@@ -129,8 +129,8 @@ const askItemSchema = z
     deadline: z.string().datetime().optional(),
     /** An ask's context: what is at stake and why it came up. */
     context: z.string().optional(),
-    /** Artifacts an ask points its answerer to. */
-    artifacts: z.array(artifactPointerSchema).optional(),
+    /** The files the question names for its answerer to read. */
+    artifacts: z.array(questionArtifactSchema).optional(),
     /** Set on an ask a completed run left: the run, which no longer holds anything. */
     askedIn: z.object({ runId: z.string(), workflow: z.string() }).optional(),
     /** Set while an operator holds the item; it lapses at `leaseEnds` with nothing acting. */

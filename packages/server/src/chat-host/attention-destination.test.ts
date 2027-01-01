@@ -80,10 +80,15 @@ test("the reserved 'other' option is a CLI answer, never a control", () => {
         form: 'select',
         options: [{ id: 'use-main' }, { id: 'other', label: 'Other' }],
         other: true,
+        artifacts: [{ type: 'archon_artifact', run_id: 'run', path: 'plan.md' }],
       },
     })
   );
-  expect(projected).toMatchObject({ options: [{ id: 'use-main' }], message: 'Pick a base' });
+  expect(projected).toMatchObject({
+    options: [{ id: 'use-main' }],
+    message: 'Pick a base',
+    cliAnswer: { artifacts: [expect.stringContaining('artifacts run plan.md')] },
+  });
   expect(projected.type === 'attention' && projected.cliAnswer?.choices).toContainEqual({
     label: 'Other (other)',
     command: 'archon workflow answer --ref run:p2 --choose other --text <text>',

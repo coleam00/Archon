@@ -28,6 +28,7 @@ import { waitOutputFormat } from '../../../schemas/wait-node';
 import type { WaitCondition, WaitNode, WorkflowNodeWaitContext } from '../../../schemas';
 import { type BodySessionCursorAncestry, type SessionCursor } from '../../../schemas';
 import { readWorkflowWaitContext, waitCondition } from '../../../schemas';
+import type { ArtifactPointer } from '../../../schemas/artifact-pointer';
 import { workflowWaitDue } from '../../../schemas/run-wait';
 import { waitCompletionEvents } from '../../../store';
 import { declaredOutputPathsFromSchema, type JsonValue } from '../../../output-ref';
@@ -37,6 +38,7 @@ import { beginExecution, type RunLayersContext } from '../../run-context';
 import { resolveAttentionAsk } from '../../attention-ask';
 import { armTimedWait, waitResult } from '../../timed-wait';
 import { resolveAttentionDeclaration } from '../../references';
+import { checkQuestionArtifacts } from '../../../artifact-pointer';
 
 export interface WaitLoopOwner {
   groupId: string;
@@ -80,8 +82,8 @@ function resumableWaitContext(
 }
 
 /**
- * An answer belongs to the question it answered: the message, form and options recorded
- * when the wait paused. When a resume re-ran something upstream (a failed node retried,
+ * An answer belongs to the question it answered: the message, form, options and named files
+ * recorded when the wait paused. What is in those files is not compared. When a resume re-ran something upstream (a failed node retried,
  * an `always_run` producer, a stale cache) and the question this pass renders differs,
  * the answer is discarded so the run never acts on an answer to a different question.
  *
@@ -105,17 +107,21 @@ function staleAnswer(
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
   if (condition.kind !== 'attention') return undefined;
-  const { options = [], recommendation } = resolveAttentionDeclaration(
-    node.id,
-    condition,
-    ctx.nodeOutputs
-  );
+  const {
+    options = [],
+    recommendation,
+    artifacts = [],
+  } = resolveAttentionDeclaration(node.id, condition, ctx.nodeOutputs, render);
   const same =
     render(condition.message).trim() === persisted.message &&
     condition.form === attentionForm(persisted) &&
     // Key order is not part of the question: a store may reorder object keys (jsonb does).
     isDeepStrictEqual(options, persisted.options ?? []) &&
-    isDeepStrictEqual(recommendation, persisted.recommendation);
+    isDeepStrictEqual(recommendation, persisted.recommendation) &&
+    isDeepStrictEqual(
+      artifacts.map(pointerIdentity),
+      (persisted.artifacts ?? []).map(pointerIdentity)
+    );
   if (same) return undefined;
   const changed =
     ctx.priorCompletedNodes === undefined
@@ -132,6 +138,9 @@ function staleAnswer(
   );
   return { occurrence: persisted.pauseId, changed };
 }
+
+/** What a pointer names, without what the pause found there. */
+const pointerIdentity = ({ run_id, path }: ArtifactPointer): string[] => [run_id, path];
 
 /** One invocation of a wait node: what it resumes, when it runs, and its execution record. */
 interface WaitPass {
@@ -157,7 +166,7 @@ export async function executeWaitNode(
   const { persisted, discarded } = resumableWaitContext(ctx, node, loopOwner, render);
   const execution = await beginWaitExecution(ctx, node, persisted);
   const pass = { ctx, node, loopOwner, now, render, pauseFields, persisted, discarded, execution };
-  const context = persisted ?? armWait(pass);
+  const context = persisted ?? (await armWait(pass));
   return isResumable(pass, context) ? settleWait(pass, context) : pauseWait(pass, context);
 }
 
@@ -199,11 +208,13 @@ function waitOwner(node: WaitNode, loopOwner: WaitLoopOwner | undefined) {
 }
 
 /** A fresh wait context for the node's condition, resolved against this pass. */
-function armWait(pass: WaitPass): WorkflowNodeWaitContext {
+async function armWait(pass: WaitPass): Promise<WorkflowNodeWaitContext> {
   const { node, now } = pass;
   const owner = waitOwner(node, pass.loopOwner);
   const condition = waitCondition(node.wait);
-  if (condition.kind === 'attention') return { ...owner, ...armAttention(pass, condition) };
+  if (condition.kind === 'attention') {
+    return { ...owner, ...(await armAttention(pass, condition)) };
+  }
   return {
     ...owner,
     pauseId: randomUUID(),
@@ -211,14 +222,19 @@ function armWait(pass: WaitPass): WorkflowNodeWaitContext {
   };
 }
 
-function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 'attention' }>) {
+async function armAttention(
+  pass: WaitPass,
+  condition: Extract<WaitCondition, { kind: 'attention' }>
+) {
   const { node, render, discarded } = pass;
-  const { message, options, recommendation, labels } = resolveAttentionAsk(
+  const { message, options, recommendation, artifacts, labels } = resolveAttentionAsk(
     node.id,
     condition,
     pass.ctx.nodeOutputs,
     render
   );
+  const checked = await checkQuestionArtifacts(artifacts ?? [], pass.ctx.workflowRun);
+  if ('refusal' in checked) throw new Error(`Wait node '${node.id}': ${checked.refusal}`);
   return {
     kind: 'attention',
     waitingSince: pass.now.toISOString(),
@@ -228,6 +244,7 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
     ...(options !== undefined ? { options } : {}),
     ...(condition.other === true ? { other: true as const } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
+    ...(checked.artifacts.length > 0 ? { artifacts: checked.artifacts } : {}),
     ...(labels !== undefined ? { labels } : {}),
     ...(condition.deadlineMs !== undefined
       ? { deadlineAt: new Date(pass.now.getTime() + condition.deadlineMs).toISOString() }

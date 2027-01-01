@@ -172,6 +172,7 @@ function pausedRunItem(
         ...(attention.recommendation !== undefined
           ? { recommendation: attention.recommendation }
           : {}),
+        ...(attention.artifacts !== undefined ? { artifacts: attention.artifacts } : {}),
         ...(attention.deadline !== undefined ? { deadline: attention.deadline } : {}),
       };
     case 'usage_limit':

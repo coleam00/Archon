@@ -183,3 +183,64 @@ test('the recommendation and what each option does are shown before the choices'
   expect(html).toContain('Rebases the branch onto main.');
   expect(html).toContain('Use main (recommended)');
 });
+
+test('a file the question names opens beside the answer buttons, and only when asked', async () => {
+  const pointer = { type: 'archon_artifact', run_id: 'ask-run' } as const;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const originalFetch = globalThis.fetch;
+  const reads: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0]) => {
+      reads.push(input instanceof Request ? input.url : String(input));
+      return new Response('# The plan', {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  const button = (text: string): HTMLButtonElement | undefined =>
+    [...container.querySelectorAll('button')].find(({ textContent }) => textContent.includes(text));
+  const open = async (path: string): Promise<void> => {
+    await act(async () => {
+      button(path)?.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <AttentionAnswerForm
+          fields={{
+            form: 'select',
+            options: attention.options,
+            artifacts: [
+              { ...pointer, path: 'plan.md' },
+              { ...pointer, path: 'page.html' },
+              { ...pointer, path: 'gone.md', unavailable: 'missing' },
+            ],
+          }}
+          submit={async () => undefined}
+        />
+      )
+    );
+    expect(reads).toEqual([]);
+    expect(container.textContent).toContain('gone.md');
+    expect(button('gone.md')).toBeUndefined();
+
+    await open('plan.md');
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toEndWith('/api/artifacts/ask-run/plan.md');
+    expect(container.querySelector('h1')?.textContent).toBe('The plan');
+    expect(button('Use main')).toBeDefined();
+
+    await open('page.html');
+    expect(container.querySelector('h1')).toBeNull();
+    expect(container.querySelector('pre')?.textContent).toBe('# The plan');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
