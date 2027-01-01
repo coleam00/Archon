@@ -744,6 +744,41 @@ const containerLeakedItemSchema = z
       'A managed container an ended run left because its removal failed. `runReleaseContainer` retries the removal; it closes once the container is removed.',
   });
 
+const processesLeftItemSchema = z
+  .object({
+    kind: z.literal('processes_left'),
+    ...itemBase,
+    /**
+     * `processes`: an ended run, and the processes still running that carry its id; `pausedAt`
+     * is when the run ended. The id is inherited, so a process somebody else started from one of
+     * them can be among them. `unreadable`: why the last search for such processes failed, since
+     * `pausedAt`.
+     */
+    found: z.discriminatedUnion('state', [
+      z.object({
+        state: z.literal('processes'),
+        run: z.object({ runId: z.string(), workflow: z.string() }),
+        processes: z
+          .array(
+            z.object({
+              pid: z.number().int().positive(),
+              startedAt: z.string(),
+              /** Its command line, with credentials masked and cut when it is long. */
+              command: z.string(),
+              cwd: z.string().nullable(),
+            })
+          )
+          .min(1),
+      }),
+      z.object({ state: z.literal('unreadable'), reason: z.string() }),
+    ]),
+  })
+  .meta({
+    id: 'AttentionQueueProcessesLeftItem',
+    description:
+      'Processes that an agent of an ended run started and left running. Archon ends none by itself: `runEndProcesses` ends them, and the item closes once they are gone. Or why Archon could not look for them.',
+  });
+
 /**
  * One queue item. `kind` says what it is; each kind's meaning, and what closes it, is its
  * variant's `description`. Whether a kind takes an answer is core's rule (`kindTakesAnswer`).
@@ -775,6 +810,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   overdueClockItemSchema,
   eventSourcesItemSchema,
   containerLeakedItemSchema,
+  processesLeftItemSchema,
 ]);
 /** Named, so every API schema that holds an item refers to one component. */
 export const attentionQueueItemSchema = attentionQueueItemKinds.meta({ id: 'AttentionQueueItem' });
@@ -808,6 +844,7 @@ export const attentionQueueItemVariants = {
   overdue_clock: overdueClockItemSchema,
   event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
+  processes_left: processesLeftItemSchema,
 } satisfies {
   [Kind in AttentionQueueItem['kind']]: z.ZodType<Extract<AttentionQueueItem, { kind: Kind }>>;
 };

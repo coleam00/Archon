@@ -1,7 +1,7 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
-import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
+import { createRunEndRelease } from '../services/cleanup/run-end-release';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
  * IWorkflowStore trait defined in @archon/workflows.
@@ -699,7 +699,7 @@ export function createWorkflowDeps(
       endedCheckout,
       getRun: id => store.getWorkflowRun(id),
     }),
-    releaseRunResources: createRunResourceRelease(store),
+    releaseRunResources: createRunEndRelease(store),
     providers: providerRegistry,
     getAgentProvider,
     loadConfig: loadMergedConfig,

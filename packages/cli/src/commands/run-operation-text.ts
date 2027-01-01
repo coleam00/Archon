@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import type { runEndProcessesOperationEntries } from '@archon/core/operations/run-end-processes-operation';
 import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
@@ -258,7 +259,7 @@ function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
   ];
 }
 
-type RunEntries = typeof runOperationEntries;
+type RunEntries = typeof runOperationEntries & typeof runEndProcessesOperationEntries;
 
 /** What each run operation prints. */
 export const RUN_OPERATION_TEXT: {
@@ -323,6 +324,17 @@ export const RUN_OPERATION_TEXT: {
     text: async result =>
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
+  },
+  runEndProcesses: {
+    text: async ({ runId, processes }) =>
+      [
+        `Processes left by workflow run ${runId}:`,
+        ...processes.map(
+          ({ pid, outcome, detail }) =>
+            `  ${String(pid)}  ${outcome.replace('_', ' ')}${detail === undefined ? '' : `: ${detail}`}`
+        ),
+      ].join('\n'),
+    refusal: refusal => `Error: ${refusal.message}`,
   },
   runReleaseContainer: {
     text: async result =>

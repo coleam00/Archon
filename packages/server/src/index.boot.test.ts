@@ -114,6 +114,7 @@ mock.module('@archon/paths/server-discovery', () => ({
   ensureStoreId: (): string => '00000000-0000-4000-8000-000000000000',
   readStoreId: (): null => null,
   readLiveServerRecord: (): null => null,
+  readLiveServerRecords: (): never[] => [],
   writeServerRecord: (): void => undefined,
   removeServerRecord: (): void => undefined,
 }));

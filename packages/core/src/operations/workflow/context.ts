@@ -40,6 +40,7 @@ export interface WorkflowOperationsDeps {
     | 'answerAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'listResumableRunsForConversation'
+    | 'listUnfinishedRuns'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
     | 'getCodebase'

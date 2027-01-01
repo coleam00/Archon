@@ -10,6 +10,7 @@
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
+import { processesLeftLines } from './processes-left-item';
 import { noWakerLines } from './no-waker-item';
 import { overdueClockLines } from './overdue-clock-item';
 import {
@@ -652,6 +653,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return eventSourcesLines(item);
     case 'container_leaked':
       return containerLeakedLines(item);
+    case 'processes_left':
+      return processesLeftLines(item);
     case 'ask':
       return refItemLines(item);
   }
