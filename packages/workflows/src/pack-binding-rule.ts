@@ -18,7 +18,11 @@ import {
 } from './pack-graph';
 import { loadPackDeclaration, PackSettingsError } from './pack-settings';
 import { kindedPackBinding, type PackBinding, runEndedOutcomes } from './schemas/pack-bindings';
-import type { WorkflowWithSource } from './schemas/workflow';
+import {
+  findWorkflowLoadError,
+  type WorkflowLoadError,
+  type WorkflowWithSource,
+} from './schemas/workflow';
 import {
   packDirectory,
   readWorkflowPackManifest,
@@ -32,6 +36,8 @@ export interface BindableWorkflows {
   names: readonly string[];
   /** Listed as an entrypoint in the pack's manifest, with no workflow of that name loaded. */
   unloaded: readonly string[];
+  /** What discovery could not load: why a workflow a binding names is not there. */
+  loadErrors: readonly WorkflowLoadError[];
 }
 
 /**
@@ -45,7 +51,8 @@ export interface BindableWorkflows {
  */
 export async function packBindingScope(
   roots: WorkflowSourceRoots,
-  workflows: readonly WorkflowWithSource[]
+  workflows: readonly WorkflowWithSource[],
+  loadErrors: readonly WorkflowLoadError[]
 ): Promise<({ bindings: Readonly<Record<string, PackBinding>> } & BindableWorkflows) | undefined> {
   const pack = declaringPack(workflows);
   if (pack?.bindings === undefined) return undefined;
@@ -61,6 +68,7 @@ export async function packBindingScope(
       all
     ),
     unloaded: listed?.filter(name => !all.includes(name)) ?? [],
+    loadErrors,
   };
 }
 
@@ -141,7 +149,7 @@ export async function packBindingRefusals(
     if (error instanceof PackSettingsError) return undefined;
     throw error;
   }
-  // `unloaded` stays empty: whether a listed workflow loaded is discovery's to report.
+  // `unloaded` and `loadErrors` stay empty: whether a workflow loaded is discovery's to report.
   const unprovided =
     entrypoints === undefined
       ? []
@@ -149,12 +157,13 @@ export async function packBindingRefusals(
           bindingNameProblems(packKey, id, bindingWorkflowNames(binding), {
             names: entrypoints,
             unloaded: [],
+            loadErrors: [],
           })
         );
   return {
     key: packKey,
     refusals: [
-      ...unprovided.map(({ message }) => ({ message, hint: UNPROVIDED_BINDING_HINT })),
+      ...unprovided.map(message => ({ message, hint: UNPROVIDED_BINDING_HINT })),
       ...selfStartRefusals(bindings, bindableNames(entrypoints, stages)).map(message => ({
         message,
         hint: SELF_START_HINT,
@@ -192,29 +201,36 @@ function selfStartRefusals(
 
 /**
  * Why binding `id` cannot name each workflow of `declared` that is not in `names`, one message
- * per workflow. Those the pack does not provide come first: another name is the only fix.
+ * per workflow, with its load error when it has one. Those the pack does not provide come
+ * first: another name is the only fix.
  */
 export function bindingNameProblems(
   packKey: string,
   id: string,
   declared: readonly string[],
-  { names, unloaded }: BindableWorkflows
-): { name: string; message: string }[] {
+  { names, unloaded, loadErrors }: BindableWorkflows
+): string[] {
   const missing = [...new Set(declared)].filter(
     name => packWorkflowName(names, name) === undefined
   );
   const isListed = (name: string): boolean => packWorkflowName(unloaded, name) !== undefined;
+  const refusal = (name: string, reason: string): string => {
+    const message = `Binding '${id}' names workflow '${name}', ${reason}`;
+    const loadError = findWorkflowLoadError(loadErrors, name);
+    return loadError === undefined ? message : `${message}\n${loadError.error}`;
+  };
   return [
     ...missing
       .filter(name => !isListed(name))
-      .map(name => ({
-        name,
-        message: `Binding '${id}' names workflow '${name}', which pack '${packKey}' does not provide.`,
-      })),
-    ...missing.filter(isListed).map(name => ({
-      name,
-      message: `Binding '${id}' names workflow '${name}', which the ${PLUGIN_MANIFEST_FILE} of pack '${packKey}' lists, but no workflow of that name loaded. Check that its file has that \`name:\`, and that it loads: run \`archon validate workflows --all\`, or with your --workflow-source in place of --all if you gave one.`,
-    })),
+      .map(name => refusal(name, `which pack '${packKey}' does not provide.`)),
+    ...missing
+      .filter(isListed)
+      .map(name =>
+        refusal(
+          name,
+          `which the ${PLUGIN_MANIFEST_FILE} of pack '${packKey}' lists, but no workflow of that name loaded. Check that its file has that \`name:\`, and that it loads: run \`archon validate workflows --all\`, or with your --workflow-source in place of --all if you gave one.`
+        )
+      ),
   ];
 }
 
