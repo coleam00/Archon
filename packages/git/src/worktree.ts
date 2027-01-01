@@ -549,6 +549,19 @@ export async function getCanonicalRepoPath(path: string): Promise<RepoPath> {
 }
 
 /**
+ * Whether the Git directory a worktree's `.git` file names is gone, as after its repository
+ * moved. Git reports that with the same exit code as a repository it will not read.
+ */
+async function linkTargetMissing(worktreePath: string, gitContent: string): Promise<boolean> {
+  try {
+    await stat(resolve(worktreePath, gitContent.slice('gitdir:'.length).trim()));
+    return false;
+  } catch (error) {
+    return isMissingPathError(error);
+  }
+}
+
+/**
  * Verify that the worktree at the given path belongs to the expected repo.
  *
  * Throws if the worktree's parent repo doesn't match the request, or if
@@ -556,6 +569,12 @@ export async function getCanonicalRepoPath(path: string): Promise<RepoPath> {
  * contract: a successful return means the caller may safely adopt the
  * worktree. This is intentionally strict — a permissive fallback here
  * would re-introduce the cross-checkout bug this guard exists to prevent.
+ *
+ * The failure's kind says whether there was an answer. `ownership_unverified` means there was
+ * none: Git timed out, did not start or failed for a reason nobody classified, or the link could
+ * not be read, so asking again may work. Every other kind is the answer no: the link or a
+ * repository is not there (`not_repository`), the path is no linked worktree
+ * (`adoption_refused`), or it is another clone's (`different_clone`).
  *
  * Git's common-directory paths are normalized with `resolve()` before
  * comparison to handle trailing slashes and relative components.
@@ -584,7 +603,7 @@ export async function verifyWorktreeOwnership(
     // EACCES/EIO/etc.: cannot verify ownership — fail fast rather than
     // defaulting to permissive adoption.
     throw new GitFailure(
-      'ownership_unverified',
+      isMissingPathError(err) ? 'not_repository' : 'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: ${err.message}`,
       err
     );
@@ -605,8 +624,11 @@ export async function verifyWorktreeOwnership(
       getGitCheckoutIdentity(expectedRepo),
     ]);
   } catch (error) {
+    const absent =
+      (error instanceof GitFailure && error.kind === 'not_repository') ||
+      (await linkTargetMissing(worktreePath, gitContent));
     throw new GitFailure(
-      'ownership_unverified',
+      absent ? 'not_repository' : 'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: ${(error as Error).message}`,
       error
     );

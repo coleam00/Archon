@@ -8,7 +8,7 @@
  * run `changed` and never write the marker. Every pass runs in this process against real
  * SQLite. Only `wake --watch` keeps a process: its recurring passes and its SIGTERM handling are the proof.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   mkdirSync,
   mkdtempSync,
@@ -37,6 +37,7 @@ import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
+import * as git from '@archon/git';
 import { toBranchName } from '@archon/git';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import { currentProcessOwner } from '@archon/paths/process-owner';
@@ -211,6 +212,7 @@ function metadata(f: Fixture): {
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   continuation_refused?: { message: string };
+  scheduled_resume?: unknown;
   workflow_source: { root: string };
   stop_reason?: { reason: string };
 } {
@@ -467,6 +469,49 @@ describe('cold CLI continuation host', () => {
     expect(row(f).status).toBe('completed');
     expect(await attention()).toEqual([]);
   }, 30_000);
+
+  test.each(['paused', 'failed'] as const)(
+    'a %s run whose worktree git could not check in time is left as it is and continued by a later pass',
+    async status => {
+      const f = await seed('    wait:\n      duration_ms: 1000');
+      await moveToCheckout(f, linkedWorktree(f));
+      const scheduled = {
+        reason: 'quota',
+        resumeAt: '2026-08-24T11:00:00.000Z',
+        deadlineAt: '2026-08-25T11:00:00.000Z',
+        attempt: 1,
+        maxAttempts: 2,
+        error: 'usage limit reached',
+      };
+      if (status === 'paused') makeDue(f);
+      else
+        writeArchonDb(f.home, db =>
+          db.run(
+            "UPDATE remote_agent_workflow_runs SET status = 'failed', metadata = json_set(json_remove(metadata, '$.wait'), '$.scheduled_resume', json(?))",
+            [JSON.stringify(scheduled)]
+          )
+        );
+      const execute = git.execFileAsync;
+      const stuck = spyOn(git, 'execFileAsync').mockImplementation(async (...call) => {
+        if (call[1].includes('--git-common-dir')) throw new git.GitFailure('timeout', 'timed out');
+        return execute(...call);
+      });
+      try {
+        expect((await wake(f)).doc.outcomes).toMatchObject([
+          { kind: 'failed', error: expect.stringContaining('timed out') },
+        ]);
+      } finally {
+        stuck.mockRestore();
+      }
+      expect(row(f).status).toBe(status);
+      expect(metadata(f).continuation_refused).toBeUndefined();
+      if (status === 'failed') expect(metadata(f).scheduled_resume).toEqual(scheduled);
+
+      pastRetry(f);
+      expect((await wake(f)).doc.accepted).toBe(1);
+    },
+    30_000
+  );
 
   // The link is the run's one reference to its shared store entry and is never recreated, so
   // a resume that finds either gone fails the run rather than leave it paused.

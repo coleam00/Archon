@@ -7,8 +7,11 @@ stays as it was. Every refusal now has the code `checkout_unlinked` and says how
 A paused run that a wake pass refused is in `archon workflow attention` as `unreadable`, with the
 reason `checkout_unlinked`.
 
-**What to do.** After the project folder moved, run `git worktree repair <worktree path>` in the new
-folder. A due wait then continues at a later wake; resume a failed run yourself. If the project
-points at another clone, move it back with `archon project move`. Or end the run with
-`archon workflow abandon --run <run-id>` and start it again with
+When git could not check the link, for example because it timed out, the code is
+`checkout_unverified`: nothing needs repair, and a later wake tries again.
+
+**What to do.** After the project folder moved, run `archon project move` if you have not, and then
+`git worktree repair <worktree path>` in the new folder. If the project points at another clone,
+move it back with `archon project move`. A due wait then continues at a later wake; resume a failed
+run yourself. Or end the run with `archon workflow abandon --run <run-id>` and start it again with
 `archon workflow restart --run <run-id>`.

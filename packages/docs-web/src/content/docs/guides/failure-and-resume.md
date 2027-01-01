@@ -93,7 +93,7 @@ For one Claude node, use `maxBudgetUsd` on the node.
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
 - A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
 - Files that nodes changed in the worktree are still there.
-- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `git worktree repair <worktree path>` in the new folder. Then resume the run, or let the next wake continue a due wait.
+- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A cancelled or abandoned run cannot resume. `archon workflow restart --run <run-id>` starts a new run from its record.
 
 ### Run a completed node again

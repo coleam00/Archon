@@ -11,11 +11,11 @@ import {
   type ResolveProject,
 } from './continuation-resume';
 import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
-import { ResumeCheckoutUnlinkedError, verifyRunWorktree } from './run-worktree';
+import { verifyRunWorktree } from './run-worktree';
 
 /**
  * Resume a run with the host's records: its codebase and child-worktree isolation. A run whose
- * worktree git does not link to the project's repository is refused.
+ * worktree git does not link to the project's repository, or could not check, is refused.
  */
 export async function resumeWorkflowContinuation(
   host: Pick<WorkflowHost, 'deps' | 'records' | 'engine'>,
@@ -33,8 +33,9 @@ export async function resumeWorkflowContinuation(
       try {
         await verifyRunWorktree(host.records.isolation, run, codebase);
       } catch (error) {
-        if (!(error instanceof ResumeCheckoutUnlinkedError)) throw error;
-        return { kind: 'refused', refusal: resumeRefusalOf(error), error };
+        const refusal = resumeRefusalOf(error);
+        if (refusal === undefined) throw error;
+        return { kind: 'refused', refusal, error };
       }
     }
     const baseBranch = codebase?.default_branch?.trim() || undefined;

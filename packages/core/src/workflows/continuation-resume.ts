@@ -338,6 +338,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     // Reported failed. A wake pass retries it while a removal holds the checkout, and records
     // a give-up once the checkout is gone (`recordCheckoutGone`).
     case 'checkout_released':
+    // Reported failed, and retried by a later pass.
+    case 'checkout_unverified':
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
     // Reported failed: the resume already failed the run, or dropped its schedule.

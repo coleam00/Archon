@@ -55,6 +55,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     restartCommand: z.string().optional(),
   }),
   z.object(refused('checkout_unlinked', false)),
+  z.object(refused('checkout_unverified', false)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({
     ...refused('requirement_unmet', false),
@@ -134,6 +135,11 @@ export const runResumeStateRefusals = {
     meaning:
       "Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.",
   },
+  checkout_unverified: {
+    kind: 'conflict',
+    meaning:
+      "Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.",
+  },
   source_unavailable: {
     kind: 'conflict',
     meaning:
@@ -181,6 +187,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
     case 'already_continuing':
     case 'run_limit_full':
     case 'checkout_unlinked':
+    case 'checkout_unverified':
       return { code: refusal.kind, message, final: false };
     case 'outcome_unknown':
       // Refuses only an automatic claim; an operator's resume is a claim by hand (`isAutomaticClaim`).
