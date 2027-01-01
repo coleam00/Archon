@@ -49,6 +49,7 @@ import type { RunAttentionInput } from './schemas/run-attention';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
+import { projectFlag } from './schemas/registered-project';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
@@ -412,7 +413,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const answerable = item.refusedStarts?.filter(refused => !refused.standsAlone);
   const next = item.limit?.workflow ?? answerable?.at(-1)?.workflow ?? undefined;
   const start = command(
-    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} ${projectFlag(item)} --item ${shellWord(item.item.key)}`
   );
   lines.push(
     `run a step on it, which closes this stop (a workflow that observes the item does not): ${start}`,
@@ -501,7 +502,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
       // A start by hand does not read the pull request's head the run was on.
       ...(item.restart === 'record'
         ? [
-            `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+            `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} ${projectFlag(item)} --supersedes ${runId} --input <name>=<value>`)}`,
           ]
         : []),
       ...(item.item
@@ -603,7 +604,7 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const stepClears = start.restartOf === undefined && !start.standsAlone && !start.timer;
   if (itemKey !== null && stepClears && start.limit === undefined)
     lines.push(
-      `such a step, with the inputs its workflow requires: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}` +
+      `such a step, with the inputs its workflow requires: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} ${projectFlag(item)} --item ${shellWord(itemKey)}`)}` +
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(leavesAttentionLine(item), inspectLine(start));

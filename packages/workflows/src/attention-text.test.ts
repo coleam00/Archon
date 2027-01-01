@@ -197,7 +197,7 @@ describe('how a failed run goes on', () => {
   const byOperator =
     "start it again with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest), which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
   const otherInputs =
-    'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>';
+    'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project acme/web --supersedes run-9 --input <name>=<value>';
   const abandonIt =
     'or abandon the run, which closes this and removes its worktree if it has one: archon workflow abandon --run run-9';
 
@@ -377,6 +377,56 @@ describe('how a failed run goes on', () => {
       show,
     ]);
   });
+});
+
+test.each([
+  ['by id while it is registered', 'cb-1', '--project cb-1'],
+  ['by key when no registered project has it', null, '--project acme/web'],
+])("the start an entry offers names the entry's project %s", (_how, codebaseId, flag) => {
+  const entry = {
+    project: { key: 'acme/web', codebaseId, name: 'acme/renamed' },
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+  };
+  const stop = {
+    ...entry,
+    kind: 'stopped' as const,
+    ref: 'stopped:run-9',
+    stoppedIn: { runId: 'run-9', workflow: 'build', outcome: null },
+    summary: null,
+    restart: 'record' as const,
+  };
+  const offered = (item: Parameters<typeof attentionItemWithoutRunLines>[0]) =>
+    attentionItemWithoutRunLines(item).join('\n');
+  expect(offered(stop)).toContain(`archon workflow run --workflow <workflow> ${flag} --item pr-7`);
+  expect(offered({ ...stop, failed: { error: 'boom', resumeRefusal: null } })).toContain(
+    `archon workflow run --workflow build ${flag} --supersedes run-9 --input <name>=<value>`
+  );
+  const refused = {
+    ...entry,
+    kind: 'refused_start' as const,
+    ref: 'refused:r-1:b-1',
+    start: {
+      startId: null,
+      receiptId: 'r-1',
+      bindingId: 'b-1',
+      hostId: null,
+      workflow: 'build',
+      itemKey: 'pr-7',
+      reason: 'no_default_provider' as const,
+      reasonText: 'no default AI provider is set',
+      retryable: true,
+    },
+  };
+  expect(offered(refused)).toContain(`archon workflow run --workflow build ${flag} --item pr-7`);
+  // Refused before its project was resolved and its item recorded: nothing names the project.
+  const { item: _item, ...unnamed } = refused;
+  expect(offered({ ...unnamed, project: null })).toContain(
+    'archon workflow run --workflow build --project <project> --item pr-7'
+  );
 });
 
 test('a drain failed only on a damaged receipt document names the document and the drain', () => {
