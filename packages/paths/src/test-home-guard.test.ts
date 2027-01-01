@@ -9,7 +9,7 @@ import fsDefault, {
 } from 'node:fs';
 import * as fsNamespace from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import osDefault, { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installedTestHomeGuard, refusedRemoval } from './test-home-guard';
 import { removeTempTree } from './test-utils';
@@ -50,6 +50,7 @@ describe('the installed guard', () => {
   it('points ~ at a scratch home, not the real one', () => {
     const guard = installedTestHomeGuard();
     expect(homedir()).toContain('archon-test-user-home-');
+    expect(osDefault.homedir()).toBe(homedir());
     expect(guard?.protectedRoots).not.toContain(homedir());
   });
 

@@ -3,7 +3,7 @@
 # Multi-stage build: workspace layout → deps → image plugins + web build → production image
 # =============================================================================
 
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 # The packages whose source and dependencies the production image leaves out:
 #   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml);
@@ -78,7 +78,7 @@ RUN bun run build:web && \
 # ---------------------------------------------------------------------------
 # Stage 3: Production image
 # ---------------------------------------------------------------------------
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 FROM oven/bun:${BUN_VERSION}-slim AS production
 
 # OCI Labels for GHCR

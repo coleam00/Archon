@@ -108,7 +108,7 @@ async function fixture(uid = '1001') {
   }
   function helpers() {
     const result = run(['git', 'config', '--global', '-z', '--get-all', helperKey]);
-    expect([0, 1]).toContain(result.exitCode);
+    expect(result.exitCode).toBeOneOf([0, 1]);
     return result.exitCode === 1 ? [] : result.stdout.slice(0, -1).split('\0');
   }
   return { root, configPath, runnerLog, run, git, start, helpers };

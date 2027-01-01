@@ -51,8 +51,8 @@ const RETRY_DELAY_MS = 50;
  * odd one: Bun's `rm` has mapped OS errors it cannot classify onto `EFAULT`, so an
  * ordinary lock arrived wearing a code that reads as a bad pointer. On Bun 1.3.11 the
  * macOS probe described below (a genuine `EPERM` from the `uchg` flag, released after
- * 300 ms) surfaced as `EFAULT`, and only this entry made the retry work. On Bun 1.4.2 and
- * 1.4.5 the same probe reports `EPERM`. `EFAULT` stays listed because it is the signature
+ * 300 ms) surfaced as `EFAULT`, and only this entry made the retry work. On Bun 1.4.2,
+ * 1.4.5 and 1.5.0 the same probe reports `EPERM`. `EFAULT` stays listed because it is the signature
  * these cleanups failed with on Windows CI (#2306), which has not been re-measured.
  *
  * Because Bun collapses unmapped errors onto `EFAULT`, this set cannot be exhaustive in
@@ -71,8 +71,8 @@ const TRANSIENT_CODES = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPER
  * (#2306).
  *
  * The retry is written out rather than delegated to `rm`'s own `maxRetries`/`retryDelay`
- * because **Bun accepts those options and ignores them**. Measured on Bun 1.3.11 and again
- * on 1.4.5: against a tree holding one file locked with the macOS `uchg` flag (unlink
+ * because **Bun accepts those options and ignores them**. Measured on Bun 1.3.11,
+ * 1.4.5 and 1.5.0: against a tree holding one file locked with the macOS `uchg` flag (unlink
  * returns EPERM, which is in the retry set Node documents),
  * `rm(..., { maxRetries: 10, retryDelay: 50 })` rejects in 0 to 2 ms, while the same call
  * on node v25.6.1 retries for ~300 ms and succeeds once the flag clears. `rmSync` behaves

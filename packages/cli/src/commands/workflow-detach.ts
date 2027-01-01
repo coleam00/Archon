@@ -5,6 +5,7 @@ import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs
 import { spawn, type ChildProcess } from 'node:child_process';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
+import { keepDesktopForDetachedChild } from '../utils/windows-desktop-handoff';
 import { getLog } from './workflow-shared';
 import {
   DETACHED_RESUME_RECEIPT_ENV,
@@ -196,6 +197,7 @@ async function spawnDetachedOwner<T>(
     if (child.pid === undefined) {
       throw new Error(`Failed to start detached workflow child (executable: ${cmd[0]})`);
     }
+    keepDesktopForDetachedChild(child.pid);
     return await started(child, logPath);
   } finally {
     // The child inherits its own dup of the log fd; close the parent's copy so a
