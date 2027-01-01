@@ -64,7 +64,28 @@ test('counts every event row by the location of its run, and sizes the database 
       [crypto.randomUUID(), run, type]
     );
 
+  // Cleanup moved one event of r1 to the archive and deleted r4, whose two events went there too.
+  await pool.query(
+    `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, metadata)
+     VALUES ('r4', 'c', 'w', '', 'completed', '{}')`
+  );
+  for (const [id, run] of [
+    ['gone-1', 'r4'],
+    ['gone-2', 'r4'],
+    ['moved', 'r1'],
+  ])
+    await pool.query(
+      "INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, data) VALUES ($1, $2, 'workflow_started', '{}')",
+      [id, run]
+    );
+  await pool.query(
+    "DELETE FROM remote_agent_workflow_events WHERE id IN ('gone-1', 'gone-2', 'moved')"
+  );
+  await pool.query("DELETE FROM remote_agent_workflow_runs WHERE id = 'r4'");
+
   const storage = await measureDatabaseStorage();
+  expect(storage.archivedEvents).toBe(3);
+  expect(storage.deletedRunEvents).toBe(2);
   expect(storage.events).toBe(6);
   expect(
     [...storage.eventsByOwner].sort((a, b) =>

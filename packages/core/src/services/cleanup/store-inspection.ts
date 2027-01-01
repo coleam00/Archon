@@ -133,6 +133,9 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
         bytes: await pathBytes(root),
         events: eventsByOwner.reduce((sum, owner) => sum + owner.events, 0),
         eventsByOwner,
+        // The file store's logs are append-only: `events` has every event, and none goes.
+        archivedEvents: 0,
+        deletedRunEvents: 0,
       };
     },
   };

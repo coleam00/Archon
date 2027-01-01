@@ -1,11 +1,12 @@
 /**
- * The run cleanup operations: delete old runs with their files (`runDeleteOld`), remove the
- * files of runs whose rows are gone (`runRemoveOrphanFiles`), and remove the files of ended
- * runs past `retention.days` while keeping their rows (`runRetireFiles`). Each lists what it
- * would remove unless `yes` is given, and removes only then.
+ * The run cleanup operations: delete old runs with their files and events (`runDeleteOld`),
+ * remove the files of runs whose rows are gone (`runRemoveOrphanFiles`), and remove the files of
+ * ended runs past `retention.days` while keeping their rows (`runRetireFiles`). Each lists what
+ * it would remove unless `yes` is given, and removes only then.
  *
  * What each removes stays decided by its owner: the store's old-run rule
- * (`deleteOldWorkflowRuns`, which `listOldWorkflowRuns` reads by), the state-revision prune,
+ * (`deleteOldWorkflowRuns`, which `listOldWorkflowRuns` reads by), its rule for the events of
+ * deleted runs (`sweepDeletedRunEvents`, `countDeletedRunEvents`), the state-revision prune,
  * `findOrphanRunFiles` and `removeOrphanRunFiles`, and `runConfiguredRetention`. These entries
  * only list or apply them and turn what stops them into a refusal. Retention the engine runs
  * on its own (`archon serve`, `workflow wake --watch`) calls `runConfiguredRetention` directly.
@@ -15,8 +16,13 @@ import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { z } from 'zod';
 import { loadOpenedStoreKind, otherStoreHistory } from '../config/store-selection';
 import { runFilesReportSchema } from '../schemas/run-files';
+import { countedEvents, removeEventsInBatches } from '../services/cleanup/event-batches';
 import { getLog } from '../services/cleanup/log';
-import { orphanRunFilesSchema, retentionReportSchema } from '../services/cleanup/reports';
+import {
+  eventRemovalSchema,
+  orphanRunFilesSchema,
+  retentionReportSchema,
+} from '../services/cleanup/reports';
 import {
   ORPHAN_MIN_AGE_MS,
   findOrphanRunFiles,
@@ -40,6 +46,8 @@ export interface RunCleanupDeps {
       IWorkflowStore,
       | 'deleteOldWorkflowRuns'
       | 'listOldWorkflowRuns'
+      | 'countDeletedRunEvents'
+      | 'sweepDeletedRunEvents'
       | 'pruneStateRevisions'
       | 'countPrunableStateRevisions'
       | 'canBeShared'
@@ -99,12 +107,18 @@ function pathsLeft(failed: readonly { path: string; error: string }[]): string {
 
 const oldRunSchema = z.object({ id: z.string(), codebaseId: z.string().nullable() });
 
+/**
+ * `events` is the event rows gone for good (or that would go): those of the deleted runs, and the
+ * copies that earlier deletes left. The store copies each event a delete removes, so the rows the
+ * sweep removed count both.
+ */
 export const deleteOldResultSchema = z.discriminatedUnion('applied', [
-  /** Without `yes`: the runs the delete would remove now, and the revisions it would prune. */
+  /** Without `yes`: what the delete would remove now, and the revisions it would prune. */
   z.object({
     days: z.number(),
     applied: z.literal(false),
     runs: z.array(oldRunSchema),
+    events: eventRemovalSchema,
     stateRevisions: z.number(),
   }),
   /** With `yes`: the runs deleted, what removing their files did, and the revisions pruned. */
@@ -113,6 +127,7 @@ export const deleteOldResultSchema = z.discriminatedUnion('applied', [
     applied: z.literal(true),
     runs: z.array(oldRunSchema),
     files: runFilesReportSchema,
+    events: eventRemovalSchema,
     stateRevisions: z.number(),
   }),
 ]);
@@ -127,6 +142,7 @@ export const deleteOldRefusalSchema = z.discriminatedUnion('code', [
       days: z.number(),
       runs: z.array(oldRunSchema),
       files: runFilesReportSchema,
+      events: eventRemovalSchema,
       stateRevisions: z.number().optional(),
     })
   ),
@@ -149,7 +165,7 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
       .min(0)
       .optional()
       .describe(
-        `Delete runs that ended more than this many days ago, and state revisions older than that (default: ${String(DEFAULT_DELETE_OLD_DAYS)})`
+        `Delete runs that ended more than this many days ago, with the events left of runs deleted before, and state revisions older than that (default: ${String(DEFAULT_DELETE_OLD_DAYS)})`
       ),
     yes: yesInput,
   }),
@@ -160,37 +176,48 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
       runs.map(run => ({ id: run.id, codebaseId: run.codebase_id }));
     if (yes !== true) {
       const { runs } = await store.listOldWorkflowRuns(days);
+      const events = countedEvents(await store.countDeletedRunEvents(days));
       const { count } = await store.countPrunableStateRevisions(days);
       return {
         ok: true,
-        result: { days, applied: false as const, runs: named(runs), stateRevisions: count },
+        result: { days, applied: false as const, runs: named(runs), events, stateRevisions: count },
       };
     }
     // The delete selects its runs under its own lock, so nothing is listed first: a listing
-    // passed to it would open a gap between the two.
-    const { runs } = await store.deleteOldWorkflowRuns(days);
+    // passed to it would open a gap between the two. What a later step cannot do stops none of
+    // the others, and every cause is in the refusal.
+    const { runs, failure } = await store.deleteOldWorkflowRuns(days);
+    const unfinished: string[] = [];
+    if (failure) unfinished.push(`the other old runs could not be deleted (${failure.message})`);
     const files = await removeRunFiles(runs, store);
-    const deleted = { days, runs: named(runs), files };
-    const what = `Deleted ${String(runs.length)} run(s) older than ${String(days)} days`;
-    let stateRevisions: number;
+    const swept = await removeEventsInBatches(batch => store.sweepDeletedRunEvents(batch));
+    if (swept.failure)
+      unfinished.push(`events of deleted runs are left (${swept.failure.message})`);
+    const deleted = { days, runs: named(runs), files, events: swept.events };
+    let stateRevisions: number | undefined;
     try {
       ({ count: stateRevisions } = await store.pruneStateRevisions(days));
     } catch (error) {
       const err = error as Error;
       getLog().error({ err, days, deleted: runs.length }, 'run_cleanup.prune_failed');
-      return deleteOldRefusals.refuse({
-        code: 'removal_incomplete',
-        message: `${what}, but failed to prune state revisions: ${err.message}. The runs stay deleted.`,
-        result: deleted,
-      });
+      unfinished.push(`state revisions could not be pruned (${err.message})`);
     }
-    if (files.failed.length > 0)
-      return deleteOldRefusals.refuse({
-        code: 'removal_incomplete',
-        message: `${what}, but ${pathsLeft(files.failed)}. The runs stay deleted. ${orphansRetry(Date.now())}`,
-        result: { ...deleted, stateRevisions },
-      });
-    return { ok: true, result: { ...deleted, applied: true as const, stateRevisions } };
+    if (stateRevisions !== undefined && unfinished.length === 0 && files.failed.length === 0)
+      return { ok: true, result: { ...deleted, applied: true as const, stateRevisions } };
+    const causes = files.failed.length > 0 ? [...unfinished, pathsLeft(files.failed)] : unfinished;
+    const hints = [
+      ...(unfinished.length > 0
+        ? [
+            `Once the cause is fixed, the same delete again (on the CLI: \`archon workflow cleanup --days ${String(days)} --yes\`) finishes it.`,
+          ]
+        : []),
+      ...(files.failed.length > 0 ? [orphansRetry(Date.now())] : []),
+    ];
+    return deleteOldRefusals.refuse({
+      code: 'removal_incomplete',
+      message: `Deleted ${String(runs.length)} run(s) older than ${String(days)} days, but ${causes.join('; ')}. The runs stay deleted. ${hints.join(' ')}`,
+      result: stateRevisions === undefined ? deleted : { ...deleted, stateRevisions },
+    });
   },
 });
 

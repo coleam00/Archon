@@ -616,6 +616,8 @@ export async function createFileWorkflowStore(
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
     countRunEventsPastRetention: fileStoreEventRetention,
     deleteRunEventsPastRetention: fileStoreEventRetention,
+    countDeletedRunEvents: fileStoreEventRetention,
+    sweepDeletedRunEvents: fileStoreEventRetention,
     listWorkflowNodeSessions: async scope => {
       await recoverBeforeRead(root);
       return readSessions(sessionPath(scope));

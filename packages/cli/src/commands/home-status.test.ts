@@ -85,6 +85,8 @@ function inspection(): StoreInspection {
       bytes: 2048,
       events: 12,
       eventsByOwner: [{ output_root: root, codebase_id: null, events: 12 }],
+      archivedEvents: 90,
+      deletedRunEvents: 31,
     }),
   };
 }
@@ -142,6 +144,8 @@ test('prints each category with its parts, the paths it does not follow, and wha
   expect(storeLine).toMatch(/\b12\b/);
   // The next pass's event count, from its dry run.
   expect(storeLine).toMatch(/\b7\b/);
+  // The archived copies, and how many of them a cleanup of deleted runs removes.
+  expect(storeLine).toMatch(/\b90\b.*\b31\b/);
   expect(out.find(line => line.startsWith('owner/renamed:'))).toMatch(/\b12\b/);
 });
 

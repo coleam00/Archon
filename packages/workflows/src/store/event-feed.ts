@@ -29,7 +29,10 @@ export interface WorkflowEventPage {
 /** Live log across all runs. Retractions do not undo deliveries; run reads own current state. */
 export interface IWorkflowEventFeed {
   getWorkflowEventHead(): Promise<WorkflowEventCursor>;
-  /** Every committed event after this cursor appears in this page or a later one. */
+  /**
+   * Every committed event after this cursor appears in this page or a later one, except those a
+   * cleanup removed. A cursor stays valid when the events around it are removed.
+   */
   readWorkflowEventsAfter(
     after: WorkflowEventCursor,
     options: { limit: number; eventTypes?: readonly WorkflowEventType[] }

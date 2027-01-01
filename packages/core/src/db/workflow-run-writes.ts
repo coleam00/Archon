@@ -38,6 +38,7 @@ import { getLog, lockedRunRow, runEndedAt, storeFailure } from './workflow-run-s
 import { mergeMetadata } from './metadata-merge';
 import { sqlInList } from './sql-in-list';
 import { lockConversationOwnership } from './conversation-ownership';
+import { pauseBetweenWrites } from './write-pause';
 import { assertPublicConversation } from './workflow-origin-anchor';
 import { readWorkflowRunOrigin } from './workflow-run-normalization';
 
@@ -435,13 +436,13 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
               END`;
 
 /** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
-function oldRuns(): string {
-  return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+export function oldRuns(columns = 'id, output_root, codebase_id'): string {
+  return `SELECT ${columns} FROM remote_agent_workflow_runs
          WHERE ${endedBefore()}
            AND ${ENDED_AND_UNREFERENCED}`;
 }
 
-function assertWindowDays(olderThanDays: number): void {
+export function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
     throw new Error(
       `Invalid olderThanDays: ${String(olderThanDays)} (must be a non-negative integer)`
@@ -449,9 +450,33 @@ function assertWindowDays(olderThanDays: number): void {
   }
 }
 
+/** Runs one transaction deletes, with all their events: a run can have thousands. */
+const RUN_DELETE_STEP = 10;
+
+/**
+ * The ids of `runs`, every sub-run before its parent: deleting a parent nulls the link of a
+ * sub-run that a later step deletes, which would then read as a top-level run.
+ */
+function subRunsFirst(runs: readonly { id: string; parent_run_id: string | null }[]): string[] {
+  const parents = new Map(runs.map(run => [run.id, run.parent_run_id]));
+  const depth = (id: string): number => {
+    let above = 0;
+    for (let parent = parents.get(id); parent; parent = parents.get(parent)) above++;
+    return above;
+  };
+  return runs
+    .map(({ id }) => ({ id, depth: depth(id) }))
+    .sort((a, b) => b.depth - a.depth)
+    .map(({ id }) => id);
+}
+
 /**
  * Delete terminal workflow runs older than the given number of days, except those kept above.
  * Returns the deleted rows, so the caller can remove their files.
+ *
+ * Each step is its own transaction, so other writers wait for a few runs and not for all. The
+ * trigger on the events table still copies each deleted event into the archive, and
+ * `sweepDeletedRunEvents` removes the copies. Each step checks the rule again (`oldRuns`).
  *
  * The SQLite adapter refuses `DELETE ... RETURNING`, so this selects the rows and then
  * deletes exactly those ids. The select must lock what it returns: on PostgreSQL a run that
@@ -462,36 +487,59 @@ function assertWindowDays(olderThanDays: number): void {
  */
 export async function deleteOldWorkflowRuns(
   olderThanDays: number
-): Promise<{ runs: DeletedWorkflowRun[] }> {
+): Promise<{ runs: DeletedWorkflowRun[]; failure?: Error }> {
   assertWindowDays(olderThanDays);
+  const runs: DeletedWorkflowRun[] = [];
   try {
-    return await getDatabase().withTransaction(async query => {
-      const selected = await query<DeletedWorkflowRun>(`${oldRuns()}${getDialect().rowLock()}`, [
-        olderThanDays,
-      ]);
-      const runs = [...selected.rows];
-      for (let start = 0; start < runs.length; start += DELETE_CHUNK) {
-        const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
-        const params: unknown[] = [];
-        const list = sqlInList(params, ids);
-        await recordItemsMovedOn(query, ids);
-        // Events first: they reference the run row.
-        await query(
-          `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
-          params
-        );
-        await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, params);
-      }
-      return { runs };
-    });
+    // Oldest first, so a failed run goes before the run that continued it, and never reads as
+    // open work in between.
+    const listed = await pool.query<{ id: string; parent_run_id: string | null }>(
+      `${oldRuns('id, parent_run_id')} ORDER BY started_at`,
+      [olderThanDays]
+    );
+    const ids = subRunsFirst(listed.rows);
+    for (let start = 0; start < ids.length; start += RUN_DELETE_STEP) {
+      if (start > 0) await pauseBetweenWrites();
+      runs.push(...(await deleteRunStep(ids.slice(start, start + RUN_DELETE_STEP), olderThanDays)));
+    }
+    return { runs };
   } catch (error) {
-    throw storeFailure(
+    const failure = storeFailure(
       error,
       'db.workflow_runs_cleanup_failed',
       'Failed to clean up old workflow runs',
-      { olderThanDays }
+      { olderThanDays, deleted: runs.length }
     );
+    if (runs.length === 0) throw failure;
+    return { runs, failure };
   }
+}
+
+/** One transaction of `deleteOldWorkflowRuns`: deletes those of `ids` that are still old runs. */
+function deleteRunStep(
+  ids: readonly string[],
+  olderThanDays: number
+): Promise<DeletedWorkflowRun[]> {
+  return getDatabase().withTransaction(async query => {
+    const selectParams: unknown[] = [olderThanDays];
+    const selected = await query<DeletedWorkflowRun>(
+      `${oldRuns()} AND id IN (${sqlInList(selectParams, ids)})${getDialect().rowLock()}`,
+      selectParams
+    );
+    const runs = [...selected.rows];
+    if (runs.length === 0) return runs;
+    const deleted = runs.map(run => run.id);
+    const params: unknown[] = [];
+    const list = sqlInList(params, deleted);
+    await recordItemsMovedOn(query, deleted);
+    // Events first: they reference the run row.
+    await query(
+      `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
+      params
+    );
+    await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, params);
+    return runs;
+  });
 }
 
 /** The runs `deleteOldWorkflowRuns(olderThanDays)` would delete now; reads only. */
@@ -583,7 +631,7 @@ export async function retireRunFiles(
 
 const disposableTypes = DISPOSABLE_PROVIDER_EVENT_TYPES.map(type => `'${type}'`).join(', ');
 
-type EventTable = 'remote_agent_workflow_events' | 'remote_agent_workflow_event_archive';
+export type EventTable = 'remote_agent_workflow_events' | 'remote_agent_workflow_event_archive';
 
 /**
  * The one rule for which rows of `table` retention deletes: disposable provider events
@@ -629,6 +677,28 @@ export async function countRunEventsPastRetention(
   }
 }
 
+export function assertBatchLimit(limit: number): void {
+  if (!Number.isInteger(limit) || limit < 1)
+    throw new Error(`Invalid limit: ${String(limit)} (must be a positive integer)`);
+}
+
+/** The last `event_order` of the next `limit` rows of `table` after `from`; null at its end. */
+export async function windowEnd(
+  query: Query,
+  table: EventTable,
+  from: string,
+  limit: number
+): Promise<string | null> {
+  const window = await query<{ last: string | number | null }>(
+    `SELECT MAX(event_order) AS last FROM (
+       SELECT event_order FROM ${table} WHERE event_order > $1
+        ORDER BY event_order LIMIT $2) examined`,
+    [from, limit]
+  );
+  const last = window.rows[0]?.last ?? null;
+  return last === null ? null : String(last);
+}
+
 /** The SQL stores' batch position: the table and the last `event_order` examined. */
 const POSITION = /^(events|archive):(0|[1-9][0-9]*)$/;
 
@@ -664,8 +734,7 @@ export async function deleteRunEventsPastRetention(
   { after, limit }: { after: string | null; limit: number }
 ): Promise<RunEventRetentionBatch> {
   assertWindowDays(olderThanDays);
-  if (!Number.isInteger(limit) || limit < 1)
-    throw new Error(`Invalid limit: ${String(limit)} (must be a positive integer)`);
+  assertBatchLimit(limit);
   const position = POSITION.exec(after ?? 'events:0');
   if (!position) throw new Error(`Invalid retention position: ${String(after)}`);
   const table: EventTable =
@@ -675,14 +744,8 @@ export async function deleteRunEventsPastRetention(
   const from = position[2] ?? '0';
   try {
     return await getDatabase().withTransaction(async query => {
-      const window = await query<{ last: string | number | null }>(
-        `SELECT MAX(event_order) AS last FROM (
-           SELECT event_order FROM ${table} WHERE event_order > $1
-            ORDER BY event_order LIMIT $2) examined`,
-        [from, limit]
-      );
-      const last = window.rows[0]?.last;
-      if (last === null || last === undefined)
+      const last = await windowEnd(query, table, from, limit);
+      if (last === null)
         return {
           kind: 'events',
           events: 0,
@@ -720,7 +783,7 @@ export async function deleteRunEventsPastRetention(
         ).rowCount;
         if (table === 'remote_agent_workflow_event_archive') deleted += archived;
       }
-      return { kind: 'events', events: deleted, next: `${position[1]}:${String(last)}` };
+      return { kind: 'events', events: deleted, next: `${position[1]}:${last}` };
     });
   } catch (error) {
     throw storeFailure(

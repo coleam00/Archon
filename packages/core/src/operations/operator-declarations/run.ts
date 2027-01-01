@@ -531,7 +531,7 @@ export const runDeclarations = declareOperations({
     permission: 'admin',
     readOnly: false,
     deletes:
-      'With yes: the records, artifacts, logs and frozen workflow sources of the runs, and every state revision older than the same number of days except the latest of each document.',
+      'With yes: the records, events, artifacts, logs and frozen workflow sources of the runs, the events left of runs deleted before, and every state revision older than the same number of days except the latest of each document.',
     cli: {
       command: ['workflow', 'cleanup'],
       input: {
@@ -539,7 +539,7 @@ export const runDeclarations = declareOperations({
           kind: 'integer',
           value: '<n>',
           description:
-            'Delete runs that ended more than <n> days ago, with their files, and state revisions older than that (default: 7)',
+            'Delete runs that ended more than <n> days ago, with their files and events, the events left of runs deleted before, and state revisions older than that (default: 7)',
         },
         yes: YES,
       },
@@ -548,7 +548,7 @@ export const runDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Delete ended runs older than a number of days, with their files, and prune state revisions older than that; lists them without yes',
+        'Delete ended runs older than a number of days, with their files and events, remove the events left of runs deleted before, and prune state revisions older than that; lists them without yes',
       failure: 'Failed to delete old runs',
     },
   },

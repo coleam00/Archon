@@ -2,7 +2,8 @@
  * Conformance for event retention on the SQL stores, run by the SQLite and PostgreSQL
  * integration tests: the disposable provider events of guarded runs past the window go from
  * the events table and the archive in bounded batches, and every other event, every read of
- * those runs and the event feed stay as they were.
+ * those runs and the event feed stay as they were. Then the cleanup of deleted runs: their
+ * events go from both tables, and the event feed goes on.
  *
  * The fixtures name what goes and what stays by hand, not from the production list, so a
  * type wrongly added to that list fails here.
@@ -47,6 +48,24 @@ export function retentionPass(
   limit = 1000
 ): Promise<number[]> {
   return retentionPassFrom(store, null, limit, days);
+}
+
+/** Run every batch of the sweep of deleted runs' events; returns how many rows went. */
+async function sweep(
+  store: Pick<IWorkflowStore, 'sweepDeletedRunEvents'>,
+  limit: number
+): Promise<number> {
+  let removed = 0;
+  let after: string | null = null;
+  let batches = 0;
+  do {
+    const batch = await store.sweepDeletedRunEvents({ after, limit });
+    if (batch.kind !== 'events') throw new Error('Expected a SQL store');
+    removed += batch.events;
+    after = batch.next;
+    if (++batches > 200) throw new Error('Sweep did not reach the end');
+  } while (after !== null);
+  return removed;
 }
 
 /** The batches of a pass from `start` on. */
@@ -548,6 +567,129 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       // The next pass starts from the beginning and takes it.
       expect(sum(await retentionPass(store, 7, 2))).toBe(1);
       expect(await archived(db, [lateChunk])).toBe(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a cleanup of old runs leaves none of their events, nor what earlier cleanups left, and the feed goes on', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const start = await store.getWorkflowEventHead();
+      const rowsOf = async (runs: readonly string[]): Promise<number> => {
+        const params: unknown[] = [];
+        const list = sqlInList(params, runs);
+        const result = await db.query<{ n: number | string }>(
+          `SELECT COUNT(*) AS n FROM (
+             SELECT workflow_run_id FROM remote_agent_workflow_events
+             UNION ALL
+             SELECT workflow_run_id FROM remote_agent_workflow_event_archive) stored
+            WHERE workflow_run_id IN (${list})`,
+          params
+        );
+        return Number(result.rows[0]?.n ?? 0);
+      };
+      // A run an earlier cleanup deleted, with one event from before event order was recorded.
+      const earlier = await running(store);
+      for (let seq = 1; seq <= 3; seq++) await store.createWorkflowEvent(replyChunk(earlier, seq));
+      await endLongAgo(harness, earlier);
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([earlier]);
+      await db.query(
+        `UPDATE remote_agent_workflow_event_archive SET event_order = NULL
+          WHERE event_order = (SELECT MIN(event_order) FROM remote_agent_workflow_event_archive)`
+      );
+
+      const old = await running(store);
+      for (let seq = 1; seq <= 3; seq++) await store.createWorkflowEvent(replyChunk(old, seq));
+      await archivedChunk(harness, old, 4);
+      await endLongAgo(harness, old);
+      // A run that stays, with a row in each table.
+      const kept = await running(store);
+      const keptChunk = await archivedChunk(harness, kept, 1);
+      await store.createWorkflowEvent({ workflow_run_id: kept, event_type: 'workflow_notice' });
+
+      // A follower stopped inside the rows that go.
+      const feed = (await store.readWorkflowEventsAfter(start, { limit: 1000 })).events;
+      const saved = feed.find(({ event }) => event.workflow_run_id === old)?.cursor;
+      if (saved === undefined) throw new Error('Expected an event of the old run');
+      const ofKept = feed.filter(({ event }) => event.workflow_run_id === kept);
+
+      const stored = await rowsOf([earlier, old]);
+      expect(await store.countDeletedRunEvents(7)).toEqual({ kind: 'events', events: stored });
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([old]);
+      expect(await sweep(store, 2)).toBe(stored);
+
+      expect(await rowsOf([earlier, old])).toBe(0);
+      expect(await archived(db, [keptChunk])).toBe(1);
+      expect((await store.readWorkflowEventsAfter(saved, { limit: 1000 })).events).toEqual(ofKept);
+      expect(await store.countDeletedRunEvents(7)).toEqual({ kind: 'events', events: 0 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the newest event of the store outlives its deleted run, so its position is not given again', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const old = await running(store);
+      await endLongAgo(harness, old);
+      const head = await store.getWorkflowEventHead();
+      const counted = await store.countDeletedRunEvents(7);
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([old]);
+      expect(counted).toEqual({ kind: 'events', events: await sweep(store, 100) });
+      // What a schema rebuild reads once the sequence table is lost.
+      const left = await db.query('SELECT id FROM remote_agent_workflow_event_archive');
+      expect(left.rows).toHaveLength(1);
+
+      const next = await running(store);
+      await store.createWorkflowEvent({ workflow_run_id: next, event_type: 'workflow_notice' });
+      const after = (await store.readWorkflowEventsAfter(head, { limit: 10 })).events;
+      expect(after.map(({ event }) => event.event_type)).toContain('workflow_notice');
+      // Now a newer event holds the highest position, and the row goes.
+      expect(await sweep(store, 100)).toBe(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a tree of old runs larger than one delete step goes whole, and no sub-run is left without its parent', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const parent = await running(store);
+      const children: string[] = [];
+      for (let n = 0; n < 11; n++) children.push(await running(store, { parent_run_id: parent }));
+      // The oldest sub-run has a sub-run too, the newest run: the order is by depth, not by age.
+      const grandchild = await running(store, { parent_run_id: children[0] });
+      for (const id of [grandchild, ...children, parent]) await endLongAgo(harness, id);
+      // The second step fails, as it does when another process holds the database.
+      const withTransaction = db.withTransaction.bind(db);
+      let steps = 0;
+      db.withTransaction = async work => {
+        if (++steps === 2) throw new Error('database is locked');
+        return withTransaction(work);
+      };
+      let first;
+      try {
+        first = await store.deleteOldWorkflowRuns(7);
+      } finally {
+        db.withTransaction = withTransaction;
+      }
+      expect(first.failure?.message).toContain('database is locked');
+      const gone = first.runs.map(run => run.id);
+      expect(gone.length).toBeGreaterThan(0);
+      for (const id of [parent, ...children, grandchild].filter(id => !gone.includes(id)))
+        expect((await store.getWorkflowRun(id))?.parent_run_id ?? null).toBe(
+          id === parent ? null : id === grandchild ? (children[0] ?? '') : parent
+        );
+
+      const rest = await store.deleteOldWorkflowRuns(7);
+      expect(rest.failure).toBeUndefined();
+      expect([...gone, ...rest.runs.map(run => run.id)].sort()).toEqual(
+        [parent, ...children, grandchild].sort()
+      );
     } finally {
       await harness.close();
     }

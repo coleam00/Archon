@@ -50,6 +50,7 @@ import * as attentionClaimsDb from '../db/attention-claims';
 import { readAttentionRule, saveAttentionRule } from '../db/attention-rules';
 import * as itemWaitsDb from '../db/item-waits';
 import * as workflowDb from '../db/workflows';
+import { countDeletedRunEvents, sweepDeletedRunEvents } from '../db/deleted-run-events';
 import {
   countRunEventsPastRetention,
   deleteRunEventsPastRetention,
@@ -531,6 +532,8 @@ export function createWorkflowStore(): IWorkflowStore {
     retireRunFiles,
     countRunEventsPastRetention,
     deleteRunEventsPastRetention,
+    countDeletedRunEvents,
+    sweepDeletedRunEvents,
     getWorkflowEventHead: async () => sqlCursor(await workflowEventDb.getWorkflowEventHead()),
     readWorkflowEventsAfter: async (after, { limit, eventTypes }): Promise<WorkflowEventPage> => {
       const order = sqlCursorOrder(after);

@@ -140,6 +140,8 @@ export type TransactionView = Omit<
   | 'withdrawItemWaits'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
+  | 'countDeletedRunEvents'
+  | 'sweepDeletedRunEvents'
 > & {
   /**
    * The run `resumeWorkflowRun(id, cursor)` would continue; throws what it would throw

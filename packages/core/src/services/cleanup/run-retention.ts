@@ -11,6 +11,7 @@
 import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 import { assertWithdrawable } from '@archon/workflows/workflow-source';
 import { loadRetentionDays } from '../../config/retention-config';
+import { countedEvents, removeEventsInBatches } from './event-batches';
 import { getLog } from './log';
 import type { RetentionReport } from './reports';
 import {
@@ -32,14 +33,6 @@ type RetentionStore = Pick<
   | 'deleteRunEventsPastRetention'
   | 'getCodebase'
 >;
-
-/**
- * Rows a batch examines, and the pause between batches. One batch is one short transaction,
- * so a pass over millions of rows lets live runs, and on SQLite other processes, write
- * between batches instead of waiting for the whole pass.
- */
-const EVENT_BATCH = 2000;
-const EVENT_BATCH_PAUSE_MS = 50;
 
 /**
  * Where an eligible run's files are, when all of them can be removed. Whether the run is
@@ -129,30 +122,21 @@ async function compactRunEvents(
   store: RetentionStore,
   report: RetentionReport
 ): Promise<RetentionReport['events']> {
-  let removed = 0;
-  try {
-    if (!report.applied) {
-      const counted = await store.countRunEventsPastRetention(report.days);
-      return counted.kind === 'append_only'
-        ? { kept: 'append_only_store' }
-        : { removed: counted.events };
+  if (!report.applied) {
+    try {
+      return countedEvents(await store.countRunEventsPastRetention(report.days));
+    } catch (error) {
+      report.failed.push({ path: 'events', error: describeError(error) });
+      return { removed: 0 };
     }
-    let after: string | null = null;
-    do {
-      const batch = await store.deleteRunEventsPastRetention(report.days, {
-        after,
-        limit: EVENT_BATCH,
-      });
-      if (batch.kind === 'append_only') return { kept: 'append_only_store' };
-      removed += batch.events;
-      after = batch.next;
-      if (after !== null) await new Promise(resolve => setTimeout(resolve, EVENT_BATCH_PAUSE_MS));
-    } while (after !== null);
-  } catch (error) {
-    report.failed.push({ path: 'events', error: describeError(error) });
   }
-  if (removed > 0) getLog().info({ events: removed }, 'run_events.retention_removed');
-  return { removed };
+  const { events, failure } = await removeEventsInBatches(batch =>
+    store.deleteRunEventsPastRetention(report.days, batch)
+  );
+  if (failure) report.failed.push({ path: 'events', error: failure.message });
+  if ('removed' in events && events.removed > 0)
+    getLog().info({ events: events.removed }, 'run_events.retention_removed');
+  return events;
 }
 
 /**

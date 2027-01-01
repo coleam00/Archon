@@ -85,7 +85,8 @@ type Store = RunCleanupDeps['runCleanup']['store'];
 /**
  * A store whose guards already ran: `old` are the runs past the old-run window, which the
  * delete removes once, and `eligible`/`kept` the runs retention lists, retiring them once.
- * `events` is the compactable event rows, and `revisions` the prunable state revisions.
+ * `events` is the compactable event rows, `deletedRunEvents` the rows the sweep removes, and
+ * `revisions` the prunable state revisions. `deleteFailure` is what stopped the delete part way.
  */
 function fakeStore(
   options: {
@@ -93,6 +94,8 @@ function fakeStore(
     eligible?: DeletedWorkflowRun[];
     kept?: RunFilesRetention['kept'];
     events?: number;
+    deletedRunEvents?: number;
+    deleteFailure?: Error;
     revisions?: number;
     withRow?: readonly string[];
     prune?: () => Promise<{ count: number }>;
@@ -103,13 +106,24 @@ function fakeStore(
   let revisions = options.revisions ?? 0;
   const retired = new Set<string>();
   let events = options.events ?? 0;
+  let deletedRunEvents = options.deletedRunEvents ?? 0;
   const store = {
     listOldWorkflowRuns: async () => ({ runs: old }),
     deleteOldWorkflowRuns: async () => {
       calls.push('delete');
       const runs = old;
       old = [];
-      return { runs };
+      return { runs, failure: options.deleteFailure };
+    },
+    countDeletedRunEvents: async (): Promise<RunEventRetention> => ({
+      kind: 'events',
+      events: deletedRunEvents,
+    }),
+    sweepDeletedRunEvents: async (): Promise<RunEventRetentionBatch> => {
+      calls.push('sweep');
+      const removed = deletedRunEvents;
+      deletedRunEvents = 0;
+      return { kind: 'events', events: removed, next: null };
     },
     countPrunableStateRevisions: async () => ({ count: revisions }),
     pruneStateRevisions:
@@ -171,7 +185,11 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
   const deleted = await writeRunFiles(id(1));
   // A run the store keeps (recent, or a parent whose sub-run is live) is not among its old runs.
   const kept = await writeRunFiles(id(2));
-  const { store, calls } = fakeStore({ old: [owner(id(1))], revisions: 3 });
+  const { store, calls } = fakeStore({
+    old: [owner(id(1))],
+    deletedRunEvents: 5,
+    revisions: 3,
+  });
 
   const listed = await call('runDeleteOld', store, {});
   expect(listed).toEqual({
@@ -180,6 +198,7 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
       days: 7,
       applied: false,
       runs: [{ id: id(1), codebaseId: null }],
+      events: { removed: 5 },
       stateRevisions: 3,
     },
   });
@@ -188,12 +207,41 @@ test('runDeleteOld lists without yes, removing nothing, and deletes with their f
 
   const applied = await call('runDeleteOld', store, { days: 7, yes: true });
   if (!applied.ok || !applied.result.applied) throw new Error('expected an applied delete');
-  expect(calls).toEqual(['delete', 'prune']);
+  expect(calls).toEqual(['delete', 'sweep', 'prune']);
   expect(applied.result.runs).toEqual([{ id: id(1), codebaseId: null }]);
+  expect(applied.result.events).toEqual({ removed: 5 });
   expect(applied.result.stateRevisions).toBe(3);
   expect(applied.result.files.removedBytes).toBeGreaterThan(2048);
   for (const path of deleted) expect(existsSync(path)).toBe(false);
   for (const path of kept) expect(existsSync(path)).toBe(true);
+});
+
+test('runDeleteOld removes the events earlier deletes left also when no run is old', async () => {
+  const { store } = fakeStore({ deletedRunEvents: 4 });
+  expect(await call('runDeleteOld', store, { yes: true })).toMatchObject({
+    ok: true,
+    result: { applied: true, runs: [], events: { removed: 4 } },
+  });
+});
+
+test('a delete that stops part way still removes the files and events of the runs it deleted', async () => {
+  const paths = await writeRunFiles(id(1));
+  const { store } = fakeStore({
+    old: [owner(id(1))],
+    deletedRunEvents: 4,
+    revisions: 3,
+    deleteFailure: new Error('database is locked'),
+  });
+  const outcome = await call('runDeleteOld', store, { yes: true });
+  expect(outcome).toMatchObject({
+    ok: false,
+    refusal: {
+      code: 'removal_incomplete',
+      message: expect.stringContaining('database is locked'),
+      result: { runs: [{ id: id(1) }], events: { removed: 4 }, stateRevisions: 3 },
+    },
+  });
+  for (const path of paths) expect(existsSync(path)).toBe(false);
 });
 
 test('runDeleteOld removes the shared workflow source entries only the deleted runs used', async () => {
@@ -227,8 +275,7 @@ test('runDeleteOld refuses removal_incomplete with the deleted runs when pruning
   if (outcome.ok) throw new Error('expected a refusal');
   expect(outcome.refusal).toMatchObject({
     code: 'removal_incomplete',
-    message:
-      'Deleted 1 run(s) older than 7 days, but failed to prune state revisions: state unavailable. The runs stay deleted.',
+    message: expect.stringContaining('state unavailable'),
     result: { days: 7, runs: [{ id: id(1), codebaseId: null }] },
   });
   expect(

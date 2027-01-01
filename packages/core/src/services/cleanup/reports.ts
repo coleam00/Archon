@@ -177,6 +177,16 @@ export type RetentionKeptReason = z.infer<typeof retentionKeptReasonSchema>;
 export const retentionUnlocatedReasonSchema = z.enum(['no_storage_root']);
 export type RetentionUnlocatedReason = z.infer<typeof retentionUnlocatedReasonSchema>;
 
+/**
+ * Event rows a cleanup removed (or would remove) for good, or that the store keeps every event:
+ * the file store's logs are append-only.
+ */
+export const eventRemovalSchema = z.union([
+  z.object({ removed: z.number() }),
+  z.object({ kept: z.literal('append_only_store') }),
+]);
+export type EventRemoval = z.infer<typeof eventRemovalSchema>;
+
 /** What one retention pass (`runRetentionPass`) did, or in a dry run would do. */
 export const retentionReportSchema = z.object({
   days: z.number(),
@@ -227,11 +237,7 @@ export const retentionReportSchema = z.object({
   /**
    * Event rows of runs past the window that were (or would be) removed for good; a failure
    * part way is in `failed` under the path `events`, with the rows removed before it here.
-   * The file store keeps every event: its logs are append-only.
    */
-  events: z.union([
-    z.object({ removed: z.number() }),
-    z.object({ kept: z.literal('append_only_store') }),
-  ]),
+  events: eventRemovalSchema,
 });
 export type RetentionReport = z.infer<typeof retentionReportSchema>;

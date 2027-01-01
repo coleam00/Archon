@@ -18,7 +18,7 @@ import { createTransactionView } from './transaction-view';
 
 /**
  * The store's event log (`runs/<id>/log.jsonl`) never rewrites a committed line, so
- * retracting events would grow it, not shrink it: retention keeps every event here. It is
+ * retracting events would grow it, not shrink it: every cleanup keeps every event here. It is
  * not the project transcript under `logs/` that the file pass removes.
  */
 export const fileStoreEventRetention = async (): Promise<{ kind: 'append_only' }> => ({

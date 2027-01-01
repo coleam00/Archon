@@ -12,18 +12,19 @@ const { runDeleteOld, runRemoveOrphanFiles, runRetireFiles } = RUN_CLEANUP_OPERA
 test('a listing of old runs names each and says nothing was removed; a delete says what went', async () => {
   const runs = [{ id: 'r1', codebaseId: null }];
   const listed = await runDeleteOld.text(
-    { days: 7, applied: false, runs, stateRevisions: 2 },
+    { days: 7, applied: false, runs, events: { removed: 30 }, stateRevisions: 2 },
     store
   );
   expect(listed.split('\n')).toEqual([
     '  r1',
     'Would delete 1 workflow run(s) older than 7 days, with their files.',
+    'Would remove 30 event row(s) of deleted runs, with those that earlier cleanups left.',
     'Would prune 2 state revision(s) older than 7 days.',
     NOTHING_REMOVED,
   ]);
 
   const deleted = await runDeleteOld.text(
-    { days: 7, applied: true, runs, files, stateRevisions: 2 },
+    { days: 7, applied: true, runs, files, events: { removed: 30 }, stateRevisions: 2 },
     store
   );
   expect(deleted).toContain(
@@ -32,6 +33,13 @@ test('a listing of old runs names each and says nothing was removed; a delete sa
   expect(deleted).toContain('1 deleted run(s) had no storage location');
   expect(deleted).toContain('Pruned 2 state revision(s) older than 7 days.');
   expect(deleted).not.toContain(NOTHING_REMOVED);
+
+  // With no run old enough, what earlier cleanups left still goes with --yes.
+  const leftovers = await runDeleteOld.text(
+    { days: 7, applied: false, runs: [], events: { removed: 30 }, stateRevisions: 0 },
+    store
+  );
+  expect(leftovers).toContain(NOTHING_REMOVED);
 });
 
 test('a delete that left paths prints what went, each path and the refusal', () => {
@@ -42,11 +50,13 @@ test('a delete that left paths prints what went, each path and the refusal', () 
       days: 7,
       runs: [{ id: 'r1', codebaseId: null }],
       files: { ...files, unlocated: [], failed: [{ path: '/p', error: 'EACCES' }] },
+      events: { removed: 30 },
       stateRevisions: 0,
     },
   });
   expect(text?.split('\n')).toEqual([
     'Deleted 1 workflow run(s) older than 7 days and removed 4.0 KB of their files and 1 shared workflow source entry.',
+    'Removed 30 event row(s) of deleted runs, with those that earlier cleanups left.',
     'Could not remove 1 path(s):',
     '  /p: EACCES',
     'Error: Deleted 1 run(s) older than 7 days, but 1 path(s) could not be removed.',

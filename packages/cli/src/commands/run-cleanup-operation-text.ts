@@ -9,6 +9,7 @@ import type {
   runCleanupOperationEntries,
 } from '@archon/core/operations/run-cleanup-operations';
 import type {
+  EventRemoval,
   RetentionKeptReason,
   RetentionReport,
   RetentionUnlocatedReason,
@@ -47,6 +48,8 @@ export const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
 
 const NOTHING_REMOVED = 'Nothing was removed. Run again with --yes to remove them.';
 
+const EVENTS_KEPT = 'The file store keeps every event: its run logs are append-only.';
+
 /** ` and N shared workflow source entries`, or nothing when the removal removed none. */
 function sourceEntriesRemoved(report: RunFilesReport): string {
   const count = report.removedSourceEntries;
@@ -80,11 +83,18 @@ function deletedLines(days: number, runs: readonly unknown[], files: RunFilesRep
   ];
 }
 
+function deletedEventsLine(events: EventRemoval, applied: boolean): string {
+  if ('kept' in events) return EVENTS_KEPT;
+  return `${applied ? 'Removed' : 'Would remove'} ${String(events.removed)} event row(s) of deleted runs, with those that earlier cleanups left.`;
+}
+
 function deleteOldText(result: DeleteOldResult): string {
-  const { days, runs, stateRevisions } = result;
+  const { days, runs, events, stateRevisions } = result;
+  const eventRows = 'removed' in events ? events.removed : 0;
   if (result.applied)
     return [
       ...deletedLines(days, runs, result.files),
+      deletedEventsLine(result.events, true),
       `Pruned ${String(stateRevisions)} state revision(s) older than ${String(days)} days.`,
     ].join('\n');
   const listed =
@@ -96,8 +106,9 @@ function deleteOldText(result: DeleteOldResult): string {
         ];
   return [
     ...listed,
+    deletedEventsLine(events, false),
     `Would prune ${String(stateRevisions)} state revision(s) older than ${String(days)} days.`,
-    ...(runs.length + stateRevisions > 0 ? [NOTHING_REMOVED] : []),
+    ...(runs.length + eventRows + stateRevisions > 0 ? [NOTHING_REMOVED] : []),
   ].join('\n');
 }
 
@@ -160,8 +171,8 @@ function removeOrphanFilesText(result: RemoveOrphanFilesResult): string {
 // runRetireFiles
 // ---------------------------------------------------------------------------
 
-function eventsLine(events: RetentionReport['events'], applied: boolean, days: number): string {
-  if ('kept' in events) return 'The file store keeps every event: its run logs are append-only.';
+function eventsLine(events: EventRemoval, applied: boolean, days: number): string {
+  if ('kept' in events) return EVENTS_KEPT;
   return `${applied ? 'Removed' : 'Would remove'} ${String(events.removed)} streamed provider event row(s) of runs that ended more than ${String(days)} days ago; their other events stay.`;
 }
 
@@ -209,9 +220,10 @@ export const RUN_CLEANUP_OPERATION_TEXT: {
     text: async result => deleteOldText(result),
     refusal: refusal => {
       if (refusal.code !== 'removal_incomplete') return `Error: ${refusal.message}`;
-      const { days, runs, files } = refusal.result;
+      const { days, runs, files, events } = refusal.result;
       return [
         ...deletedLines(days, runs, files),
+        deletedEventsLine(events, true),
         ...pathLines(`Could not remove ${String(files.failed.length)} path(s):`, files.failed),
         `Error: ${refusal.message}`,
       ].join('\n');

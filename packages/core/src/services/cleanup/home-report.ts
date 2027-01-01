@@ -109,6 +109,10 @@ export interface HomeReport {
      * storage root can be found for, and of projects whose root links elsewhere.
      */
     unattributedEvents: number;
+    /** Copies a database keeps of events already deleted, not in `events`. */
+    archivedEvents: number;
+    /** Those of them of deleted runs, which `archon workflow cleanup --days <n> --yes` removes. */
+    deletedRunEvents: number;
     /**
      * The event rows the next pass removes (its dry run's own count), or that the store keeps
      * every event (the file store's logs are append-only); null when retention is off.
@@ -220,6 +224,8 @@ export async function readHomeReport(
       inHome,
       unattributedEvents:
         storage.events - projects.reduce((sum, project) => sum + project.events, 0),
+      archivedEvents: storage.archivedEvents,
+      deletedRunEvents: storage.deletedRunEvents,
       nextPass: retention?.events ?? null,
     },
     globalWorktrees,

@@ -147,6 +147,8 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
         // A run with no row and no location.
         { output_root: null, codebase_id: null, events: 5 },
       ],
+      archivedEvents: 0,
+      deletedRunEvents: 0,
     }),
   };
   return { inspection, claims };

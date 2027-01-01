@@ -5222,7 +5222,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Delete ended runs older than a number of days, with their files, and prune state revisions older than that; lists them without yes */
+    /** Delete ended runs older than a number of days, with their files and events, remove the events left of runs deleted before, and prune state revisions older than that; lists them without yes */
     post: {
       parameters: {
         query?: never;
@@ -21593,6 +21593,14 @@ export interface components {
             id: string;
             codebaseId: string | null;
           }[];
+          events:
+            | {
+                removed: number;
+              }
+            | {
+                /** @enum {string} */
+                kept: 'append_only_store';
+              };
           stateRevisions: number;
         }
       | {
@@ -21612,6 +21620,14 @@ export interface components {
             }[];
             unlocated: string[];
           };
+          events:
+            | {
+                removed: number;
+              }
+            | {
+                /** @enum {string} */
+                kept: 'append_only_store';
+              };
           stateRevisions: number;
         };
     RunDeleteOldRefusalError: {
@@ -21648,11 +21664,19 @@ export interface components {
               }[];
               unlocated: string[];
             };
+            events:
+              | {
+                  removed: number;
+                }
+              | {
+                  /** @enum {string} */
+                  kept: 'append_only_store';
+                };
             stateRevisions?: number;
           };
         };
     RunDeleteOldInput: {
-      /** @description Delete runs that ended more than this many days ago, and state revisions older than that (default: 7) */
+      /** @description Delete runs that ended more than this many days ago, with the events left of runs deleted before, and state revisions older than that (default: 7) */
       days?: number;
       /** @description Remove what is listed; without it, nothing is removed */
       yes?: boolean;

@@ -274,7 +274,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'runDeleteOld',
-      'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources'
+      'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their events, artifacts, logs and frozen sources, and the\nevents left of runs deleted before'
     ),
     operationEntry(
       'runRemoveOrphanFiles',

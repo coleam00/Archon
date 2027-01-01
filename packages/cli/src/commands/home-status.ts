@@ -51,6 +51,14 @@ function nextPassEvents(nextPass: HomeReport['store']['nextPass']): string {
   return ` The next pass removes ${nextPass.removed.toLocaleString('en-US')} of them (streamed provider text and heartbeats of runs past the window); every run's row stays.`;
 }
 
+/** The copies of deleted events a database keeps, and what removes those of deleted runs. */
+function archivedEvents({ archivedEvents, deletedRunEvents }: HomeReport['store']): string {
+  if (archivedEvents === 0) return '';
+  const copies = ` It also keeps copies of ${archivedEvents.toLocaleString('en-US')} deleted event rows`;
+  if (deletedRunEvents === 0) return `${copies}.`;
+  return `${copies}, ${deletedRunEvents.toLocaleString('en-US')} of them of deleted runs: \`archon workflow cleanup --days <n>\` counts those with the runs that ended more than <n> days ago, and with --yes removes both.`;
+}
+
 function render(report: HomeReport): void {
   const retention =
     report.days === false
@@ -63,7 +71,7 @@ function render(report: HomeReport): void {
       ? `, ${store.unattributedEvents.toLocaleString('en-US')} of them of runs no project can be found for`
       : '';
   console.log(
-    `${STORE_NAMES[store.kind]}${store.inHome ? '' : ' (not in the home)'}: ${formatBytes(store.bytes)} shared by every project, ${store.events.toLocaleString('en-US')} event rows${unattributed}.${nextPassEvents(store.nextPass)}`
+    `${STORE_NAMES[store.kind]}${store.inHome ? '' : ' (not in the home)'}: ${formatBytes(store.bytes)} shared by every project, ${store.events.toLocaleString('en-US')} event rows${unattributed}.${nextPassEvents(store.nextPass)}${archivedEvents(store)}`
   );
   for (const project of report.projects) {
     console.log('');

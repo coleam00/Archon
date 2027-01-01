@@ -73,11 +73,11 @@ retention:
 
 ```bash
 archon home status                             # what uses the space, per project
-archon workflow cleanup --days 60              # lists old runs; add --yes to delete rows and files
+archon workflow cleanup --days 60              # lists old runs; add --yes to delete rows, events and files
 archon isolation cleanup --merged              # removes at once: merged worktrees, and those of ended runs whose commits are pushed
 ```
 
-Without `--yes`, `workflow cleanup` only lists. `workflow cleanup --orphans` lists files of runs the store does not know. Before you add `--yes` there, make sure `DATABASE_URL` is set as usual: with the wrong store open, every run looks like an orphan.
+Without `--yes`, `workflow cleanup` only lists. With `--days <n> --yes` it also removes the events that earlier cleanups left of runs deleted before; `home status` counts them. If it stops part way, run it again. `workflow cleanup --orphans` lists files of runs the store does not know. Before you add `--yes` there, make sure `DATABASE_URL` is set as usual: with the wrong store open, every run looks like an orphan.
 
 **A SQLite file does not shrink by itself.** Freed space is reused for new rows. To give it back to the disk, stop `archon serve`, remove the wake job (`archon workflow wake schedule remove`), and run:
 
