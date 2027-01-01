@@ -222,8 +222,11 @@ The workflow that needs a row calls it:
 | Worktree of | What happens |
 |---|---|
 | A completed run on its own generated branch | Removed at the end if it is clean and every commit is on the remote. Otherwise it stays, and the run says why |
+| A completed [child run](/guides/composition/#which-checkout-the-child-works-in), when the run that started it completes | Removed with its local branch if it is clean and every commit is on the remote or on the branch of the run that started it. Otherwise it stays, and that run says why |
 | A failed run | Stays, so that you can resume |
 | `--branch`, a chat or an issue | Stays until cleanup |
+
+A squash or a cherry-pick of a child's commits does not count: the commits themselves are then not on your run's branch, and the child stays.
 
 A running server also cleans up on a schedule: merged worktrees, and those unused for 14 days. Without a server, `archon isolation cleanup schedule install` does the merged part. Do not install it beside a server.
 

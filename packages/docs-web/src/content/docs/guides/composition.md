@@ -86,7 +86,9 @@ By default a child works in your run's checkout and sees its uncommitted files. 
 
 - The branch starts from the project's base branch. The child sees neither your run's edits nor its commits. Pass what it needs in `with:`.
 - Nothing merges the branch back. The child pushes it and opens a pull request, or a later node does.
-- The worktree stays after the run. See [worktrees](/guides/worktrees/) for the cleanup.
+- A child that completes loses its worktree at its own end if the worktree is clean and every commit is on the remote.
+- When your run completes, its completed children are checked again. A clean child whose commits are all on the remote or on your run's branch loses its worktree and its local branch. So merge a child's branch in a node of your run, or push it.
+- The worktree and branch of a failed or paused child stay. So do those of a child with work that is held nowhere else, and your run says why. See [what is cleaned up](/guides/worktrees/#what-is-cleaned-up).
 - It needs a Git project. In a folder project the node fails when it runs; validation cannot see that.
 
 **Two `workflow:` nodes that run at the same time in one checkout collide.** One gets the checkout, the other is cancelled, and your run fails. Resuming does not help. Do one of these:
