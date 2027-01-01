@@ -15,6 +15,7 @@ import {
   detailRun,
   type DetailRun,
 } from '../primitives/run.test-fixtures';
+import { toRunEvent, type RunEvent } from '../primitives/event';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -36,7 +37,7 @@ afterEach(async () => {
 });
 
 /** Puts the run of `raw` in the cache, as a read of it would. */
-function cacheRun(raw: Partial<DetailRun>): void {
+function cacheRun(raw: Partial<DetailRun>, events: RunEvent[] = []): void {
   const sent = detailRun({
     id: 'run-1',
     workflow_name: 'build',
@@ -46,7 +47,7 @@ function cacheRun(raw: Partial<DetailRun>): void {
     ...raw,
   });
   const run = toDetailRun(sent);
-  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [], subRuns: sent.sub_runs });
+  set(K.run(run.id), { run, events, nodes: sent.nodes, knownPaths: [], subRuns: sent.sub_runs });
   set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
 
@@ -68,9 +69,10 @@ async function open(runId: string): Promise<void> {
 async function page(
   raw: Partial<DetailRun>,
   stuck: StuckRun[],
-  entries: AttentionEntry[] = []
+  entries: AttentionEntry[] = [],
+  events: RunEvent[] = []
 ): Promise<HTMLElement> {
-  cacheRun(raw);
+  cacheRun(raw, events);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
@@ -182,7 +184,10 @@ test('sub-runs that could not be read are not shown as none', async () => {
   const unread = await page({ sub_runs: null }, []);
   expect(unread.textContent).toContain('sub-runs');
   await unmount();
-  expect((await page({ sub_runs: [] }, [])).textContent).not.toContain('sub-runs');
+  const { nodes } = detailFixture.run;
+  const none = await page({ sub_runs: [], nodes }, [], [], detailFixture.events.map(toRunEvent));
+  expect(none.querySelector('#node-transition-outcome')).not.toBeNull();
+  expect(none.textContent).not.toContain('sub-runs');
 });
 
 test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {
