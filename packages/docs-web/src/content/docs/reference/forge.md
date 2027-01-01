@@ -128,7 +128,7 @@ If a plugin is broken, repositories on the hosts it serves are refused rather th
 
 ### An SSH remote with a port
 
-Port 22 is the same as no port. A port that a plugin or a `forge.hosts` key names, such as `ssh.github.com:443`, works as it is. Any other port on a host that a plugin serves names the SSH server and not the forge, so Archon does not guess: the call fails with `no_plugin_for_host`, and cleanup keeps the worktrees. Then move the port to your SSH config, and take it out of the remote:
+Port 22 is the same as no port. A port that a plugin itself declares, such as `ssh.github.com:443`, works as it is. Any other port on a host that a plugin serves names the SSH server and not the forge, so Archon does not guess: the call fails with `no_plugin_for_host`, and cleanup keeps the worktrees. Do not add the SSH port to a `forge.hosts` key: a plugin may then call the forge's API on that port. Move the port to your SSH config, and take it out of the remote:
 
 ```bash
 printf '\nHost git.example.com\n  Port 2222\n' >> ~/.ssh/config
