@@ -97,7 +97,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
   createRunEndedStarts,
@@ -121,11 +121,9 @@ import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
-import type { IGitHubAppAuthProvider } from '../github-auth/types';
-import { createGitHubAppAuthProvider } from '../github-auth/auth';
+import { registeredGitHubAppAuth } from '../github-auth/process-app';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
-import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
-import { tokenReachFor } from '../github-auth/token-reach';
+import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
@@ -600,32 +598,6 @@ export function createWorkflowStore(): IWorkflowStore {
   };
 }
 
-/** One provider cache per process, shared by workflow execution and server adapters. */
-let registeredGitHubAppAuthProvider: IGitHubAppAuthProvider | null = null;
-
-export function registerGitHubAppAuthProvider(provider: IGitHubAppAuthProvider | null): void {
-  registeredGitHubAppAuthProvider = provider;
-}
-
-/** This process's GitHub App provider, or null when the engine runs without App auth. */
-export function registeredGitHubAppAuth(): IGitHubAppAuthProvider | null {
-  return registeredGitHubAppAuthProvider;
-}
-
-export function initializeWorkflowGitHubAppAuth(
-  env: NodeJS.ProcessEnv = process.env
-): IGitHubAppAuthProvider | null {
-  if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
-  const config = loadGitHubAppConfig(env);
-  if (!config) return null;
-  // Looked up on every mint in the process's loaded global config.
-  const provider = createGitHubAppAuthProvider(config, async projectKey =>
-    tokenReachFor((await loadGlobalConfig()).githubApp, projectKey)
-  );
-  registerGitHubAppAuthProvider(provider);
-  return provider;
-}
-
 export interface CompletedRunWorktreeTools {
   cleanup: typeof import('../services/cleanup/run-worktree');
   store: IIsolationStore;
@@ -721,7 +693,7 @@ export function createWorkflowDeps(
     listRunModels,
     // A function, not a getter: hosts spread these deps, which would freeze a getter's value.
     githubApp: () => {
-      const provider = registeredGitHubAppAuthProvider;
+      const provider = registeredGitHubAppAuth();
       if (!provider) return undefined;
       return {
         resolveInstallationToken: (owner, repo): Promise<string> =>

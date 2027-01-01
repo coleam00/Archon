@@ -83,7 +83,9 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000
 archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operations":["pr.view"]}'
 ```
 
-This makes one real read with the credential Archon would use, and says why it fails. One credential is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. In GitHub App mode, set neither: the server refuses to start with one. See [forge](/reference/forge/).
+This makes one real read with your token or `gh` login, and says why it fails. One is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. See [forge](/reference/forge/).
+
+**With a GitHub App, this command does not test the App, and you need no login.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
 
 ## Why did a node do that?
 
