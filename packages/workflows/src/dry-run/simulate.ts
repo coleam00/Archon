@@ -21,7 +21,7 @@ import {
 import {
   DRY_RUN_ID,
   firstOperationalFailure,
-  hasAuthoredStub,
+  executesCode,
   recordFailed,
   recordSkipped,
   simulatedNodePath,
@@ -247,8 +247,10 @@ async function simulateLayerNode(
     recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
     result = outputs.get(node.id);
   }
-  if (ctx.execCode && result !== undefined && !ctx.generatedOutputs.has(result))
-    recordNodeOutcome(node, result, ctx);
+  if (ctx.execCode && result !== undefined) {
+    if (ctx.generatedOutputs.has(result)) ctx.unlistedNodes.add(simulatedNodePath(node.id, ctx));
+    else recordNodeOutcome(node, result, ctx);
+  }
   if (result?.state === 'failed') ctx.interactionAdmission?.failed(node.id);
   if (execution !== undefined && result !== undefined && result.state !== 'skipped') {
     const observed = { ...result, execution };
@@ -286,7 +288,8 @@ function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext
     ...(result.state === 'failed' ? { error: result.error } : {}),
     ...(result.state === 'skipped' ? { cause: result.cause } : {}),
     ...(result.state === 'completed' &&
-    node.output_format !== undefined &&
+    // A group declares no format of its own: a run lists its last round's value.
+    (node.output_format !== undefined || node.kind === 'loop_group') &&
     'structuredOutput' in result
       ? { output: result.structuredOutput }
       : {}),
@@ -304,8 +307,7 @@ async function simulatedExecution(
   node: DagNode,
   ctx: DryRunContext
 ): Promise<NodeExecutionMetadata | undefined> {
-  const executes = isExecNode(node) && ctx.execCode && !hasAuthoredStub(node, ctx);
-  if (!executes && !ctx.checkoutProducers.has(node.id)) return undefined;
+  if (!executesCode(node, ctx) && !ctx.checkoutProducers.has(node.id)) return undefined;
   if (!isExecNode(node) && !isAgentNode(node) && !isLoopNode(node)) return undefined;
   const checkoutStart = await observeCheckout(
     ctx.execWorkspace,

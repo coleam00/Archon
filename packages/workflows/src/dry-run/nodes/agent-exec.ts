@@ -1,3 +1,5 @@
+import { skipReasonForCause } from '../../dag/trigger-rule';
+import type { InvocationListings } from '../../invocation-listings';
 import { readComposedBindings, readComposedMeta } from '../../compiled-command';
 import { inputEnvVars, resolveNodeBindings } from '../../dag/references';
 import { substituteLoopBodyText } from '../../dag/loop-scope';
@@ -12,13 +14,16 @@ import {
   type ExecNode,
   type NodeOutput,
   type SessionCursor,
+  type SkipCause,
 } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
   bindingShellContext,
+  executesCode,
   hasAuthoredStub,
   loadDryRunCommand,
   recordFailed,
+  recordSkipped,
   resolveText,
   stubFor,
   withResolution,
@@ -34,6 +39,7 @@ import {
   assertAuthoredOutput,
   authoredOutputReferences,
 } from '../output-provenance';
+import { withheldListingToken, writeDryRunInvocationListings } from '../invocation-listings';
 import { executeCodeNode, scriptRuntimeMismatch } from './exec';
 
 /** An agent or exec node: resolve its text, then hydrate a stub or, with `--exec-code`, run the code. */
@@ -44,7 +50,11 @@ export async function simulateAgentOrExec(
   iteration?: number,
   execution?: NodeExecutionMetadata
 ): Promise<void> {
-  const resolvedText = await resolveNodeText(node, outputs, ctx);
+  // Written once, so the step's text and its environment name the same files.
+  const listings = executesCode(node, ctx)
+    ? await writeDryRunInvocationListings(ctx, node.id)
+    : undefined;
+  const resolvedText = await resolveNodeText(node, outputs, ctx, listings);
   const named = isAgentNode(node) ? startNamedResume(node, outputs, ctx) : undefined;
   if (named !== undefined && 'error' in named) {
     recordFailed(node, outputs, ctx, named.error, resolvedText, iteration);
@@ -57,11 +67,11 @@ export async function simulateAgentOrExec(
     recordFailed(node, outputs, ctx, mismatch, resolvedText, iteration);
     return;
   }
-  const stub = stubFor(node, ctx, iteration);
-  if (stub === undefined && isExecNode(node) && ctx.execCode) {
-    await executeLocally(node, resolvedText, outputs, ctx, iteration, execution);
+  if (listings !== undefined && isExecNode(node)) {
+    await executeLocally(node, resolvedText, outputs, ctx, listings, iteration, execution);
     return;
   }
+  const stub = stubFor(node, ctx, iteration);
   hydrateStub(node, stub, resolvedText, outputs, ctx, iteration, named?.trace ?? {});
   if (named?.cursor !== undefined && outputs.get(node.id)?.state === 'completed') {
     recordNamedSession(node, named.cursor, ctx);
@@ -71,7 +81,9 @@ export async function simulateAgentOrExec(
 async function resolveNodeText(
   node: AgentNode | ExecNode,
   outputs: Map<string, NodeOutput>,
-  ctx: DryRunContext
+  ctx: DryRunContext,
+  /** Set when the dry run executes this node. */
+  listings?: InvocationListings
 ): Promise<string> {
   const sourceText = isAgentNode(node)
     ? node.source.kind === 'command'
@@ -88,12 +100,20 @@ async function resolveNodeText(
   // `simulateNode`'s catch.
   if (isExecNode(node)) {
     const nodeWith = await boundWith(node, ctx);
-    if (ctx.execCode && !hasAuthoredStub(node, ctx)) {
+    if (listings !== undefined) {
       assertExecutableInputs(node, sourceText, nodeWith, outputs, ctx);
     }
     // The executor's whole input environment: the node's own bindings and its block's inputs.
     inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs));
-    return resolveText(sourceText, ctx, outputs, node.runtime === 'sh' ? 'shell' : 'script');
+    return resolveText(
+      sourceText,
+      ctx,
+      outputs,
+      node.runtime === 'sh' ? 'shell' : 'script',
+      '',
+      ctx.inputs,
+      listings && { listings }
+    );
   }
   // Command bindings merge over run inputs into the `$INPUTS` bag. A composed command node
   // carries its map in the engine-private payload, having been materialized into an inline
@@ -115,7 +135,7 @@ function assertExecutableInputs(
   ctx: DryRunContext
 ): void {
   const references = authoredOutputReferences(outputs, ctx.loopBodyScopes, ctx.generatedOutputs);
-  substituteTemplate(sourceText, references.current);
+  substituteTemplate(sourceText, [...references.current, withheldListingToken(ctx)]);
   assertAuthoredBindings(Object.values(nodeWith ?? {}), outputs, references);
   const composed = readComposedMeta(node);
   assertAuthoredBindings(
@@ -140,8 +160,7 @@ function boundWith(node: ExecNode, ctx: DryRunContext): Promise<ExecNode['with']
     ctx.typedOutputs
       .filter(({ recorded }) => recorded.outputType === outputType)
       .map(({ recorded, output }) => {
-        if (ctx.execCode && !hasAuthoredStub(node, ctx))
-          assertAuthoredOutput(output, ctx.generatedOutputs);
+        if (executesCode(node, ctx)) assertAuthoredOutput(output, ctx.generatedOutputs);
         return recorded;
       })
   );
@@ -152,6 +171,7 @@ async function executeLocally(
   resolvedText: string,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
+  listings: InvocationListings,
   iteration?: number,
   execution?: NodeExecutionMetadata
 ): Promise<void> {
@@ -160,10 +180,16 @@ async function executeLocally(
     resolvedText,
     ctx,
     inputEnvVars({ ...node, with: await boundWith(node, ctx) }, bindingShellContext(ctx, outputs)),
+    listings,
     execution
   );
   if ('error' in executed) {
     recordFailed(node, outputs, ctx, executed.error, resolvedText, iteration);
+    return;
+  }
+  if ('timeoutSkipped' in executed) {
+    const cause: SkipCause = { kind: 'timeout' };
+    recordSkipped(node, outputs, ctx, skipReasonForCause(cause), cause, iteration);
     return;
   }
   outputs.set(node.id, { state: 'completed', ...executed });

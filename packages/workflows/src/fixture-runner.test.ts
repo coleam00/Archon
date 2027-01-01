@@ -2121,6 +2121,40 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     expect(formatFixtureReport(report)).toContain('Authored outcome: failed');
   });
 
+  it('ends timeouts, listings and loop results as a run does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: `name: test-wf
+description: same result as a run
+nodes:
+  - id: slow
+    bash: sleep 20
+    timeout: 100
+    on_timeout: skip
+  - id: g
+    loop_group:
+      max_iterations: 1
+      until_bash: 'true'
+      nodes:
+        - id: body
+          bash: echo '{"a":1}'
+          output_format:
+            type: object
+            properties: { a: { type: number }, note: { type: string } }
+            required: [a]
+  - id: read
+    depends_on: [slow, g]
+    trigger_rule: all_done
+    bash: |
+      note=$g.output.note
+      grep -q '"state": "skipped"' "$NODE_OUTCOMES_FILE" && printf 'skipped[%s]' "$note"
+`,
+      body: 'fixture:\n  expect: completed\n  outputs: { read: "skipped[]" }\nexec-code: true\n',
+    });
+    await commitEmptyCheckout(cwd);
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results[0]).toMatchObject({ pass: true });
+  });
+
   it('gives clean and pre-dirtied callers the same verdict (#2851)', async () => {
     // One caller, invoked twice: the dirt is then the ONLY difference between the two
     // verdicts. Two separately built repos would also differ in identity and history.

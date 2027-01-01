@@ -44,8 +44,9 @@ export async function prepareCodeExecution(
   ctx: DryRunContext,
   inputs: NodeInputEnvironment,
   target: { nodeId: string; source: ExecInputSource },
-  execution?: NodeExecutionMetadata,
-  probe?: InvocationListings & { loopPrevOutput: string | undefined }
+  /** `loopPrevOutput: undefined` leaves the variable out: a probe whose previous output is a placeholder. */
+  delivered: InvocationListings & { loopPrevOutput: string | undefined },
+  execution?: NodeExecutionMetadata
 ): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
   await mkdir(ctx.artifactsDir, { recursive: true });
   await mkdir(ctx.stateDir, { recursive: true });
@@ -68,9 +69,9 @@ export async function prepareCodeExecution(
           workflowId: DRY_RUN_ID,
           baseBranch: 'dry-run-base',
           userMessage: ctx.userMessage,
-          loopPrevOutput: probe?.loopPrevOutput ?? '',
-          typedArtifactsFile: probe?.typedArtifactsFile ?? '',
-          nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
+          loopPrevOutput: delivered.loopPrevOutput ?? '',
+          typedArtifactsFile: delivered.typedArtifactsFile,
+          nodeOutcomesFile: delivered.nodeOutcomesFile,
           nodeExecution:
             execution === undefined
               ? null
@@ -87,7 +88,7 @@ export async function prepareCodeExecution(
     )),
     ...hostCliEnvironment({ kind: 'host' }, ctx.envVars ?? {}),
   };
-  if (probe && probe.loopPrevOutput === undefined) {
+  if (delivered.loopPrevOutput === undefined) {
     delete env.LOOP_PREV_OUTPUT;
     const keys = JSON.parse(env.ARCHON_RUN_ENV_KEYS ?? '[]') as string[];
     env.ARCHON_RUN_ENV_KEYS = JSON.stringify(keys.filter(key => key !== 'LOOP_PREV_OUTPUT'));
@@ -115,26 +116,34 @@ export async function executeCodeNode(
   ctx: DryRunContext,
   /** The executor's own `INPUTS_<UPPER_SNAKE>` bag: run, composed and node-local inputs. */
   inputs: NodeInputEnvironment,
+  listings: InvocationListings,
   execution?: NodeExecutionMetadata
-): Promise<ReturnType<typeof certifyExecOutput> | { error: string }> {
+): Promise<ReturnType<typeof certifyExecOutput> | { error: string } | { timeoutSkipped: true }> {
   try {
     const { command, args, input, source } = await resolveCodeInvocation(node, code, ctx);
-    const { env } = await prepareCodeExecution(ctx, inputs, { nodeId: node.id, source }, execution);
+    const { env } = await prepareCodeExecution(
+      ctx,
+      inputs,
+      { nodeId: node.id, source },
+      { ...listings, loopPrevOutput: '' },
+      execution
+    );
     let result: Awaited<ReturnType<typeof runSubprocess>>;
     try {
       result = await runSubprocess({ kind: 'host' }, command, args, {
         input,
         cwd: ctx.execWorkspace,
-        timeout: node.timeout ?? 300_000,
+        timeout: node.timeout,
+        endTreeOnTimeout: true,
         env,
         protectedEnvKeys: ctx.protectedEnvKeys,
         protectedCredentialValues: ctx.protectedCredentialValues,
         retention: { standalone: true },
       });
     } catch (error) {
-      return {
-        error: codeNodeFailure(node, command, ctx.execWorkspace, error as RawSubprocessRejection),
-      };
+      const err = error as RawSubprocessRejection;
+      if (node.on_timeout === 'skip' && isSubprocessTimeout(err)) return { timeoutSkipped: true };
+      return { error: codeNodeFailure(node, command, ctx.execWorkspace, err) };
     }
     // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
     return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
@@ -150,8 +159,8 @@ function codeNodeFailure(
   err: RawSubprocessRejection
 ): string {
   const label = execNodeLabel(node);
-  if (isSubprocessTimeout(err))
-    return `${label} timed out after ${String(node.timeout ?? 300_000)}ms`;
+  if (isSubprocessTimeout(err)) return `${label} timed out after ${String(node.timeout)}ms`;
+  if (err.treeSurvived) return `${label} failed: ${err.message}`;
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
   const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;

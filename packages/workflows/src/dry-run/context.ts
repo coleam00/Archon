@@ -93,6 +93,11 @@ export interface DryRunContext
    */
   typedOutputs: { recorded: RecordedTypedOutput; output: NodeOutput }[];
   nodeOutcomes: NodeOutcome[];
+  /**
+   * Paths of the reached nodes that `nodeOutcomes` leaves out because their output is a
+   * generated placeholder. A Set, so the context copies of parallel peers share it.
+   */
+  unlistedNodes: Set<string>;
   /** Placeholders remain visible in previews but cannot decide executed completion. */
   generatedOutputs: WeakSet<NodeOutput>;
   /** A probe tree could not be stopped; its writable scratch must remain available. */
@@ -179,9 +184,10 @@ export function resolveText(
   // node-local `with:` bindings, which merge OVER them (#2637; nearest wins,
   // matching the executor's command-prompt path).
   inputs: InputScope = ctx.inputs,
-  probe?: {
+  /** Set for code the dry run executes; a preview has no listings. */
+  executed?: {
     listings: InvocationListings;
-    requiredContext: RequiredOutputRefContext;
+    requiredContext?: RequiredOutputRefContext;
     loopBodyScopes?: readonly LoopBodyScope[];
   }
 ): string {
@@ -197,14 +203,16 @@ export function resolveText(
     {
       shellSafe: surface !== 'prompt',
       stateDir: ctx.stateDir,
-      typedArtifactsFile: probe?.listings.typedArtifactsFile ?? '',
-      nodeOutcomesFile: probe?.listings.nodeOutcomesFile ?? '',
+      typedArtifactsFile: executed?.listings.typedArtifactsFile ?? '',
+      nodeOutcomesFile: executed?.listings.nodeOutcomesFile ?? '',
       inputs,
       references: nodeTemplateReferences(
         text,
-        { nodeOutputs: outputs, loopBodyScopes: probe?.loopBodyScopes ?? ctx.loopBodyScopes },
+        { nodeOutputs: outputs, loopBodyScopes: executed?.loopBodyScopes ?? ctx.loopBodyScopes },
         surface,
-        probe ? { artifactsDir: ctx.artifactsDir, requiredContext: probe.requiredContext } : {}
+        executed?.requiredContext
+          ? { artifactsDir: ctx.artifactsDir, requiredContext: executed.requiredContext }
+          : {}
       ),
     }
   );
@@ -340,6 +348,11 @@ export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
 
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
   return Object.hasOwn(ctx.stubs, node.id) || Object.hasOwn(ctx.iterationStubs, node.id);
+}
+
+/** Whether the dry run runs this node's own code, rather than reading a stub for it. */
+export function executesCode(node: DagNode, ctx: DryRunContext): boolean {
+  return ctx.execCode && isExecNode(node) && !hasAuthoredStub(node, ctx);
 }
 
 /**

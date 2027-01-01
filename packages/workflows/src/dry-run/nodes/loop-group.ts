@@ -209,7 +209,15 @@ function publishGroupExports(
 }
 
 function groupOutput(output: NodeOutput, ctx: DryRunContext): NodeOutput {
-  const result: NodeOutput = { state: 'completed', output: output.output };
+  const result: NodeOutput = {
+    state: 'completed',
+    output: output.output,
+    // Not truthiness: a structured `null` is a value. As in a run (`completeLoopGroup`), the
+    // body node's declared paths stay behind.
+    ...('structuredOutput' in output && output.structuredOutput !== undefined
+      ? { structuredOutput: output.structuredOutput }
+      : {}),
+  };
   if (ctx.generatedOutputs.has(output)) ctx.generatedOutputs.add(result);
   return result;
 }
