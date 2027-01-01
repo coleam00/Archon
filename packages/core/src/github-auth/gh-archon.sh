@@ -1,18 +1,18 @@
 #!/bin/sh
-# `gh` shim for Archon workflow runs in GitHub App mode.
+# `gh` shim for Archon's workflow runs and chat turns in GitHub App mode.
 #
-# Archon puts this script's directory first on PATH only for runs whose
+# Archon puts this script's directory first on PATH only for runs and turns whose
 # GH_TOKEN is the App installation token, and sets:
-#   ARCHON_GIT_CREDENTIAL_PORT  the loopback port of the run's git credential source
-#   ARCHON_GITHUB_APP_REPO  owner/repo the run's dispatch token was minted for
+#   ARCHON_GIT_CREDENTIAL_PORT  the loopback port of Archon's git credential source
+#   ARCHON_GITHUB_APP_REPO  owner/repo the token in GH_TOKEN was minted for
 #   ARCHON_GITHUB_APP_URL   web root of that repository's GitHub host, e.g.
 #                           https://github.com or https://github.example.com
 #
 # Each call asks that loopback source, through git-credential-archon in the
 # parent directory, for a current installation token and execs the real `gh`
 # with it in GH_TOKEN/GITHUB_TOKEN, and in the Enterprise keys gh reads for a
-# GitHub Enterprise Server host when the run holds the installation token there,
-# so a run outlives its dispatch-time token. A GH_TOKEN that is not an
+# GitHub Enterprise Server host when those hold the installation token,
+# so a run or a turn outlives the token it started with. A GH_TOKEN that is not an
 # installation token (`ghs_` prefix, e.g. one a step set itself) passes through
 # unchanged. When a refresh is due but fails, the
 # shim exits 1 without running `gh`: a stale token would only turn the failure

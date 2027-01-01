@@ -36,12 +36,12 @@ import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
-import { retentionWarningText, sendRetentionWarning, wouldBeLost } from './worktree-retention';
+import { assessChildWorktrees, noteKeptWorktree, settleWorktree } from './worktree-retention';
 import { readRecordedStarts } from '../recorded-starts';
 import { inspectStartCommand, retryLine, startSubject } from '../start-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { logNotice, logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
+import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
@@ -546,15 +546,17 @@ async function completeRun(
     result,
     asksCheckout
   );
-  const keptPath = completedRun.working_path ?? '(unknown path)';
-  const retainedWhy =
-    worktreeDisposition?.disposition === 'retained' ? wouldBeLost(worktreeDisposition) : undefined;
-  // Record a retained worktree's notice in the transcript before the terminal status
-  // write commits, so `workflow run` and `workflow logs --follow` read it before
-  // `status === 'completed'` ends the follow.
-  if (retainedWhy) {
-    await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, retainedWhy));
+  // The children come first: releasing this run's own worktree can take the branch that
+  // holds their commits.
+  const worktrees = await assessChildWorktrees(deps, completedRun);
+  if (worktreeDisposition) {
+    worktrees.push({
+      path: completedRun.working_path ?? '(unknown path)',
+      disposition: worktreeDisposition,
+      release: async () => deps.completedRunWorktree?.release(completedRun),
+    });
   }
+  for (const worktree of worktrees) await noteKeptWorktree(ctx, worktree);
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
   const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
@@ -625,25 +627,7 @@ async function completeRun(
     emitter.unregisterRun(workflowRun.id);
   }
 
-  // The terminal record already carries the decision. Removing the checkout is cleanup
-  // of terminal data, so a refusal or failure leaves it in place, the run completed, and
-  // the run's output says what was kept.
-  if (worktreeDisposition?.disposition === 'release') {
-    try {
-      await deps.completedRunWorktree?.release(completedRun);
-      getLog().info({ workflowRunId: workflowRun.id }, 'workflow.completed_worktree_released');
-    } catch (err) {
-      getLog().warn(
-        { err, workflowRunId: workflowRun.id },
-        'workflow.completed_worktree_release_failed'
-      );
-      const why = `removing it failed (${(err as Error).message})`;
-      await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, why));
-      await sendRetentionWarning(ctx, keptPath, why);
-    }
-  } else if (retainedWhy) {
-    await sendRetentionWarning(ctx, keptPath, retainedWhy);
-  }
+  for (const worktree of worktrees) await settleWorktree(ctx, worktree);
   return written;
 }
 

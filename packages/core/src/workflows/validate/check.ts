@@ -48,7 +48,11 @@ import {
   type WorkflowValidationResult,
 } from '@archon/workflows/validator';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  explicitSourceRoots,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
 import { readCheckedVersion } from '../checkout-definitions';
 import { displayDeclarationIssues, withDisplayIssues } from './display';
 import { includeIssues } from './include';
@@ -69,7 +73,8 @@ export interface CheckTarget {
   pluginRoot: string;
   /**
    * An explicit source, read live, as a fresh `workflow try --source` discovers it: workflows,
-   * commands, scripts, the manifest and the source's command settings come from the source;
+   * commands, scripts, the manifest and the source's command settings come from the source, and
+   * a pack folder's workflows and scripts only from the files a run copies (`explicitSourceRoots`);
    * config, `.archon/.env` names, MCP configs, skills and pack settings come from `cwd`. Only the
    * source's own workflows are reported: a bundled, global or installed one stays available to
    * resolve against, but must not pass in the source's place.
@@ -259,10 +264,10 @@ async function discoverForValidation(
 ): Promise<ValidationDiscovery> {
   const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
-  const sourceRoots = liveSourceRoots(
-    source ?? cwd,
-    workflowSourceConfigFrom(source === undefined ? projectConfig : await loadConfig(source))
-  );
+  const sourceRoots =
+    source === undefined
+      ? liveSourceRoots(cwd, workflowSourceConfigFrom(projectConfig))
+      : await explicitSourceRoots(source, loadConfig);
   const config = workflowValidationConfig(projectConfig, sourceRoots, userAiPrefs);
   const catalog = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
   const { workflows, errors } = catalog;

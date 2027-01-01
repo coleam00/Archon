@@ -1,17 +1,15 @@
 /**
  * Version command - displays version info
  *
- * The commit comes from `readArchonCommit`, which names Archon's own commit, never the
- * caller's working directory; the line is omitted when no commit is known.
+ * Both come from `readArchonBuild`, which names Archon's own commit, never the caller's
+ * working directory; the line is omitted when no commit is known.
  */
-import { readArchonCommit } from '@archon/git/archon-commit';
+import { readArchonBuild } from '@archon/git/archon-build';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { getDatabaseType } from '@archon/core';
-import { getArchonVersion } from '../utils/archon-version';
 
 export async function versionCommand(): Promise<void> {
-  const version = await getArchonVersion();
-  const commit = await readArchonCommit();
+  const { version, commit } = await readArchonBuild();
 
   const platform = process.platform;
   const arch = process.arch;

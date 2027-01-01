@@ -7,10 +7,10 @@ import { observedRepos, type ObservedRepos } from './observed-repos';
 
 const log = createLogger('webhook-sources');
 
-/** The store reads an observation pass makes. */
+/** What an observation pass reads in the store, and the one thing it writes on a wait. */
 export type ItemWaitObserverStore = Pick<
   IWorkflowStore,
-  'listOpenItemWaits' | 'getItem' | 'getWorkflowRun' | 'getCodebase'
+  'listOpenItemWaits' | 'recordItemWaitReason' | 'getItem' | 'getWorkflowRun' | 'getCodebase'
 >;
 
 /** An open wait with the store's id of it, which the plugin contract does not carry. */
@@ -18,6 +18,8 @@ export interface OpenWait {
   id: string;
   wait: ObservedItemWait;
   deadlineAt: string;
+  /** The reason stored when the pass began. */
+  cannotEndReason: string | null;
 }
 
 /**
@@ -69,7 +71,8 @@ export async function readOpenWaits(
       runId: wait.runId,
       remote: codebase?.remote ?? null,
     };
-    open.push({ id: wait.id, wait: observed, deadlineAt: wait.deadlineAt });
+    const { id, deadlineAt, cannotEndReason } = wait;
+    open.push({ id, wait: observed, deadlineAt, cannotEndReason });
   }
   return { open, repos: observedRepos(checkouts) };
 }

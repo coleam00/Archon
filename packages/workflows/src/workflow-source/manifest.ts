@@ -2,8 +2,11 @@ import { createHash } from 'crypto';
 import { readdir, readFile, stat, writeFile } from 'fs/promises';
 import { join, sep } from 'path';
 import { z } from 'zod';
+import {
+  installedFolderPackRecordSchema,
+  installedPluginRecordSchema,
+} from '../schemas/installed-pack-record';
 import { workflowSourceConfigSchema } from '../schemas/workflow-run';
-import { installedFolderPackRecordSchema, installedPluginRecordSchema } from './installed-packs';
 import { WorkflowSourceIntegrityError, isSystemError, sourceReadError } from './integrity';
 import {
   BUNDLED_SCOPE_DIR,
@@ -24,9 +27,9 @@ const MANIFEST_FILE = 'manifest.json';
  * Recomputing the digest on load is what makes the capture authoritative rather than
  * merely present.
  *
- * `engine_version` is recorded, never enforced. It lets someone reading a run afterwards
- * tell "this resumed under a different Archon" apart from "this changed" — including for
- * the bundled scope a binary embeds rather than copies.
+ * `engine_version` names the Archon that first stored these bytes, and is read by nothing. Runs
+ * that share a stored capture share it too, so which Archon ran a run is on the run itself
+ * (`archon_builds`). It is still written because older versions refuse a manifest without it.
  *
  * A capture is never written after it is taken: runs that captured the same bytes share
  * one stored copy (see {@link entryKey}), so a write into one would change them all. The

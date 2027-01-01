@@ -16,6 +16,7 @@ import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { isPathInside } from '@archon/paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { WrongUse } from '../utils/wrong-use';
 
@@ -89,10 +90,20 @@ export function parseLabellers(labellers: string): string[] {
 }
 
 function parseRepo(repo: string): Target['repo'] {
-  const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
-  if (!match?.[1] || !match[2])
-    throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
-  return { host: match[1], path: match[2] };
+  // The pattern only limits the characters; parseGitRemote decides what is host and what is port.
+  const [, host, path] = /^([A-Za-z0-9.:-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo) ?? [];
+  const parsed = parseGitRemote(`https://${repo}`);
+  // An empty port (`nas.example:`) reads as none, so the authority differs from what was typed.
+  if (!host || !path || parsed.kind !== 'git' || parsed.remote.authority !== host)
+    throw new Error(
+      `--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets or nas.example:3864/acme/widgets`
+    );
+  const { endpoint, port } = parsed.remote;
+  // Stored as typed: the host is in the name and owner of every file already written for it.
+  if (port === undefined) return { host, path };
+  if (port < 1 || port > 65535)
+    throw new Error(`--repo ${repo}: the port in ${host} must be between 1 and 65535`);
+  return { host: endpoint, path };
 }
 
 /** A flag `pack bindings` left out: the value chosen for it and where it came from. */

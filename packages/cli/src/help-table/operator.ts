@@ -418,7 +418,8 @@ export const operatorHelp: HelpGroup = {
       scopedFlags: [
         {
           spec: '--workflow-source <dir>',
-          description: "Where the pack's workflows are found when it is not in the checkout",
+          description:
+            "Where the pack's workflows are found when it is not in the checkout;\nin a pack folder, those Git ignores are left out, as in a run",
         },
       ],
     },
@@ -434,7 +435,11 @@ export const operatorHelp: HelpGroup = {
       deletes:
         'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped and of the name the repository had before a rename, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
-        { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
+        {
+          spec: '--repo <host>/<owner>/<name>',
+          description:
+            'The repository the bindings act on. The host may carry a port, as in nas.example:3864/acme/widgets',
+        },
         {
           spec: '--host <host-id>',
           description:
@@ -461,7 +466,8 @@ export const operatorHelp: HelpGroup = {
         },
         {
           spec: '--workflow-source <dir>',
-          description: "Where the pack's workflows are found when it is not in the checkout",
+          description:
+            "Where the pack's workflows are found when it is not in the checkout;\nin a pack folder, those Git ignores are left out, as in a run",
         },
         { spec: '--only <id,...>', description: 'Write only these bindings' },
         {
