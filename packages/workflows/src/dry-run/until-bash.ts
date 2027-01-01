@@ -25,7 +25,7 @@ import {
   simulatedNodePath,
   type DryRunContext,
 } from './context';
-import { writeDryRunInvocationListings } from './invocation-listings';
+import { withheldListingToken, writeDryRunInvocationListings } from './invocation-listings';
 import { loopIterationCompletes, type SimulatedCompletion } from './loop-completion';
 import { prepareCodeExecution } from './nodes/exec';
 import {
@@ -69,7 +69,6 @@ export async function evaluateLoopCompletion(
   if (completion.kind !== 'incomplete' || !ctx.execCode || control.until_bash === undefined)
     return completion;
   const label = `Node '${node.id}' ${node.kind === 'loop' ? 'loop' : 'loop_group'}.until_bash`;
-  const timeout = node.timeout ?? 300_000;
   let credentialValues = configCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(node, { ...bindingShellContext(ctx, outputs), loopBodyScopes });
@@ -89,8 +88,8 @@ export async function evaluateLoopCompletion(
         nodeId: node.id,
         source: { text: control.until_bash, label: `${node.kind}.until_bash`, runtime: 'sh' },
       },
-      execution,
-      { ...listings, loopPrevOutput: previousText }
+      { ...listings, loopPrevOutput: previousText },
+      execution
     );
     credentialValues = preparedCredentials;
     const code = resolveText(control.until_bash, ctx, outputs, 'shell', previousText, ctx.inputs, {
@@ -100,7 +99,7 @@ export async function evaluateLoopCompletion(
     });
     const command = resolveBashPath();
     const invocation = bashInvocation(code);
-    return await executeProbe(command, invocation, ctx, env, timeout, label, credentialValues);
+    return await executeProbe(command, invocation, ctx, env, node.timeout, label, credentialValues);
   } catch (error) {
     throw new DryRunProbeOperationalError(
       `${label} failed: ${redactCredentialValues(error instanceof Error ? error.message : String(error), credentialValues)}`,
@@ -122,30 +121,13 @@ async function prepareProbeData(
     consumerId: node.id,
     field: node.kind === 'loop' ? 'loop.until_bash' : 'loop_group.until_bash',
   };
-  const observationsAvailable = [hydrated, ...outputs.values()].every(
-    output => !ctx.generatedOutputs.has(output)
-  );
-  assertProbeOutputs(
-    node,
-    code,
-    outputs,
-    loopBodyScopes,
-    previous,
-    ctx,
-    requiredContext,
-    observationsAvailable
-  );
+  assertProbeOutputs(node, code, hydrated, outputs, loopBodyScopes, previous, ctx, requiredContext);
   // Shell and child-process environment reads are independent of template spelling, so a
   // generated previous output is absent (`undefined` omits LOOP_PREV_OUTPUT), never empty:
   // an empty value is what an authored empty stub delivers.
   const previousText =
     previous === undefined ? '' : ctx.generatedOutputs.has(previous) ? undefined : previous.output;
-  const listings = observationsAvailable
-    ? await writeDryRunInvocationListings(ctx, {
-        nodeId: node.id,
-        loopGroupPath: ctx.loopGroupPath,
-      })
-    : { typedArtifactsFile: '', nodeOutcomesFile: '' };
+  const listings = await writeDryRunInvocationListings(ctx, node.id, hydrated);
   return { listings, previousText, requiredContext, execution: probeExecution(node, ctx) };
 }
 
@@ -175,12 +157,12 @@ function probeExecution(
 function assertProbeOutputs(
   node: LoopNode | LoopGroupNode,
   code: string,
+  hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
   scopes: readonly LoopBodyScope[],
   previous: NodeOutput | undefined,
   ctx: DryRunContext,
-  requiredContext: RequiredOutputRefContext,
-  observationsAvailable: boolean
+  requiredContext: RequiredOutputRefContext
 ): void {
   const references = authoredOutputReferences(
     outputs,
@@ -195,14 +177,7 @@ function assertProbeOutputs(
       assertAuthoredOutput(previous, ctx.generatedOutputs);
       return '';
     }),
-    templateToken(
-      String.raw`\$(?:(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\b|\{(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\})`,
-      () => {
-        if (!observationsAvailable)
-          throw new Error('Completion probe observations require authored or executed outputs');
-        return '';
-      }
-    ),
+    withheldListingToken(ctx, node.id, hydrated),
   ]);
 }
 
@@ -211,7 +186,7 @@ async function executeProbe(
   invocation: ReturnType<typeof bashInvocation>,
   ctx: DryRunContext,
   env: NodeJS.ProcessEnv,
-  timeout: number,
+  timeout: number | undefined,
   label: string,
   credentialValues: readonly string[]
 ): Promise<SimulatedCompletion> {

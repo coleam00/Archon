@@ -424,23 +424,34 @@ posixOnly('a recorded node timeout without endTreeOnTimeout ends its root only',
   }
 });
 
-posixOnly('an unrecorded POSIX node stays in its owner process group', async () => {
-  const ownerGroup = Bun.spawnSync(['/bin/ps', '-o', 'pgid=', '-p', String(process.pid)])
-    .stdout.toString()
-    .trim();
-  const { stdout } = await runSubprocess(
-    { kind: 'host' },
-    '/bin/bash',
-    ['-c', '/bin/ps -o pgid= -p $$'],
-    {
+// Nothing ends an unrecorded node's tree after its deadline, so the deadline ends all of it.
+describe('an unrecorded node deadline', () => {
+  const stubborn = (script: string): Promise<RawSubprocessRejection> =>
+    runSubprocess({ kind: 'host' }, '/bin/bash', ['-c', script], {
       cwd: import.meta.dir,
-      timeout: 5000,
+      timeout: 300,
       env: {},
       endTreeOnTimeout: true,
       retention: { standalone: true },
-    }
-  );
-  expect(stdout.trim()).toBe(ownerGroup);
+    }).then(
+      () => Promise.reject(new Error('the node did not time out')),
+      (e: unknown) => e as RawSubprocessRejection
+    );
+
+  posixOnly('ends a background child that ignores SIGTERM', async () => {
+    const pidFile = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-'))), 'pid');
+    const error = await stubborn(
+      `(trap '' TERM; exec /bin/sleep 30) >/dev/null 2>&1 & echo $! > '${pidFile}'; exec /bin/sleep 30`
+    );
+    expect(isSubprocessTimeout(error)).toBe(true);
+    expect(processHasExited(Number(readFileSync(pidFile, 'utf8')))).toBe(true);
+  });
+
+  posixOnly('kills a root that ignores SIGTERM, and reports no plain timeout', async () => {
+    const error = await stubborn("trap '' TERM; exec /bin/sleep 30");
+    expect(error.treeSurvived).toBe(true);
+    expect(isSubprocessTimeout(error)).toBe(false);
+  });
 });
 
 test('an owned-group deadline remains a timeout whatever exit evidence arrives', () => {

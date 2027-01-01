@@ -21,9 +21,10 @@ import {
 import {
   DRY_RUN_ID,
   firstOperationalFailure,
-  hasAuthoredStub,
+  executesCode,
   recordFailed,
   recordSkipped,
+  recordsStructuredOutput,
   simulatedNodePath,
   type DryRunContext,
 } from './context';
@@ -247,8 +248,10 @@ async function simulateLayerNode(
     recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
     result = outputs.get(node.id);
   }
-  if (ctx.execCode && result !== undefined && !ctx.generatedOutputs.has(result))
-    recordNodeOutcome(node, result, ctx);
+  if (ctx.execCode && result !== undefined) {
+    if (ctx.generatedOutputs.has(result)) ctx.unlistedNodes.add(simulatedNodePath(node.id, ctx));
+    else recordNodeOutcome(node, result, ctx);
+  }
   if (result?.state === 'failed') ctx.interactionAdmission?.failed(node.id);
   if (execution !== undefined && result !== undefined && result.state !== 'skipped') {
     const observed = { ...result, execution };
@@ -284,9 +287,11 @@ function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext
     state: result.state,
     ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
     ...(result.state === 'failed' ? { error: result.error } : {}),
-    ...(result.state === 'skipped' ? { cause: result.cause } : {}),
+    ...(result.state === 'skipped'
+      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
+      : {}),
     ...(result.state === 'completed' &&
-    node.output_format !== undefined &&
+    recordsStructuredOutput(node) &&
     'structuredOutput' in result
       ? { output: result.structuredOutput }
       : {}),
@@ -304,8 +309,7 @@ async function simulatedExecution(
   node: DagNode,
   ctx: DryRunContext
 ): Promise<NodeExecutionMetadata | undefined> {
-  const executes = isExecNode(node) && ctx.execCode && !hasAuthoredStub(node, ctx);
-  if (!executes && !ctx.checkoutProducers.has(node.id)) return undefined;
+  if (!executesCode(node, ctx) && !ctx.checkoutProducers.has(node.id)) return undefined;
   if (!isExecNode(node) && !isAgentNode(node) && !isLoopNode(node)) return undefined;
   const checkoutStart = await observeCheckout(
     ctx.execWorkspace,
