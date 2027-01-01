@@ -401,8 +401,13 @@ describe('git utilities', () => {
     { code: 1, landing: 'conflict' },
   ] as const)('readContentLanding reads merge-tree exit $code as $landing', async expected => {
     execSpy.mockImplementation(async (_cmd, args) => {
-      if (args.includes('merge-tree'))
-        throw Object.assign(new Error('merge-tree'), { code: expected.code });
+      const mergeTree = args.indexOf('merge-tree');
+      if (mergeTree >= 0) {
+        // Git before 2.38 reads three arguments as its older form, where `--write-tree` is a
+        // bad revision (128). Only a flag it does not know makes it say so (129).
+        const olderForm = expected.code === 129 && args.length - mergeTree - 1 === 3;
+        throw Object.assign(new Error('merge-tree'), { code: olderForm ? 128 : expected.code });
+      }
       return output(args.includes('merge-base') ? 'fork\n' : `${args.at(-1)}\n`);
     });
     expect(await readContentLanding(repo('/repo'), 'feature', 'origin/dev')).toBe(expected.landing);

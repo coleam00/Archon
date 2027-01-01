@@ -449,6 +449,13 @@ mock.module('./checkout-presence', () => ({
 export const branchUnmergedHeadAtTip: typeof Git.isPatchEquivalent = (_path, rev) =>
   Promise.resolve(rev === 'HEAD');
 
+/** Any commit to a Git call; `ls-remote` advertises the base branches these suites use. */
+export const gitAnswers: typeof Git.execFileAsync = async (_file, args) => {
+  const commit = 'a'.repeat(40);
+  const refs = ['main', 'dev'].map(branch => `${commit}\trefs/heads/${branch}\n`).join('');
+  return { stdout: args.includes('ls-remote') ? refs : commit, stderr: '' };
+};
+
 export function resetCleanupMocks(): void {
   setPlatformPolicies([
     ...ageBasedPolicies,
@@ -477,7 +484,7 @@ export function resetCleanupMocks(): void {
     directoryClean: true,
     warnings: [],
   });
-  mockExecFileAsync.mockReset().mockResolvedValue({ stdout: 'a'.repeat(40), stderr: '' });
+  mockExecFileAsync.mockReset().mockImplementation(gitAnswers);
   mockReadBranchPullRequests.mockReset().mockResolvedValue(NO_PR);
   setBranchPullRequestSource(() => mockReadBranchPullRequests);
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);

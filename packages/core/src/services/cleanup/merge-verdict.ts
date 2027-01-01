@@ -18,7 +18,9 @@ import {
   toWorktreePath,
 } from '@archon/git';
 import type { RepoPath, WorktreePath } from '@archon/git';
+import { baseBranchFix } from '@archon/isolation';
 import { settingsBase } from '@archon/isolation/worktree-config';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { loadRepoConfig } from '../../config/config-loader';
 import { getCodebase } from '../../db/codebases';
 import {
@@ -29,14 +31,15 @@ import {
   type JudgedEnvironment,
   type LandingBases,
   type LocalTips,
+  type ProjectBase,
 } from './git-landing';
 import { getLog } from './log';
-import type { RemoteTipsReader } from './run-lock';
+import type { RemoteTips, RemoteTipsReader } from './run-lock';
 
 /** Git context for a repo's cleanup operations, resolved from repo config. */
 export interface RepoGitContext {
-  /** The project's base branch on `remote` (projectBaseBranch). */
-  projectBase: string;
+  /** The project's base branch on `remote` (readProjectBase). */
+  projectBase: ProjectBase;
   /** worktree.remote, else origin; with neither, resolveRepoGitContext throws NoMergeRemoteError. */
   remote: string;
 }
@@ -64,26 +67,30 @@ export async function resolveRepoGitContext(
 ): Promise<RepoGitContext> {
   const remote = await resolveMergeRemote(repoPath, await loadRepoConfig(repoPath));
   if (!remote) throw new NoMergeRemoteError();
-  return { projectBase: await projectBaseBranch(codebaseId, repoPath, remote), remote };
+  return { projectBase: await readProjectBase(codebaseId, repoPath, remote), remote };
 }
 
 /** The base branch the project's settings name; undefined when they name none. */
 export async function readSettingsBase(
   codebaseId: string,
   repoPath: RepoPath
-): Promise<string | undefined> {
+): Promise<ProjectBase | undefined> {
   const configured = (await loadRepoConfig(repoPath)).worktree?.baseBranch;
-  return settingsBase(configured, (await getCodebase(codebaseId))?.default_branch)?.branch;
+  const project = await getCodebase(codebaseId);
+  const named = settingsBase(configured, project?.default_branch);
+  return named && { branch: named.branch, fix: baseBranchFix(named.source, project ?? undefined) };
 }
 
 /** The base branch the project's settings name, else the default branch `remote` advertises. */
-async function projectBaseBranch(
+async function readProjectBase(
   codebaseId: string,
   repoPath: RepoPath,
   remote: string
-): Promise<string> {
+): Promise<ProjectBase> {
   return (
-    (await readSettingsBase(codebaseId, repoPath)) ?? (await getDefaultBranch(repoPath, remote))
+    (await readSettingsBase(codebaseId, repoPath)) ?? {
+      branch: await getDefaultBranch(repoPath, remote),
+    }
   );
 }
 
@@ -104,11 +111,11 @@ export async function resolveMergeRemote(
 
 /** What was compared for work that was not shown to have landed. */
 export interface UnlandedWork {
-  /** The base refs looked at. */
-  bases: string[];
+  /** Where it was looked for: the base refs, and merged pull requests when the forge was asked. */
+  lookedIn: string[];
   /** What could not be read, so a landing only it would show is not seen. */
   unread: string[];
-  /** `<short id> <subject>` of each commit on neither a base nor a merged pull request. */
+  /** `<short id> <subject>` of each commit found in none of them. */
   unlanded: string[];
 }
 
@@ -223,14 +230,14 @@ async function readBranchPrEvidence(
  * A remote that cannot be fetched or listed throws, like every check that could not run.
  */
 export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<MergeVerdict> {
-  const { env, repoPath, remote } = input;
-  const liveTips = await input.remoteTips(repoPath);
+  const { env, repoPath } = input;
+  const live = await input.remoteTips(repoPath);
   const tips = await readLocalTips(repoPath, env);
-  const { bases, base } = await gitCheck(async () => {
-    const projectBase = await projectBaseBranch(env.codebase_id, repoPath, remote);
-    const bases = await landingBases(env, repoPath, { remote, projectBase, liveTips });
-    return { bases, base: await landedByCommits(env, repoPath, tips, bases) };
-  });
+  const bases = await gitCheck(env, 'read the base branches the work may have landed on', () =>
+    readBases(input, live)
+  );
+  const compare = `find out whether the work is on ${bases.refs.join(' or ') || 'a base'}`;
+  const base = await gitCheck(env, compare, () => landedByCommits(env, repoPath, tips, bases));
   const commits = await resolveTips(input, tips);
   const evidence = await readBranchPrEvidence(input, commits);
   if (evidence.state === 'UNAVAILABLE')
@@ -252,15 +259,15 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
   const mergedHeads = evidence.candidates.flatMap(({ state, headSha }) =>
     state === 'merged' ? [headSha] : []
   );
-  return gitCheck(async () => {
+  return gitCheck(env, compare, async () => {
     const landing =
       mergedHeads.length === 0
         ? await landedByContent(env, repoPath, tips, bases)
         : { base: null, unread: bases.unread };
     if (landing.base !== null) return landedOn(landing.base);
     const unlanded = await unlandedCommits(repoPath, [...commits], bases, mergedHeads);
-    return unprovenVerdict(env, tips, evidence, {
-      bases: bases.refs,
+    return unprovenVerdict(input, tips, evidence, {
+      lookedIn: bases.refs,
       unread: landing.unread,
       unlanded,
     });
@@ -271,14 +278,40 @@ function landedOn(base: string): MergeVerdict {
   return { kind: 'merged', proof: `its work is on ${base}` };
 }
 
-/** Runs a Git step of the judgment. What Git said may hold a remote's address, so it is dropped. */
-async function gitCheck<T>(step: () => Promise<T>): Promise<T> {
+/** The bases to compare with. A project base that is not there is left out and named. */
+async function readBases(
+  { env, repoPath, remote }: MergeJudgmentInput,
+  live: RemoteTips
+): Promise<LandingBases> {
+  let projectBase: ProjectBase | undefined;
+  try {
+    projectBase = await readProjectBase(env.codebase_id, repoPath, remote);
+  } catch (error) {
+    if (!(error instanceof GitFailure && error.kind === 'default_branch_missing')) throw error;
+  }
+  const bases = await landingBases(env, repoPath, { remote, projectBase, live });
+  if (!projectBase)
+    bases.unread.push(
+      `${remote} names no default branch to compare with; set worktree.baseBranch in .archon/config.yaml`
+    );
+  return bases;
+}
+
+/**
+ * Runs a Git step of the judgment, and says what could not be done when it fails. What Git said
+ * may hold a remote's address, so only the log has it, redacted.
+ */
+async function gitCheck<T>(
+  { codebase_id: codebaseId, branch_name: branchName }: JudgedEnvironment,
+  what: string,
+  step: () => Promise<T>
+): Promise<T> {
   try {
     return await step();
   } catch (error) {
-    // Archon words this one itself, and it names the setting that fixes it.
-    if (error instanceof GitFailure && error.kind === 'default_branch_missing') throw error;
-    throw new Error('Git integration check failed');
+    const reason = redactCredentialText(error instanceof Error ? error.message : String(error));
+    getLog().warn({ codebaseId, branchName, what, reason }, 'cleanup.landing_check_failed');
+    throw new Error(`could not ${what}`);
   }
 }
 
@@ -305,7 +338,8 @@ async function candidateCovers(
 
 /**
  * The commits of the local tips on no base and not in the merged pull request that leaves the
- * fewest. The coverage check has fetched every merged head by now.
+ * fewest. The coverage check has fetched every merged head by now. None when there is neither: the
+ * list would be the whole history.
  */
 async function unlandedCommits(
   repoPath: RepoPath,
@@ -313,7 +347,7 @@ async function unlandedCommits(
   bases: LandingBases,
   mergedHeads: readonly string[]
 ): Promise<string[]> {
-  if (tips.length === 0) return [];
+  if (tips.length === 0 || bases.refs.length + mergedHeads.length === 0) return [];
   const without = async (landed: readonly string[]): Promise<string[]> => {
     const { stdout } = await execFileAsync(
       'git',
@@ -339,28 +373,37 @@ async function unlandedCommits(
 
 /** The verdict when neither Git nor one PR covers every local tip. */
 function unprovenVerdict(
-  { codebase_id: codebaseId, branch_name: branchName }: JudgedEnvironment,
+  { env, remote }: MergeJudgmentInput,
   tips: LocalTips,
   { candidates, commits }: Extract<BranchPrEvidence, { state: 'NO_OPEN' }>,
-  work: UnlandedWork
+  compared: UnlandedWork
 ): MergeVerdict {
+  const work = { ...compared };
+  if (commits?.kind === 'answered') work.lookedIn = [...work.lookedIn, 'a merged pull request'];
+  else {
+    const reason =
+      commits?.reason ??
+      `pull requests were not checked, because no forge plugin serves the host of ${remote}`;
+    work.unread = [...work.unread, reason];
+    getLog().info(
+      { codebaseId: env.codebase_id, branchName: env.branch_name, reason },
+      'cleanup.commit_prs_unread'
+    );
+  }
+  const because = (reason: string): string => [reason, ...work.unread].join('; ');
   if (commits?.kind === 'answered' && commits.unknown)
     return {
       kind: 'kept',
       cause: 'unknown_commit',
-      reason:
-        'no pull request covers all local work — a local commit was not found in the configured repository',
+      reason: because(
+        'no pull request covers all local work — a local commit was not found in the configured repository'
+      ),
       ...work,
     };
-  if (commits?.kind === 'unsupported')
-    getLog().info({ codebaseId, branchName, reason: commits.reason }, 'cleanup.commit_prs_unread');
-  const unread = [...work.unread, ...(commits?.kind === 'unsupported' ? [commits.reason] : [])];
-  if (candidates.length > 0 || tips.refExists) return { kind: 'unmerged', ...work, unread };
+  if (candidates.length > 0 || tips.refExists) return { kind: 'unmerged', ...work };
   return {
     kind: 'unjudgeable',
-    reason: ['branch ref is gone and no PR was found — merge state unverifiable', ...unread].join(
-      '; '
-    ),
+    reason: because('branch ref is gone and no PR was found — merge state unverifiable'),
   };
 }
 

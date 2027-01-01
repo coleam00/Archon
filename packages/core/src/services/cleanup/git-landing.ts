@@ -16,6 +16,7 @@ import {
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { readContentLanding } from '@archon/git/content-landing';
 import { readWorktreeBaseBranch, type IsolationEnvironmentRow } from '@archon/isolation';
+import type { RemoteTips } from './run-lock';
 
 /** What judging a worktree reads of its record. */
 export type JudgedEnvironment = Pick<
@@ -45,43 +46,51 @@ export interface LandingBases {
   unread: string[];
 }
 
+/** The project's base branch, and how to fix the setting that names it, when one does. */
+export interface ProjectBase {
+  branch: string;
+  fix?: string;
+}
+
 /**
  * The base the worktree was cut from, then the project's base: work cut from one branch can
  * land on the other. `remote` is null for a repository that has none, whose bases are local.
  *
- * `liveTips` are the commits the remote advertises now. A tracking ref outlives the remote
- * branch it records, so with them the recorded base counts only when its commit is among them.
+ * A tracking ref outlives the remote branch it records, so with `live`, what the remote
+ * advertises now, only a branch that is still there is a base. `/status` reads no remote and
+ * passes none.
  */
 export async function landingBases(
   env: JudgedEnvironment,
   repoPath: RepoPath,
-  from: { remote: string | null; projectBase: string | undefined; liveTips?: readonly string[] }
+  from: { remote: string | null; projectBase: ProjectBase | undefined; live?: RemoteTips }
 ): Promise<LandingBases> {
-  const { remote, projectBase, liveTips } = from;
+  const { remote, projectBase } = from;
   const bases: LandingBases = { refs: [], unread: [] };
-  for (const branch of new Set([readWorktreeBaseBranch(env.metadata), projectBase])) {
+  for (const branch of new Set([readWorktreeBaseBranch(env.metadata), projectBase?.branch])) {
     if (branch === undefined) continue;
+    const isProjectBase = branch === projectBase?.branch;
+    // The branch is no proof of its own work, except pushed to a remote that has it as its base.
+    if (branch === env.branch_name && (remote === null || !isProjectBase)) continue;
     const ref = remote === null ? landingBranchRef(null, branch) : `${remote}/${branch}`;
-    // Not checked first: a project base that cannot be read must fail the judgment.
-    const required = remote !== null && branch === projectBase;
-    // The branch is no proof of its own work.
-    if (!required && branch === env.branch_name) continue;
-    const missing = required ? null : await missingBase(repoPath, ref, liveTips);
-    if (missing === null) bases.refs.push(ref);
-    else bases.unread.push(`${ref} was not compared, because it ${missing}`);
+    const problem = await baseProblem(repoPath, { branch, ref }, from);
+    if (problem === null) bases.refs.push(ref);
+    else bases.unread.push(`${ref} was not compared, because it ${problem}`);
   }
   return bases;
 }
 
-/** Why `ref` is no base to compare with; null when it is one. */
-async function missingBase(
+/** Why a branch is no base to compare with, with the fix when a setting names it; else null. */
+async function baseProblem(
   repoPath: RepoPath,
-  ref: string,
-  liveTips: readonly string[] | undefined
+  { branch, ref }: { branch: string; ref: string },
+  { remote, projectBase, live }: Parameters<typeof landingBases>[2]
 ): Promise<string | null> {
-  const commit = await commitOf(repoPath, ref);
-  if (commit === undefined) return 'does not exist';
-  return liveTips && !liveTips.includes(commit) ? 'is not on the remote' : null;
+  const fix =
+    branch === projectBase?.branch && projectBase.fix !== undefined ? `. ${projectBase.fix}` : '';
+  if (live && !live.branches.has(branch)) return `is not on the remote${fix}`;
+  if ((await commitOf(repoPath, ref)) !== undefined) return null;
+  return remote === null ? `does not exist${fix}` : 'has not been fetched';
 }
 
 type Tip =

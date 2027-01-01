@@ -1260,7 +1260,7 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
     // The run's own worktree: the commit no remote holds is what keeps it.
     expect(result.skipped).toContainEqual({
       branchName: env.branch_name,
-      reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+      reason: expect.stringContaining('1 unpushed commit(s)'),
     });
     expect(await status()).toBe('active');
     expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
@@ -2352,7 +2352,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(result).toMatchObject({
       errors: [],
       removed: [],
-      skipped: [{ branchName: env.branch_name, reason: reason() }],
+      skipped: [{ branchName: env.branch_name, reason: expect.stringContaining(reason()) }],
     });
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
@@ -2385,7 +2385,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
@@ -2438,7 +2438,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
@@ -2947,6 +2947,12 @@ describe('completing a branch whose work was squash-merged', () => {
       env.id,
     ]);
   };
+  const storeProjectBase = async (base: string): Promise<void> => {
+    await db.query('UPDATE remote_agent_codebases SET default_branch = $1 WHERE id = $2', [
+      base,
+      codebaseId,
+    ]);
+  };
   const pullRequests = (ended: { state: 'merged'; headSha: string }[], unknown = false): void =>
     forgeAnswers({ state: 'none_open', ended, commits: { kind: 'answered', unknown } });
   async function expectCompleted(proof: string): Promise<void> {
@@ -2994,12 +3000,41 @@ describe('completing a branch whose work was squash-merged', () => {
     await expectCompleted('upstream/release');
   });
 
-  test('a recorded base that is gone from the remote proves nothing', async () => {
-    await squashOnto('release');
-    await recordBase('release');
-    await remoteGit('update-ref', '-d', 'refs/heads/release');
-    pullRequests([]);
-    expect(await refusal()).toContain('upstream/release was not compared');
+  test.each(['recorded', 'project'])(
+    'a %s base that is gone from the remote proves nothing',
+    async named => {
+      await squashOnto('release');
+      await (named === 'recorded' ? recordBase('release') : storeProjectBase('release'));
+      await remoteGit('update-ref', '-d', 'refs/heads/release');
+      pullRequests([]);
+      const message = await refusal();
+      expect(message).toContain('upstream/release was not compared');
+      if (named === 'project') expect(message).toContain('archon project set');
+    }
+  );
+
+  test.each(['main', 'the recorded base'])(
+    'a project base that does not exist does not stop work that is on %s',
+    async place => {
+      if (place === 'main') {
+        await commitFile('one');
+        await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:main');
+      } else {
+        await squashOnto('release');
+        await recordBase('release');
+      }
+      await storeProjectBase('develop');
+      pullRequests([]);
+      expect(await completeBranch({ branch: env.branch_name })).toMatchObject({ ok: true });
+    }
+  );
+
+  test('a host no forge plugin serves: the refusal says pull requests were not checked', async () => {
+    await commitFile('one');
+    forgeAnswers({ state: 'no_forge' });
+    const message = await refusal();
+    expect(message).toContain('pull requests were not checked');
+    expect(message).not.toContain('merged pull request');
   });
 
   test('with no remote, its content on the local recorded base proves it', async () => {

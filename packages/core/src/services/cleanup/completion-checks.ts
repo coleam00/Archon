@@ -150,16 +150,16 @@ function landingUnverified(env: CompletionEnvironment, err: Error, check: Comple
 const NAMED_COMMITS = 10;
 
 function uniqueCommitsBlocker(count: number, work?: Partial<UnlandedWork>): CompletionBlocker {
-  const { bases = [], unlanded = [], unread = [] } = work ?? {};
+  const { lookedIn = [], unlanded = [], unread = [] } = work ?? {};
   const parts = [`${String(count)} commit(s) unique to this branch or its worktree`];
-  if (bases.length > 0) parts.push(`the work was not found on ${bases.join(' or ')}`);
+  const places = lookedIn.join(' or ');
   if (unlanded.length > 0) {
     const more = unlanded.length - NAMED_COMMITS;
     parts.push(
-      `commits not there or in a merged pull request: ${unlanded.slice(0, NAMED_COMMITS).join(', ')}` +
+      `commits not found in ${places}: ${unlanded.slice(0, NAMED_COMMITS).join(', ')}` +
         (more > 0 ? ` and ${String(more)} more` : '')
     );
-  }
+  } else if (places) parts.push(`the work was not found in ${places}`);
   return { reason: 'unique_commits', message: [...parts, ...unread].join('; ') };
 }
 
@@ -281,13 +281,13 @@ async function checkCompletionWithoutRemote(
     );
     return;
   }
-  let bases: string[] = [];
+  let lookedIn: string[] = [];
   let landing: GitLanding = { base: null, unread: [] };
   try {
     const repoPath = toRepoPath(env.codebase_default_cwd);
     const projectBase = await readSettingsBase(env.codebase_id, repoPath);
     const local = await landingBases(env, repoPath, { remote: null, projectBase });
-    bases = local.refs;
+    lookedIn = local.refs;
     landing = await landedByContent(env, repoPath, await readLocalTips(repoPath, env), local);
   } catch (error) {
     landingUnverified(env, error as Error, check);
@@ -297,7 +297,7 @@ async function checkCompletionWithoutRemote(
     return;
   }
   const unread = ['the repository has no remote', ...landing.unread];
-  check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount, { bases, unread }));
+  check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount, { lookedIn, unread }));
 }
 
 /** Run every completion check on `env`, in safety order, and return what they found. */

@@ -33,7 +33,7 @@ mock.module('../../db/isolation-env-users', () => ({
   readCheckoutHolders: mockReadCheckoutHolders,
 }));
 
-const UNLANDED = { bases: ['origin/dev'], unread: [], unlanded: ['abc1234 wip'] };
+const UNLANDED = { lookedIn: ['origin/dev'], unread: [], unlanded: ['abc1234 wip'] };
 const UNMERGED: MergeVerdict.MergeVerdict = { kind: 'unmerged', ...UNLANDED };
 const mockJudge = mock<typeof MergeVerdict.judgeBranchForRemoval>();
 const mockReadSettingsBase = mock<typeof MergeVerdict.readSettingsBase>();
@@ -97,7 +97,7 @@ beforeEach(() => {
   mockGetUniqueCommitCount.mockReset().mockResolvedValue(0);
   mockReadCheckoutHolders.mockReset().mockResolvedValue({ holder: null, releasedRun: null });
   mockJudge.mockReset().mockResolvedValue(UNMERGED);
-  mockReadSettingsBase.mockReset().mockResolvedValue('dev');
+  mockReadSettingsBase.mockReset().mockResolvedValue({ branch: 'dev' });
   mockLandedByContent.mockReset().mockResolvedValue({ base: null, unread: [] });
   mockLoadRepoConfig.mockReset().mockResolvedValue({});
 });

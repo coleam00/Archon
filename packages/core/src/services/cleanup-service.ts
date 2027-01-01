@@ -319,7 +319,10 @@ async function inspectWorktreeMerge(
     if (!tips.refExists) return { status: 'failed', errors: ['its branch is gone'] };
     const bases = await landingBases(env, repoPath, context);
     const landing = await landedByContent(env, repoPath, tips, bases);
-    return { status: landing.base === null ? 'unmerged' : 'merged' };
+    if (landing.base !== null) return { status: 'merged' };
+    return bases.refs.length > 0
+      ? { status: 'unmerged' }
+      : { status: 'failed', errors: bases.unread };
   } catch (error) {
     const reason = statusDiagnostic(error);
     getLog().warn({ reason, branchName: env.branch_name }, 'merge_check_error_in_breakdown');

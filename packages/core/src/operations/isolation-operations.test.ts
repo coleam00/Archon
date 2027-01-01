@@ -68,7 +68,10 @@ mock.module('../services/cleanup/merged-sweep', () => ({
   cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 /** The one reader a sweep builds; every removal check in the sweep must read through it. */
-const sweepTipsReader: RunLock.RemoteTipsReader = async () => [];
+const sweepTipsReader: RunLock.RemoteTipsReader = async () => ({
+  commits: [],
+  branches: new Set(),
+});
 const freeRemoval: RunLock.RemovalCheck = {
   blocker: null,
   released: null,
@@ -421,7 +424,7 @@ describe('sweepStaleCleanup', () => {
     mockJudgeSweptBranch.mockReset();
     mockJudgeSweptBranch.mockResolvedValue({
       kind: 'unmerged',
-      bases: [],
+      lookedIn: [],
       unread: [],
       unlanded: [],
     });
