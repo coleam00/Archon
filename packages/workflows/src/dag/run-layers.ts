@@ -51,28 +51,36 @@ import { priorSuccessFate, replayedFailureOutput } from './replay-plan';
 /**
  * Walk the topological `layers` of a DAG (or subgraph), executing each layer's nodes
  * concurrently within each admission phase, aggregating results into `ctx.nodeOutputs` and usage into
- * `ctx`. Stops early (returns) on a non-running run state (paused/cancelled/deleted) or once a
+ * `ctx`. Stops early on a non-running run state (paused/cancelled/deleted) or once a
  * node failed over an unknown outcome — the caller always proceeds to its own terminal tally.
  * The top-level walk also stops at `ctx.operatorPause`: before each layer dispatches, before
  * the next node of a layer it runs one node at a time, or once a loop or list in the layer
  * stopped there.
  *
+ * Returns whether the walk reached the end of the graph with no node left running. Only the
+ * walk knows: on a resume `ctx.nodeOutputs` starts with the prior pass's results, so a full
+ * map does not show that this pass got to every node.
+ *
  * Shared by the top-level DAG, `executeLoopGroupNode`'s per-iteration body and each
  * composed fan-out instance; `ctx.stepNamePrefix` is empty for the top-level DAG.
  */
-export async function runLayers(ctx: RunLayersContext): Promise<void> {
+export async function runLayers(ctx: RunLayersContext): Promise<boolean> {
   // nodeOutputs + accumulators + lastSequentialSession are mutated in place on `ctx`.
 
   for (let layerIdx = 0; layerIdx < ctx.layers.length; layerIdx++) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
-      break;
+      return false;
     await ctx.toolAttention.refresh();
-    if (await ctx.operatorPause?.stopsHere()) break;
+    if (await ctx.operatorPause?.stopsHere()) return false;
     const layer = ctx.layers[layerIdx];
     const stopped = await runLayer(ctx, layer, layerIdx);
 
-    if (stopped || ctx.operatorPause?.reached || (await stopsBetweenLayers(ctx, layerIdx))) break;
+    if (stopped || ctx.operatorPause?.reached) return false;
+    // Also asked after the last layer, for its notice: a stop there leaves nothing undone.
+    const stops = await stopsBetweenLayers(ctx, layerIdx);
+    if (stops && layerIdx < ctx.layers.length - 1) return false;
   }
+  return !ctx.layers.flat().some(node => ctx.nodeOutputs.get(node.id)?.state === 'running');
 }
 
 async function runLayer(

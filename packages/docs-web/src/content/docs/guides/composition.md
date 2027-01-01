@@ -129,6 +129,7 @@ nodes:
 
 - **`max_parallel` does not limit how many run in total.** 400 items are 400 paid runs. Limit the list where you make it, as `head -20` does here.
 - `$each.output` is an array in the order of the items.
+- **An item whose last step was skipped because of a `when:` is finished**, with either `join`. It leaves an empty text (`""`) in its place, not an `archon_failed` entry, with `include` and with `workflow`. When the workflow has several last steps, name the one that gives the result with `returns:`. Without it, `include` reads the first of them, also when that one was skipped.
 - **With `all_done`, the node completes even when items failed.** A failed item leaves `{ "archon_failed": true, "error": ..., "status": ... }` in its place, where `error` holds the failing step's own message. Check for `archon_failed` before you use the results, and remember that [what the item did stays](#start-a-child-run). If no child run could start at all, a `workflow` node fails, also with `all_done`.
 - **`fan_out` does not stop at a failure.** With `all_success`, one failed item fails the node, but the others still run. To stop, go [one by one](#one-by-one-until-something-fails).
 - The items share your checkout. If they write to the same files, use `max_parallel: 1`, or `workflow:` with `isolation: worktree`.

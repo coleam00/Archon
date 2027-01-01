@@ -185,8 +185,9 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
       const realRunLayers = runLayersModule.runLayers;
       let aggregatePartial: boolean | undefined;
       const layers = spyOn(runLayersModule, 'runLayers').mockImplementation(async ctx => {
-        await realRunLayers(ctx);
+        const finished = await realRunLayers(ctx);
         if (ctx.stepNamePrefix === '') aggregatePartial = ctx.totalCostPartial;
+        return finished;
       });
       const source = spyOn(nodeSource, 'assertNodeSourceReadable').mockImplementation(
         async (_roots, path) => {
@@ -999,7 +1000,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
     expect(wrapper?.data.structured_output).toEqual(['persisted:a']);
   });
 
-  describe('an instance a killed process left started', () => {
+  describe('an instance an interrupted pass left started', () => {
     /**
      * The rows of a first pass whose process died: `nodes` runs to its end, then every row
      * after the first one `lost` matches is dropped, with that row.
@@ -1156,6 +1157,183 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       expect(
         eventsOf(store).some(e => e.step_name === 'grp' && e.event_type === 'node_completed')
       ).toBe(true);
+    });
+
+    /** Item `b` runs its last step; every other item skips it. */
+    const maySkipLast = (): Promise<void> =>
+      writeBlock(
+        `name: compose-blk
+description: block whose last step may skip
+mutates_checkout: false
+nodes:
+  - id: classify
+    bash: 'echo classify-$INPUTS.item >> ran; test $INPUTS.item = b && echo yes || echo no'
+  - id: read
+    depends_on: [classify]
+    bash: 'echo read-$INPUTS.item >> ran'
+  - id: gated
+    depends_on: [read, classify]
+    when: "$classify.output == 'yes'"
+    bash: 'echo gated-$INPUTS.item >> ran; echo gated'
+`
+      );
+    const fanThenAfter = (rule: FanNode['fan_out']['join']): DagNode[] => [
+      fanNode(['a', 'b', 'c'], { join: rule }),
+      {
+        id: 'after',
+        kind: 'exec',
+        runtime: 'sh',
+        script: 'echo after >> ran',
+        depends_on: ['fan'],
+      },
+    ];
+    const instanceTerminals = (store: ReturnType<typeof createMockStore>) =>
+      eventsOf(store).filter(
+        e => e.data.type === 'compose_fan_out_instance' && e.event_type !== 'node_started'
+      );
+
+    it.each(['all_success', 'all_done'] as const)(
+      'finishes an item whose last step was skipped, and does not run it again (%s)',
+      async rule => {
+        await maySkipLast();
+        const nodes = fanThenAfter(rule);
+        const store = await crashedStore(nodes, isTerminalOf('fan'));
+        expect(await ran()).toEqual([
+          ...['classify-a', 'read-a', 'classify-b', 'read-b', 'gated-b', 'classify-c', 'read-c'],
+          'after',
+        ]);
+        await writeFile(join(testDir, 'ran'), '');
+
+        await resume(store, nodes);
+
+        expect(await ran()).toEqual(['after']);
+        expect(fanOutput(store)).toEqual(['', 'gated', '']);
+        expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('completes a run an older version failed over a skipped last step', async () => {
+      await maySkipLast();
+      const nodes = fanThenAfter('all_success');
+      const first = createMockStore();
+      await resume(first, nodes);
+      const store = createMockStore();
+      for (const row of persistedEvents(first)) {
+        const skippedItem =
+          row.data?.type === 'compose_fan_out_instance' &&
+          row.event_type === 'node_completed' &&
+          row.data.node_output === '';
+        const settledLater =
+          row.step_name === 'after' ||
+          (row.step_name === 'fan' &&
+            (row.event_type === 'node_completed' || row.event_type === 'node_failed'));
+        if (!skippedItem && !settledLater) await store.persistWorkflowEvent(row);
+      }
+      expect(instanceTerminals(store)).toHaveLength(1);
+      await store.persistWorkflowEvent({
+        workflow_run_id: RUN,
+        step_name: 'fan',
+        event_type: 'node_failed',
+        data: {
+          error:
+            'composed instance a stopped without a terminal state; resuming the run runs the instance again',
+          failure_kind: 'unknown',
+        },
+      });
+      await writeFile(join(testDir, 'ran'), '');
+
+      await resume(store, nodes);
+
+      expect(await ran()).toEqual(['after']);
+      expect(fanOutput(store)).toEqual(['', 'gated', '']);
+      expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+    });
+
+    /** Resumes `store` while the run reads cancelled once `step` has settled in this pass. */
+    const resumeCancelledAfter = async (
+      store: ReturnType<typeof createMockStore>,
+      nodes: DagNode[],
+      step: string
+    ): Promise<void> => {
+      const before = eventsOf(store).length;
+      store.getWorkflowRunStatus.mockImplementation(async () =>
+        eventsOf(store)
+          .slice(before)
+          .some(e => e.step_name.endsWith(`__${step}`) && e.event_type !== 'node_started')
+          ? 'cancelled'
+          : 'running'
+      );
+      await resume(store, nodes);
+      store.getWorkflowRunStatus.mockImplementation(async () => 'running');
+    };
+
+    it.each([
+      ['skipped', 'no', ''],
+      ['completed', 'yes', 'early'],
+    ])(
+      'keeps a cancelled item open when its result step was %s before the last layer',
+      async (_state, gate, result) => {
+        await writeBlock(
+          `name: compose-blk
+description: the result comes before the last step
+mutates_checkout: false
+returns: result
+nodes:
+  - id: gate
+    bash: echo ${gate}
+  - id: result
+    depends_on: [gate]
+    when: "$gate.output == 'yes'"
+    bash: echo early
+  - id: later
+    depends_on: [result]
+    trigger_rule: all_done
+    bash: 'echo later >> ran'
+`
+        );
+        await writeFile(join(testDir, 'ran'), '');
+        const nodes = [fanNode(['a'])];
+        const store = createMockStore();
+
+        await resumeCancelledAfter(store, nodes, 'result');
+
+        expect(await readFile(join(testDir, 'ran'), 'utf8')).toBe('');
+        expect(instanceTerminals(store)).toEqual([]);
+
+        await resume(store, nodes);
+
+        expect(await ran()).toEqual(['later']);
+        expect(fanOutput(store)).toEqual([result]);
+      }
+    );
+
+    it('does not store a prior result when a resume is cancelled before reaching its step', async () => {
+      await writeBlock(
+        `name: compose-blk
+description: the result is outdated by a step that always runs
+mutates_checkout: false
+nodes:
+  - id: src
+    always_run: true
+    bash: 'echo src >> ran; grep -c src ran'
+  - id: later
+    depends_on: [src]
+    bash: echo $src.output
+`
+      );
+      const nodes = [fanNode(['a'])];
+      const store = await crashedStore(
+        nodes,
+        e => e.data?.type === 'compose_fan_out_instance' && e.event_type === 'node_completed'
+      );
+
+      await resumeCancelledAfter(store, nodes, 'src');
+
+      expect(instanceTerminals(store)).toEqual([]);
+
+      await resume(store, nodes);
+
+      expect(fanOutput(store)).toEqual(['3']);
     });
   });
 
