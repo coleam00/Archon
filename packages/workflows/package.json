@@ -63,6 +63,7 @@
     "./no-waker-item": "./src/no-waker-item.ts",
     "./overdue-clock-item": "./src/overdue-clock-item.ts",
     "./container-leaked-item": "./src/container-leaked-item.ts",
+    "./processes-left-item": "./src/processes-left-item.ts",
     "./attention-counts": "./src/attention-counts.ts",
     "./attention-watch": "./src/attention-watch.ts",
     "./attention-stream-line": "./src/attention-stream-line.ts",

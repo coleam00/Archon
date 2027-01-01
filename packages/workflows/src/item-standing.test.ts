@@ -420,6 +420,7 @@ const STANDS_BY_KIND = {
   stopping: ['resting', 'running'],
   owner_elsewhere: ['resting', 'running'],
   run_failed: ['resting', 'running'],
+  processes_left: ['resting', 'running'],
 } satisfies Record<AttentionQueueItem['kind'], [ItemStanding['state'], ItemStanding['state']]>;
 
 describe('what one attention entry says about its item', () => {

@@ -50,6 +50,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_clock: 'Clock time not started',
   event_sources: 'Event sources',
   container_leaked: 'Container left behind',
+  processes_left: 'Processes left behind',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */

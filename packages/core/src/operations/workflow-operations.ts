@@ -24,6 +24,7 @@ import {
 } from './workflow/abandon';
 import { cancelWorkflow, type CancelWorkflowResult } from './workflow/cancel';
 import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
+import { endRunProcesses, type EndedProcess } from './workflow/end-processes';
 import { releaseRunContainer } from './workflow/release-container';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
 import { getWorkflowStatus, resumeWorkflow, type WorkflowStatusData } from './workflow/run-actions';
@@ -63,6 +64,7 @@ export {
 export { CancelRefusedError, type CancelWorkflowResult } from './workflow/cancel';
 export { isCancellableRun } from './workflow/run-executor-probe';
 export { PauseRefusedError, type PauseWorkflowResult } from './workflow/pause';
+export { EndProcessesRefusedError } from './workflow/end-processes';
 export {
   ReleaseContainerRefusedError,
   type ReleaseContainerRefusal,
@@ -92,6 +94,12 @@ export interface WorkflowOperations {
   ) => Promise<PauseWorkflowResult>;
   /** Retry the removal of an ended run's managed container; refused with its reason. */
   releaseRunContainer: (runId: string, actor: RunActor) => Promise<{ envId: string }>;
+  /** End the processes an ended run left, or only those of `pids`; refused with its reason. */
+  endRunProcesses: (
+    runId: string,
+    pids: readonly number[] | undefined,
+    actor: RunActor
+  ) => Promise<EndedProcess[]>;
   abandonResumableRunsForConversation: (
     conversationId: string,
     actor: RunActor
@@ -117,6 +125,7 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     releaseRunContainer: (runId, actor) => releaseRunContainer(ctx, runId, actor),
+    endRunProcesses: (runId, pids, actor) => endRunProcesses(ctx, runId, pids, actor),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
     answerWorkflow: (runId, request, actor, origin) =>

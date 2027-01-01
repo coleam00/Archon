@@ -68,6 +68,7 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         getCodebase: async () => null,
         getWorkflowRun: (...args) => operationWorkflowDb.getWorkflowRun(...args),
         getWorkflowRunsByIds: (...args) => operationWorkflowDb.getWorkflowRunsByIds(...args),
+        listUnfinishedRuns: async () => [],
         listUsageHistories: async () => new Map(),
         findChildRuns: (...args) => operationWorkflowDb.findChildRuns(...args),
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),

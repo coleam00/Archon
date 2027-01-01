@@ -13,6 +13,7 @@ import {
 import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
+import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -663,7 +664,9 @@ async function admitPass(host: WorkflowHost, started: StartedRun[]): Promise<Adm
     outcomes => ({ outcomes }),
     (error: unknown) => ({ error })
   );
-  return { scan, drainErrors: await drainPass(host, started), cleanups };
+  const drainErrors = await drainPass(host, started);
+  await searchLeftoversIfDue(host.deps.store);
+  return { scan, drainErrors, cleanups };
 }
 
 /**

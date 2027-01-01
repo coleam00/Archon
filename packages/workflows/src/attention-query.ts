@@ -147,12 +147,14 @@ type AttentionScoped =
   AttentionQueueItem | (Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: undefined });
 
 /**
- * An install kind, or a lost preparation whose binding does not read well enough to name its
- * project: no project's list would show it, and no drain reports it while it is `preparing`.
+ * An install kind, a failing search for processes ended runs left, or a lost preparation whose
+ * binding does not read well enough to name its project: no project's list would show it, and no
+ * drain reports it while it is `preparing`.
  */
-function isInstallWide(item: AttentionScoped): boolean {
+export function isInstallWide(item: AttentionScoped): boolean {
   if (item.kind === 'preparation_lost')
     return item.project === null && item.start.unread !== undefined;
+  if (item.kind === 'processes_left') return item.found.state === 'unreadable';
   return item.kind !== undefined && INSTALL_KINDS.has(item.kind);
 }
 

@@ -79,6 +79,7 @@ import {
   serverDrainedHosts,
 } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -322,6 +323,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       resourceStarts.observeWaits();
       resourceStarts.readPullRequests();
       resourceStarts.startClockTimes();
+      void searchLeftoversIfDue(wakeHost.deps.store);
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');

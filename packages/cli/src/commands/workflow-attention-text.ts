@@ -15,7 +15,7 @@ import {
 } from '@archon/workflows/attention-queue';
 import { ownerLostMovesText } from '@archon/workflows/owner-lost-text';
 import { moveLine } from '@archon/workflows/stuck-run';
-import { type AttentionQueueScope } from '@archon/workflows/attention-query';
+import { type AttentionQueueScope, isInstallWide } from '@archon/workflows/attention-query';
 import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
 import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
@@ -115,14 +115,13 @@ function heldSince(item: RunAttentionQueueItem): string {
  */
 function headingLine(item: AttentionQueueItem): string {
   const files = item.kind === 'unread_trigger_files' || item.kind === 'event_sources';
-  const install = item.kind === 'no_waker' || item.kind === 'overdue_clock' || files;
-  const project = install ? 'this install' : (item.project?.name ?? '(no project)');
+  const project = item.project?.name ?? (isInstallWide(item) ? 'this install' : '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
     return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${heldSince(item)}${mark}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
-  const [what, event] = withoutRunHeading[item.kind];
+  const [what, event] = withoutRunWords(item);
   const at =
     item.kind === 'no_waker'
       ? item.lastPass === null
@@ -137,6 +136,14 @@ function headingLine(item: AttentionQueueItem): string {
 }
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
+function withoutRunWords(
+  item: Parameters<typeof attentionItemWithoutRunLines>[0]
+): [string, string] {
+  return item.kind === 'processes_left' && item.found.state === 'unreadable'
+    ? ['search for left processes failed', 'first failed']
+    : withoutRunHeading[item.kind];
+}
+
 const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, string]> = {
   ask: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
@@ -156,6 +163,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   overdue_clock: ['clock time not started', 'due'],
   event_sources: ['event sources', 'opened'],
   container_leaked: ['container left behind', 'failed to remove'],
+  processes_left: ['processes left behind', 'run ended'],
 };
 
 /** An item's heading line, then what its run is part of, its labels, and who holds it. */

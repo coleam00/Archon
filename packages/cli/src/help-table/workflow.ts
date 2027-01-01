@@ -265,6 +265,10 @@ export const workflowHelp: HelpGroup = {
       "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it"
     ),
     operationEntry(
+      'runEndProcesses',
+      'End processes an ended run left running, as a processes_left attention item lists them;\none whose process id now belongs to another process is left alone'
+    ),
+    operationEntry(
       'runDeleteOld',
       'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources'
     ),

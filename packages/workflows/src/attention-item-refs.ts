@@ -30,6 +30,7 @@ const ITEM_WITHOUT_RUN_REF_FORMS = {
   drain_failed: { kind: 'prefix', prefix: 'drain-failed:' },
   usage_limited_start: { kind: 'prefix', prefix: 'usage-limited-start:' },
   container_leaked: { kind: 'prefix', prefix: 'container-leaked:' },
+  processes_left: { kind: 'prefix', prefix: 'processes-left:' },
   no_waker: { kind: 'exact', ref: 'no-waker' },
   unread_trigger_files: { kind: 'exact', ref: 'unread-trigger-files' },
   overdue_clock: { kind: 'exact', ref: 'overdue-clock' },
@@ -147,6 +148,14 @@ export function usageLimitedStartRef(requestId: string): string {
 export function containerLeakedRef(envId: string): string {
   return `${ITEM_WITHOUT_RUN_REF_FORMS.container_leaked.prefix}${envId}`;
 }
+
+/** The ref of the processes an ended run left; nothing reads it back. */
+export function processesLeftRef(runId: string): string {
+  return `${ITEM_WITHOUT_RUN_REF_FORMS.processes_left.prefix}${runId}`;
+}
+
+/** The ref of the install's one item of a failing search for such processes. */
+export const PROCESSES_LEFT_SEARCH_REF = processesLeftRef('search');
 
 /** The ref of the install's one item of work that waits for a waker while none passes. */
 export const NO_WAKER_REF = ITEM_WITHOUT_RUN_REF_FORMS.no_waker.ref;

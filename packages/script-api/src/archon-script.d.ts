@@ -4297,6 +4297,40 @@ declare module 'archon:script' {
         readonly name: string | null;
       };
       readonly error: string;
+    } | {
+      readonly kind: 'processes_left';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly found: {
+        readonly state: 'processes';
+        readonly run: {
+          readonly runId: string;
+          readonly workflow: string;
+        };
+        readonly processes: ReadonlyArray<{
+          readonly pid: number;
+          readonly startedAt: string;
+          readonly command: string;
+          readonly cwd: string | null;
+        }>;
+      } | {
+        readonly state: 'unreadable';
+        readonly reason: string;
+      };
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -6139,6 +6173,40 @@ declare module 'archon:script' {
           readonly name: string | null;
         };
         readonly error: string;
+      } | {
+        readonly kind: 'processes_left';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly found: {
+          readonly state: 'processes';
+          readonly run: {
+            readonly runId: string;
+            readonly workflow: string;
+          };
+          readonly processes: ReadonlyArray<{
+            readonly pid: number;
+            readonly startedAt: string;
+            readonly command: string;
+            readonly cwd: string | null;
+          }>;
+        } | {
+          readonly state: 'unreadable';
+          readonly reason: string;
+        };
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';

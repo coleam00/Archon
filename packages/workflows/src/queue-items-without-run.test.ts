@@ -13,6 +13,7 @@ import {
   unreadTriggerFilesItems,
   type RunFailedItemStore,
 } from './queue-items-without-run';
+import { processesLeftItems } from './processes-left-item';
 import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
 import { attentionItemWithoutRunLines } from './attention-text';
@@ -253,6 +254,17 @@ describe('a managed container an ended run left behind', () => {
       'archon isolation cleanup --days 0'
     );
   });
+});
+
+test('a search for left processes that fails is listed in every scope, with why', async () => {
+  const [item] = await processesLeftItems(
+    { getProjectIdentity: async () => null },
+    { left: [], failure: { at: '2027-01-01T00:00:00.000Z', reason: 'no table today' } }
+  );
+  if (item === undefined) throw new Error('no item');
+  const project = { key: 'acme/widgets', codebaseId: null, name: 'widgets' };
+  expect(inQuery(item, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+  expect(attentionItemWithoutRunLines(item).join('\n')).toContain('no table today');
 });
 
 describe('a refused restart', () => {
