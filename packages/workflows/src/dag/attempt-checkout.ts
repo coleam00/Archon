@@ -2,6 +2,8 @@
  * The checkout one agent node, or one `loop:` iteration, works in across its attempts. It is
  * noted before the first attempt. Between a failed attempt and its retry, what the attempt left
  * is saved on a branch and the checkout put back, or it stays as it is and the run says why.
+ * Local branches that appeared meanwhile are only named to the next attempt: worktrees share
+ * them, so Archon cannot tell who made one.
  *
  * No save, no reset: every check that cannot be answered keeps the checkout.
  */
@@ -11,10 +13,12 @@ import {
   failureReason,
   putCheckoutBack,
   readCheckoutState,
+  readLocalBranches,
   sameCheckout,
   saveCheckoutState,
   type CheckoutRead,
   type CheckoutState,
+  type LocalBranch,
 } from '@archon/git/checkout-state';
 import { toWorktreePath, type WorktreePath } from '@archon/git';
 import type { ExecutionContext, TurnProcesses } from '@archon/provider-contract';
@@ -75,6 +79,7 @@ const kept = (reason: string, detail: string, branch?: string): Kept => ({
 const shared = kept('shared', 'another step or run may work in the same folder');
 const gitFailed = (error: unknown): Kept =>
   kept('git_failed', `Git could not read it (${failureReason(error)})`);
+const RECOVERY_PREFIX = 'archon/recovered/';
 const MAX_STEP_IN_BRANCH = 60;
 
 type CheckoutContext = Pick<
@@ -92,7 +97,10 @@ type CheckoutContext = Pick<
 export class AttemptCheckout {
   /** Of every attempt whose processes were not yet seen to be gone. */
   private processes: TurnProcesses[] = [];
-  private readonly branches: string[] = [];
+  /** The recovery branches of this step's attempts. */
+  private readonly savedOn: string[] = [];
+  /** Local branches that were not there before the first attempt, as of the last retry. */
+  private newBranches: string[] = [];
   private last: CheckoutRecovery | undefined;
 
   private constructor(
@@ -100,22 +108,24 @@ export class AttemptCheckout {
     private readonly step: string,
     private readonly path: WorktreePath,
     /** The checkout before the first attempt, which every retry goes back to. */
-    private readonly first: CheckoutRead | Kept
+    private readonly first: CheckoutRead | Kept,
+    /** The local branches before the first attempt; undefined when they were not read. */
+    private readonly branchesBefore?: ReadonlySet<string>
   ) {}
 
   /** Note the checkout before a step's first attempt. Never throws: a failed read keeps it. */
   static async note(ctx: CheckoutContext, step: string): Promise<AttemptCheckout> {
     const path = toWorktreePath(ctx.cwd);
-    const noted = (first: CheckoutRead | Kept): AttemptCheckout =>
-      new AttemptCheckout(ctx, step, path, first);
+    const noted = (first: Kept): AttemptCheckout => new AttemptCheckout(ctx, step, path, first);
     if (ctx.checkoutHold === 'shared') return noted(shared);
     if (ctx.checkoutHold !== 'own')
       return noted(kept('not_made_for_run', 'Archon did not make this folder for this run'));
-    try {
-      return noted(await readCheckoutState(path, { exclude: excludes(ctx) }));
-    } catch (error) {
-      return noted(gitFailed(error));
-    }
+    const [first, branches] = await Promise.all([
+      readCheckoutState(path, { exclude: excludes(ctx) }).catch(gitFailed),
+      localBranches(path, step),
+    ]);
+    const before = branches && new Set(branches.map(branch => branch.name));
+    return new AttemptCheckout(ctx, step, path, first, before);
   }
 
   /** Given to every provider call of the step, so its processes can be asked for. */
@@ -130,6 +140,7 @@ export class AttemptCheckout {
   async recover(): Promise<CheckoutRecovery> {
     const recovery = await this.decide();
     this.last = recovery;
+    this.newBranches = await this.findNewBranches();
     const { workflowRun, logDir } = this.ctx;
     getLog().info({ step: this.step, ...recovery }, 'dag.attempt_checkout_recovery');
     const summary = recoverySummary(recovery);
@@ -147,10 +158,15 @@ export class AttemptCheckout {
       this.last.outcome === 'kept'
         ? `Its changes may still be in this folder: ${this.last.detail}.`
         : 'This checkout is as it was before that attempt, except for files Git ignores.',
-      ...(this.branches.length === 0
+      ...(this.savedOn.length === 0
         ? []
         : [
-            `What earlier attempts committed and left open is saved on ${this.branches.map(name => `\`${name}\``).join(' and ')} (local). Look at it and decide yourself whether to use any of it.`,
+            `What earlier attempts committed and left open is saved on ${this.savedOn.map(name => `\`${name}\``).join(' and ')} (local). Look at it and decide yourself whether to use any of it.`,
+          ]),
+      ...(this.newBranches.length === 0
+        ? []
+        : [
+            `These local branches appeared since the first attempt started, and an earlier attempt may have made them: ${this.newBranches.map(name => `\`${name}\``).join(', ')}. Archon left them as they are, with their commits. Creating a branch with one of these names fails because it exists. Look at what is on it before you continue on it or replace it, since its commits may be nowhere else, or use another name.`,
           ]),
     ].join('\n');
   }
@@ -158,6 +174,18 @@ export class AttemptCheckout {
   /** The step ended and asks no more about its attempts' processes. */
   release(): void {
     for (const processes of this.processes.splice(0)) processes.release();
+  }
+
+  private async findNewBranches(): Promise<string[]> {
+    const before = this.branchesBefore;
+    if (before === undefined) return [];
+    const now = (await localBranches(this.path, this.step)) ?? [];
+    return now
+      .filter(
+        ({ name, elsewhere }) =>
+          !elsewhere && !before.has(name) && !name.startsWith(RECOVERY_PREFIX)
+      )
+      .map(branch => branch.name);
   }
 
   private async decide(): Promise<CheckoutRecovery> {
@@ -232,13 +260,13 @@ export class AttemptCheckout {
     now: CheckoutState
   ): Promise<CheckoutRecovery> {
     const step = this.step.replaceAll(/[^A-Za-z0-9_-]/g, '-').slice(0, MAX_STEP_IN_BRANCH);
-    const branch = `archon/recovered/${this.ctx.workflowRun.id.slice(0, 8)}-${step}-${randomUUID().slice(0, 8)}`;
+    const branch = `${RECOVERY_PREFIX}${this.ctx.workflowRun.id.slice(0, 8)}-${step}-${randomUUID().slice(0, 8)}`;
     try {
       await saveCheckoutState(this.path, now, branch);
     } catch (error) {
       return kept('save_failed', `its work could not be saved (${failureReason(error)})`);
     }
-    this.branches.push(branch);
+    this.savedOn.push(branch);
     try {
       const result = await putCheckoutBack(this.path, now, first, excludes(this.ctx));
       return result.put
@@ -256,6 +284,16 @@ export class AttemptCheckout {
 /** A prompt followed by the {@link AttemptCheckout.notice} of a retry. */
 export function withNotice(prompt: string, notice: string | undefined): string {
   return notice === undefined ? prompt : `${prompt}\n\n${notice}`;
+}
+
+/** Undefined when Git cannot list them: the next attempt is then told of none. */
+async function localBranches(path: WorktreePath, step: string): Promise<LocalBranch[] | undefined> {
+  try {
+    return await readLocalBranches(path);
+  } catch (err) {
+    getLog().warn({ err, step }, 'dag.attempt_branches_unknown');
+    return undefined;
+  }
 }
 
 function excludes(ctx: CheckoutContext): readonly string[] {
