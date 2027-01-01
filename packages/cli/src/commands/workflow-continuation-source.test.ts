@@ -25,6 +25,12 @@ mock.module('../utils/stdout', () => ({
   writeStdout: stdout,
   writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, stdout),
 }));
+// A wake pass also searches the machine's real process table, whose warnings are not this test's.
+const realLeftovers = { ...(await import('@archon/core/services/leftover-processes')) };
+mock.module('@archon/core/services/leftover-processes', () => ({
+  ...realLeftovers,
+  searchLeftoversIfDue: async () => undefined,
+}));
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { workflowWakeScheduleConfig } = await import('./wake-schedule');
 const { recordLoadedPlugins } = await import('../utils/loaded-plugins');
