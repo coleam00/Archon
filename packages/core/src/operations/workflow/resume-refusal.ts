@@ -139,7 +139,9 @@ const MESSAGE_ONLY_REFUSALS = [
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
-export function resumeRefusalOf(error: ResumeCheckoutReleasedError): ResumeRefusal;
+export function resumeRefusalOf(
+  error: ResumeCheckoutReleasedError | ResumeCheckoutMissingError
+): ResumeRefusal;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof ResumeRefusedError) return error.refusal;

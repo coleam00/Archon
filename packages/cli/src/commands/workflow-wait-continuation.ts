@@ -1,5 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
@@ -200,7 +201,9 @@ export function supersedingRefusal(
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
     const refusal = resumeRefusalOf(current);
-    if (refusal !== undefined && takenOver(refusal, ownWaitRunId)) return refusal;
+    const anotherRun =
+      current instanceof RunLiveOwnerAlreadyOwnedError && current.runId !== ownWaitRunId;
+    if (refusal !== undefined && !anotherRun && takenOver(refusal, ownWaitRunId)) return refusal;
     if (depth >= MAX_CAUSE_DEPTH) return undefined;
     current = current.cause;
   }

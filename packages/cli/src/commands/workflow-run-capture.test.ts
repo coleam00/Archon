@@ -1,4 +1,4 @@
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
+import { resumeOwned } from '../test-support/resume-owned';
 import {
   recordCapturedSourceCalls,
   CAPTURED_SOURCE_ROOTS,
@@ -7,12 +7,10 @@ import {
 } from '../test-support/workflow-command-harness';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import { tmpdir } from 'node:os';
 
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { executeResumedRun } from './workflow-run-owned';
 
-describe('executeResumedRun — continuation and capture ownership (#2646)', () => {
+describe('ownResumedRun — continuation and capture ownership (#2646)', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
 
   beforeEach(async () => {
@@ -55,8 +53,6 @@ describe('executeResumedRun — continuation and capture ownership (#2646)', () 
       // commands and scripts would run two vintages in one run.
       const { executeWorkflow } = await import('@archon/workflows/executor');
       const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
-      const conversationDb = await import('@archon/core/db/conversations');
-      const codebaseDb = await import('@archon/core/db/codebases');
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
 
       const frozen = makeTestResolvedWorkflow({ name: 'review-block', description: 'frozen' });
@@ -82,27 +78,15 @@ describe('executeResumedRun — continuation and capture ownership (#2646)', () 
         preCreatedRun: { id: 'run-prior', workflow_name: 'review-block' },
         priorCompletedNodes: new Map([['node-a', 'done']]),
       });
-      (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'conv-resume',
-      });
-      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'cb-resume',
-        default_cwd: '/repo/root',
-        default_branch: 'develop',
-      });
       (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
         success: true,
         workflowRunId: 'run-prior',
       });
 
       try {
-        await executeResumedRun(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
-          continuationRun: makeContinuationRun({
-            id: 'run-prior',
-            working_path: tmpdir(),
-            workflow_name: 'review-block',
-            codebase_id: null,
-          }),
+        await resumeOwned(createTestWorkflowHost(), {
+          id: 'run-prior',
+          workflow_name: 'review-block',
         });
       } finally {
         discoverMock.mockResolvedValue({ workflows: [], errors: [] });

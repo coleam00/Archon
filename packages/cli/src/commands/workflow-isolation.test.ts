@@ -1,17 +1,10 @@
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
-import * as chatScope from '../workflow-scope';
-import {
-  mockResolveContinuationWorkflow,
-  createTestWorkflowHost,
-} from '../test-support/workflow-command-harness';
+import { createTestWorkflowHost } from '../test-support/workflow-command-harness';
 import type { Codebase } from '@archon/core/schemas/codebase';
-import { describe, it, expect, afterEach, spyOn, mock } from 'bun:test';
-import { executeResumedRun } from './workflow-run-owned';
+import { describe, it, expect, afterEach, mock } from 'bun:test';
 import { resolveResumeCodebase } from './workflow-isolation';
 
 const codebases = await import('@archon/core/db/codebases');
 const core = await import('@archon/core');
-const executor = await import('@archon/workflows/executor');
 
 const project: Codebase = {
   id: 'cb-child',
@@ -64,33 +57,5 @@ describe('resolveResumeCodebase', () => {
     await expect(
       resolveResumeCodebase(createTestWorkflowHost(), '/parent/projects/child', undefined)
     ).rejects.toThrow('Cannot resume workflow: project lookup failed.\nError: database busy');
-  });
-});
-
-describe('executeResumedRun — chat project scope', () => {
-  it('refuses resuming a foreign project run before reading its source', async () => {
-    const scopeSpy = spyOn(chatScope, 'readChatProjectScope').mockReturnValue(project.id);
-    const lookup = spyOn(codebases, 'getCodebase').mockImplementation(async id =>
-      id === project.id ? project : null
-    );
-    mockResolveContinuationWorkflow.mockClear();
-    (executor.executeWorkflow as ReturnType<typeof mock>).mockClear();
-    try {
-      await expect(
-        executeResumedRun(createTestWorkflowHost(), project.default_cwd, 'probe', 'go', {
-          continuationRun: makeContinuationRun({
-            id: 'foreign-run',
-            codebase_id: 'cb-parent',
-            workflow_name: 'probe',
-            status: 'paused',
-          }),
-        })
-      ).rejects.toThrow('/setproject');
-      expect(mockResolveContinuationWorkflow).not.toHaveBeenCalled();
-      expect(executor.executeWorkflow).not.toHaveBeenCalled();
-    } finally {
-      scopeSpy.mockRestore();
-      lookup.mockRestore();
-    }
   });
 });

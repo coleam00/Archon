@@ -1,0 +1,94 @@
+import {
+  createTestWorkflowHost,
+  mockDiscoverWorkflowsWithConfig,
+} from '../test-support/workflow-command-harness';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
+import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
+import { WorkflowResourceBusyError } from '@archon/workflows/store';
+import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { resumeOwned } from '../test-support/resume-owned';
+
+/** What the launcher of a resume hears, and how the process that owns the run ends. */
+describe('ownResumedRun', () => {
+  const answers: RunContinuation[] = [];
+  const answer = (outcome: RunContinuation): void => void answers.push(outcome);
+  let output: ReturnType<typeof spyOn>;
+  const run = { id: 'run-owned', workflow_name: 'plan' };
+
+  beforeEach(() => {
+    answers.length = 0;
+    output = spyOn(console, 'log').mockImplementation(() => {});
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'plan' })],
+      errors: [],
+    });
+  });
+  afterEach(() => {
+    output.mockRestore();
+    mockDiscoverWorkflowsWithConfig.mockReset();
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
+  });
+
+  test('answers ok once the engine admitted the run, before the run settles', async () => {
+    const host = createTestWorkflowHost();
+    const execution =
+      Promise.withResolvers<Awaited<Awaited<ReturnType<typeof host.engine.resume>>['settled']>>();
+    host.engine.resume = mock(async () => ({ runId: run.id, settled: execution.promise }));
+    const heard = Promise.withResolvers<void>();
+    let finished = false;
+    const owned = resumeOwned(host, run, outcome => {
+      answer(outcome);
+      heard.resolve();
+    }).then(() => (finished = true));
+    await heard.promise;
+    expect(answers).toEqual([{ ok: true }]);
+    expect(finished).toBe(false);
+    execution.resolve({ success: true, workflowRunId: run.id });
+    await owned;
+  });
+
+  test.each([
+    [
+      new WorkflowResourceBusyError(run.id, { kind: 'run', id: 'holder' }, 'paused'),
+      { code: 'resource_busy', final: false, holderRunId: 'holder', state: 'paused' },
+    ],
+    // Nothing tells this process that the holder executes the run, so a first attempt fails (#7638).
+    [new RunLiveOwnerAlreadyOwnedError(run.id, '/run.sock'), { code: 'live_owner', final: false }],
+  ])('answers with the refusal and fails: %p', async (error, refusal) => {
+    const host = createTestWorkflowHost();
+    host.engine.resume = mock(async () => {
+      throw error;
+    });
+    await expect(resumeOwned(host, run, answer)).rejects.toThrow();
+    expect(answers).toMatchObject([{ ok: false, refusal }]);
+  });
+
+  test('answers that this CLI cannot continue a run whose conversation is gone', async () => {
+    const host = createTestWorkflowHost();
+    host.records.conversations.getConversationById = async () => null;
+    const resume = spyOn(host.engine, 'resume');
+    await expect(resumeOwned(host, { ...run, conversation_id: 'gone' }, answer)).rejects.toThrow(
+      'This CLI cannot resume run'
+    );
+    expect(answers).toMatchObject([
+      {
+        ok: false,
+        refusal: {
+          code: 'not_continuable_here',
+          reason: 'origin conversation no longer exists',
+        },
+      },
+    ]);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  test('a fault that is no refusal answers nothing', async () => {
+    const host = createTestWorkflowHost();
+    host.engine.resume = mock(async () => {
+      throw new Error('database is locked');
+    });
+    await expect(resumeOwned(host, run, answer)).rejects.toThrow('database is locked');
+    expect(answers).toEqual([]);
+  });
+});

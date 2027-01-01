@@ -6,12 +6,12 @@ import { continuationRefusal, needsOperator } from '@archon/workflows/schemas/co
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
-  assertResumeCheckoutExists,
   CONTINUATION_RETRY_MS,
   WorkflowResourceBusyError,
   deadlineWaitCursor,
   executionClaim,
   leasedResumeCursor,
+  missingResumeCheckout,
   type IWorkflowStore,
   type ResumeRefusedState,
 } from '@archon/workflows/store';
@@ -205,6 +205,9 @@ export async function resumeRunContinuation(
   const project = await resolveProject(run, { platform: context.platform, userId });
   if (project.kind !== 'ready') return project;
   const cwd = run.working_path;
+  // Before the workflow or a provider is looked up in it, which would report another cause.
+  const missing = missingResumeCheckout(run);
+  if (missing) return { kind: 'refused', refusal: resumeRefusalOf(missing), error: missing };
   const source = await resolveRunWorkflow(
     host.deps,
     run,
@@ -259,8 +262,6 @@ async function resumeWithLiveOwner(
 ): Promise<ContinuationAdmission> {
   const { run, cwd, legacyWorkflow: workflow } = input;
   try {
-    // Before any provider looks at the directory.
-    assertResumeCheckoutExists(run);
     await assertResumeAiReady(deps, workflow, run, { cwd, codebaseId: input.options.codebaseId });
     const owner = await startRunLiveOwner(run.id, { detachedProcessPid });
     let claim: string | null | undefined;
