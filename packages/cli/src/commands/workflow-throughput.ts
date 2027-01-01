@@ -82,7 +82,7 @@ export async function listedThroughputLines(
       const run = measured.get(runId);
       return run === undefined
         ? []
-        : [`  ${runId.slice(0, 8)} effective throughput: ${formatThroughput(run.summary)}`];
+        : [`  ${runId} effective throughput: ${formatThroughput(run.summary)}`];
     },
     after: modelThroughputLines(throughputAcrossRuns([...measured.values()])),
   };

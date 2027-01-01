@@ -379,8 +379,8 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
         'setup-diagnostic'
       );
       const text = watch.lines
-        .filter(line => line.type !== 'error')
-        .flatMap(line => attentionStreamText(line as never, ALL))
+        .filter(line => line.type !== 'error' && line.type !== 'ready')
+        .map(line => attentionStreamText(line as never))
         .join('\n');
       expect(text).toContain(runId);
       for (const output of [text, JSON.stringify(watch.lines)]) {

@@ -39,11 +39,15 @@ function projectLookup(
   return codebaseId => (codebaseId === null ? null : (byId.get(codebaseId) ?? null));
 }
 
+/** Reads the registered projects, for a list that takes no scope from its caller. */
+export const registeredProjects = async (codebases: Codebases): Promise<ListedProjects['of']> =>
+  projectLookup(await codebases.listCodebaseClaims());
+
 /** The registered project `codebaseId` of one run or start; null when it is in none. */
 export const readListedProject = async (
   codebases: Codebases,
   codebaseId: string | null
-): Promise<ListedProject | null> => projectLookup(await codebases.listCodebaseClaims())(codebaseId);
+): Promise<ListedProject | null> => (await registeredProjects(codebases))(codebaseId);
 
 /** Reads the registered projects, and resolves `spec` (an id, name or key) when one is given. */
 export async function readListedProjects(

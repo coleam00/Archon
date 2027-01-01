@@ -40,7 +40,7 @@ Share it only with people you trust: runs act as one user of the machine, and ev
 
 | Page | For |
 |---|---|
-| Runs | Each run's steps, log, files, questions and cost |
+| Runs | Each run's steps, log, files, questions and cost, and the starts that wait or were refused |
 | Needs you | Everything that waits for a decision |
 | Chat | Talk about one project or all of them, start and steer runs |
 | Factory | A pack's stages and what moves through them |
