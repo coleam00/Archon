@@ -92,6 +92,16 @@ export const serializedNodeDataSchema = z.object({
   retry_attempt: z.number().optional(),
   max_retries: z.number().optional(),
   delay_ms: z.number().optional(),
+  /** `node_retry_scheduled` of an agent attempt: what became of the checkout (`CheckoutRecovery`).
+   * Plain strings, so a binary reads a code another version wrote. */
+  checkout_recovery: z
+    .object({
+      outcome: z.string(),
+      branch: z.string().optional(),
+      reason: z.string().optional(),
+      detail: z.string().optional(),
+    })
+    .optional(),
   output_type: z.string().optional(),
   status: z.string().optional(),
   maxIterations: z.number().optional(),

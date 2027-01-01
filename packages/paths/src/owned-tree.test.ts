@@ -1,9 +1,11 @@
+// @archon-test-windows
 import { describe, expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { confirmProcessGroupsGone, processHasExited } from './plugin-process';
 import { findableCommand, type OwnedTree, spawnOwnedTree } from './owned-tree';
 import { trackTempRoots } from './test-utils';
@@ -204,6 +206,50 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
     } finally {
       owner.kill('SIGKILL');
       for (const pid of pids) killIfAlive(pid);
+    }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('the environment of an owned command', () => {
+  test('keeps a variable whose name no shell can hold', async () => {
+    const tree = spawnOwnedTree('/usr/bin/env', [], {
+      env: { 'npm_config_@scope:registry': 'a b', PLAIN: '1' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const lines = (await new Response(Readable.toWeb(tree.child.stdout!) as never).text()).split(
+      '\n'
+    );
+    tree.release();
+    expect(lines).toContain('npm_config_@scope:registry=a b');
+    expect(lines).toContain('PLAIN=1');
+  });
+});
+
+describe.skipIf(process.platform !== 'win32')('a Windows tree held in a job', () => {
+  test('names a process whose own parent and whose root both exited', async () => {
+    // The root waits for its owner, as a provider host does, then starts a child that starts a
+    // grandchild and exits. Only the job still connects the grandchild to the root.
+    const sleeper = `setInterval(() => {}, 1000)`;
+    const child = `const g = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { stdio: 'ignore', detached: true }); g.unref(); require('fs').writeSync(1, g.pid + '\\n'); process.exit(0)`;
+    const root = `process.stdin.once('data', () => { const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: ['ignore', 'inherit', 'inherit'] }); c.on('exit', () => process.exit(0)); })`;
+    const tree = spawnOwnedTree(process.execPath, ['-e', root], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+      windowsJob: true,
+    });
+    let grandchild: number | undefined;
+    try {
+      const exited = once(tree.child, 'exit');
+      const pid = firstPid(tree);
+      tree.child.stdin?.write('go\n');
+      grandchild = await pid;
+      await exited;
+      expect(await tree.members()).toEqual([grandchild]);
+      process.kill(grandchild, 'SIGKILL');
+      await until('the grandchild to end', () => processHasExited(grandchild!));
+      expect(await tree.members()).toEqual([]);
+    } finally {
+      killIfAlive(grandchild);
+      tree.release();
     }
   });
 });

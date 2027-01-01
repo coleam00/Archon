@@ -24,7 +24,8 @@ export const NODE_STATE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
   ...Object.values(NODE_REPLAY_EVENT_TYPES),
   // Follows the failed attempt's own `node_failed`. `data` carries `nodeId`, `retry_class`,
-  // `retry_attempt`, `max_retries`, `delay_ms` and, for a loop iteration, `iteration`.
+  // `retry_attempt`, `max_retries`, `delay_ms`, for a loop iteration `iteration`, and for an
+  // agent attempt `checkout_recovery`.
   NODE_RETRY_SCHEDULED_EVENT_TYPE,
 ] as const;
 

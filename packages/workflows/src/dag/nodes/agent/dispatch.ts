@@ -43,6 +43,7 @@ import {
   sessionCheckpoint,
 } from '../../run-context';
 import { namedStart, type ResumeFork } from '../../resume-lineage';
+import { AttemptCheckout } from '../../attempt-checkout';
 import { executeAgentNode } from './agent';
 
 interface SessionSelection {
@@ -97,9 +98,11 @@ export async function dispatchAgentNode(
   // backoff + FATAL-never-retried semantics as deterministic nodes.
   // `mutates_checkout: false` (#2771) is asserted OUTSIDE the retry loop:
   // the snapshot covers every attempt, and a violation fails the node
-  // without offering retry another chance to mutate.
+  // without offering retry another chance to mutate. A failed attempt's change
+  // that the retry put back is not a violation: it is no longer in the checkout.
   const checkoutExcludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
   const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
+  const checkout = await AttemptCheckout.note(ctx, ctx.stepNamePrefix + node.id);
   const retriedOutput = await runNodeRetryLoop(
     node,
     getEffectiveNodeRetryConfig(node),
@@ -123,7 +126,8 @@ export async function dispatchAgentNode(
           iteration,
           sessionCheckpoint(ctx, node, provider),
           attemptListings,
-          { intent: session.resumeIntent, fork: session.fork, record: session.record }
+          { intent: session.resumeIntent, fork: session.fork, record: session.record },
+          checkout
         );
       }),
     runRetryBoundary({
@@ -134,8 +138,11 @@ export async function dispatchAgentNode(
       store: ctx.deps.store,
       stepName: ctx.stepNamePrefix + node.id,
       iteration,
+      checkout,
     })
-  );
+  ).finally(() => {
+    checkout.release();
+  });
   const output = await assertCheckoutUntouched(
     ctx,
     node,

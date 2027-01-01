@@ -17,7 +17,11 @@ import {
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
 } from './run-source';
-import type { OwnedWorktree, WorkflowRunOrigin } from './schemas/workflow-run';
+import {
+  type OwnedWorktree,
+  readOwnedWorktree,
+  type WorkflowRunOrigin,
+} from './schemas/workflow-run';
 export type {
   ChildIsolationRequest,
   ChildIsolationResolver,
@@ -36,6 +40,7 @@ import {
   type ExecuteDagWorkflowOptions,
   type PriorRunUsage,
 } from './dag-executor';
+import type { CheckoutHold } from './dag/attempt-checkout';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
@@ -319,7 +324,8 @@ export async function executeWorkflow(
     throw error;
   });
   if (started.stopped) return started.result;
-  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
+  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup, checkoutHold } =
+    started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
   // Hold a Windows keep-awake request for the executing window (see
@@ -391,6 +397,7 @@ export async function executeWorkflow(
               workflowSourceRoots,
               observeItemMerge: observeMerge,
               guardedScratchCleanup,
+              checkoutHold,
             })
           )
         )
@@ -458,6 +465,8 @@ interface StartedRun {
   withArtifactWrites: <T>(operation: () => T) => T;
   /** See `RunInputs.guardedScratchCleanup`: admission's exclusivity on a host worktree. */
   guardedScratchCleanup: boolean;
+  /** See `RunInputs.checkoutHold`. */
+  checkoutHold: CheckoutHold;
 }
 
 /**
@@ -542,8 +551,23 @@ async function startRun(
         checkoutExclusive &&
         opts.worktreeEnvId !== undefined &&
         dispatch.execution.execContext.kind === 'host',
+      checkoutHold: runCheckoutHold(workflowRun, checkoutExclusive, dispatch.execution.execContext),
     },
   };
+}
+
+/**
+ * The run made its worktree when its row carries the creation proof, which a resume keeps. An
+ * environment id alone does not say so: a worktree handed on from another run has one too.
+ */
+function runCheckoutHold(
+  workflowRun: WorkflowRun,
+  exclusive: boolean,
+  execContext: ExecutionContext
+): CheckoutHold {
+  if (execContext.kind !== 'host' || readOwnedWorktree(workflowRun.metadata) === undefined)
+    return 'not_made_for_run';
+  return exclusive ? 'own' : 'shared';
 }
 
 /** Capture the loaded graph on both fresh execution and resume before any node runs. */
@@ -629,6 +653,7 @@ function dagArgs(
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
     observeItemMerge: ExecuteDagWorkflowOptions['observeItemMerge'];
     guardedScratchCleanup: boolean;
+    checkoutHold: CheckoutHold;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -645,6 +670,7 @@ function dagArgs(
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
     guardedScratchCleanup: run.guardedScratchCleanup,
+    checkoutHold: run.checkoutHold,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,

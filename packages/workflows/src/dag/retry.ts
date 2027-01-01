@@ -18,6 +18,7 @@ import {
 } from '../run-budget';
 import { persistNodeEvent } from '../node-event-write';
 import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
+import { type AttemptCheckout, recoverySummary } from './attempt-checkout';
 import type { RunLayersContext } from './run-context';
 import {
   readRunStatusAtBoundary,
@@ -164,6 +165,8 @@ interface RetryTarget {
   stepName: string;
   /** The `loop:` iteration whose attempts these are. */
   iteration?: number;
+  /** The checkout an agent's attempts work in; absent for a bash or script node, which keeps its files. */
+  checkout?: AttemptCheckout;
 }
 
 /** A failed attempt that gets another one. */
@@ -232,7 +235,7 @@ export async function runAttemptsWithRetry<R>(
 }
 
 /**
- * A run's side of a retry: announce it, wait out the delay, then read whether the run still
+ * A run's side of a retry: recover the checkout, announce the retry, wait out the delay, then read whether the run still
  * goes on. A missing run row stops the retries as `deleted`.
  */
 export function runRetryBoundary(target: RetryTarget): BeforeRetry {
@@ -245,7 +248,16 @@ export function runRetryBoundary(target: RetryTarget): BeforeRetry {
 }
 
 async function scheduleRetry(
-  { node, platform, conversationId, workflowRun, store, stepName, iteration }: RetryTarget,
+  {
+    node,
+    platform,
+    conversationId,
+    workflowRun,
+    store,
+    stepName,
+    iteration,
+    checkout,
+  }: RetryTarget,
   { retryClass, retry, effectiveMaxRetries, delayMs, error }: RetriedFailure
 ): Promise<void> {
   getLog().warn(
@@ -261,6 +273,10 @@ async function scheduleRetry(
     'dag_node_transient_retry'
   );
 
+  // Before the message and the event, so that they name what happened to the attempt's work,
+  // and before the wait, which an operator may end.
+  const recovery = await checkout?.recover();
+  const summary = recovery && recoverySummary(recovery);
   const errorKind =
     retryClass === 'overloaded'
       ? 'provider capacity error'
@@ -273,7 +289,7 @@ async function scheduleRetry(
   await safeSendMessage(
     platform,
     conversationId,
-    `⚠️ Node ${subject} failed with ${errorKind} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...`,
+    `⚠️ Node ${subject} failed with ${errorKind} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...${summary === undefined ? '' : ` ${summary}`}`,
     { workflowId: workflowRun.id, nodeName: node.id }
   );
 
@@ -290,6 +306,7 @@ async function scheduleRetry(
       max_retries: effectiveMaxRetries,
       delay_ms: delayMs,
       ...(iteration !== undefined ? { iteration } : {}),
+      ...(recovery !== undefined ? { checkout_recovery: recovery } : {}),
     },
   });
   await waitForNodeRetry(store, workflowRun.id, node.id, delayMs);

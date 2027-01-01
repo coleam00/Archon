@@ -33,11 +33,17 @@ function mockSessionPerPrompt(fail: readonly string[] = []): void {
   });
 }
 
+/** A prompt without the notice a retried attempt gets about the earlier one. */
+const authored = (prompt: string): string => prompt.split('\n\n')[0];
+
 /** The session each prompt's calls resumed, with whether they forked it. */
 function resumedBy(prompt: string): unknown[][] {
-  return mockSendQueryDag.mock.calls
-    .filter(call => call[0] === prompt)
-    .map(call => [call[2], call[3]?.forkSession]);
+  return (
+    mockSendQueryDag.mock.calls
+      // A retried attempt's prompt goes on with a notice about the earlier one.
+      .filter(call => call[0] === prompt || call[0].startsWith(`${prompt}\n\n`))
+      .map(call => [call[2], call[3]?.forkSession])
+  );
 }
 
 function prompt(id: string, depends_on: string[] = [], resume?: string): DagNode {
@@ -141,7 +147,8 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
 
   it("retries from the first attempt's fork point and never continues a failed attempt", async () => {
     let reportAttempts = 0;
-    mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+    mockSendQueryDag.mockImplementation(async function* (sent, _cwd, resumeSessionId) {
+      const p = authored(sent);
       if (p === 'report' && ++reportAttempts === 1) {
         yield {
           type: 'result',
@@ -365,7 +372,8 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
 
   it("forks a loop owner's last completed turn on a retry, never the failed attempt", async () => {
     let ownerCalls = 0;
-    mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+    mockSendQueryDag.mockImplementation(async function* (sent, _cwd, resumeSessionId) {
+      const p = authored(sent);
       if (p === 'owner' && ++ownerCalls === 2) {
         yield {
           type: 'result',

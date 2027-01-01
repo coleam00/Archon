@@ -54,8 +54,31 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 - Set `retry:` on such a node only when running it twice is safe.
 - `loop_group` and `workflow` nodes take no `retry:`. Put it on the nodes inside. A `loop` does not take `on_error: all`.
 - An agent retry starts the node again from the beginning: it reads and does everything a second time.
+- A retried `bash` or `script` node keeps the files of the try before it, and so does a resume. For an agent, see the next section.
 
 **On Pi**, a dropped connection arrives as an unknown error, so a node that should survive one needs `on_error: all`. Pi also retries each model call itself, 3 times by default, and the two multiply. Turn Pi's own retry off with `"retry": { "enabled": false }` in `~/.pi/agent/settings.json`.
+
+### What a retried agent finds
+
+In a worktree that Archon made for the run, a retried agent node or `loop` round starts from the checkout the first try started from: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
+
+```bash
+git log -p archon/recovered/<run>-<node>-<id>      # look at the work
+git branch -D archon/recovered/<run>-<node>-<id>   # delete it
+```
+
+Archon never pushes or deletes such a branch. It can hold files that were not committed before, so look before you push one.
+
+The checkout stays as the interrupted try left it, and the same places say why, when:
+
+- Archon did not make the worktree for this run: a run in place, in a container, or in a worktree of an earlier run
+- another step or run may work in the same folder
+- a process of the try still runs, or Archon cannot tell
+- the try pushed commits, or a remote cannot be asked
+- Git is in the middle of a merge or rebase, or the checkout has a changed submodule, unmerged files or a sparse checkout
+- the work cannot be saved, or the checkout does not come back exactly as it was
+
+Files that Git ignores always stay as they were left, and so does everything outside the folder, such as a comment on a pull request.
 
 ## A usage limit pauses the run
 

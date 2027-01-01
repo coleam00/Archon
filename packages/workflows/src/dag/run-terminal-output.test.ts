@@ -732,6 +732,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         expect(retries.map(row => Object.keys(row.data ?? {}).sort())).toEqual(
           Array(2).fill(
             [
+              'checkout_recovery',
               'delay_ms',
               ...(kind === 'loop' ? ['iteration'] : []),
               'max_retries',

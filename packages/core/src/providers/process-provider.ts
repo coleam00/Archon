@@ -1,13 +1,14 @@
-import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
-import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
+import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
+import { createLogger, isPathInside } from '@archon/paths';
+import { validateCommand } from '@archon/paths/plugin-process';
+import { readOwnProcesses } from '@archon/paths/process-table';
 import {
   collectCredentialValues,
   MIN_PROCESS_SECRET_LENGTH,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
-import { createLogger } from '@archon/paths';
 import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
 import {
   buildProviderSubprocessEnv,
@@ -20,6 +21,7 @@ import {
   type CredentialStatus,
   type ProviderChunk,
   type SendQueryOptions,
+  type TurnProcesses,
 } from '@archon/provider-contract';
 import {
   connectProvider,
@@ -34,6 +36,9 @@ export type ProcessProviderOrigin = 'source' | 'installed';
 
 /** How long a provider process may take to exit on its own before it is killed. */
 const EXIT_GRACE_MS = 10_000;
+/** How long what a stopped provider left may take to end before it is reported as running. */
+const LEFTOVER_GRACE_MS = 5_000;
+const LEFTOVER_POLL_MS = 100;
 
 export class ProviderPluginExitedError extends Error {
   constructor(
@@ -72,6 +77,37 @@ function protocolFailure(
   );
 }
 
+/**
+ * The processes of a stopped provider call that still run. On Windows the host's job names them.
+ * Elsewhere a completed stop left nothing in the host's group, so only what a shell moved out of
+ * it remains: it carries the call's node execution in its environment. Where the system hides the
+ * environment, a process counts that started after the call and works in its folder. Nothing here
+ * ends one: an inherited variable does not say whose process it is.
+ */
+async function leftoverPids(
+  tree: OwnedTree,
+  call: { cwd: string; nodeExecution: string | undefined; startedAt: number }
+): Promise<number[]> {
+  if (process.platform === 'win32') return tree.members();
+  return readOwnProcesses()
+    .filter(({ env, startedAt, cwd }) => {
+      if (Object.keys(env).length > 0)
+        return call.nodeExecution !== undefined && env.ARCHON_NODE_EXECUTION === call.nodeExecution;
+      return (
+        // Linux counts a start from a boot time in whole seconds.
+        Date.parse(startedAt) >= call.startedAt - 1000 &&
+        cwd !== null &&
+        isPathInside(call.cwd, cwd, { includeRoot: true })
+      );
+    })
+    .map(({ pid }) => pid);
+}
+
+function requirePipes({ stdin, stdout, stderr }: OwnedTree['child']) {
+  if (!stdin || !stdout || !stderr) throw new Error('provider process has no stdio pipes');
+  return { stdin, stdout, stderr };
+}
+
 function startProcess(
   descriptor: ProviderPluginDescriptor,
   argv: readonly [string, ...string[]],
@@ -83,6 +119,9 @@ function startProcess(
   connect(): Promise<ConnectedProvider>;
   failure(error: unknown): Promise<Error>;
   dispose(graceful: boolean): Promise<void>;
+  logStopFailure(error: unknown): void;
+  /** Keep the process tree listable past `dispose`, until the returned handle is released. */
+  observe(cwd: string): TurnProcesses;
 } {
   signal?.throwIfAborted();
   const invalid = validateCommand(argv[0]);
@@ -109,28 +148,29 @@ function startProcess(
   secrets.sort((a, b) => b.length - a.length);
   const redact = (text: string): string => redactCredentialValues(text, secrets);
   const providerLog = createLogger(`provider.${descriptor.id}`);
-  const child = spawn(argv[0], argv.slice(1), {
-    detached: process.platform !== 'win32',
-    windowsHide: true,
+  const startedAt = Date.now();
+  // The host starts nothing before its first request, so its job holds all it starts.
+  const tree = spawnOwnedTree(argv[0], argv.slice(1), {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsJob: true,
   });
-  // Bun can reset child.pid after exit; termination must use the PID we launched.
-  const pid = child.pid;
+  const { child } = tree;
+  const { stdin, stdout, stderr } = requirePipes(child);
   let stderrBytes = 0;
   let exited = false;
   let spawnError: Error | undefined;
   let killing: Promise<void> | undefined;
   // Provider stderr can echo arbitrary excerpts of messages or credentials. Only its
   // byte count is safe diagnostic evidence; exact-value redaction cannot protect prose.
-  child.stderr.on('data', (data: Buffer) => {
+  stderr.on('data', (data: Buffer) => {
     stderrBytes += data.byteLength;
   });
   const evidence = (): string => (stderrBytes ? '[REDACTED] provider stderr withheld' : '');
   child.on('error', error => {
     spawnError = new Error(redact(error.message));
   });
-  child.stdin.on('error', () => {
+  stdin.on('error', () => {
     /* The RPC writer reports pipe failures to its caller. */
   });
   const closed = new Promise<void>(resolve => {
@@ -151,29 +191,34 @@ function startProcess(
   const kill = (): Promise<void> => {
     killing ??= (async (): Promise<void> => {
       try {
-        if (pid !== undefined && (!exited || process.platform !== 'win32'))
-          await terminateTree(pid);
+        // Resolves false for a host that never started, and on Windows for one that exited.
+        await tree.stop();
       } finally {
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
+        stdin.destroy();
+        stdout.destroy();
+        stderr.destroy();
       }
     })();
     return killing;
   };
   let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+  const logStopFailure = (error: unknown): void => {
+    log.error(
+      {
+        provider: descriptor.id,
+        error: redact(error instanceof Error ? error.message : String(error)),
+      },
+      'provider.plugin.termination_failed'
+    );
+  };
   const forceStop = (): void => {
-    void kill().catch(error => {
-      log.error(
-        {
-          provider: descriptor.id,
-          error: redact(error instanceof Error ? error.message : String(error)),
-        },
-        'provider.plugin.termination_failed'
-      );
-    });
+    void kill().catch(logStopFailure);
   };
   let disposing: Promise<void> | undefined;
+  let observed = false;
+  const stopped = Promise.withResolvers<void>();
+  // Read only by an observer; `dispose` reports the failure to everyone else.
+  stopped.promise.catch(() => undefined);
   const abort = (): void => {
     if (disposing) forceStop();
     else cancelTimer ??= setTimeout(forceStop, exitGraceMs);
@@ -183,7 +228,7 @@ function startProcess(
   function dispose(graceful: boolean): Promise<void> {
     disposing ??= (async (): Promise<void> => {
       if (graceful && !signal?.aborted) {
-        child.stdin.end();
+        stdin.end();
         const timer = setTimeout(forceStop, exitGraceMs);
         try {
           await closed;
@@ -191,16 +236,15 @@ function startProcess(
           clearTimeout(timer);
         }
       } else await kill();
-      // A POSIX group can outlive its plugin leader, including after a successful call.
-      // Once the leader is reaped its PID, and so the group id, may belong to an unrelated
-      // process; this stop is kept because every provider turn's leftovers depend on it.
-      // Issue 7039 replaces it with a holder that keeps the group id ours.
-      if (process.platform !== 'win32' || signal?.aborted) await kill();
-      await killing;
+      // What the host started can outlive it, including after a successful call.
+      await kill();
       await closed;
       signal?.removeEventListener('abort', abort);
       if (cancelTimer) clearTimeout(cancelTimer);
-    })();
+    })().finally(() => {
+      if (!observed) tree.release();
+    });
+    void disposing.then(stopped.resolve, stopped.reject);
     return disposing;
   }
   const descriptorMismatch = new Error(
@@ -214,8 +258,8 @@ function startProcess(
     async connect(): Promise<ConnectedProvider> {
       const connection = await connectProvider(
         {
-          readable: Readable.toWeb(child.stdout),
-          writable: Writable.toWeb(child.stdin),
+          readable: Readable.toWeb(stdout),
+          writable: Writable.toWeb(stdin),
         },
         {
           onLog(record): void {
@@ -299,6 +343,25 @@ function startProcess(
       return new Error(redact(error instanceof Error ? error.message : String(error)));
     },
     dispose,
+    logStopFailure,
+    observe(cwd): TurnProcesses {
+      observed = true;
+      const call = { cwd, nodeExecution: options.env?.ARCHON_NODE_EXECUTION, startedAt };
+      return {
+        running: async (): Promise<readonly number[]> => {
+          await stopped.promise;
+          const deadline = Date.now() + LEFTOVER_GRACE_MS;
+          for (;;) {
+            const pids = await leftoverPids(tree, call);
+            if (pids.length === 0 || Date.now() >= deadline) return pids;
+            await new Promise(resolve => setTimeout(resolve, LEFTOVER_POLL_MS));
+          }
+        },
+        release: () => {
+          tree.release();
+        },
+      };
+    },
   };
 }
 
@@ -333,7 +396,9 @@ export class ProcessAgentProvider implements IAgentProvider {
       options,
       options.abortSignal
     );
+    options.onProcesses?.(process.observe(cwd));
     let settled = false;
+    let failed = false;
     try {
       const connection = await process.connect();
       for await (const chunk of connection.sendQuery(prompt, cwd, resumeSessionId, options)) {
@@ -346,9 +411,18 @@ export class ProcessAgentProvider implements IAgentProvider {
         yield chunk;
       }
     } catch (error) {
-      if (!options.abortSignal?.aborted) throw await process.failure(error);
+      if (!options.abortSignal?.aborted) {
+        const failure = await process.failure(error);
+        failed = true;
+        throw failure;
+      }
     } finally {
-      await process.dispose(settled);
+      // A tree that could not be stopped must not hide why the turn failed. An observer that
+      // asks what still runs gets that failure.
+      await process.dispose(settled).catch((error: unknown) => {
+        if (!failed) throw error;
+        process.logStopFailure(error);
+      });
     }
   }
 

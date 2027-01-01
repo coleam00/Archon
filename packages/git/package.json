@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
     "./archon-commit": "./src/archon-commit.ts",
+    "./checkout-state": "./src/checkout-state.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
     "./delete-branch": "./src/delete-branch.ts",
     "./exec": "./src/exec.ts",
@@ -89,6 +90,12 @@
     ],
     [
       "src/branch-history.test.ts"
+    ],
+    [
+      "src/checkout-state.test.ts"
+    ],
+    [
+      "src/checkout-state-kept.test.ts"
     ],
     [
       "src/archon-commit.test.ts"

@@ -48,6 +48,7 @@ export type ProviderPluginDescriptor = z.infer<typeof providerPluginDescriptorSc
 export const HOST_ONLY_REQUEST_KEYS = [
   'abortSignal',
   'onAdmission',
+  'onProcesses',
   // Crosses the wire as `_archon/turn_message` notifications, one per text.
   'turnMessages',
   // Called through `_archon/current_credential` requests from the plugin.

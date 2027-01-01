@@ -39,6 +39,7 @@ import {
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
+import { sharedHold } from './attempt-checkout';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
@@ -142,6 +143,8 @@ async function runLayerPhase(
   // Mixed checkout guards still require sequential execution within each phase.
   const sequential = serializeLayer && layer.some(isCheckoutGuarded);
   const mayRun = sequential ? undefined : new Set(layer.map(node => node.id));
+  const checkoutHold =
+    layer.length > 1 && !sequential ? sharedHold(ctx.checkoutHold) : ctx.checkoutHold;
   let stopped = false; // a node failed over an unknown outcome: nothing queued starts
   const nodeThunks = layer.map(
     (node, index): (() => Promise<LayerNodeResult>) =>
@@ -152,6 +155,7 @@ async function runLayerPhase(
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
           guardedLayerSnapshots,
+          checkoutHold,
           nodeInvocation: invocation,
         };
         let settled: LayerNodeResult;
