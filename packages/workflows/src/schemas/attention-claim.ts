@@ -67,7 +67,10 @@ export function claimHolderText(by: ClaimHolder, byProof: AttentionAnswererProof
   return byProof === null ? `operator ${by.declared}` : `operator ${by.declared} (${byProof})`;
 }
 
-/** Who did an act and through what, in words; only the surface when nobody said who they were. */
+/**
+ * Who did an act and through what, in words; only the surface when nobody said who they were.
+ * The run API serves it, because the web console cannot import the engine.
+ */
 export function actorText({ by, byProof, via }: Pick<ItemAct, 'by' | 'byProof' | 'via'>): string {
   return by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
 }

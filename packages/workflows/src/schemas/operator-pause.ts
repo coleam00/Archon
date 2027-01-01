@@ -55,9 +55,8 @@ export function operatorPause(
 
 /** One line for a surface that describes the run: who asked, through what, and when. */
 export function describeOperatorPause(pause: OperatorPause): string {
-  const { at } = pause.requested;
   const who = actorText(pause.requested);
   return pause.state === 'paused'
-    ? `paused by an operator (${who}) at ${pause.pausedAt ?? at}`
-    : `pause requested by an operator (${who}) at ${at}; takes effect when the running nodes, loop rounds and list items finish`;
+    ? `paused by an operator (${who}) at ${pause.pausedAt ?? pause.requested.at}`
+    : `pause requested by an operator (${who}) at ${pause.requested.at}; takes effect when the running nodes, loop rounds and list items finish`;
 }

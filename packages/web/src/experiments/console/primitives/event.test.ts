@@ -84,19 +84,11 @@ describe('toRunEvent — node transitions', () => {
     expect(e.content).toContain('dev is fine');
   });
 
-  test('a request to do steps again is visible text with the steps, the reason and who asked', () => {
-    const e = toRunEvent(
-      raw({
-        event_type: 'workflow_rerun_requested',
-        data: {
-          steps: ['checks', 'lint'],
-          reason: 'CI was flaky',
-          requested: { via: 'cli', by: { declared: 'ops' }, byProof: 'declared' },
-        },
-      })
-    );
+  test('a request to do steps again is visible text, in the words the server gives', () => {
+    const rerun_text = 'checks and what depends on it, asked by operator ops via cli: CI was flaky';
+    const e = toRunEvent(raw({ event_type: 'workflow_rerun_requested', rerun_text }));
     if (e.kind !== 'text') throw new Error('expected text');
-    for (const part of ['checks', 'lint', 'CI was flaky', 'ops']) expect(e.content).toContain(part);
+    expect(e.content).toContain(rerun_text);
   });
 
   test('nodeName prefers data.name, falling back to step_name', () => {

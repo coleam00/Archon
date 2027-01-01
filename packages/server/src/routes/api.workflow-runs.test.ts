@@ -1,3 +1,4 @@
+import { describeRerunRequest, type RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import {
   mockGetWorkflowRun,
   mockGetWorkflowRunsByIds,
@@ -48,6 +49,7 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
+import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
 import { tmpdir } from 'os';
@@ -166,6 +168,52 @@ describe('workflow run API event wait ref', () => {
     for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
     for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
   });
+});
+
+describe('workflow run API operator pause', () => {
+  const at = '2026-10-15T09:00:00.000Z';
+  test.each([
+    {
+      state: 'requested',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        metadata: {
+          operator_pause: {
+            requested: { by: { declared: 'alice' }, byProof: 'token', via: 'cli', at },
+          },
+        },
+      },
+      names: ['alice', 'token', 'cli'],
+    },
+    {
+      state: 'paused',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        status: 'paused',
+        metadata: {
+          pause_cause: 'operator',
+          operator_pause: { requested: { via: 'web', at }, pausedAt: '2026-10-15T09:01:00.000Z' },
+        },
+      },
+      names: ['web'],
+    },
+  ] as const)(
+    'the run API serves who asked for a $state pause as the engine describes it',
+    ({ state, run, names }) => {
+      const pause = operatorPause(run);
+      if (pause === null) throw new Error('the fixture is not in an operator pause');
+      const dashboardRun = makeDashboardWorkflowRun(run);
+      for (const wire of [
+        apiWorkflowRunSchema.parse(toApiWorkflowRun(run)),
+        apiDashboardWorkflowRunSchema.parse(toApiDashboardWorkflowRun(dashboardRun, null, null)),
+      ]) {
+        expect(wire.operator_pause?.state).toBe(state);
+        const who = wire.operator_pause?.who ?? '';
+        for (const name of names) expect(who).toContain(name);
+        expect(describeOperatorPause(pause)).toContain(who);
+      }
+    }
+  );
 });
 
 describe('workflow run API displayed outcome', () => {
@@ -1239,6 +1287,36 @@ describe('GET /api/workflows/runs/:runId', () => {
     const body = (await response.json()) as { events: { cost_scope?: NodeCostScope }[] };
     expect(body.events.map(event => event.cost_scope)).toEqual(rows.map(row => row.scope));
     expect(body.events.at(-1)).not.toHaveProperty('cost_scope');
+  });
+
+  test('serves a request to do steps again in the words of the engine', async () => {
+    const data: RerunRequest = {
+      steps: ['checks', 'lint'],
+      reason: 'CI was flaky',
+      requested: {
+        at: NOW_DATE.toISOString(),
+        via: 'cli',
+        by: { declared: 'ops' },
+        byProof: 'declared',
+        fromRun: null,
+      },
+    };
+    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
+    mockListWorkflowEvents.mockImplementationOnce(async () => [
+      {
+        id: 'event-1',
+        workflow_run_id: MOCK_FAILED_RUN.id,
+        event_type: 'workflow_rerun_requested',
+        step_index: null,
+        step_name: null,
+        data,
+        created_at: NOW_DATE.toISOString(),
+      },
+    ]);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${MOCK_FAILED_RUN.id}`);
+    const body = (await response.json()) as { events: { rerun_text?: string }[] };
+    expect(body.events[0]?.rerun_text).toBe(describeRerunRequest(data));
   });
 
   test('does not disguise an event query failure as an absent terminal record', async () => {

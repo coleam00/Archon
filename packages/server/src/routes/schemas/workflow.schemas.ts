@@ -163,10 +163,18 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
     'The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
 });
 
-const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
-  description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
-});
+const operatorPauseFieldSchema = operatorPauseSchema
+  .extend({
+    who: z.string().openapi({
+      description:
+        'Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields.',
+    }),
+  })
+  .nullable()
+  .openapi({
+    description:
+      "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+  });
 
 const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
   description:
@@ -227,6 +235,10 @@ export const workflowEventSchema = workflowEventRowSchema
     cost_scope: nodeCostScopeSchema.optional().openapi({
       description:
         "What `data.cost_usd` measures, by the engine's rule: `own` is the node's own spend; `total` restates spend other rows of the run carry. Present only on rows with a `cost_usd`.",
+    }),
+    rerun_text: z.string().optional().openapi({
+      description:
+        'An operator request to do finished steps again, in one line: the steps, who asked, through which surface, when and why. For display: `data` holds the fields. Present only on `workflow_rerun_requested` rows.',
     }),
   })
   .openapi('WorkflowEvent');
