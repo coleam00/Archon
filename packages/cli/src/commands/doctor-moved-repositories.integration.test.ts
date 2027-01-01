@@ -223,7 +223,6 @@ test('the printed command makes the project follow its repository, and events re
       codebaseId: after.id,
       project: after,
       canonicalRepoPath: toRepoPath(after.default_cwd),
-      workflowType: 'task',
       identifier: 'after-follow',
     },
     createdByPlatform: 'test',

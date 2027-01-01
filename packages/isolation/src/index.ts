@@ -2,7 +2,6 @@
 export type {
   IsolationWorkflowType,
   TaskBranchSelection,
-  TaskIsolationRequest,
   IsolationRequest,
   WorktreeCreationEnvironment,
   DestroyResult,

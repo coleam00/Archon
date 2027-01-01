@@ -21,7 +21,6 @@ export {
   getWorktreeBase,
   worktreeExists,
   listWorktrees,
-  findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
   worktreeRemovalBlocker,
