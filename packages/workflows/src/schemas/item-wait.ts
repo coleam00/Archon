@@ -51,7 +51,7 @@ export const itemWaitAboutSchema = z
     }),
   ])
   .describe(
-    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count."
+    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or an object whose `branch` names a branch, to wait until that branch has settled green; since_commit says which commits count."
   );
 export type ItemWaitAbout = z.infer<typeof itemWaitAboutSchema>;
 

@@ -3,8 +3,9 @@
  * in-memory file map. `SKILL.md` is prose, imported as text so a compiled binary embeds it,
  * followed by a section on each kind of attention item generated from the kinds' own
  * descriptions and the answer rule. Each operation `operate_read` or `operate_write` runs has
- * its own reference, generated from the operator table, so one operation's input reads whole in
- * a small read, names the tool that runs it, and none drifts. An operation with a tool of its own
+ * its own reference, generated from the operator table, so what one operation takes and returns
+ * is a small read that names the tool that runs it, and none drifts. A result schema too long for
+ * that is a second file beside the reference, which then outlines the result. An operation with a tool of its own
  * has no reference: that tool's `inputSchema` in `tools/list` is its input, and a reference would
  * be a second, disagreeing copy (the wait's bound is the tool's, not core's).
  *
@@ -22,11 +23,13 @@ import {
 } from '@archon/workflows/attention-queue';
 import {
   modelOperationNames,
+  operationResultSchema,
   operationToolDescription,
   toolInputSchema,
 } from '../orchestrator/operation-tools';
 import { kindTakesAnswer } from './attention-items';
 import { operatorOperations, type OperatorOperationName } from './operator-operations';
+import { resultOutline } from './result-outline';
 import skill from './attention-skill/SKILL.md' with { type: 'text' };
 
 /** The skill's name: its folder, its `skill://` URIs and its SKILL.md frontmatter `name`. */
@@ -86,6 +89,14 @@ export function operationReferencePath(name: string): string {
   return `references/operations/${name}.md`;
 }
 
+/** Where the skill keeps an operation's full result schema when its reference only outlines it. */
+function operationResultPath(name: string): string {
+  return `references/operations/${name}.result.md`;
+}
+
+/** The most characters a reference may have: a longer file is no longer a small, single read. */
+const REFERENCE_LIMIT = 16 * 1024;
+
 /** One line per kind of item: what it is, and whether an operator answers it. */
 function kindsSection(): string {
   const lines = Object.entries(attentionQueueItemVariants).map(([kind, schema]) => {
@@ -101,26 +112,73 @@ function kindsSection(): string {
   return ['## The kinds of item', '', ...lines].join('\n');
 }
 
-/** One operation's reference: what it does, who may use it, the tool that runs it, and its input schema. */
-function operationReference(name: OperatorOperationName, tool: OperateToolName): string {
+/** A file of the skill: its text and its `resources/list` description. */
+interface SkillFile {
+  text: string;
+  description: string;
+}
+
+/**
+ * One operation's reference, by its path: what it does, who may use it, the tool that runs it, its
+ * input schema and its result schema. When the result schema would take the reference past
+ * `REFERENCE_LIMIT`, the reference outlines the result and names a second file with the schema.
+ */
+function operationFiles(name: OperatorOperationName, tool: OperateToolName): [string, SkillFile][] {
   const operation = operatorOperations[name];
-  return [
+  const path = operationReferencePath(name);
+  const description = `How to call ${name} and what it returns: ${operation.http.summary}`;
+  const head = [
     `# ${name}`,
     '',
     operationToolDescription(operation),
     '',
     `Run it with ${tool}.`,
     '',
+    '## Input',
+    '',
     '```json',
     JSON.stringify(toolInputSchema(operation), null, 2),
     '```',
     '',
-  ].join('\n');
+    '## Result',
+    '',
+  ];
+  // Compact: indented, several references would pass the limit on white space alone.
+  const schema = [
+    'The fields beside `"ok": true` in the reply, as JSON Schema:',
+    '',
+    '```json',
+    JSON.stringify(operationResultSchema(operation)),
+    '```',
+    '',
+  ];
+  const whole = [...head, ...schema].join('\n');
+  if (whole.length <= REFERENCE_LIMIT) return [[path, { text: whole, description }]];
+
+  const resultPath = operationResultPath(name);
+  const outline = [
+    'The fields beside `"ok": true` in the reply; `?` marks one a result can lack:',
+    '',
+    ...resultOutline(operation.result).map(({ field, holds }) => `- \`${field}\`: ${holds}`),
+    '',
+    `The full JSON Schema is in \`${resultPath}\`.`,
+    '',
+  ];
+  return [
+    [path, { text: [...head, ...outline].join('\n'), description }],
+    [
+      resultPath,
+      {
+        text: [`# The result of ${name}`, '', ...schema].join('\n'),
+        description: `The full result schema of ${name}`,
+      },
+    ],
+  ];
 }
 
 /** Every file of the skill, by its path under the skill's folder, with its `resources/list` description. */
-export function attentionSkillFiles(): Map<string, { text: string; description: string }> {
-  const files = new Map([
+export function attentionSkillFiles(): Map<string, SkillFile> {
+  const files = new Map<string, SkillFile>([
     [
       'SKILL.md',
       {
@@ -131,10 +189,7 @@ export function attentionSkillFiles(): Map<string, { text: string; description: 
   ]);
   for (const tool of Object.keys(OPERATE_NAMES) as OperateToolName[])
     for (const name of OPERATE_NAMES[tool])
-      files.set(operationReferencePath(name), {
-        text: operationReference(name, tool),
-        description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
-      });
+      for (const [path, file] of operationFiles(name, tool)) files.set(path, file);
   return files;
 }
 
