@@ -339,6 +339,7 @@ await serveProvider(
               container: process.env.PROCESS_CANARY,
               home: process.env.ARCHON_HOME,
               installHome: process.env.ARCHON_INSTALL_HOME,
+              gitCredential: process.env.ARCHON_GIT_CREDENTIAL,
             }),
           };
           yield { type: 'settled' };
