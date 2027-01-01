@@ -97,3 +97,22 @@ export function describeScheduleHealth(
     return `The ${noun} is installed, but the scheduler has not loaded it: ${status.path}. ${repair}`;
   return undefined;
 }
+
+/**
+ * That the scheduler could not start the job `noun` names the last time it tried, and how to
+ * start it again, with `repair` for when that does not help; undefined when it reports no failed
+ * start. Kept out of `describeScheduleHealth`, which `archon update` refuses over for the wake
+ * job: a refused start there is over within seconds, when the scheduler starts that job again.
+ */
+export function describeFailedStart(
+  noun: string,
+  { startFailure }: Pick<NativeScheduleStatus, 'startFailure'>,
+  repair: string
+): string | undefined {
+  if (!startFailure) return undefined;
+  return (
+    `The ${noun} is installed, but the scheduler could not start its job the last time it tried (${startFailure.reason}). ` +
+    'This can follow an update that replaced the executable. ' +
+    `Start it again with \`${startFailure.startAgain}\`. If status still says this afterwards: ${repair}`
+  );
+}

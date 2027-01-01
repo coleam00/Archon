@@ -5,6 +5,7 @@ import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LoadedJob,
   type NativeScheduleOptions,
   type RunCommand,
   type ScheduleBackend,
@@ -107,17 +108,42 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   };
 }
 
+/**
+ * Why launchd could not start the job the last time it tried, from what `launchctl print` says;
+ * undefined when it reports no failed start. After an update replaced the executable, macOS can
+ * refuse the first start of a job it loaded at login, because it pinned the old code signature.
+ *
+ * This reads vendor text because launchd says it nowhere else: `launchctl list` gives only a
+ * signal number. So it may only add to a report, never decide an action, and text it does not
+ * know reads as no failure.
+ */
+function failedStart(printed: string): string | undefined {
+  // The job's own lines have one tab; the blocks nested in it repeat keys such as `state`.
+  const own = new Map(
+    [...printed.matchAll(/^\t([^\t\n=][^\n=]*) = (.*)$/gm)].map(([, key, value]) => [key, value])
+  );
+  const exitReason = own.get('last exit reason');
+  const spawnFailed = own.get('job state') === 'spawn failed';
+  // A run that follows a refusal still shows the refusal as its last exit.
+  if (own.get('state') === 'running') return undefined;
+  if (!spawnFailed && !exitReason?.startsWith('OS_REASON_CODESIGNING')) return undefined;
+  return exitReason ?? own.get('last exit code') ?? 'spawn failed';
+}
+
 export function launchdBackend(run: RunCommand, options: NativeScheduleOptions): ScheduleBackend {
   const uid = options.uid ?? process.getuid?.();
   if (uid === undefined) throw new Error('Cannot determine the macOS user launchd domain');
   const domain = `gui/${String(uid)}`;
   const directory = options.launchAgentsDirectory ?? join(homedir(), 'Library', 'LaunchAgents');
   const plistPath = (label: string): string => join(directory, `${label}.plist`);
-  const isRegistered = async (label: string): Promise<boolean> =>
-    run(LAUNCHCTL, ['print', `${domain}/${label}`]).then(
-      () => true,
-      () => false
-    );
+  const loaded = async (label: string): Promise<LoadedJob | undefined> => {
+    const job = `${domain}/${label}`;
+    const printed = await run(LAUNCHCTL, ['print', job]).catch(() => undefined);
+    if (printed === undefined) return undefined;
+    const reason = failedStart(printed);
+    if (reason === undefined) return {};
+    return { startFailure: { reason, startAgain: `${LAUNCHCTL} kickstart ${job}` } };
+  };
 
   const recorded = { path: plistPath, read: readMacosLaunchAgent };
   return {
@@ -134,8 +160,10 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
     filePaths: label => [plistPath(label)],
     render: job => [{ path: plistPath(job.label), contents: renderMacosLaunchAgent(job) }],
     recorded,
-    isRegistered,
-    register: job => run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]),
+    loaded,
+    register: async job => {
+      await run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]);
+    },
     installed: async () =>
       readInstalled(
         await installedLabels(directory, '.plist'),
@@ -145,7 +173,7 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
       ),
     // bootout fails for a plist launchd has not loaded, which would strand its file.
     unregister: async label => {
-      if (await isRegistered(label)) await run(LAUNCHCTL, ['bootout', domain, plistPath(label)]);
+      if (await loaded(label)) await run(LAUNCHCTL, ['bootout', domain, plistPath(label)]);
     },
   };
 }

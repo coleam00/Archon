@@ -117,6 +117,7 @@ async function fixture() {
     scheduled.push([executable, ...args]);
     if (scheduler.unloaded && (args[0] === 'print' || args[0] === '/Query'))
       throw new Error('not loaded');
+    return '';
   };
   // A job is validated by its scheduler's path rules, so the scheduler must be one whose
   // rules accept the host paths this fixture writes: Task Scheduler on Windows, launchd elsewhere.

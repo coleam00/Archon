@@ -15,6 +15,7 @@ import {
   type NativeScheduleConfig,
 } from '../triggers/native-schedule';
 import {
+  describeFailedStart,
   describeScheduleHealth,
   parseScheduleOperation,
   runScheduleCommand,
@@ -82,7 +83,9 @@ async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
       ? 'archon isolation cleanup schedule install'
       : `archon isolation cleanup schedule install --interval ${String(installed.intervalSeconds)}`;
   const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
-  const unhealthy = describeScheduleHealth('merged cleanup timer', installed, repair);
+  const unhealthy =
+    describeScheduleHealth('merged cleanup timer', installed, repair) ??
+    describeFailedStart('merged cleanup timer', installed, repair);
   if (unhealthy !== undefined) return { result, text: unhealthy };
   const every =
     installed.intervalSeconds === null ? '' : ` (every ${String(installed.intervalSeconds)}s)`;

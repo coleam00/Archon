@@ -86,6 +86,7 @@ function recorder(fails: (command: SchedulerCommand) => boolean = () => false): 
       const command = [executable, ...args];
       commands.push(command);
       if (fails(command)) throw new Error(`${command.join(' ')} failed`);
+      return '';
     },
   };
 }
@@ -283,6 +284,46 @@ describe('launchd', () => {
       expect(await exists(path)).toBe(false);
     }
   );
+
+  itOnPosixHost("reports a start launchd refused, from the job's own lines only", async () => {
+    const directory = await scratchDirectory();
+    await writeFile(join(directory, `${LABEL}.plist`), 'installed');
+    const inspect = (...lines: string[]) =>
+      inspectNativeSchedule(
+        config(),
+        darwin(directory, async () => `gui/501/${LABEL} = {\n${lines.join('\n')}\n}\n`)
+      );
+    const refusal = '\tlast exit reason = OS_REASON_CODESIGNING';
+    // Every job's print has such a block, whatever became of its start.
+    const nested =
+      '\tresource coalition = {\n\t\tstate = running\n\t\tjob state = spawn failed\n\t}';
+    const startAgain = `/bin/launchctl kickstart gui/501/${LABEL}`;
+
+    for (const lines of [
+      ['\tstate = not running', refusal, nested],
+      // macOS 27.3, as issue 8819 reports it.
+      ['\truns = 5', refusal, '\trun interval = 86400 seconds', '\tjob state = spawn failed'],
+    ])
+      expect(await inspect(...lines)).toMatchObject({
+        registered: true,
+        startFailure: { reason: 'OS_REASON_CODESIGNING', startAgain },
+      });
+    expect(
+      await inspect('\tlast exit code = 78: EX_CONFIG', '\tjob state = spawn failed')
+    ).toMatchObject({ startFailure: { reason: '78: EX_CONFIG', startAgain } });
+
+    for (const lines of [
+      // The start after the refusal is running; its predecessor's exit still shows.
+      ['\tstate = running', refusal],
+      ['\tstate = not running', '\tlast exit code = 0', nested],
+      ['\tstate = not running', '\tlast exit code = 1', '\tjob state = exited'],
+      ['something launchd does not print today'],
+    ]) {
+      const status = await inspect(...lines);
+      expect(status?.registered).toBe(true);
+      expect(status).not.toHaveProperty('startFailure');
+    }
+  });
 });
 
 /**
@@ -959,6 +1000,27 @@ describe('a host with no supported scheduler', () => {
 });
 
 describe('workflow wake native schedule', () => {
+  itOnPosixHost(
+    'leaves a refused start out of the health `archon update` refuses over',
+    async () => {
+      const { describeWakeJobHealth, readWakeJob, workflowWakeScheduleConfig } = await import(
+        '../commands/wake-schedule'
+      );
+      const job = { ...workflowWakeScheduleConfig(5), archonHome: await scratchDirectory() };
+      const runtime = {
+        platform: 'darwin' as const,
+        uid: 501,
+        launchAgentsDirectory: await scratchDirectory(),
+        runCommand: async () => '\tlast exit reason = OS_REASON_CODESIGNING\n',
+      };
+      await installNativeSchedule(job, runtime);
+      const status = await inspectNativeSchedule(job, runtime);
+      if (!status?.startFailure) throw new Error('the scheduler should report a refused start');
+      expect(describeWakeJobHealth(status, () => '')).toBeUndefined();
+      expect(await readWakeJob(job, runtime)).not.toHaveProperty('startFailure');
+    }
+  );
+
   itOnPosixHost(
     'installs the generated wake argv, preserves configuration and removes only that job',
     async () => {

@@ -41,6 +41,7 @@ import {
   type Values,
 } from './home-backup-job';
 import {
+  describeFailedStart,
   describeScheduleHealth,
   parseScheduleOperation,
   runScheduleCommand,
@@ -275,7 +276,9 @@ export async function homeBackupScheduleStatus(
       ? homeBackupScheduleConfig(settings, installed.intervalSeconds).installCommand
       : 'archon home backup-schedule install with the same --to and --keep';
   const repair = `Remove it, then install it again: ${REMOVE_COMMAND}, then ${reinstall}.`;
-  const unhealthy = describeScheduleHealth('home backup schedule', installed, repair);
+  const unhealthy =
+    describeScheduleHealth('home backup schedule', installed, repair) ??
+    describeFailedStart('home backup schedule', installed, repair);
   if (unhealthy !== undefined) return { result, text: `${unhealthy} ${last.text}` };
   const every =
     installed.intervalSeconds === null ? '' : ` every ${String(installed.intervalSeconds)}s`;

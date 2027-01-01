@@ -2131,7 +2131,7 @@ describe('the wake job on the new code', () => {
       systemdUserDirectory: directory,
       windowsUserId: 'user',
       // The scheduler loads every job and answers every query.
-      runCommand: async () => undefined,
+      runCommand: async () => '',
     };
     const saved = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;

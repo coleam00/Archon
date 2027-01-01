@@ -35,6 +35,14 @@ Until you restart it, the server keeps starting what it can. A start it cannot p
 
 Runs that failed because they lost access need `archon workflow resume --run <run-id>`. Withdraw the hold first: under a hold a failed run is not resumed.
 
+On macOS, a release binary's other timers can miss one run: launchd may refuse the first start of a job after its executable was replaced. The start after that works. This concerns the home backup schedule, the merged cleanup timer and trigger timers; their `schedule status` reports a refused start. To not miss a backup, run this twice, a few seconds apart, after the update:
+
+```bash
+launchctl kickstart gui/$(id -u)/<label>
+```
+
+The label is the file name of the `path` that `archon home backup-schedule status --json` prints, without `.plist`. Starting a trigger timer runs its workflow.
+
 | Install | What differs |
 |---|---|
 | Quick installer | `--ref v0.21.1` picks a release. The old binary stays beside the new one as `archon.previous`. On Windows it waits up to 10 seconds for a file another program holds, then stops with the old binary in place. If the folder needs `sudo`, it stops before it holds anything and prints the installer command to run |

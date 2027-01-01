@@ -72,11 +72,29 @@ export type ScheduledExecutable =
   | { executable: null; executableMissing: false }
   | { executable: string; executableMissing: boolean };
 
+/** The job's last start failed before the job ran, as the scheduler reports it. */
+export interface StartFailure {
+  /** The scheduler's own words. */
+  reason: string;
+  /** The command that starts the job again. */
+  startAgain: string;
+}
+
+/** What the scheduler says about a job it has loaded. */
+export interface LoadedJob {
+  startFailure?: StartFailure;
+}
+
 export type NativeScheduleStatus = ScheduledExecutable & {
   /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
   path: string;
   /** The scheduler has the job loaded and will fire it. */
   registered: boolean;
+  /**
+   * Present only when the scheduler reports that the job's last start failed. Absent means it
+   * reports no such thing, not that the last start worked.
+   */
+  startFailure?: StartFailure;
   log: string;
   /** The log's last write; `null` until the job has written to it. */
   lastRunAt: string | null;
@@ -84,7 +102,8 @@ export type NativeScheduleStatus = ScheduledExecutable & {
   intervalSeconds: number | null;
 };
 
-export type RunCommand = (executable: string, args: readonly string[]) => Promise<void>;
+/** Runs a scheduler command and returns its stdout; rejects when it exits non-zero. */
+export type RunCommand = (executable: string, args: readonly string[]) => Promise<string>;
 
 export interface NativeScheduleOptions {
   platform?: NodeJS.Platform;
@@ -136,7 +155,8 @@ export interface ScheduleBackend {
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
   probe?(): Promise<void>;
-  isRegistered(label: string): Promise<boolean>;
+  /** The job as the scheduler reports it; `undefined` when it has not loaded it. */
+  loaded(label: string): Promise<LoadedJob | undefined>;
   register(job: ScheduledJob): Promise<void>;
   /** A no-op for a job the scheduler has not loaded. */
   unregister(label: string): Promise<void>;
@@ -234,9 +254,7 @@ export function scheduledJob(
 }
 
 function defaultRunCommand(): RunCommand {
-  return async (executable, args) => {
-    await execFileAsync(executable, [...args]);
-  };
+  return async (executable, args) => (await execFileAsync(executable, [...args])).stdout;
 }
 
 function backendFor(
@@ -534,7 +552,7 @@ export async function installNativeSchedule(
     throw differentConfiguration(error.path, job, parts);
   }
   const result = { path: files[0].path, log: job.log };
-  if (created.length === 0 && (await backend.isRegistered(job.label))) return result;
+  if (created.length === 0 && (await backend.loaded(job.label)) !== undefined) return result;
 
   try {
     await backend.register(job);
@@ -574,10 +592,12 @@ export async function inspectInstalledSchedule(
   }
   const job = await recordedJob(backend, label);
   const executable = job?.programArguments[0];
+  const loaded = await backend.loaded(label);
   return {
     status: {
       path: paths[0],
-      registered: await backend.isRegistered(label),
+      registered: loaded !== undefined,
+      ...(loaded?.startFailure ? { startFailure: loaded.startFailure } : {}),
       log,
       lastRunAt,
       intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,

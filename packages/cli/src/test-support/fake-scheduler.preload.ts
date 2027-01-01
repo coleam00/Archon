@@ -11,6 +11,7 @@ import { mock } from 'bun:test';
 import * as childProcess from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, win32 } from 'node:path';
+import { promisify } from 'node:util';
 
 // Taken before the mock below, which replaces it on `childProcess` too.
 const { execFile } = childProcess;
@@ -65,21 +66,33 @@ function fakeScheduler(file: string, args: string[]): boolean | undefined {
 
 type Callback = (error: Error | null, stdout: string, stderr: string) => void;
 
-mock.module('node:child_process', () => ({
-  ...childProcess,
-  execFile: (file: string, ...rest: unknown[]) => {
-    const args = Array.isArray(rest[0]) ? (rest[0] as string[]) : [];
-    const succeeded = fakeScheduler(file, args);
-    if (succeeded === undefined)
-      return (execFile as (...args: unknown[]) => unknown)(file, ...rest);
-    const callback = rest.find((arg): arg is Callback => typeof arg === 'function');
-    queueMicrotask(() =>
-      callback?.(
-        succeeded ? null : new Error(`${basename(file)} ${args.join(' ')}: not loaded`),
-        '',
-        ''
-      )
-    );
-    return undefined;
-  },
-}));
+const realExecFileAsync = promisify(execFile) as (...args: unknown[]) => Promise<unknown>;
+
+const fakeExecFile = (file: string, ...rest: unknown[]): unknown => {
+  const args = Array.isArray(rest[0]) ? (rest[0] as string[]) : [];
+  const succeeded = fakeScheduler(file, args);
+  if (succeeded === undefined) return (execFile as (...args: unknown[]) => unknown)(file, ...rest);
+  const callback = rest.find((arg): arg is Callback => typeof arg === 'function');
+  queueMicrotask(() =>
+    callback?.(
+      succeeded ? null : new Error(`${basename(file)} ${args.join(' ')}: not loaded`),
+      '',
+      ''
+    )
+  );
+  return undefined;
+};
+// As the real `execFile`: promisified, it resolves to `{ stdout, stderr }`, not to stdout alone.
+Object.defineProperty(fakeExecFile, promisify.custom, {
+  value: (file: string, ...rest: unknown[]): Promise<unknown> =>
+    basename(file) in SCHEDULERS
+      ? new Promise((resolve, reject) => {
+          fakeExecFile(file, ...rest, (error: Error | null, stdout: string, stderr: string) => {
+            if (error) reject(error);
+            else resolve({ stdout, stderr });
+          });
+        })
+      : realExecFileAsync(file, ...rest),
+});
+
+mock.module('node:child_process', () => ({ ...childProcess, execFile: fakeExecFile }));
