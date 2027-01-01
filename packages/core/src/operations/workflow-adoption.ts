@@ -13,7 +13,13 @@
  */
 import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import { existsSync } from 'fs';
-import { getCurrentBranchStrict, localBranchExists, toBranchName, toRepoPath } from '@archon/git';
+import {
+  getCurrentBranchStrict,
+  localBranchExists,
+  toBranchName,
+  toRepoPath,
+  toWorktreePath,
+} from '@archon/git';
 import {
   recordWorktreeAdoption,
   type IIsolationStore,
@@ -24,6 +30,11 @@ import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-r
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
+import {
+  explainWorktreeLink,
+  WorktreeUnlinkedError,
+  type LinkedProject,
+} from '../services/worktree-link';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { readOffBranch } from '../workflows/ended-checkout';
 import { operatorDeclarations } from './operator-declarations';
@@ -151,7 +162,13 @@ export async function resolveWorkflowAdoption(
   if (environment?.status === 'active' && workingPath && pathExists(workingPath)) {
     return {
       adoptedRun,
-      lane: await reuseWorktreeLane(args, adoptedRun.id, workingPath, environment),
+      lane: await reuseWorktreeLane(
+        args,
+        { id: codebaseId, default_cwd: args.codebasePath },
+        adoptedRun.id,
+        workingPath,
+        environment
+      ),
     };
   }
   return {
@@ -199,6 +216,7 @@ async function loadAdoptableRun(
  */
 async function reuseWorktreeLane(
   args: ResolveWorkflowAdoptionArgs,
+  project: LinkedProject,
   adoptedRunId: string,
   workingPath: string,
   environment: IsolationEnvironmentRow
@@ -209,7 +227,14 @@ async function reuseWorktreeLane(
       `Cannot adopt run '${adoptedRunId}': its surviving worktree has no recorded branch identity.`
     );
   }
-  const off = await readOffBranch(workingPath, historicalBranch, args.deps.currentBranch);
+  const off = await readOffBranch(workingPath, historicalBranch, args.deps.currentBranch).catch(
+    async (error: unknown) => {
+      const explained = await explainWorktreeLink(error, toWorktreePath(workingPath), project);
+      throw explained instanceof WorktreeUnlinkedError
+        ? new WorkflowAdoptionError(`Cannot adopt run '${adoptedRunId}': ${explained.message}`)
+        : explained;
+    }
+  );
   if (off) {
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +

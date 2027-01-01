@@ -42,6 +42,7 @@ import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflow
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
+import { explainWorktreeLink } from '../services/worktree-link';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import {
@@ -232,7 +233,9 @@ async function reusableBranchWorktree(
     await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
   );
   const worktreePath = toWorktreePath(existing.working_path);
-  const actualBranch = await getCurrentBranchStrict(worktreePath);
+  const actualBranch = await getCurrentBranchStrict(worktreePath).catch(async (error: unknown) => {
+    throw await explainWorktreeLink(error, worktreePath, codebase);
+  });
   if (actualBranch !== branch) {
     throw new IsolationFailure(
       'adoption_refused',

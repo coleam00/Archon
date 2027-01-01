@@ -2996,7 +2996,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Move a registered project to another checkout path */
+    /** Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect */
     post: {
       parameters: {
         query?: never;
@@ -15770,6 +15770,11 @@ export interface components {
       };
       previousPath: string;
       moved: boolean;
+      reconnectedWorktrees?: string[];
+      unlinkedWorktrees?: {
+        path: string;
+        reason: string;
+      }[];
     };
     ProjectMoveInput: {
       project: string;

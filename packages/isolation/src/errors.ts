@@ -109,6 +109,8 @@ const FAILURE_MESSAGES = {
   timeout: '**Error:** Timed out creating workspace. Git repository may be slow or unavailable.',
   no_space: '**Error:** No disk space available for new workspace.',
   not_repository: '**Error:** Target path is not a valid git repository.',
+  // The error's own message names the repository that is gone.
+  repository_gone: undefined,
   configured_branch_missing: undefined,
   no_local_base: undefined,
   default_branch_missing:

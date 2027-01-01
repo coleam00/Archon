@@ -34,12 +34,12 @@ export {
   getCanonicalRepoPath,
   getGitCheckoutIdentity,
   CanonicalRepoPathUnavailableError,
-  verifyWorktreeOwnership,
   isWorktreeRegistered,
   readWorktreeRegistration,
   isSameWorktreePath,
   toNativeWorktreePath,
 } from './worktree';
+export { verifyWorktreeOwnership } from './worktree-link';
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,

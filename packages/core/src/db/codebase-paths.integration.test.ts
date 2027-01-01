@@ -47,12 +47,14 @@ beforeEach(async () => {
 /** `projectMove` on this SQLite store, as the operator calls it. */
 async function move(project: string, path: string) {
   const codebases = await import('./codebases');
+  const isolation = await import('./isolation-environments');
   const { invokeOperation } = await import('../operations/operation');
   const { operatorOperations } = await import('../operations/operator-operations');
   const deps = operatorDepsWith({
     projects: {
       codebases,
       renameProject: codebases.renameCodebase,
+      isolation,
       moveProject: codebases.moveCodebase,
       deleteProject: () => Promise.reject(new Error('No project is removed here')),
     },
