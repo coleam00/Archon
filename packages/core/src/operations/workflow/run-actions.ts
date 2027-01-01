@@ -9,6 +9,7 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { capturedWorkflowLoadError } from '@archon/workflows/captured-workflow-load';
 import { startAgainOf } from '@archon/workflows/schemas/restart-from';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
@@ -81,6 +82,9 @@ export async function resumeWorkflow(
   // answer to continue with.
   const wait = pausedAttentionWait(run);
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
+    // An answer is refused for the same reason (`withLoadRefusal`), so do not send anyone to it.
+    const unloadable = await capturedWorkflowLoadError(run);
+    if (unloadable !== undefined) throw unloadable;
     throw new ResumeRefusedError({
       kind: 'awaiting_answer',
       message:

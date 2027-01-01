@@ -15,6 +15,7 @@ import { captureWorkflowSource } from '@archon/workflows/workflow-source';
 import { CallingRunUnknownError } from '../item-act';
 import {
   ResumeRefusedError,
+  resumeRefusalOf,
   StalePauseAnswerError,
   createWorkflowOperations,
   expectedPauseForOccurrence,
@@ -157,7 +158,7 @@ describe('answering an attention wait', () => {
     });
   }
 
-  test('a run whose captured workflow no longer loads takes no answer', async () => {
+  test('a run whose captured workflow no longer loads takes no answer, and a resume says why', async () => {
     await setup();
     const id = await paused('approval');
     const sourceRoot = roots(await mkdtemp(join(tmpdir(), 'older-source-')));
@@ -177,6 +178,8 @@ describe('answering an attention wait', () => {
       operations.answerWorkflow(id, { choose: ['approve'] }, operator, cli)
     ).rejects.toThrow('no longer loads');
     expect(await storedWait(id)).not.toHaveProperty('answer');
+    const refused = await operations.resumeWorkflow(id, operator).catch((error: unknown) => error);
+    expect(resumeRefusalOf(refused)?.kind).toBe('workflow_not_loadable');
   });
 
   test('a stale occurrence is refused before the answer is judged', async () => {
