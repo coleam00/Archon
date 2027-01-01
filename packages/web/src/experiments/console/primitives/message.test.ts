@@ -99,6 +99,28 @@ describe('toMessage — dispatch (regression)', () => {
   });
 });
 
+describe('toMessage — files', () => {
+  const filesOf = (files: unknown): unknown =>
+    toMessage(raw({ id: 'm1', role: 'user' }, { files })).files;
+
+  test('carries the name and size of each stored file', () => {
+    expect(
+      filesOf([
+        { name: 'shot.png', mimeType: 'image/png', size: 2048 },
+        { name: 'notes.md', mimeType: 'text/markdown', size: 12 },
+      ])
+    ).toEqual([
+      { name: 'shot.png', size: 2048 },
+      { name: 'notes.md', size: 12 },
+    ]);
+  });
+
+  test('a malformed value yields no files', () => {
+    expect(filesOf('shot.png')).toEqual([]);
+    expect(filesOf([null, 'shot.png', { name: 'shot.png' }, { name: '', size: 1 }])).toEqual([]);
+  });
+});
+
 describe('isSystemCategory', () => {
   test('workflow_result is a system category (so ChatStream must branch BEFORE the filter)', () => {
     expect(isSystemCategory('workflow_result')).toBe(true);

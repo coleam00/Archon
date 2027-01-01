@@ -37,6 +37,7 @@ import {
   conversationIdParamsSchema,
   dispatchResponseSchema,
   listMessagesQuerySchema,
+  type MessageAttachments,
   messageListResponseSchema,
   sendMessageBodySchema,
   sendMessageMultipartSchema,
@@ -398,9 +399,15 @@ async function persistUserMessage(
 ): Promise<Response | undefined> {
   // Omit path from persisted metadata — the on-disk file is ephemeral and will be
   // deleted after the AI processes it; storing stale paths would confuse future readers.
-  const meta =
+  const meta: MessageAttachments | undefined =
     savedFiles.length > 0
-      ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
+      ? {
+          files: savedFiles.map((f): MessageAttachments['files'][number] => ({
+            name: f.name,
+            mimeType: f.mimeType,
+            size: f.size,
+          })),
+        }
       : undefined;
   try {
     await routeWriters.addMessage(conv.id, 'user', message, meta, userId);
