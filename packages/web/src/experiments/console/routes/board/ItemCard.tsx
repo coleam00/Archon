@@ -130,7 +130,7 @@ export function ItemCard({
       )}
       <BoardCardProgress progress={progress} />
       {reason === undefined ? null : (
-        <p data-item-reason className="text-console-13 text-text-secondary">
+        <p data-item-reason className="break-words text-console-13 text-text-secondary">
           {reason}
         </p>
       )}

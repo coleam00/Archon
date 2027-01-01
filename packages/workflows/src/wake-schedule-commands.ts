@@ -7,10 +7,13 @@
  * the CLI.
  */
 
-/** The recurring waker: what the wake job runs, and what an operator runs by hand. */
-export const WAKE_WATCH_ARGS: readonly string[] = ['workflow', 'wake', '--watch'];
+/** The one-shot waker: one pass over what waits, as a cron or a person runs it. */
+export const WAKE_ONCE_ARGS: readonly string[] = ['workflow', 'wake'];
 
-const WAKE_SCHEDULE = ['workflow', 'wake', 'schedule'] as const;
+/** The recurring waker: what the wake job runs, and what an operator runs by hand. */
+export const WAKE_WATCH_ARGS: readonly string[] = [...WAKE_ONCE_ARGS, '--watch'];
+
+const WAKE_SCHEDULE: readonly string[] = [...WAKE_ONCE_ARGS, 'schedule'];
 
 export const WAKE_SCHEDULE_REMOVE_ARGS: readonly string[] = [...WAKE_SCHEDULE, 'remove'];
 /** Its `passesHere` says whether the wake job's own watch passes on this archon (`archon update` asks it). */

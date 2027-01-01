@@ -71,6 +71,7 @@ export function returnStart(host: WorkflowHost, binding: Record<string, unknown>
         status: 'pending',
         intent: { launch: { workflowName: launch.run.workflow_name } },
         error: null,
+        retry: null,
         requestId: null,
         ...binding,
       },

@@ -10,6 +10,16 @@
 import { Buffer } from 'node:buffer';
 
 const decoder = new TextDecoder();
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    utf8.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function git(...args: string[]): Uint8Array {
   const result = Bun.spawnSync(['git', ...args], { stdout: 'pipe', stderr: 'pipe' });
@@ -21,6 +31,8 @@ function git(...args: string[]): Uint8Array {
 
 async function check(path: string): Promise<string | null> {
   const staged = git('show', `:${path}`);
+  // Biome fails with `flags/invalid` on non-UTF-8 stdin before --files-ignore-unknown applies.
+  if (!isUtf8(staged)) return null;
   // With --write and stdin, Biome prints the fixed text and touches no file.
   const biome = Bun.spawn(
     [

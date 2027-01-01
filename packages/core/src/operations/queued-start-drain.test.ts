@@ -40,6 +40,7 @@ test('a failed host is reported by its inner reasons, not drained', () => {
   const drain = queuedStartDrainOf({
     hostIds: ['a', 'b'],
     refusedStarts: [],
+    retryingStarts: [],
     failures: [
       { hostId: 'b', error: new ResourceStartDrainError([{ error: new Error('clone failed') }]) },
     ],
@@ -47,6 +48,7 @@ test('a failed host is reported by its inner reasons, not drained', () => {
   expect(drain).toEqual({
     hostIds: ['a'],
     refusedStarts: [],
+    retryingStarts: [],
     failures: [{ hostId: 'b', error: 'clone failed' }],
   });
 });
@@ -60,9 +62,10 @@ test('a drain that throws is a reported failure that drained no host, redacted',
   ).toEqual({
     hostIds: [],
     refusedStarts: [],
+    retryingStarts: [],
     failures: [{ notRun: true, error: 'no host with [REDACTED]' }],
   });
-  const ran = { hostIds: ['a'], refusedStarts: [], failures: [] };
+  const ran = { hostIds: ['a'], refusedStarts: [], retryingStarts: [], failures: [] };
   expect(await reportedDrain(async () => ran)).toEqual(ran);
 });
 
@@ -82,6 +85,7 @@ test('a refused start is reported with its retry, and only the other failures of
   const report = (rest: { error: unknown }[]) =>
     queuedStartDrainOf({
       hostIds: ['a'],
+      retryingStarts: [],
       refusedStarts: [start],
       failures: [{ hostId: 'a', error: new ResourceStartDrainError([refusal, ...rest]) }],
     });
@@ -99,6 +103,7 @@ test('undrained hosts are the waiting hosts a drain neither drained nor failed, 
   const drain = {
     hostIds: ['drained'],
     refusedStarts: [],
+    retryingStarts: [],
     failures: [{ hostId: 'failed', error: 'x' }, { error: 'y' }],
   };
   expect(undrainedHosts(['drained', 'other', 'failed', 'other', 'last'], drain)).toEqual([

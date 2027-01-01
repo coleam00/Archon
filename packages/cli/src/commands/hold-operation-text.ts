@@ -43,13 +43,14 @@ function allowLine(allow: HoldAllow): string {
 
 /**
  * What a withdrawal or allow left and started: the hosts the drain after it drained, each start it
- * refused and each drain that failed with what to run, the hosts it did not cover, and each start still held.
+ * refused or put back to be prepared again and each drain that failed with what to run, the hosts it did not cover, and each start still held.
  */
 function openedLines(
   result: {
     stillHeld: readonly HeldStart[];
     drainedHosts: readonly string[];
     refusedStarts: readonly QueuedStartDrain['refusedStarts'][number][];
+    retryingStarts: readonly QueuedStartDrain['retryingStarts'][number][];
     failures: readonly QueuedStartDrain['failures'][number][];
     undrainedHosts: readonly string[];
   },
