@@ -30,9 +30,11 @@ import {
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
   scheduledJob,
+  scheduledJobEnvironment,
   SCHEDULE_KEY_ENV,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
+  type ScheduledJob,
 } from './native-schedule';
 import { shellWord } from '@archon/paths/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
@@ -118,6 +120,54 @@ describe('scheduledJob', () => {
     });
     expect(scheduledJob(windows, 'win32').label).toBe(LABEL);
     expect(() => scheduledJob(windows, 'linux')).toThrow('must be an absolute path');
+  });
+});
+
+describe('scheduledJobEnvironment', () => {
+  const envNames = (job: ScheduledJob): string[] =>
+    Object.keys(scheduledJobEnvironment(job)).sort();
+  const launchdEnvNames = (job: ScheduledJob): string[] => {
+    const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(
+      renderMacosLaunchAgent(job)
+    )?.[1];
+    return [...(dict ?? '').matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]).sort();
+  };
+  const systemdEnvNames = (job: ScheduledJob): string[] =>
+    renderSystemdUnits(job)
+      .service.split('\n')
+      .filter(line => line.startsWith('Environment='))
+      .map(line => /^Environment="([^=]+)=/.exec(line)?.[1] ?? '')
+      .sort();
+  const taskEnvNames = (job: ScheduledJob): string[] =>
+    renderTaskWrapper(job)
+      .split('\r\n')
+      .filter(line => line.startsWith('set '))
+      .map(line => /^set "([^=]+)=/.exec(line)?.[1] ?? '')
+      .sort();
+  const windowsConfig = (overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleConfig =>
+    config({
+      programArguments: ['C:\\Program Files\\archon\\archon.exe', 'trigger', 'fire'],
+      workingDirectory: 'C:\\Users\\me\\Project',
+      archonHome: 'C:\\Users\\me\\.archon',
+      path: 'C:\\Users\\me\\.bun\\bin;C:\\Windows\\System32',
+      ...overrides,
+    });
+
+  it('declares the environment once and every backend renders exactly those variables', () => {
+    const keyed = scheduledJob(config({ keyed: true }), 'darwin');
+    expect(envNames(keyed)).toEqual(['ARCHON_HOME', 'ARCHON_SCHEDULE_KEY', 'PATH']);
+    expect(launchdEnvNames(keyed)).toEqual(envNames(keyed));
+    expect(systemdEnvNames(keyed)).toEqual(envNames(keyed));
+    const keyedWindows = scheduledJob(windowsConfig({ keyed: true }), 'win32');
+    expect(taskEnvNames(keyedWindows)).toEqual(envNames(keyedWindows));
+    expect(envNames(keyedWindows)).toEqual(envNames(keyed));
+
+    const unkeyed = scheduledJob(config(), 'darwin');
+    expect(envNames(unkeyed)).toEqual(['ARCHON_HOME', 'PATH']);
+    expect(launchdEnvNames(unkeyed)).toEqual(envNames(unkeyed));
+    expect(systemdEnvNames(unkeyed)).toEqual(envNames(unkeyed));
+    const unkeyedWindows = scheduledJob(windowsConfig(), 'win32');
+    expect(taskEnvNames(unkeyedWindows)).toEqual(envNames(unkeyedWindows));
   });
 });
 
