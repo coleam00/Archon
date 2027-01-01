@@ -110,6 +110,7 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
       'type Query = (sql: string) => unknown;',
       'declare function getDatabase(): { query: Query; withTransaction(run: (query: Query) => unknown, options?: { readOnly: boolean }): unknown };',
       'const TABLE = "notes";',
+      "export const addNote = () => getDatabase().query('INSERT INTO notes (id) VALUES (1)');",
       'export const removeNote = () => getDatabase().query(`DELETE FROM ${TABLE}`);',
       'function saveNote(query: Query) { return query(`UPDATE ${TABLE} SET seen = 1`); }',
       'export const markNote = () => getDatabase().withTransaction(saveNote);',
@@ -228,7 +229,7 @@ describe('surface sites', () => {
 
   test('a database write no writer wraps fails on every surface; a read does not', () => {
     const reach = (from: string) =>
-      `import { removeNote, markNote, lockNote, listNotes } from '${from}'; export const x = [removeNote, markNote, lockNote, listNotes];`;
+      `import { addNote, removeNote, markNote, lockNote, listNotes } from '${from}'; export const x = [addNote, removeNote, markNote, lockNote, listNotes];`;
     const files = {
       'packages/cli/src/commands/notes.ts': reach(NOTES),
       'packages/core/src/orchestrator/notes.ts': reach('../db/notes'),
@@ -238,7 +239,7 @@ describe('surface sites', () => {
     const { root, layout } = fixture(files);
     const { sites } = findSurfaceSites(root, layout);
     expect(sites.map(site => [site.file, site.rule, site.names]).sort()).toEqual(
-      Object.keys(files).map(file => [file, 'write', ['removeNote', 'markNote']])
+      Object.keys(files).map(file => [file, 'write', ['addNote', 'removeNote', 'markNote']])
     );
   });
 
