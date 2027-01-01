@@ -62,7 +62,7 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 
 ### What a retried agent finds
 
-When only the output did not fit its format, the work is done: the checkout stays as the try left it, with its commits and files. The next try is told that the work is there and that only the answer did not fit. The rest of this section is about a try that was interrupted.
+When only the output did not fit its format, the work is done: the checkout stays as the try left it, with its commits and files. The next try is told that the work is there and that only the answer did not fit. The rest of this section is about a try that was interrupted, except that new branches are named to the next try in both cases.
 
 In a worktree that Archon made for the run, a retried agent node or `loop` round starts from the checkout the first try started from, or from what the last try with a wrong format left: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
 
@@ -72,6 +72,8 @@ git branch -D archon/recovered/<run>-<node>-<id>   # delete it
 ```
 
 Archon never pushes or deletes such a branch. It can hold files that were not committed before, so look before you push one.
+
+A branch the interrupted try made itself stays too. In a worktree Archon made for the run and that no other run uses, the next try is told the names of the local branches that appeared since the first try started, so it can look at one before it reuses the name. Worktrees share branches and Archon cannot tell who made one, so it neither moves nor deletes them.
 
 The checkout stays as the interrupted try left it, and the same places say why, when:
 

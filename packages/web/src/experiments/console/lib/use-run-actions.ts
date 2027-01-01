@@ -5,7 +5,7 @@ import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
 import { runChanged } from './changes';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
-import { restartName, whoseRestart, type RunRepair } from './run-repair';
+import { openStartName, whoseRestart, type RunRepair } from './run-repair';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
@@ -25,14 +25,14 @@ async function leftRestart(runId: string): Promise<string> {
     return ` The console could not check whether a restart of it is open; one that is keeps running. (${errorDetail(e)})`;
   }
   if (open === undefined) return '';
-  const restart = restartName(open);
+  const restart = openStartName(open);
   return open.withdrawCommand === undefined
     ? ` Its restart ${restart} keeps running.`
     : ` Its restart (${restart}) still waits to start and will run. To drop it: ${open.withdrawCommand}`;
 }
 
 /**
- * Throws when something already does the failed run's work again, or nothing of it is left to do,
+ * Throws when something already does the failed run's work again or waits to, or nothing of it is left to do,
  * since a resume or a restart would do, and pay for, the work twice. Read at the click for the
  * reason `leftRestart` gives. A failed read refuses as well: unlike an abandon, both can wait until
  * the console knows. A restart of a run whose own restart is open passes: the server answers it
@@ -58,7 +58,9 @@ async function refuseNeedlessRepeat(action: 'resume' | 'restart', runId: string)
 function besideRepair(runId: string, repair: RunRepair): string {
   if (repair.by === 'run')
     return `Run ${repair.runId} is already doing this run's work again, and both would have done it.`;
-  const restart = `${whoseRestart(runId, repair)} (${restartName(repair.restart)})`;
+  if (repair.by === 'start')
+    return `A superseding start (${openStartName(repair.start)}) waits to start, and both would have done this run's work.`;
+  const restart = `${whoseRestart(runId, repair)} (${openStartName(repair.restart)})`;
   return repair.restart.withdrawCommand === undefined
     ? `${restart} is already doing this run's work again, and both would have done it.`
     : `${restart} is open and waits to start, and both would have done this run's work.`;

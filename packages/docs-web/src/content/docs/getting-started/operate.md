@@ -84,7 +84,7 @@ A failed run on an item is listed as `stopped`, or as `run_failed` when it only 
 - You abandon the failed run.
 - The item merges, or you end it with `archon item end`. The failure stays closed when work starts on the item again. A run that failed at launch usually stays listed.
 
-A question or a wait on the item does not hide the failure. While a restart or resume of the run waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw the restart, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
+A question or a wait on the item does not hide the failure. While a restart or resume of the run, or a run on the item that `--supersedes` it, waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw what was to repair it, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
 
 ### When a failure on no item closes
 
@@ -93,7 +93,7 @@ A failed run on no item stays listed until the same work completes later, or you
 - **A [timer](/guides/triggers/#what-a-timer-needs), or a rule with a [`clock`](/guides/triggers/#at-a-time-of-day) or an [`attention`](/guides/triggers/#when-something-needs-someone):** every run of that timer or rule. Its failures are one entry, which says how often it failed and since when, and shows the newest failure. The timer's next run that completes closes it. A run that only started closes nothing. Abandoning the run that the entry names closes every failure in it, and the next one that fails opens a new entry.
 - **Anything else,** such as a message, a command or another run: only that run. Each failure is an entry of its own, and no other run of the workflow closes it. Its resume, its restart or a run that `--supersedes` it does, once that completes. A run that `--adopt`s it does not.
 
-While a restart or resume waits or runs, the failure it repairs is not listed. If you cancel or withdraw the restart, it is listed again. Deleting old runs brings no closed failure back.
+While a restart, a resume or a run that `--supersedes` the failed one waits or runs, the failure is not listed. If you cancel or withdraw what was to repair it, it is listed again. Deleting old runs brings no closed failure back.
 
 ### Processes a run left running
 

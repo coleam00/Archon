@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { shortRunId } from '../lib/format';
 import { continuePath, rerunPath } from '../lib/rerun';
-import { restartName, whoseRestart } from '../lib/run-repair';
+import { openStartName, whoseRestart } from '../lib/run-repair';
 import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
 import { TextLines } from './AttentionEntryList';
@@ -34,10 +34,10 @@ interface RunActionBarProps {
  *   failed    → Resume · Abandon · Re-run. A run the server says cannot be resumed
  *               (`resumeRefusal`) has no Resume: its page says why and the way on in the server's
  *               words, and has Restart there when that is the way on (`refusedResume`). Nor is
- *               there a Resume while something does the run's work again (`repair`): a run that
- *               supersedes it, or an open restart of it or of a run of the same failure. The bar
- *               names that run or restart, with the command to withdraw a restart that waits.
- *               Resume returns once that run fails or is cancelled, or the restart is withdrawn.
+ *               there a Resume while something does the run's work again or waits to (`repair`):
+ *               a run or start that supersedes it, or an open restart, of it or of a run of the
+ *               same failure. The bar names it, with the command to withdraw one that waits.
+ *               Resume returns once that run fails or is cancelled, or what waits is withdrawn.
  *               Once nothing is left to do for the failure (`failureClosed`), the bar says so in
  *               the server's words and has no Resume
  *   completed → Re-run when the run has a project
@@ -130,7 +130,7 @@ function offersResume(run: Run): boolean {
   );
 }
 
-/** What does a failed run's work again now, and how to drop a restart that still waits. */
+/** What does a failed run's work again, and how to drop a start or restart that still waits. */
 function RepairNote({ run: { id, repair } }: RunActionBarProps): ReactElement | null {
   if (!repair) return null;
   return (
@@ -139,19 +139,23 @@ function RepairNote({ run: { id, repair } }: RunActionBarProps): ReactElement | 
         <>
           Run <RepairingRun runId={repair.runId} /> is doing this run&apos;s work again.
         </>
+      ) : repair.by === 'start' ? (
+        <WaitingNote
+          what="A superseding start"
+          name={openStartName(repair.start)}
+          withdrawCommand={repair.start.withdrawCommand}
+        />
       ) : repair.restart.withdrawCommand !== undefined ? (
-        // Not a link: no run has a queued restart's id until its start is admitted.
-        <>
-          {whoseRestart(id, repair)} (
-          <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>)
-          waits to start. To drop it:{' '}
-          <span className="select-text break-all font-mono">{repair.restart.withdrawCommand}</span>
-        </>
+        <WaitingNote
+          what={whoseRestart(id, repair)}
+          name={openStartName(repair.restart)}
+          withdrawCommand={repair.restart.withdrawCommand}
+        />
       ) : (
         <>
           {whoseRestart(id, repair)},{' '}
           {repair.restart.runId === null ? (
-            <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>
+            <span className="select-text break-all font-mono">{openStartName(repair.restart)}</span>
           ) : (
             <RepairingRun runId={repair.restart.runId} />
           )}
@@ -159,6 +163,17 @@ function RepairNote({ run: { id, repair } }: RunActionBarProps): ReactElement | 
         </>
       )}
     </p>
+  );
+}
+
+/** Names a start without a link: no run has its id until it is admitted. */
+function WaitingNote(start: { what: string; name: string; withdrawCommand: string }): ReactElement {
+  return (
+    <>
+      {start.what} (<span className="select-text break-all font-mono">{start.name}</span>) waits to
+      start. To drop it:{' '}
+      <span className="select-text break-all font-mono">{start.withdrawCommand}</span>
+    </>
   );
 }
 
