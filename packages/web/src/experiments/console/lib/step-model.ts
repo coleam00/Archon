@@ -1,4 +1,4 @@
-import type { StepBinding } from '../primitives/event';
+import type { StepBinding } from '../primitives/node-execution';
 import type { Run } from '../primitives/run';
 
 export type RunStep = NonNullable<Run['progress']>['steps'][number];

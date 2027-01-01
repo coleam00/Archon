@@ -1,7 +1,7 @@
 import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
-import type { Reported, TokenUsage } from './event';
+import type { Reported, TokenUsage } from './node-execution';
 
 /** The outcome the server says to show: `succeeded` or `failed` for the boolean form, or a named one. */
 export type RunOutcome = components['schemas']['WorkflowRun']['displayed_outcome'];

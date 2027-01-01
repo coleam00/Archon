@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
-import type { NodeRun, StepBinding } from '../primitives/event';
+import type { NodeRun } from '../primitives/event';
+import type { StepBinding } from '../primitives/node-execution';
 import {
   formatElapsed,
   formatExactTokens,
