@@ -165,13 +165,18 @@ async function installedArrows(
     // about this pack is shown with the problem `trigger check` gives it, not hidden.
     const missing = await missingCheckout(file, deps.isKnownUser);
     if (missing !== null) {
-      installed.push({ ...entry, startsStep: true, problems: missing.problems });
+      installed.push({
+        ...entry,
+        startsStep: true,
+        problems: missing.map(({ problem }) => problem),
+      });
       continue;
     }
     const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;
     if (launches !== project) continue;
     // The binding check: a binding with a problem refuses its own starts.
-    const { problems, startsStep } = await onBindingCheck(file, deps);
+    const { refusals, startsStep } = await onBindingCheck(file, deps);
+    const problems = refusals.map(({ problem }) => problem);
     installed.push({ ...entry, startsStep: !readsRole || startsStep, problems });
   }
   return { arrows: installed, unread };
