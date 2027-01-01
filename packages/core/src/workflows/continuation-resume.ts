@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
@@ -738,6 +739,9 @@ async function recordGiveUp(
   } catch (error) {
     // The host still stops resuming it; only the record attention reads is missing.
     log.error({ err: error, runId }, 'workflow_continuation_give_up_record_failed');
+    tellOperator(
+      `That run ${runId} is no longer resumed by itself could not be recorded: ${(error as Error).message}`
+    );
   }
 }
 

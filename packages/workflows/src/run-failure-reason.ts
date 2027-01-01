@@ -1,4 +1,5 @@
 /** Why a run failed, in short: the one order the attention queue and the ended-run list read. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
@@ -22,6 +23,7 @@ export function readTerminalRecord(
       { err: err as Error, runId: run.id },
       'workflow.run_terminal_record_unreadable'
     );
+    tellOperator(`How run ${run.id} ended could not be read: ${(err as Error).message}`);
     return null;
   }
 }

@@ -2,6 +2,7 @@
  * What `workflow status` needs: the project it resolves to, the active runs (`readRunList`, the
  * read behind `workflow runs`), and the two views of them. Text and JSON come from the same read.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { lostRunOf } from '@archon/core/services/run-attention-watch';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
@@ -44,12 +45,10 @@ export async function resolveStatusCodebase(
   cwd: string,
   all: boolean | undefined
 ) {
+  const inherited = await inheritedWorkflowCodebase(host, all);
+  if (inherited !== undefined || all) return inherited;
   try {
-    const codebase = await inheritedWorkflowCodebase(host, all);
-    if (codebase === undefined && !all) {
-      return await findCodebaseForCheckoutPath(cwd, host.records.codebases);
-    }
-    return codebase;
+    return await findCodebaseForCheckoutPath(cwd, host.records.codebases);
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, cwd }, 'cli.workflow_status_codebase_lookup_failed');
@@ -118,6 +117,7 @@ async function ownerText(
     return `${owner} — ${waits}${ownerLostMovesText(lost)}`;
   } catch (error) {
     getLog().warn({ err: error, runId: run.id }, 'cli.workflow_status_lost_run_unreadable');
+    tellOperator(`Could not read which run ${run.id} waits on: ${(error as Error).message}`);
     return owner;
   }
 }

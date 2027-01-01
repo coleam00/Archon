@@ -6,6 +6,7 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   executionUserIdOf,
   requireStartActor,
@@ -187,6 +188,7 @@ export async function handleMessage(
             { err, errorType: err.constructor.name, conversationId },
             'orchestrator.user_message_persist_failed'
           );
+          tellOperator(`Your message was not saved to the conversation: ${err.message}`);
         });
     }
 
@@ -203,6 +205,8 @@ export async function handleMessage(
         { errorCount: workflowErrors.length, errors: workflowErrors },
         'workflow.discovery_errors_present'
       );
+      for (const { filename, error } of workflowErrors)
+        tellOperator(`Workflow ${filename} did not load, so chat cannot start it: ${error}`);
     }
 
     await reportWorkspaceSync(platform, conversationId, discovery);
@@ -351,6 +355,9 @@ async function reportSourceWork(
         { err: err as Error, conversationId, codebaseId: conversation.codebase_id },
         'orchestrator.post_message_reminder_failed'
       );
+      tellOperator(
+        `Whether the project holds unpushed work could not be checked: ${(err as Error).message}`
+      );
     }
   }
 }
@@ -418,6 +425,9 @@ async function resolveChatCwd(
       getLog().warn(
         { codebaseId: conversation.codebase_id },
         'orchestrator.scoped_codebase_not_found'
+      );
+      tellOperator(
+        `This conversation's project ${conversation.codebase_id} is no longer registered, so the chat runs in the workspaces directory.`
       );
     }
     cwd = await ensureArchonWorkspacesPath();

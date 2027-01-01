@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { IPlatformAdapter, Conversation, Codebase, AttachedFile } from '../types';
 import { ConversationNotFoundError } from '../types';
 import * as db from '../db/conversations';
@@ -89,6 +90,9 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, errorType: err.constructor.name }, 'global_workflow_discovery_failed');
+    tellOperator(
+      `The install's workflows could not be listed, so chat cannot start them: ${err.message}`
+    );
   }
 
   if (conversation.codebase_id) {
@@ -96,6 +100,9 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
       codebase = await codebaseDb.getCodebase(conversation.codebase_id);
     } catch (error) {
       getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+      tellOperator(
+        `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+      );
     }
   }
   if (codebase) {
@@ -117,6 +124,9 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
         allErrors.push(...repoResult.errors);
       } catch (error) {
         getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+        tellOperator(
+          `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+        );
       }
     }
   }
@@ -161,6 +171,9 @@ async function repositorySourceRoots(
     sourceRoot = await resolveWorkflowSourceRoot(cwd);
   } catch (error) {
     getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+    tellOperator(
+      `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+    );
     return undefined;
   }
   return sourceRoot === undefined
@@ -208,6 +221,7 @@ async function syncCodebaseBeforeDiscovery(
       const error = err as Error;
       syncError = error.message;
       getLog().warn({ err: error, codebaseId: codebase.id }, 'workspace.sync_failed');
+      tellOperator(`The project could not be brought up to date with its remote: ${error.message}`);
     }
   }
   return { syncResult, syncError, remote };
@@ -273,6 +287,9 @@ export async function loadWorkflowResultContext(
     getLog().warn(
       { err: error as Error, conversationId },
       'orchestrator.workflow_context_fetch_failed'
+    );
+    tellOperator(
+      `The results of earlier runs could not be read, so the assistant does not see them: ${(error as Error).message}`
     );
     // Non-critical — continue without context
   }

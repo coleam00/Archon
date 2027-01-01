@@ -67,7 +67,8 @@ function releaseCommand(project: string): string {
   return `archon ${operatorDeclarations.trackerRelease.cli.command.join(' ')} --project ${project}`;
 }
 
-function reportLines(report: TrackerPassReport): string {
+/** One project's pass as text lines, for `tracker sync` and the pass at a command's end. */
+export function reportLines(report: TrackerPassReport): string {
   const { project } = report;
   switch (report.outcome) {
     case 'scanned':

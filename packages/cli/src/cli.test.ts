@@ -43,7 +43,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
-import { shouldShowUpdateNotice } from './run-cli';
+import { commandLogLevel, shouldShowUpdateNotice } from './run-cli';
 import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
 import { flagsIn } from './help-table/options';
@@ -2559,6 +2559,65 @@ describe('number flag refusals', () => {
   }
 });
 
+describe('log level of an invocation', () => {
+  type Case = Partial<Parameters<typeof commandLogLevel>[0]>;
+  const level = (input: Case) =>
+    commandLogLevel({
+      path: 'workflow list',
+      values: {},
+      explicit: undefined,
+      scheduled: false,
+      ...input,
+    });
+
+  it.each<[Case, string]>([
+    [{}, 'silent'],
+    [{ path: undefined }, 'silent'],
+    [{ path: 'workflow attention' }, 'silent'],
+    [{ path: 'workflow wake schedule status' }, 'silent'],
+    [{ path: 'serve' }, 'info'],
+    [{ path: 'serve', values: { 'download-only': true } }, 'silent'],
+    [{ path: 'workflow attention --watch' }, 'warn'],
+    [{ path: 'workflow wake' }, 'warn'],
+    [{ path: 'workflow signal' }, 'warn'],
+    [{ path: 'start execute' }, 'warn'],
+    [{ path: 'workflow run --internal-resume-run' }, 'warn'],
+    [{ path: 'trigger fire', scheduled: true }, 'warn'],
+    [{ values: { json: true }, explicit: 'debug' }, 'silent'],
+    [{ path: 'workflow wake', values: { json: true, watch: true } }, 'silent'],
+    [{ path: 'workflow logs', explicit: 'debug' }, 'silent'],
+    [{ values: { verbose: true } }, 'debug'],
+    [{ explicit: 'info' }, 'info'],
+    [{ path: 'start execute', explicit: 'error' }, 'error'],
+    [{ values: { quiet: true } }, 'silent'],
+    [{ values: { quiet: true }, explicit: 'info' }, 'warn'],
+    [{ values: { quiet: true }, explicit: 'error' }, 'error'],
+    [{ path: 'serve', values: { quiet: true } }, 'warn'],
+  ])('%j logs at %s', (input, expected) => {
+    expect(level(input)).toBe(expected as ReturnType<typeof commandLogLevel>);
+  });
+
+  it('a failed command prints its error alone, and its records with LOG_LEVEL', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-cli-failure-'));
+    try {
+      const fail = (logLevel: string) =>
+        captureCli(['ai', 'tier', 'set', 'small', 'claude', 'haiku', '--scope', 'install'], {
+          ARCHON_HOME: home,
+          LOG_LEVEL: logLevel,
+        });
+      // The command refuses to write a config that would not load.
+      writeFileSync(join(home, 'config.yaml'), 'assistants:\n  claude: 5\n');
+      const failed = await fail('');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr.trim().split('\n')).toHaveLength(1);
+      expect(failed.stderr).not.toContain('"level"');
+      expect((await fail('info')).stderr).toContain('"level":50');
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+});
+
 describe('log output channel (#3444)', () => {
   // The contract is the split between the process's stdout and stderr, so the
   // CLI runs as a subprocess.
@@ -2568,7 +2627,7 @@ describe('log output channel (#3444)', () => {
       .filter(line => line.startsWith('{"level"'))
       .map(line => JSON.parse(line) as Record<string, unknown>);
 
-  it('keeps log records off stdout and records below warn out of a default listing', async () => {
+  it('prints a warning in place of its record, and the record with LOG_LEVEL', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-log-channel-'));
     const repo = join(root, 'repo');
     const workflows = join(repo, '.archon', 'workflows');
@@ -2585,13 +2644,13 @@ describe('log output channel (#3444)', () => {
       join(workflows, 'typo.yaml'),
       'name: typo\ndescription: Has a typo.\nnodes:\n  - id: b\n    bash: echo b\n    contxt: fresh\n'
     );
-    // A problem only the log reports: it must stay visible, on stderr.
+    // A problem no result carries: the operator must still hear of it, on stderr.
     writeFileSync(
       join(workflows, 'bad-tags.yaml'),
       'name: bad-tags\ndescription: Bad tags.\ntags: nope\nnodes:\n  - id: c\n    bash: echo c\n'
     );
-    const run = (args: string[]): { status: number | null; stdout: string; stderr: string } =>
-      spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+    const list = (logLevel: string): { status: number | null; stdout: string; stderr: string } =>
+      spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'list', 'listed', '--full'], {
         cwd: repo,
         encoding: 'utf8',
         env: {
@@ -2599,17 +2658,20 @@ describe('log output channel (#3444)', () => {
           ARCHON_HOME: join(root, 'home'),
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
-          LOG_LEVEL: '',
+          LOG_LEVEL: logLevel,
         },
       });
 
     try {
-      const listed = run(['workflow', 'list', 'listed', '--full']);
+      const listed = list('');
       expect(listed.status).toBe(0);
       expect(listed.stdout).toContain('The listed workflow.');
-      expect(logRecords(listed.stdout)).toEqual([]);
+      expect(logRecords(listed.stdout + listed.stderr)).toEqual([]);
+      expect(listed.stderr).toContain('bad-tags.yaml');
+      const logged = list('warn');
+      expect(logRecords(logged.stdout)).toEqual([]);
       // bad-tags.yaml warns; typo.yaml's unknown key logs only at debug.
-      const records = logRecords(listed.stderr);
+      const records = logRecords(logged.stderr);
       expect(records.length).toBeGreaterThan(0);
       expect(records.every(r => Number(r.level) >= 40)).toBe(true);
     } finally {

@@ -2,6 +2,7 @@
  * Git's global safe.directory list: adding a path only when git would refuse it
  * on ownership, and removing an entry Archon added once its folder is gone.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { existsSync } from 'fs';
 import {
   appendFile,
@@ -90,6 +91,9 @@ async function editSafeDirectory(
         await unlink(lockPath);
       } catch (err) {
         getLog().error({ err, lockPath }, 'safe_directory_lock_cleanup_failed');
+        tellOperator(
+          `Git's config lock could not be removed, so Git may refuse to change its config. Delete ${lockPath}: ${(err as Error).message}`
+        );
       }
     }
   }

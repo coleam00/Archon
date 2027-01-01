@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
@@ -445,11 +446,17 @@ async function warnDeprecatedRepoDefaults(
         { count: oldDefaults.length, repoDefaultsPath, hint: `rm -rf "${repoDefaultsPath}"` },
         'deprecated_workflow_defaults_found'
       );
+      tellOperator(
+        `${repoDefaultsPath} holds copies of old bundled workflows, which are no longer read. Remove it: rm -rf "${repoDefaultsPath}"`
+      );
     }
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {
       getLog().warn({ err, repoDefaultsPath }, 'deprecated_defaults_check_failed');
+      tellOperator(
+        `${repoDefaultsPath} could not be checked for old bundled workflows: ${err.message}`
+      );
     }
     // ENOENT (not found) is expected - no defaults folder exists
   }

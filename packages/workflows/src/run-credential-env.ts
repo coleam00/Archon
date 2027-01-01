@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
@@ -321,6 +322,7 @@ export async function resolveUserGithubIdentity(
       userToken = await deps.getUserGithubToken(userId);
     } catch (err) {
       getLog().warn({ err: err as Error, userId }, 'workflow.user_github_token_resolve_failed');
+      tellOperator(`Your GitHub connection could not be read: ${(err as Error).message}`);
     }
   }
   return resolveGithubTokenOverrides(perUserEnabled, userId, userToken);

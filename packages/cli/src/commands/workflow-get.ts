@@ -2,6 +2,7 @@
  * `archon workflow get`: the CLI's part in the `runGet` operation (a short id, and the run as
  * text), and its one mode outside the operation, `--events --json`.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { runGetOperationEntries } from '@archon/core/operations/run-get-operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isFullRunId } from '@archon/core/workflows/run-id';
@@ -67,12 +68,14 @@ async function fullRunId(host: CliReaders, runId: string, cwd: string): Promise<
 async function textFact<T>(
   run: WorkflowRun,
   event: string,
+  what: string,
   read: () => Promise<T>
 ): Promise<T | undefined> {
   try {
     return await read();
   } catch (error) {
     getLog().warn({ err: error as Error, runId: run.id }, event);
+    tellOperator(`Could not read ${what} of run ${run.id}: ${(error as Error).message}`);
     return undefined;
   }
 }
@@ -89,11 +92,17 @@ export const runGetHost = (
     if (read.kind === 'missing') throw new Error('A missing run has no text');
     if (read.kind === 'start') return waitingStartLines(read.start).join('\n');
     const { run } = read.read;
-    const transcriptPath = await textFact(run, 'cli.workflow_get_transcript_failed', () =>
-      resolveRunTranscriptPath(host, run)
+    const transcriptPath = await textFact(
+      run,
+      'cli.workflow_get_transcript_failed',
+      'where the transcript is',
+      () => resolveRunTranscriptPath(host, run)
     );
-    const artifacts = await textFact(run, 'cli.workflow_get_leave_behind_failed', () =>
-      readLeftArtifacts(host, run)
+    const artifacts = await textFact(
+      run,
+      'cli.workflow_get_leave_behind_failed',
+      'the artifacts',
+      () => readLeftArtifacts(host, run)
     );
     return runDetailLines(read, {
       transcriptPath: transcriptPath ?? null,

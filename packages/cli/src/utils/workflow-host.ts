@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
@@ -293,11 +294,17 @@ async function handOffToInstalledEngine(
         { err: error as Error, workflowRunId: runId, hostId },
         'run_end_drain.installed_engine_spawn_failed'
       );
+      tellOperator(
+        `The starts waiting for run ${runId} to end were not started on host ${hostId}: ${(error as Error).message}`
+      );
       // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
       await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
         log.error(
           { err: recordError as Error, workflowRunId: runId, hostId },
           'resource_start.drain_record_failed'
+        );
+        tellOperator(
+          `That failure on host ${hostId} could not be recorded: ${(recordError as Error).message}`
         );
       });
     }

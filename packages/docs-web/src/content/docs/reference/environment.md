@@ -39,7 +39,7 @@ A repository's `.archon/.env` may not set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, 
 | `DATABASE_URL` | PostgreSQL instead of SQLite |
 | `ARCHON_USER_ID` | Your name on what you start and record. Default `$USER` |
 | `DEFAULT_AI_ASSISTANT` | The provider when no config file names one |
-| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`. Default `info` for the server, `warn` for other commands |
+| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`. Default `info` for the server, and `warn` for what keeps running (a watch, a wake, the process of a run) and for scheduled jobs. Other commands write no log records without it or `--verbose` |
 | `ARCHON_BASH_PATH` | The `bash` for bash nodes. Set it on Windows when Git Bash is not in a usual place |
 | `ARCHON_TRIGGER_HOST` | The host name rules run under. Set a fixed one for containers whose home is not on a volume |
 | `STALE_THRESHOLD_DAYS` | Days until an idle worktree may be cleaned up. Default 14 |

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { ProviderCapabilities, SendQueryOptions } from '@archon/providers/types';
 import {
   getProviderCapabilities,
@@ -67,6 +68,11 @@ export function applyPresetToRequestOptions(
       decision.reason === 'unsupported'
         ? 'orchestrator.preset_effort_unsupported'
         : 'orchestrator.preset_effort_unknown'
+    );
+    tellOperator(
+      decision.reason === 'unsupported'
+        ? `${provider} has no effort setting, so effort '${preset.effort}' is ignored.`
+        : `Effort '${preset.effort}' is not one ${provider} knows, so it is ignored.`
     );
     return;
   }
@@ -454,6 +460,9 @@ export async function prepareChatTurnRequest(
   }).length;
   if (envVarCount > 0 && !caps.envInjection) {
     getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
+    tellOperator(
+      `${providerKey} cannot receive environment variables, so the ${String(envVarCount)} configured ones are not passed.`
+    );
   }
   if (chatRequest.preset) {
     applyPresetToRequestOptions(providerKey, chatRequest.preset, requestOptions);
@@ -598,6 +607,9 @@ async function loadChatCodebaseEnv(codebaseId: string | null): Promise<Record<st
       dbEnvVars = await getCodebaseEnvVars(codebaseId);
     } catch (error) {
       getLog().warn({ err: error as Error, codebaseId }, 'codebase_env_vars_load_failed');
+      tellOperator(
+        `The project's stored variables could not be read, so this turn runs without them: ${(error as Error).message}`
+      );
     }
   }
   return dbEnvVars;

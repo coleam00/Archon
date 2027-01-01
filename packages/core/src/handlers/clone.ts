@@ -2,6 +2,7 @@
  * Standalone repository clone/register logic.
  * Extracted from command-handler.ts for reuse by REST endpoints.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   codebaseSourceSchema,
   type CodebaseSource,
@@ -155,6 +156,7 @@ export async function validateBaseBranch(
       { path, remote, evidence: result.evidence },
       'registration.base_branch_remote_unavailable'
     );
+    tellOperator(`Git could not read remote '${remote}': ${result.evidence}`);
     // Git's evidence can hold a URL with credentials, so it stays in the log.
     return {
       kind: 'remote_unavailable',
@@ -204,6 +206,7 @@ export async function inspectProjectBaseBranch(
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');
+    tellOperator(`Git could not read the remote's default branch: ${result.evidence}`);
     return { kind: 'repo', defaultBranch: null, reason: 'remote_unavailable' };
   }
   return {

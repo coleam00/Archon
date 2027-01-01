@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
@@ -242,6 +243,9 @@ async function bindingProject(cwd: string): Promise<Codebase | null> {
   } catch (error) {
     // The start is still listed, with no project; the failure is in the log.
     getLog().warn({ err: error as Error, cwd }, 'binding_start.project_unresolved');
+    tellOperator(
+      `The project at ${cwd} could not be resolved, so its start is listed without one: ${(error as Error).message}`
+    );
     return null;
   }
 }
@@ -722,6 +726,7 @@ export function createWorkflowDeps(
                 { err: err as Error, userId },
                 'workflow_deps.user_token_resolve_failed'
               );
+              tellOperator(`Your GitHub connection could not be read: ${(err as Error).message}`);
               return undefined;
             }
           },

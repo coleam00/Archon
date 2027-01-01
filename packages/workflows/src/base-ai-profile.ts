@@ -3,6 +3,7 @@
  * file config, then the user's stored AI preferences, then the run's config layer. Run,
  * dry run, chat, validation and doctor all build it here.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import {
   ALIAS_NAME_RULE,
@@ -109,6 +110,11 @@ export async function readUserAiPrefs<Prefs extends UserAiPrefsLayer>(
     const refusal =
       error instanceof UserAiPrefsError ? error : new UserAiPrefsError('unreadable', error);
     log.warn({ err: refusal.cause }, 'workflow.user_ai_prefs_unusable');
+    tellOperator(
+      `Your stored AI settings could not be used: ${
+        refusal.cause instanceof Error ? refusal.cause.message : String(refusal.cause)
+      }`
+    );
     return refusal;
   }
 }

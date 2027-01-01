@@ -8,6 +8,7 @@
  * A merge of the landing branch into the change adds nothing to it, and a run on a checkout
  * another run left needs no base of its own: the merge base is a property of the commit.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { landingBranchRef } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -113,6 +114,9 @@ export async function measureChangeSize(
     return null;
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_failed');
+    tellOperator(
+      `The size of run ${run.id}'s change could not be measured: ${(error as Error).message}`
+    );
     return null;
   }
 }
@@ -137,6 +141,7 @@ export function readChangeSize(run: WorkflowRun): ChangeSize | null {
     return recordedChangeSize(run);
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_unreadable');
+    tellOperator(`The size of run ${run.id}'s change cannot be read: ${(error as Error).message}`);
     return null;
   }
 }

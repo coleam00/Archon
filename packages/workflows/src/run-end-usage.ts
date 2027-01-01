@@ -5,6 +5,7 @@
  * that end (`runEndUsageWrite`). The figures are the live reading's (`readRunEvidence`); nothing is summed
  * a second way.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { addUnreportedChildUsage, reportedChildUsage } from './dag/child-usage';
 import { unsettledChildNodes, type DagUsageFold } from './dag-usage-fold';
@@ -56,6 +57,9 @@ export async function readRunEndUsage(
     getLog().error(
       { errorName: error instanceof Error ? error.name : typeof error, runIds },
       'run_end_usage.read_failed'
+    );
+    tellOperator(
+      `What these runs used could not be read, so it is recorded as unknown: ${runIds.join(', ')}.`
     );
   }
   return usage;

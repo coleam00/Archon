@@ -1,4 +1,5 @@
 /** The GitHub App as a credential of forge calls a host makes outside a run. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { parseGitHubHost, resolveGitHubHost } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { GitHubAppForHost } from '@archon/forge/dispatch';
@@ -37,6 +38,9 @@ function tokenFailure(error: unknown, path: string): ForgeError {
     return { kind: 'authorization', message: error.message };
   if (error instanceof GitHubError) return error.detail;
   getLog().error({ err: error, repository: path }, 'github_auth.forge_token_failed');
+  tellOperator(
+    `No installation token for ${path}: ${error instanceof Error ? error.message : String(error)}`
+  );
   return {
     kind: 'process_failed',
     message: "could not get an installation token; Archon's log has the cause",

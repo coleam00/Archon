@@ -246,6 +246,9 @@
       "src/triggers/native-schedule.test.ts"
     ],
     [
+      "src/triggers/schedule-log.test.ts"
+    ],
+    [
       "src/triggers/windows-hidden-desktop.test.ts"
     ],
     [

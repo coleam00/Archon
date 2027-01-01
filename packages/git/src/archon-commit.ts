@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
@@ -81,6 +82,7 @@ export async function readArchonCommit(
     // checkout owned by another user, a corrupt repository). Callers still answer without
     // a commit; the warning is the only place the reason surfaces.
     getLog().warn({ err, sourceRoot }, 'archon_commit.read_failed');
+    tellOperator(`The commit Archon runs from could not be read: ${(err as Error).message}`);
     return undefined;
   }
 }

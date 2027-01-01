@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { existsSync, type Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -308,6 +309,9 @@ async function readableRemoteIdentity(
       },
       'registration.lookup_legacy_unavailable'
     );
+    tellOperator(
+      `The remote of project '${project.name}' at ${project.default_cwd} could not be read: ${(error instanceof Error ? error.message : String(error)).split('\n', 1)[0]}. Restore the checkout, or move the project: ${moveProjectRemedy(project.name)}.`
+    );
     return null;
   }
 }
@@ -428,6 +432,9 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
     createLogger('registration.remote').warn(
       { owners: owners.map(project => ({ name: project.name, path: project.default_cwd })) },
       'registration.remote_duplicate_owners'
+    );
+    tellOperator(
+      `Several projects are registered for one remote, and '${owners[0]?.name ?? ''}' is used: ${owners.map(project => `${project.name} (${project.default_cwd})`).join(', ')}.`
     );
   }
   return owners[0] ?? null;

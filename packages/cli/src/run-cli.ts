@@ -18,6 +18,7 @@ import {
   type RunFailedExit,
 } from './utils/exit-codes';
 import { trackerExit } from './utils/tracker-exit';
+import { writesScheduleLog } from './triggers/schedule-log';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
@@ -49,17 +50,18 @@ import {
 import {
   setLogDestination,
   setLogLevel,
-  getLogLevel,
   checkForUpdate,
   takeCachedUpdateNotice,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   shutdownTelemetry,
   captureArchonStarted,
-  isVerboseBoot,
+  getArchonHome,
   refreshCompiledInstallManifest,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { envLogLevel, type LogLevel } from '@archon/paths/logger';
+import { setOperatorOutput } from '@archon/paths/operator-warning';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 import { type CliCaller, OPERATOR_CALLER } from './utils/cli-caller';
 
@@ -114,6 +116,8 @@ export async function runCli(
   env: CliEnv,
   operations: CliOperations = operatorCliOperations
 ): Promise<number> {
+  // Until the output policy knows the command, and for the answers below that never reach it.
+  setLogLevel(envLogLevel() ?? 'silent');
   // Anonymous startup event (self-gates on opt-out, sent once per day). Emitted
   // before any early return so every invocation — including bare `archon`,
   // `--help`, and `--version` — can count; `serve` and detached run owners are counted
@@ -197,27 +201,80 @@ async function parseCliArgs(
 }
 
 /**
- * Commands default to warn: info records are engine internals that bury the
- * command's own output, even on stderr. `serve` is the exception: its logs are
- * its output, so they stay at info on stdout, as when the server runs directly.
+ * The command modes, as `modeOf` names them, whose process keeps its log records: each runs on,
+ * or executes a run in its own process, where the log is the only trace. `workflow wake` and
+ * `workflow signal` continue the run they wake. A scheduled job keeps them too
+ * (`writesScheduleLog`).
+ */
+const RECORD_KEEPING_MODES: readonly string[] = [
+  'serve',
+  'workflow attention --watch',
+  'workflow wake',
+  'workflow signal',
+  'start execute',
+  'workflow run --internal-resume-run',
+];
+
+/** What decides an invocation's log level: its mode's path, its flags and its surroundings. */
+interface LogLevelInput {
+  path: string | undefined;
+  values: Readonly<Record<string, unknown>>;
+  /** The level the operator set in LOG_LEVEL. */
+  explicit: LogLevel | undefined;
+  /** Whether a scheduler started this process, with its output in the job's log. */
+  scheduled: boolean;
+}
+
+/** Whether this process keeps its records; any other answers and ends. */
+function keepsRecords({ path, values, scheduled }: LogLevelInput): boolean {
+  if (path === 'serve' && values['download-only'] === true) return false;
+  return scheduled || (path !== undefined && RECORD_KEEPING_MODES.includes(path));
+}
+
+/**
+ * The level an invocation logs at. A command that answers and ends writes no records unless
+ * `--verbose` or LOG_LEVEL asks for them: a record before its answer reads as a crash.
+ */
+export function commandLogLevel(input: LogLevelInput): LogLevel {
+  const { path, values, explicit } = input;
+  const keeps = keepsRecords(input);
+  if (values.json || path === 'workflow logs') return 'silent';
+  if (values.quiet) {
+    if (explicit !== undefined)
+      return ['trace', 'debug', 'info'].includes(explicit) ? 'warn' : explicit;
+    return keeps ? 'warn' : 'silent';
+  }
+  if (values.verbose) return 'debug';
+  if (explicit !== undefined) return explicit;
+  if (!keeps) return 'silent';
+  return path === 'serve' ? 'info' : 'warn';
+}
+
+/**
+ * Applies `commandLogLevel`, and prints what a command that answers and ends would only have
+ * logged (`tellOperator`). `--json` is silent about it, and a process that keeps its records
+ * has it there.
  */
 function applyOutputPolicy(
-  values: Record<string, unknown>,
-  command: string | undefined,
-  subcommand: string | undefined
+  { values, positionals }: ParsedCliArgs,
+  { declarations }: CliOperations
 ): void {
-  const isServe = command === 'serve';
-  if (isServe) setLogDestination('stdout');
-  const suppressByDefault = !isServe && !values.verbose && !isVerboseBoot();
-  const rawTranscriptCommand = command === 'workflow' && subcommand === 'logs';
-  if (values.json || rawTranscriptCommand) {
-    setLogLevel('silent');
-  } else if (values.quiet || suppressByDefault) {
-    // Only ever quieter: an explicit LOG_LEVEL of error, fatal, or silent stays.
-    if (['trace', 'debug', 'info'].includes(getLogLevel())) setLogLevel('warn');
-  } else if (values.verbose) {
-    setLogLevel('debug');
-  }
+  const input: LogLevelInput = {
+    path: modeOf(positionals, values, declarations)?.path,
+    values,
+    explicit: envLogLevel(),
+    scheduled: writesScheduleLog(getArchonHome()),
+  };
+  // The server's logs are its output, as when it runs directly.
+  if (input.path === 'serve') setLogDestination('stdout');
+  setLogLevel(commandLogLevel(input));
+  setOperatorOutput(
+    values.json || keepsRecords(input)
+      ? undefined
+      : text => {
+          console.error(`Warning: ${text}`);
+        }
+  );
 }
 
 /**
@@ -255,7 +312,7 @@ async function runParsedCommand(
   const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
-  applyOutputPolicy(values, command, subcommand);
+  applyOutputPolicy({ values, positionals }, operations);
   refreshInstallManifest(args);
 
   // Before help, so `--help` on a word that names no command does not answer as if it did.

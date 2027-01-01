@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { lostRunOf, observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { DETACHED_RUN_STOP_HANDOFF_GRACE_MS } from '@archon/core/services/run-stop-bounds';
 import {
@@ -53,6 +54,9 @@ export function followOwner(host: {
     } catch (error) {
       // A failed read says nothing about the owner: the last answer stands until the next one.
       getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_owner_read_failed');
+      tellOperator(
+        `Could not read whether run ${run.id}'s process is alive, and will look again: ${(error as Error).message}`
+      );
     }
     return lost;
   };

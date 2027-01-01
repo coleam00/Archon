@@ -59,16 +59,22 @@ export interface Logger extends Record<Exclude<LogLevel, 'silent'>, LogMethod> {
   bindings(): Record<string, unknown>;
 }
 
-function isLogLevel(level: string): level is LogLevel {
+export function isLogLevel(level: string): level is LogLevel {
   return Object.hasOwn(LEVEL_VALUES, level);
 }
 
 const LEVEL_NAMES = Object.keys(LEVEL_VALUES).join(', ');
 
+/** The level LOG_LEVEL names; undefined when it is unset, empty or not a level. */
+export function envLogLevel(): LogLevel | undefined {
+  const level = process.env.LOG_LEVEL?.toLowerCase();
+  return level !== undefined && isLogLevel(level) ? level : undefined;
+}
+
 function getInitialLevel(): LogLevel {
-  const envLevel = process.env.LOG_LEVEL?.toLowerCase();
-  if (envLevel) {
-    if (isLogLevel(envLevel)) return envLevel;
+  const level = envLogLevel();
+  if (level !== undefined) return level;
+  if (process.env.LOG_LEVEL) {
     // Warn via console since the logger itself isn't configured yet
     console.warn(
       `[logger] Invalid LOG_LEVEL '${process.env.LOG_LEVEL}'. ` +

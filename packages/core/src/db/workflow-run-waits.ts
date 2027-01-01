@@ -3,6 +3,7 @@
  * continuations that resume it, and the signal, answer and label writes that
  * satisfy it. Re-exported from the `./workflows` entry.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   answeredPauseContinuation,
   overduePause,
@@ -256,6 +257,7 @@ function decodeDueCandidates(rows: readonly WorkflowRunRow[]): WorkflowRun[] {
       return [normalizeWorkflowRun(row)];
     } catch {
       getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+      tellOperator(`Run ${row.id} cannot be read, so it is not continued.`);
       return [];
     }
   });
@@ -271,6 +273,7 @@ async function keptFromSlot(): Promise<ReadonlySet<string>> {
     return await runsKeptFromSlot();
   } catch (error) {
     getLog().warn({ err: error as Error }, 'db.workflow_continuation_slots_unreadable');
+    tellOperator(`Which runs wait for a free slot could not be read: ${(error as Error).message}`);
     return new Set();
   }
 }

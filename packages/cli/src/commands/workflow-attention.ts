@@ -445,7 +445,7 @@ async function attentionRunCommand(
 function printAttentionDegraded(reports: readonly AttentionDegraded[]): void {
   for (const report of reports) {
     console.log(
-      `Attention coverage incomplete: ${report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read. Check operator logs, repair the stored run, then read again.`
+      `Attention coverage incomplete: ${report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read. Repair the stored run, then read again.`
     );
   }
 }

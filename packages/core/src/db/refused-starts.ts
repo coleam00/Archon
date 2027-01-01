@@ -16,6 +16,7 @@
  * refusal stops the item until work it did not see starts there (`laterWorkOn`), or, when an event
  * made the start, until it is retried or withdrawn.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import {
   storedBindingRefusalSchema,
@@ -292,6 +293,9 @@ async function storedRefusedStart(
     getLog().warn(
       { receiptId: row.receipt_id, bindingId: row.binding_id },
       'refused_start.refusal_unreadable'
+    );
+    tellOperator(
+      `A refused start could not be read and is left out: receipt ${String(row.receipt_id)}, binding ${String(row.binding_id)}.`
     );
     return null;
   }

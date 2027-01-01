@@ -8,6 +8,7 @@
  * Older and newer binaries read the same record, so a key or a value one does not know is
  * dropped or kept as text, never refused.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
@@ -123,8 +124,10 @@ export async function readEventWatchers(
     names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
   } catch (error) {
     // Diagnostics: a directory that cannot be listed must not fail the reads that show them.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       log.warn({ err: error as Error, directory }, 'event_watcher_records_unreadable');
+      tellOperator(`What watches for events could not be read: ${(error as Error).message}`);
+    }
     return [];
   }
   const records = await Promise.all(
@@ -136,6 +139,9 @@ export async function readEventWatchers(
         return [{ path, watcher: eventWatcherSchema.parse(JSON.parse(text)) }];
       } catch (error) {
         log.warn({ err: error as Error, path }, 'event_watcher_record_unreadable');
+        tellOperator(
+          `What watches for events could not be read in full, ${path}: ${(error as Error).message}`
+        );
         return [];
       }
     })

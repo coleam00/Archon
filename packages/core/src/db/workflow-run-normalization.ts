@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { workflowRunOriginSchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { WORKFLOW_ORIGIN_ANCHOR_ID } from './workflow-origin-anchor';
 
@@ -91,6 +92,9 @@ export function normalizeMetadata(
   const metadata = storedMetadataObject(raw);
   if (metadata !== null) return metadata;
   getLog().warn(row, 'db.metadata_not_object');
+  tellOperator(
+    `Stored metadata cannot be read and is shown as empty (${Object.values(row).join(', ')}).`
+  );
   return {};
 }
 
@@ -103,6 +107,9 @@ export function normalizeMetadata(
 export function warnMetadataReplaced(raw: unknown, row: Record<string, string>): void {
   if (raw === null || raw === undefined || storedMetadataObject(raw) !== null) return;
   getLog().warn({ ...row, action: 'replaced' }, 'db.metadata_not_object');
+  tellOperator(
+    `Stored metadata could not be read and was replaced (${Object.values(row).join(', ')}).`
+  );
 }
 
 /**
@@ -185,5 +192,6 @@ function readCheckoutBaseline(row: WorkflowRunRow): CheckoutObservation | null {
   const parsed = checkoutObservationSchema.safeParse(value);
   if (parsed.success) return parsed.data;
   getLog().warn({ workflowRunId: row.id }, 'db.workflow_run_checkout_baseline_unreadable');
+  tellOperator(`What the checkout of run ${row.id} held at its start cannot be read.`);
   return null;
 }
