@@ -7,7 +7,7 @@
  * wakes it the same way at its deadline. What only a probe finds (an unread trigger file, an
  * owner gone) wakes a blocked feed on the pass of the host's observer that records it, which
  * the waiting process runs. The observer's cadence is its own test's to prove
- * (`services/attention-observer.integration.test.ts`).
+ * (`services/attention-observer.integration.test.ts`). A wait on one run reads the same signal.
  */
 import { afterAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rename, writeFile } from 'node:fs/promises';
@@ -34,6 +34,7 @@ const { nextAttentionDeadline } = await import('./attention-deadlines');
 const { observeHostAttention } = await import('../services/attention-observer');
 const { installTriggerHost } = await import('../workflows/trigger-host');
 const { startRunLiveOwner } = await import('../services/run-live-owner');
+const { waitForRunAttention } = await import('../services/run-attention-watch');
 
 /** Well inside a cadence: a woken wait reads at once. */
 const AT_ONCE_MS = 500;
@@ -205,6 +206,43 @@ async function seedRun(store: ReturnType<typeof createWorkflowStore>, itemKey: s
   await store.claimPendingWorkflowRun(run.id);
   return run;
 }
+
+test('a host giving up on a run ends an open wait on it at once', async () => {
+  const store = createWorkflowStore();
+  const run = await seedRun(store, 'issue-given-up');
+  const cursor = { nodeId: 'hold', pauseId: 'hold-1', resumeAt: '2099-01-01T00:00:00.000Z' };
+  await store.pauseWorkflowRunForWait(
+    run.id,
+    { owner: 'node', kind: 'time', waitingSince: new Date().toISOString(), ...cursor },
+    { kind: 'started', stepName: 'hold' }
+  );
+  let attached = (): void => undefined;
+  const open = new Promise<void>(resolve => {
+    attached = resolve;
+  });
+  const waiting = waitForRunAttention(store, run.id, {
+    deadlineMs: 4000,
+    onAttached: () => attached(),
+  });
+  await open;
+
+  const writtenAt = Date.now();
+  await store.updateWorkflowRun(run.id, {
+    metadata: {
+      continuation_given_up: {
+        at: new Date().toISOString(),
+        attempts: 3,
+        path: '/tmp/gone',
+        cursor: { kind: 'wait', ...cursor },
+      },
+    },
+  });
+  expect(await waiting).toMatchObject({
+    kind: 'attention',
+    attention: { kind: 'unreadable', reason: 'continuation_given_up', runId: run.id },
+  });
+  expect(Date.now() - writtenAt).toBeLessThan(AT_ONCE_MS);
+});
 
 /** An open wait the run left on its item, due at `deadlineAt`. */
 async function openWait(runId: string, deadlineAt: Date): Promise<void> {
