@@ -866,6 +866,7 @@ test('a watch runs run-file retention at its start and again after each interval
           runs: 1,
           bytes: 10,
           byKind: { artifacts: 10, logs: 0, source: 0 },
+          runPaths: [],
           sourceEntries: [],
         },
       ],

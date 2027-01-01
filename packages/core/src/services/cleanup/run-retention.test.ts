@@ -62,6 +62,13 @@ const run = (n: number, root = projectRoot): DeletedWorkflowRun => ({
   codebase_id: null,
 });
 
+/** The paths a pass looks for of run `n`, in its order. */
+const pathsOf = (n: number) => [
+  getRunArtifactsDirForRoot(projectRoot, id(n)),
+  getRunLogPathForRoot(projectRoot, id(n)),
+  getRunWorkflowSourceDirForRoot(projectRoot, id(n)),
+];
+
 async function writeRunFiles(root: string, runId: string): Promise<string[]> {
   const artifacts = getRunArtifactsDirForRoot(root, runId);
   const source = getRunWorkflowSourceDirForRoot(root, runId);
@@ -272,6 +279,7 @@ test('on SQLite a run whose files are already gone is claimed and counted at 0 b
       runs: 1,
       bytes: 0,
       byKind: { artifacts: 0, logs: 0, source: 0 },
+      runPaths: pathsOf(1),
       sourceEntries: [],
     },
   ]);
@@ -310,6 +318,8 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
       runs: 1,
       bytes: 123 + 456,
       byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+      // Not the artifacts that stayed.
+      runPaths: [...pathsOf(1).slice(1), ...pathsOf(2)],
       sourceEntries: [],
     },
   ]);
@@ -356,6 +366,7 @@ test('the bytes reported are the sizes of the files that go, by kind, dry run an
       runs: 2,
       bytes: 579 + 77 + 11,
       byKind: { artifacts: 77, logs: 579, source: 11 },
+      runPaths: [...pathsOf(1), ...pathsOf(2)],
       sourceEntries: [],
     },
   ];

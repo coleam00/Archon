@@ -381,6 +381,35 @@ test('with retention off nothing is eligible, and orphans are still shown', asyn
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a folder locked by a run the next pass frees is measured and not reported as unread; one of a run not yet due is',
+  async () => {
+    const locked = (run: string) => join(getRunArtifactsDirForRoot(repo, run), 'locked');
+    await file(join(locked(id(1)), 'inside.txt'), 700);
+    const due = await lstatSum(getRunArtifactsDirForRoot(repo, id(1)));
+    const whole = await lstatSum(join(repo, 'artifacts'));
+    await chmod(locked(id(1)), 0o600);
+    const runs = [{ n: 1, root: repo, ended: 30 }];
+    const { inspection } = inspectionOf(runs);
+
+    const report = await readHomeReport(inspection);
+    expect(report.failed).toEqual([]);
+    expect(report.totals.artifacts).toMatchObject({ total: whole, eligible: due, complete: true });
+    expect(report.projects.map(project => project.eligibleRuns)).toEqual([1]);
+
+    await file(join(locked(id(2)), 'inside.txt'), 700);
+    await chmod(locked(id(2)), 0o600);
+    const later = await readHomeReport(
+      inspectionOf([...runs, { n: 2, root: repo, ended: 1 }]).inspection
+    );
+    expect(later.failed.map(({ path }) => path).sort()).toEqual([
+      join(repo, 'artifacts'),
+      getRunArtifactsDirForRoot(repo, id(2)),
+    ]);
+    expect(later.totals.artifacts).toMatchObject({ eligible: due, complete: false });
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'a directory that cannot be read leaves the rest of the report, marked incomplete where it belongs',
   async () => {
     await file(getRunLogPathForRoot(repo, id(1)), 200);

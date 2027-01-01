@@ -199,6 +199,8 @@ export const retentionReportSchema = z.object({
       runs: z.number(),
       bytes: z.number(),
       byKind: z.record(runFileKindSchema, z.number()),
+      /** The run paths that are (or would be) gone after the pass; `byKind` counts their bytes. */
+      runPaths: z.array(z.string()),
       /**
        * In a dry run, the shared source store entries the sweep of this project would free.
        * An applied pass lists none: its sweep renames each entry aside before removing it.
