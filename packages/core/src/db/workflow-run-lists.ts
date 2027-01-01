@@ -10,6 +10,7 @@ import {
   type OpenRunCandidate,
   type RunListQuery,
 } from '@archon/workflows/run-list';
+import type { ItemPullRequest } from '@archon/workflows/schemas/item-pull-request';
 import { noRunCounts, type RunCounts } from '@archon/workflows/schemas/workflow-run-listing';
 import {
   isAttentionDegraded,
@@ -34,7 +35,9 @@ import type {
 } from '../schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
+import { listItemPullRequests } from './item-changes';
 import { storedStartCause } from './item-step';
+import { searchCondition } from './run-search';
 import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
@@ -121,20 +124,14 @@ function buildDashboardWhereClauses(
     );
   }
   if (options.search) {
-    values.push(options.search);
-    const text = `$${String(values.length)}`;
-    // A substring function, not LIKE, so `%` and `_` are literal. SQLite's lower() folds ASCII
-    // only; the "C" collation makes PostgreSQL's do the same, whatever the database's locale.
-    const position = (column: string): string =>
-      getDatabaseType() === 'postgresql'
-        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C"))`
-        : `instr(lower(${column}), lower(${text}))`;
-    // Subqueries, not joins: the counts read this clause too, and they join nothing.
-    whereClauses.push(`(${position('r.workflow_name')} > 0
-           OR ${position('r.user_message')} > 0
-           OR ${position('CAST(r.id AS TEXT)')} = 1
-           OR r.codebase_id IN (SELECT id FROM remote_agent_codebases WHERE ${position('name')} > 0)
-           OR r.item_id IN (SELECT id FROM remote_agent_items WHERE ${position('key')} > 0 OR ${position('title')} > 0))`);
+    whereClauses.push(
+      searchCondition(values, options.search, {
+        texts: ['r.workflow_name', 'r.user_message'],
+        id: 'CAST(r.id AS TEXT)',
+        codebaseId: 'r.codebase_id',
+        itemId: 'r.item_id',
+      })
+    );
   }
   if (options.after) {
     values.push(options.after.toISOString());
@@ -317,6 +314,15 @@ async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
       },
     };
   });
+}
+
+/** The pull request of each listed run's item, read in one query per page. */
+async function pullRequestOfItem(
+  runs: readonly AttentionRead<DashboardWorkflowRun>[]
+): Promise<(run: DashboardWorkflowRun) => ItemPullRequest | null> {
+  const itemIds = splitAttentionRead(runs).values.flatMap(run => run.item_id ?? []);
+  const byItem = await listItemPullRequests([...new Set(itemIds)]);
+  return run => (run.item_id == null ? null : (byItem.get(run.item_id) ?? null));
 }
 
 /**
@@ -538,9 +544,15 @@ export async function listRuns(query: RunListQuery): Promise<ListedRunRead[]> {
     return { ...run, active_nodes: active, queued_nodes: queued };
   });
   const byId = new Map(listed.map(run => [run.id, run]));
+  const pullRequestOf = await pullRequestOfItem(readable);
   return reads.map(({ position, run }) => ({
     position,
-    run: isAttentionDegraded(run) ? run : (byId.get(run.id) ?? { ...run, start_origin: null }),
+    run: isAttentionDegraded(run)
+      ? run
+      : {
+          ...(byId.get(run.id) ?? { ...run, start_origin: null }),
+          item_pull_request: pullRequestOf(run),
+        },
   }));
 }
 
@@ -664,8 +676,11 @@ export async function listEndedRuns(query: EndedRunsQuery): Promise<EndedRuns> {
     pool.query<{ cnt: string }>(total.sql, total.params),
     pool.query<{ outcome: string; cnt: string }>(named.sql, named.params),
   ]);
+  const pullRequestOf = await pullRequestOfItem(runs);
   return {
-    runs,
+    runs: runs.map(run =>
+      isAttentionDegraded(run) ? run : { ...run, item_pull_request: pullRequestOf(run) }
+    ),
     total: Number(counted.rows[0]?.cnt ?? 0),
     namedOutcomes: outcomes.rows.map(row => ({ outcome: row.outcome, runs: Number(row.cnt) })),
   };

@@ -1,7 +1,6 @@
 import type { CliReaders } from './command-host';
 import type { UserAiPrefsError, UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
-import { resolveCliUser } from './cli-user';
 
 /**
  * The acting CLI user's stored AI preferences, for a command that starts no run. None with
@@ -10,10 +9,8 @@ import { resolveCliUser } from './cli-user';
 export async function readCliUserAiPrefs(
   host: CliReaders
 ): Promise<UserAiPrefsLayer | UserAiPrefsError> {
-  if (!host.deps.getUserAiPrefs) return {};
-  // A read: an identity with no user yet has no preferences, and gets no user row.
-  const actor = await resolveCliUser(cliId =>
-    host.records.users.findUserByPlatformIdentity('cli', cliId)
+  return readActorAiPrefs(
+    { getUserAiPrefs: host.deps.getUserAiPrefs, users: host.records.users },
+    { kind: 'operator' }
   );
-  return readActorAiPrefs(host.deps, actor);
 }

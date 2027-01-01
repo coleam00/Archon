@@ -27,12 +27,14 @@ import {
   findWorkflowLoadError,
   type ResolvedWorkflow,
   type WorkflowLoadResult,
+  type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 import { worktreeSettingFiles } from './run-pack-settings';
 
-export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
+/** The discovery entry a start runs, or why it starts nothing. */
+export type StartedWorkflow = WorkflowWithSource | { refused: string };
 
 /**
  * Without `discoveryCwd` the name resolves across every scope. With it, the workflow must
@@ -51,8 +53,8 @@ export function selectStartedWorkflow(
     workflowName,
     discovered.workflows.map(entry => entry.workflow)
   );
-  const scope = discovered.workflows.find(entry => entry.workflow === workflow)?.source;
-  if (workflow && (discoveryCwd === undefined || scope === 'project')) return { workflow };
+  const found = discovered.workflows.find(entry => entry.workflow === workflow);
+  if (found && (discoveryCwd === undefined || found.source === 'project')) return found;
   const loadError = findWorkflowLoadError(discovered.errors, workflowName);
   const failedToLoad = loadError && `workflow '${workflowName}' failed to load: ${loadError.error}`;
   if (discoveryCwd === undefined)
@@ -63,7 +65,7 @@ export function selectStartedWorkflow(
     refused:
       `workflow '${workflowName}' is not in the workflow source ${root}: Archon looked in ` +
       `${join(root, '.archon', 'workflows')}` +
-      (scope ? ` and found it only in the ${scope} scope` : '') +
+      (found ? ` and found it only in the ${found.source} scope` : '') +
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''

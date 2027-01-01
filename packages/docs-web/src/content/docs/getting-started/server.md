@@ -42,7 +42,7 @@ Share it only with people you trust: runs act as one user of the machine, and ev
 |---|---|
 | Runs | Each run's steps, log, files, questions and cost, and the starts that wait or were refused |
 | Needs you | Everything that waits for a decision |
-| Chat | Talk about a project, start and steer runs |
+| Chat | Talk about one project or all of them, start and steer runs |
 | Factory | A pack's stages and what moves through them |
 | Metrics | What workflows [recorded](/guides/metrics/) |
 | Plugins | What is installed, what an update would change, and the marketplace. It gives you the command to run and changes nothing |

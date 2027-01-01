@@ -64,7 +64,7 @@ export const dashboardStartsQuerySchema = dashboardRunsQuerySchema
   .extend({
     search: z.string().optional().openapi({
       description:
-        'Keep only the starts whose workflow name, message, project name or item key contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored.',
+        'Keep only the starts whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored.',
     }),
     refusedAfter: instantSchema.optional().openapi({
       description:

@@ -15,8 +15,6 @@ export interface StartWithoutRun {
   /** Null when the stored launch does not read. */
   workflow: string | null;
   itemKey: string | null;
-  /** The message its run gets, when its starter gave one. */
-  message: string | null;
   /** When it was refused; null for a start that waits. */
   refusedAt: string | null;
 }
@@ -37,9 +35,11 @@ export interface IStartsWithoutRunStore {
   /**
    * Every start with no run that is still open: those that wait, the unprepared and preparing in
    * the order they were recorded and then the queued in queue order, and after them the refused
-   * ones nothing ended, the newest first. The file store refuses it: no surface lists its starts.
+   * ones nothing ended and no later work replaced, the newest first. With `search`, only those the
+   * Runs page's search finds, as it finds runs. The file store refuses it: no surface lists its
+   * starts.
    */
-  listStartsWithoutRun(): Promise<StartWithoutRun[]>;
+  listStartsWithoutRun(search?: string): Promise<StartWithoutRun[]>;
   /**
    * The starts on any host that wait after a fault stopped their last preparation, oldest first,
    * each with the reason its put-back stored (`resetStartBindingPreparation`). One a hold keeps

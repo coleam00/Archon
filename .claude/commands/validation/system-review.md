@@ -144,7 +144,6 @@ Assess adherence to documented patterns:
 - [ ] Applied testing patterns correctly (mock.module() isolation)
 - [ ] Met validation requirements (type-check + lint + test)
 - [ ] Respected AGENTS.md conventions
-- [ ] Consulted relevant `.claude/rules/` files for domain context
 
 #### System Improvement Actions
 

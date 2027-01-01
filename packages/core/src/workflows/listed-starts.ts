@@ -40,7 +40,7 @@ export const listedStartsSchema = z
   .object({
     /** Every start that waits: to be prepared, being prepared, then queued, in queue order. */
     waiting: z.array(listedStartSchema),
-    /** One page of the refused starts nothing ended since, the newest first. */
+    /** One page of the refused starts nothing ended or replaced since, the newest first. */
     refused: z.object({ starts: z.array(listedStartSchema), total: z.number() }),
   })
   .meta({ id: 'ListedStarts' });
@@ -54,20 +54,6 @@ export interface ListedStartsQuery {
   refusedAfter?: Date;
   limit: number;
   offset: number;
-}
-
-/** `A`-`Z` alone, as the run list's search folds case in SQL. */
-const foldAscii = (text: string): string => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
-
-/** Whether `start` holds `search` in a field the run list searches, or its id begins with it. */
-function matches(start: StartWithoutRun, projectName: string | undefined, search: string): boolean {
-  const sought = foldAscii(search);
-  return (
-    foldAscii(start.startId ?? '').startsWith(sought) ||
-    [start.workflow, start.itemKey, start.message, projectName].some(text =>
-      foldAscii(text ?? '').includes(sought)
-    )
-  );
 }
 
 type Standing =
@@ -146,10 +132,8 @@ export async function readListedStarts(
   { codebaseId, search, refusedAfter, limit, offset }: ListedStartsQuery
 ): Promise<ListedStarts> {
   const projects = await registeredProjects(codebases);
-  const open = (await store.listStartsWithoutRun()).filter(
-    start =>
-      (codebaseId === undefined || start.codebaseId === codebaseId) &&
-      (search === undefined || matches(start, projects(start.codebaseId)?.name, search))
+  const open = (await store.listStartsWithoutRun(search)).filter(
+    start => codebaseId === undefined || start.codebaseId === codebaseId
   );
   const refused = open.filter(
     ({ refusedAt }) =>

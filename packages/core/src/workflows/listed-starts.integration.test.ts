@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
@@ -59,12 +60,12 @@ async function setup() {
     await store.acceptStartReceipt({
       receipt: {
         id: receiptId,
-        sourceInstanceId: 'test',
+        sourceInstanceId: OPERATOR_START_SOURCE_ACTOR,
         deliveryId: null,
         contentDigest: receiptId,
         receivedAt: new Date().toISOString(),
         occurredAt: null,
-        sourceActor: null,
+        sourceActor: { source: OPERATOR_START_SOURCE_ACTOR, id: receiptId },
         itemKey,
         ...(retries === undefined ? {} : { retries }),
       },
@@ -128,6 +129,12 @@ test('a start on a held item is listed with its hold, and is a run under the sam
   expect(waiting[0]?.lines.join()).toContain('the-holder');
   expect((await list({ codebaseId: 'another' })).waiting).toEqual([]);
   expect((await list({ search: 'issue-2' })).waiting).toEqual([]);
+  await getDatabase().query(
+    `INSERT INTO remote_agent_items (project_key, key, title) VALUES ($1, 'issue-1', 'Version history')
+      ON CONFLICT (project_key, key) DO UPDATE SET title = excluded.title`,
+    [projectKey]
+  );
+  expect((await list({ search: 'version HIST' })).waiting).toMatchObject([{ id }]);
 
   await store.withdrawHold(target);
   await drain();
@@ -175,4 +182,24 @@ test('each open start is listed where it stands, and one that ended is not', asy
   const later = new Date(Date.now() + 60_000);
   expect((await list({ refusedAfter: later })).refused).toEqual({ starts: [], total: 0 });
   expect((await list({ offset: 1 })).refused).toEqual({ starts: [], total: 1 });
+});
+
+test('a refused start that a later run on its item replaced is not listed, when no end was stored', async () => {
+  const { store, accept, refuse, list, drain } = await setup();
+  const refused = await refuse('issue-1');
+  const other = await refuse('issue-2');
+  const later = await accept('issue-1');
+  await drain();
+  expect(await store.getWorkflowRun(later.id)).toMatchObject({ id: later.id });
+  // As an older binary leaves it, which recorded the later work and no end of the refusal.
+  await getDatabase().query(
+    `UPDATE remote_agent_start_receipt_bindings
+        SET preparation_status = 'rejected', runs_seen_recorded = TRUE, replaced_at = NULL, replaced_by = NULL
+      WHERE receipt_id = $1`,
+    [refused.receiptId]
+  );
+
+  const { starts, total } = (await list()).refused;
+  expect(starts.map(({ id }) => id)).toEqual([other.id]);
+  expect(total).toBe(1);
 });

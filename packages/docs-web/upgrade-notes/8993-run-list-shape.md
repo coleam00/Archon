@@ -32,7 +32,7 @@ and a `select` matches nothing or everything.
 | `outcome`, `completed_outcome` | `outcome`: `succeeded`, `failed` or the named outcome |
 | `started_at`, `completed_at`, `last_activity_at` | `startedAt`, `completedAt`, `lastActivityAt` |
 | `codebase_id`, `codebase_name` | `project`: `{ id, name, key }`, or null |
-| `item`: `{ project, key }`, absent on a run on no item; `item_title` | `item`: `{ project, key, title }`, or null |
+| `item`: `{ project, key }`, absent on a run on no item; `item_title` | `item`: `{ project, key, title, pullRequest }`, or null. `pullRequest` is the item's current pull request as Archon recorded it, `{ url, number, merged }`, or null |
 | `item_id` | Gone: `item.key` names it |
 | `parent_run_id` | `parentRunId` |
 | `active_nodes` | `activeNodes` |

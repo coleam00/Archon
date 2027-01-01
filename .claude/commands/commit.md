@@ -69,7 +69,7 @@ Added exponential backoff when SDK subprocess crashes mid-session.
 Previously a single crash would fail the entire workflow.
 
 Context:
-- Updated .claude/rules/orchestrator.md with retry conventions
+- Updated AGENTS.md with retry conventions
 - Added .claude/commands/debug-session.md for session state inspection
 - Surfaced issue: mock.module() in retry tests needs isolated batch
 
@@ -77,7 +77,6 @@ Fixes #482
 ```
 
 **What counts as AI context changes:**
-- `.claude/rules/` — on-demand conventions added, updated, or removed
 - `.claude/commands/` — slash commands created or modified
 - `.claude/docs/` — reference docs added or updated
 - `AGENTS.md` — global rules changes

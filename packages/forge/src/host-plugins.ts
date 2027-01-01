@@ -2,6 +2,7 @@
 import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { getSourceGithubForgeEntry } from '@archon/paths/source-tree-paths';
+import type { GitHubAppForHost } from './credentials';
 import type { SourcePlugin } from './discovery';
 import { type ForgePluginConfig, parseForgePluginConfig } from './plugin-config';
 
@@ -89,7 +90,14 @@ export function discoveryOnce<T>(
 }
 
 /** What a dispatch or access check needs from a host: its discovery and the env credentials come from. */
-export type HostForgeOptions = HostForgeDiscovery & { credentialEnv: NodeJS.ProcessEnv };
+export type HostForgeOptions = HostForgeDiscovery & HostForgeCredentials;
+
+/** What a host's forge calls take their credential from. */
+interface HostForgeCredentials {
+  credentialEnv: NodeJS.ProcessEnv;
+  /** The install's GitHub App, used where the machine has no login (see `dispatchForge`). */
+  githubApp: GitHubAppForHost | undefined;
+}
 
 /**
  * A long-lived host's forge config, for a reader that keeps running while the operator edits
@@ -105,8 +113,7 @@ export function keptForgeConfig(
   env: NodeJS.ProcessEnv,
   options: {
     readConfig: (configPath: string) => Promise<unknown>;
-    credentialEnv: NodeJS.ProcessEnv;
-  }
+  } & HostForgeCredentials
 ): <R extends { ok: boolean }>(
   target: string,
   read: (options: HostForgeOptions) => Promise<R>
@@ -114,6 +121,7 @@ export function keptForgeConfig(
   const readFresh = async (): Promise<HostForgeOptions> => ({
     ...(await hostForgeDiscovery(env, { readConfig: options.readConfig })),
     credentialEnv: options.credentialEnv,
+    githubApp: options.githubApp,
   });
   let kept = discoveryOnce(readFresh);
   const refused = new Set<string>();

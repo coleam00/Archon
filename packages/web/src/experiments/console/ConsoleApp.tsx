@@ -121,6 +121,7 @@ export function ConsoleApp(): ReactElement {
           <Routes>
             <Route index element={<RunsPage />} />
             <Route path="needs-you" element={<NeedsYouPage />} />
+            <Route path="chat" element={<ChatPage />} />
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="metrics/details" element={<MetricsPage view="details" />} />
             <Route path="plugins" element={<PluginsPage />} />

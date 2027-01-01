@@ -75,7 +75,7 @@ archon trigger check
 - `item` puts the run on the item `issue-<number>`, so all work on one issue is together.
 - `labellers` limits who can start work with a label. Without it, anyone who may label in the repository can. It does nothing for rules on other events.
 
-Polling runs inside a watcher, which is the same process as a [waker](/guides/starts/#who-starts-the-work): `archon serve`, or the job that `archon workflow wake schedule install` installs. It reads GitHub with the credential that `archon forge` uses. Polls spend that credential's rate limit, which your other GitHub calls share. If you poll many labels, use a longer interval; 15 seconds is the shortest.
+Polling runs inside a watcher, which is the same process as a [waker](/guides/starts/#who-starts-the-work): `archon serve`, or the job that `archon workflow wake schedule install` installs. It reads GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, then the login of `gh`, then the install's [GitHub App](/adapters/github-app-setup/#what-works-without-a-gh-login) if `gh` has no login for the host. Polls spend that credential's rate limit, which your other GitHub calls share. If you poll many labels, use a longer interval; 15 seconds is the shortest.
 
 ### What a poll starts, and what it does not
 

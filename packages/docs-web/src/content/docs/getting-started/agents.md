@@ -61,16 +61,30 @@ Leave out `user` and `local` when your personal hooks and commands should stay o
 
 ## Codex
 
-Install it with `npm install -g @openai/codex`, or `brew install codex` on macOS.
+Install it with OpenAI's installer. On macOS and Linux:
+
+```bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
+
+`npm install -g @openai/codex` also works on macOS and Linux, and `brew install --cask codex` on macOS. On Windows npm installs a `codex.cmd`, and Archon does not start a `.cmd` or `.bat` file.
 
 ### Where Archon looks for it
 
 1. `CODEX_BIN_PATH` in the environment.
 2. `assistants.codex.codexBinaryPath` in config.
 3. `~/.archon/vendor/codex/codex`, if you put a binary there.
-4. npm's usual global folders, then `~/.local/bin/codex`, then `codex` on `PATH`.
+4. Where OpenAI's installer puts it: `~/.local/bin/codex`, or `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` on Windows.
+5. npm's usual global folders, on macOS and Linux.
+6. `codex` on `PATH`. An install in a `CODEX_INSTALL_DIR` is found here, or needs a pin.
 
-Here too a wrong pin fails and is not skipped. Pin the native binary. The `codex` that npm puts on `PATH` is a Node script; the native file is `vendor/<target>/bin/codex` in the package `@openai/codex-<platform>`. A source install uses the Codex version Archon depends on.
+Here too a wrong pin fails and is not skipped. Pin the native binary. On macOS and Linux the `codex` that npm puts on `PATH` is a Node script; the native file is `vendor/<target>/bin/codex` in the package `@openai/codex-<platform>`. A source install uses the Codex version Archon depends on.
 
 ### Log in
 

@@ -134,6 +134,11 @@ export type RunProviderEvents = ReadonlyMap<string, readonly ProviderEventRecord
 
 const EMPTY: RunProviderEvents = new Map();
 
+/** The step recorded agent text, in any of its attempts. */
+export function stepHasText(providerEvents: RunProviderEvents, step: string): boolean {
+  return (providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
+}
+
 export interface ProviderEventStore {
   /** Fetch a node's events unless it is already loaded or loading. */
   load(runId: string, stepName: string): void;

@@ -14,6 +14,7 @@
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
+import { readParentRecord } from '@archon/workflows/item-of-run';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
@@ -62,6 +63,7 @@ export interface RunRestartDeps extends RunTargetDeps, StartRetrierDeps {
       Pick<
         IWorkflowStore,
         | 'acceptStartReceipt'
+        | 'getWorkflowRun'
         | 'getStartReceipt'
         | 'recordAnswerOwed'
         | 'listStoppedItemRuns'
@@ -163,7 +165,7 @@ export const runRestartRefusals = refusalSet({
     sub_run: {
       kind: 'conflict',
       meaning:
-        'The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.',
+        'The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.',
     },
     pr_head: {
       kind: 'conflict',
@@ -171,8 +173,7 @@ export const runRestartRefusals = refusalSet({
     },
     source_unreadable: {
       kind: 'conflict',
-      meaning:
-        "The run's record of its workflow source cannot be read, so where it was meant to start is not known.",
+      meaning: `The run's record of its workflow source cannot be read, so where it was meant to start is not known. Start its work again with ${START_AGAIN_WITH.superseding_run} (runStart with supersedes).`,
     },
     source_missing: {
       kind: 'conflict',
@@ -330,7 +331,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const forbidden = await forbiddenFor(deps, run, actor);
     if (forbidden !== undefined) return refuse(notPermittedRefusal(forbidden));
     if (open !== undefined) return restartedAs(deps, run, open, true);
-    const described = restartOfRun(run);
+    const described = restartOfRun(run, await readParentRecord(runRestart.store, run));
     if (!described.ok) return refuse(described.refusal);
     const written = await restartStart(runRestart, described.restart, {
       hostId: await runRestart.hostId(),

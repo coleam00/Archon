@@ -630,6 +630,7 @@ describe('GitHub credentials', () => {
         getItem: mock(async () => ({ id: 'item-1', projectKey: 'p', key: 'order' })),
         getItemChange: mock(async () => ({
           change: 'https://github.com/acme/demo/pull/7',
+          number: 7,
           recordedAt: '2026-11-30T12:00:00.000Z',
           fromRun: null,
         })),
