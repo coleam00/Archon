@@ -553,6 +553,7 @@ export async function cliOperatorDeps(
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
+    turnGithub: host.deps,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     workflowCheck: {

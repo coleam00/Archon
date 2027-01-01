@@ -46,6 +46,7 @@ import {
   RunActionForbiddenError,
   type NotPermittedRefusal,
   type RunActor,
+  type StartActor,
 } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
@@ -324,9 +325,29 @@ export const runStartRefusals = refusalSet({
 const { refuse } = runStartRefusals;
 
 /**
+ * The user `actor`'s work runs as: a signed-in user as themselves, the operator as the user the
+ * host names, and nobody for a caller nobody identified. A chat turn gets its GitHub access as
+ * this user too, so it is the access a run by the same sender gets.
+ */
+export async function userRunAs(
+  runStart: Pick<RunStartDeps['runStart'], 'runAs'>,
+  actor: StartActor
+): Promise<string | undefined> {
+  switch (actor.kind) {
+    case 'user':
+      return actor.userId;
+    case 'operator':
+      return await runStart.runAs(actor);
+    case 'unidentified':
+      return undefined;
+  }
+}
+
+/**
  * Who the start runs as, or why the caller may not start it: a signed-in user as themselves,
- * when they may act on the run it continues; the operator as the user the host names. A
- * caller nobody identified starts nothing, since a run needs a user to run as.
+ * when they may act on the run it continues; the operator as the user the host names
+ * ({@link userRunAs}). A caller nobody identified starts nothing, since a run needs a user to
+ * run as.
  */
 async function runAsUser(
   deps: RunStartDeps,
@@ -335,7 +356,8 @@ async function runAsUser(
 ): Promise<{ ok: true; userId: string } | { ok: false; refusal: NotPermittedRefusal }> {
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   const known = requireStartActor(actor);
-  if (known.kind === 'unidentified')
+  const userId = await userRunAs(deps.runStart, known);
+  if (userId === undefined)
     return {
       ok: false,
       refusal: {
@@ -352,8 +374,7 @@ async function runAsUser(
       throw error;
     }
   }
-  if (known.kind === 'user') return { ok: true, userId: known.userId };
-  return { ok: true, userId: await deps.runStart.runAs(known) };
+  return { ok: true, userId };
 }
 
 /**

@@ -860,6 +860,7 @@ const PATHS: TokenPath[] = [
             github: git.resolveGitHubHost(),
             getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
             readRun: async () => null,
+            readTurn: async () => null,
             engineCredentialHash: hashGitCredentialSecret(engine.secret),
           });
           const ask = (credential: string) =>

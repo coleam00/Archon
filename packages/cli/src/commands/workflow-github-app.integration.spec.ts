@@ -1,6 +1,7 @@
 // @archon-test-isolated
 /**
- * GitHub App credentials reach every node a CLI host executes.
+ * GitHub App credentials reach every node a CLI host executes, and the agent that answers
+ * `archon chat`.
  *
  * GitHub is a server in this process that GITHUB_URL points at, so the real App JWT and
  * token path runs. It also serves git smart HTTP for the fixture repository through
@@ -81,7 +82,7 @@ async function answerGitHub(request: Request): Promise<Response> {
     return Response.json({ message: 'Unexpected GitHub request' }, { status: 401 });
   if (
     request.method === 'GET' &&
-    path === '/api/v3/repos/fixture-owner/fixture-repo/installation'
+    /^\/api\/v3\/repos\/fixture-owner\/(fixture-repo|listed)\/installation$/.test(path)
   ) {
     appendFileSync(join(f.root, 'scope'), 'scoped\n');
     return Response.json({ id: 42 });
@@ -155,6 +156,8 @@ interface Fixture {
   triggerUserId: string;
   /** A loopback port nothing listens on, for the `dead` push. */
   deadPort: number;
+  /** What the fake agent does with the env it was given, once its credentials are checked. */
+  act?: (env: Record<string, string>) => Promise<void>;
 }
 interface RunRow {
   id: string;
@@ -242,6 +245,12 @@ function useFakeClaude(f: Fixture): void {
         checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
         listModels: async () => ({ state: 'unsupported' }),
         async *sendQuery(_prompt, _cwd, _session, options) {
+          // A chat's title carries no GitHub identity, and its turn is the one judged here.
+          if (options?.purpose === 'title-generation') {
+            yield { type: 'result', text: 'titled', sessionId: 'title-session' };
+            yield { type: 'settled' };
+            return;
+          }
           if (
             !aiCredentialDelivered(f, options?.env?.GH_TOKEN) ||
             options?.env?.GITHUB_TOKEN !== options?.env?.GH_TOKEN
@@ -252,6 +261,7 @@ function useFakeClaude(f: Fixture): void {
             !['GH_TOKEN', 'GITHUB_TOKEN'].every(key => options?.protectedEnvKeys?.includes(key))
           )
             throw new Error('Injected credentials unprotected');
+          await f.act?.(options?.env ?? {});
           appendFileSync(f.marker, 'ai\n');
           yield { type: 'result', text: 'verified', sessionId: 'fixture-session' };
           yield { type: 'settled' };
@@ -286,12 +296,7 @@ async function cli(
  * process executes runs and serves their credentials.
  */
 async function cliRoute(f: Fixture, argv: string[]): ReturnType<typeof captureCli> {
-  const result = await captureCli([...argv, '--cwd', f.project], {
-    ...f.env,
-    ARCHON_HOME: f.home,
-    [GIT_CREDENTIAL_PORT_ENV]: '',
-    ARCHON_GIT_CREDENTIAL: '',
-  });
+  const result = await captureCli([...argv, '--cwd', f.project], coldEnv(f));
   registerGitHubAppAuthProvider(null);
   expect(result.output.includes('ghs_stub-')).toBe(false);
   return result;
@@ -609,6 +614,78 @@ function markers(f: Fixture): string {
   return existsSync(f.marker) ? readFileSync(f.marker, 'utf8') : '';
 }
 
+/** The env of a cold CLI process for the fixture: it inherits no credential source. */
+function coldEnv(f: Fixture): NodeJS.ProcessEnv {
+  return {
+    ...f.env,
+    ARCHON_HOME: f.home,
+    [GIT_CREDENTIAL_PORT_ENV]: '',
+    ARCHON_GIT_CREDENTIAL: '',
+  };
+}
+
+/**
+ * Register the host's providers, with the fake claude. The routes keep the registry they find
+ * (see beforeAll).
+ */
+async function registerFakeClaude(f: Fixture): Promise<void> {
+  await captureCommand(coldEnv(f), async () => {
+    const { registerHostProviders } = await import(
+      '@archon/core/providers/register-host-providers'
+    );
+    clearRegistry();
+    await registerHostProviders();
+    useFakeClaude(f);
+  });
+}
+
+function titled(f: Fixture): boolean {
+  return readArchonDb(
+    f.home,
+    db =>
+      db.query('SELECT 1 FROM remote_agent_conversations WHERE title IS NOT NULL').get() !== null
+  );
+}
+
+/** `archon chat --project <fixture>` through its CLI route, answered by the fake claude. */
+async function runChat(f: Fixture): Promise<{ status: number; output: string }> {
+  await registerFakeClaude(f);
+  const { act } = f;
+  f.act = async env => {
+    await act?.(env);
+    // The title is written in the background; it must not reopen the database after the command.
+    while (!titled(f)) await Bun.sleep(10);
+  };
+  try {
+    const chat = await runRoute(coldEnv(f), f.project, route.chat, [
+      ...['chat', '--project', f.codebaseId, 'push the branch'],
+    ]);
+    const output = chat.stdout + chat.stderr;
+    expect(output.includes('ghs_stub-')).toBe(false);
+    expect(output.includes('stub-user-credential')).toBe(false);
+    return { status: chat.exitCode, output };
+  } finally {
+    clearRegistry();
+    registerGitHubAppAuthProvider(null);
+  }
+}
+
+/** The status the credential source gives `credential` for a repository of fixture-owner. */
+async function askSource(port: string, credential: string, repo: string): Promise<number> {
+  const { protocol, host } = github.url;
+  const answer = await fetch(`http://127.0.0.1:${port}/git-credential`, {
+    method: 'POST',
+    body: JSON.stringify({
+      protocol: protocol.replace(':', ''),
+      host,
+      path: `fixture-owner/${repo}`,
+      credential,
+    }),
+  });
+  await answer.body?.cancel();
+  return answer.status;
+}
+
 /**
  * `workflow run --workflow app --project <fixture> --no-follow <flags>` (by default in place,
  * `--no-worktree`), then the `trigger
@@ -620,22 +697,8 @@ async function runForeground(
   f: Fixture,
   flags: string[] = ['--no-worktree']
 ): Promise<{ status: number; output: string }> {
-  const env = {
-    ...f.env,
-    ARCHON_HOME: f.home,
-    [GIT_CREDENTIAL_PORT_ENV]: '',
-    ARCHON_GIT_CREDENTIAL: '',
-  };
-  // The routes keep the registry they find (see beforeAll): the host's providers, with the
-  // fake claude.
-  await captureCommand(env, async () => {
-    const { registerHostProviders } = await import(
-      '@archon/core/providers/register-host-providers'
-    );
-    clearRegistry();
-    await registerHostProviders();
-    useFakeClaude(f);
-  });
+  const env = coldEnv(f);
+  await registerFakeClaude(f);
   try {
     const started = await runRoute(env, f.project, route.run, [
       ...['workflow', 'run', '--workflow', 'app', '--project', f.codebaseId],
@@ -925,3 +988,48 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expectPushedAsApp(f);
 }, 30000);
+
+test("a chat turn pushes as the App within its project's reach, and only while it lasts", async () => {
+  const f = await fixture({ push: 'live' });
+  writeFileSync(
+    join(f.home, 'config.yaml'),
+    'githubApp:\n  tokenRepositories:\n    fixture-owner/fixture-repo: [fixture-owner/listed]\n'
+  );
+  let credential = '';
+  let port = '';
+  f.act = async env => {
+    credential = env.ARCHON_GIT_CREDENTIAL ?? '';
+    port = process.env[GIT_CREDENTIAL_PORT_ENV] ?? '';
+    const push = Bun.spawn(['bash', '-c', pushScript(f, 'live')], {
+      env: { ...process.env, ...env },
+      stdout: 'ignore',
+      stderr: 'pipe',
+    });
+    const errors = await new Response(push.stderr).text();
+    expect(await push.exited, errors).toBe(0);
+    expect(await askSource(port, credential, 'fixture-repo')).toBe(200);
+    expect(await askSource(port, credential, 'listed')).toBe(200);
+    expect(await askSource(port, credential, 'outside')).toBe(403);
+  };
+  const { clearConfigCache } = await import('@archon/core/config/config-loader');
+  try {
+    const chat = await runChat(f);
+    expect(chat.status, chat.output).toBe(0);
+  } finally {
+    clearConfigCache();
+  }
+  expectPushedAsApp(f);
+  // The source still listens, in this process: only the turn has ended.
+  expect(await askSource(port, credential, 'fixture-repo')).toBe(403);
+});
+
+// The same fake agent judges a run's AI node in each mode, so both are held to one expectation.
+test.each(['user', 'scrub', 'fallback', 'absent'] as const)(
+  'a chat turn gets the GitHub access a run gets: %s',
+  async mode => {
+    const f = await fixture({ mode });
+    const chat = await runChat(f);
+    expect(chat.status, chat.output).toBe(0);
+    expect(markers(f)).toBe('ai\n');
+  }
+);
