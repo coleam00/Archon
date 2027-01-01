@@ -1,5 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
+import { preparedDispatchMetadata } from '@archon/workflows/schemas/dispatch-source';
 import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
 import { claimUnheld, passHolds, type PassHolds, type PendingStart } from './resource-start-holds';
 import type {
@@ -61,9 +62,9 @@ import {
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
 import type {
-  ResolvedWorkflow,
   WorkflowExecutionResult,
   WorkflowLoadResult,
+  WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
@@ -156,25 +157,25 @@ export async function findOrRegisterCodebase(
 function selectBindingWorkflow(
   launch: ResourceStartBindingIntent['launch'],
   discovered: WorkflowLoadResult
-): ResolvedWorkflow {
+): WorkflowWithSource {
   const started = selectStartedWorkflow(launch, discovered);
-  if ('workflow' in started) return started.workflow;
+  if ('workflow' in started) return started;
   throw new BindingStartsNothingError(started.refused);
 }
 
 function bindingRunMetadata(
-  workflow: ResolvedWorkflow,
+  { workflow, source }: WorkflowWithSource,
   sourceRecord: JsonValue,
-  origin: ResourceStartRunMetadata,
+  { receiptId, bindingId }: ResourceStartRunMetadata,
   startInputs: Record<string, JsonValue>,
   preparedAi: PreparedRunAiConfiguration,
-  lane: Pick<BindingLane, 'handoff' | 'prHead'>
+  { handoff, prHead }: Pick<BindingLane, 'handoff' | 'prHead'>
 ): Record<string, JsonValue> {
-  const { handoff, prHead } = lane;
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
-    [RESOURCE_START_METADATA_KEY]: { ...origin },
+    ...preparedDispatchMetadata(source),
+    [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId },
     ...admissionMetadata(workflow, preparedAi.requirements),
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
@@ -217,7 +218,8 @@ async function prepareBinding(
     let { source } = captured;
     owner.hold(source);
     const started = startLaunchFields(intent, source.runId);
-    const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
+    const selected = selectBindingWorkflow(intent.launch, captured.discovered);
+    const { workflow } = selected;
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     const restarted = replay?.aiConfigurationRun.metadata;
@@ -246,8 +248,6 @@ async function prepareBinding(
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
     owner.hold(source);
-    const { receiptId, bindingId } = identity;
-    const origin: ResourceStartRunMetadata = { receiptId, bindingId };
     const preparedAi = await prepareRunAiConfiguration(host.deps, workflow, cwd, {
       configRoot: preparedSourceConfigRoot(source, cwd),
       codebaseId: codebase.id,
@@ -275,9 +275,9 @@ async function prepareBinding(
         ...started.run,
         metadata: {
           ...bindingRunMetadata(
-            workflow,
+            selected,
             preparedWorkflowSourceRecord(source),
-            origin,
+            identity,
             startInputsMetadata(inputs, given),
             preparedAi,
             chosen
