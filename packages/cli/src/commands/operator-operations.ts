@@ -51,6 +51,7 @@ import {
   type RunStarted,
   type RunStartRefusal,
 } from '@archon/core/operations/run-start-operation';
+import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
@@ -68,7 +69,7 @@ import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
-import { printRefusal } from '../utils/print-refusal';
+import { printRefusal, type RefusalPrint } from '../utils/print-refusal';
 import {
   ATTENTION_CLAIM_OPERATION_TEXT,
   ATTENTION_OPERATION_TEXT,
@@ -76,10 +77,11 @@ import {
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
-import type { QueuedStartRead } from './queued-start-text';
+import type { QueuedStartRead } from '@archon/core/workflows/waiting-start-read';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost } from './run-list-text';
+import { type KeptRunReader, keptRunReader, runGetHost } from './workflow-get';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -146,7 +148,8 @@ export interface OperationCall<Op extends AnyOperation> {
  * result before it is printed, and may refuse it instead, by the address's switches (a start
  * `--no-queue` withdrew); `text` is the result as text where that depends on the call too, by its
  * switches or its input, in place of an `OperationText`; `follow` goes on after it is printed and gives the exit code, such
- * as a start followed to its run's end.
+ * as a start followed to its run's end. `refusal` and `failure` give a refusal's or a thrown
+ * error's text where the command answers with it on stdout; undefined leaves it to stderr.
  */
 export interface OperationHost<Op extends AnyOperation, N = never> {
   input?(input: InputOf<Op>): Promise<InputOf<Op>>;
@@ -160,6 +163,8 @@ export interface OperationHost<Op extends AnyOperation, N = never> {
     flags: OperationFlags,
     json: boolean | undefined
   ): Promise<OperationExit<N>>;
+  refusal?(refusal: RefusalOf<Op>): string | undefined;
+  failure?(error: unknown): string | undefined;
 }
 
 /** The host's part in whichever operations of `T` have one. */
@@ -301,6 +306,16 @@ async function finish<Op extends AnyOperation, N extends string>(
   return text?.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
 }
 
+/** How a refusal reads as text: the host's answer on stdout, or else the operation's on stderr. */
+function refusalPrint<Op extends AnyOperation, N extends string>(
+  refusal: RefusalOf<Op>,
+  text: OperationText<Op, N> | undefined,
+  host: OperationHost<Op, N> | undefined
+): RefusalPrint {
+  const answer = host?.refusal?.(refusal);
+  return answer === undefined ? { text: text?.refusal?.(refusal) } : { text: answer, to: 'stdout' };
+}
+
 /** Print an operation's result. */
 async function printResult<Op extends AnyOperation>(
   result: ResultOf<Op>,
@@ -348,21 +363,27 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   }
   const actor = cliActor(string(flags.as), caller, env);
   let input: InputOf<T[N]> | undefined;
-  const invoked = await invokeOperation(
-    operation,
-    depsOf(table, deps, name),
-    raw,
-    actor,
-    'cli',
-    async parsed => (input = host?.input === undefined ? parsed : await host.input(parsed))
-  ).catch((error: unknown) => {
-    throw explainCallingRunUnknown(error);
-  });
+  let invoked: Awaited<ReturnType<typeof invokeOperation<T[N]>>>;
+  try {
+    invoked = await invokeOperation(
+      operation,
+      depsOf(table, deps, name),
+      raw,
+      actor,
+      'cli',
+      async parsed => (input = host?.input === undefined ? parsed : await host.input(parsed))
+    );
+  } catch (error) {
+    const said = json ? undefined : host?.failure?.(error);
+    if (said === undefined) throw explainCallingRunUnknown(error);
+    console.log(said);
+    return 1;
+  }
   const outcome =
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
     const refusal = refusalInFlagWords(outcome.refusal, operation, raw, flags, cwd);
-    return printRefusal(refusal, json, { text: text?.refusal?.(refusal) });
+    return printRefusal(refusal, json, refusalPrint(refusal, text, host));
   }
   // An operation that answered ran, and it runs on the input it was handed above.
   const call = { input: input as InputOf<T[N]>, flags };
@@ -374,7 +395,8 @@ function cliHosts(
   host: WorkflowHost,
   cwd: string,
   flags: OperationFlags,
-  json: boolean | undefined
+  json: boolean | undefined,
+  reads: KeptRunReader
 ): OperationHosts<OperatorOperations> {
   return {
     runStart: {
@@ -408,6 +430,7 @@ function cliHosts(
           '`archon workflow attention` without --wait shows the whole install from here.'
         ),
     },
+    runGet: runGetHost(host, cwd, reads),
     runList: runListHost(host, cwd, flags, json),
     runListEnded: {
       input: input =>
@@ -554,6 +577,7 @@ export async function cliOperatorDeps(
     drainsHost: () => false,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
+    runReads: runReader({ store: host.deps.store, ...host.records }),
     runLists: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     startRepairs: { store: host.deps.store },
@@ -676,15 +700,16 @@ export async function operatorOperationCommand(
   caller: CliCaller = OPERATOR_CALLER
 ): Promise<CliExit> {
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
+  const runReads = keptRunReader(operator.runReads);
   return runOperationCommand(
     operatorOperations,
-    { ...operator, store: host.deps.store },
+    { ...operator, runReads, store: host.deps.store },
     name,
     flags,
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd, flags, json),
+    cliHosts(host, cwd, flags, json, runReads),
     cwd,
     caller
   );
@@ -720,7 +745,7 @@ export async function workflowTryCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd, flags, json),
+    cliHosts(host, cwd, flags, json, keptRunReader(operator.runReads)),
     cwd
   );
 }

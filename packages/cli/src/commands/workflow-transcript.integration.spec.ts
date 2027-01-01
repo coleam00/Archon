@@ -225,13 +225,10 @@ describe('archon workflow transcript discovery and following', () => {
     if (followed.exitCode !== 0) throw new Error(`logs failed: ${followed.stderr}`);
 
     expect(ownerStdout).toContain('transcript-output');
-    const detail = await runCli(fixture, ['workflow', 'get', runId, '--json']);
+    const detail = await runCli(fixture, ['workflow', 'get', runId]);
     expect(detail.exitCode).toBe(0);
-    expect(JSON.parse(detail.stdout.trim())).toMatchObject({
-      id: runId,
-      status: 'completed',
-      transcript_path: transcriptPath,
-    });
+    expect(detail.stdout).toContain('  Status: completed\n');
+    expect(detail.stdout).toContain(`  Transcript: ${transcriptPath}\n`);
     expectCompleteTranscript(parseTranscript(followed.stdout), runId);
   }, 60_000);
 });

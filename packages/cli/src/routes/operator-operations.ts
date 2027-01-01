@@ -101,11 +101,20 @@ export function inputFlagSpec(key: string, input: CliInputFlag): string {
   return 'value' in input ? `--${flag} ${input.value}` : `--${flag}`;
 }
 
-/** The input flags declared for `cli`, in declaration order. */
+/** How a call gives the input `key`: by the word after the command, or by its flag. */
+function inputSpec(cli: CliAddress, key: string, input: CliInputFlag): string {
+  return key === cli.word && 'value' in input ? input.value : inputFlagSpec(key, input);
+}
+
+/** The inputs declared for `cli`, in declaration order, the one its word gives first. */
 function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
-  return Object.entries(cli.input).flatMap(([key, input]) =>
+  const inputs = Object.entries(cli.input).flatMap(([key, input]) =>
     input === undefined ? [] : [{ key, input }]
   );
+  return [
+    ...inputs.filter(({ key }) => key === cli.word),
+    ...inputs.filter(({ key }) => key !== cli.word),
+  ];
 }
 
 /**
@@ -123,7 +132,7 @@ export function missingFlags(
     [
       ...flags
         .filter(({ key }) => keys.includes(key))
-        .map(({ key, input }) => inputFlagSpec(key, input)),
+        .map(({ key, input }) => inputSpec(cli, key, input)),
       ...keys.filter(key => cli.input[key] === undefined),
     ].join(' and ')
   );
@@ -145,7 +154,7 @@ export function operationSpec(cli: CliAddress): string {
     ...cli.command,
     ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
     ...inputFlags(cli).flatMap(({ key, input }) => {
-      const spec = inputFlagSpec(key, input);
+      const spec = inputSpec(cli, key, input);
       const shown = input.required || key === cli.selectedBy ? spec : `[${spec}]`;
       const files =
         input.files !== undefined ? [`[--${input.files.flag} ${input.files.value}]...`] : [];
@@ -207,17 +216,25 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * Why `cli`'s command refuses these positionals, if it does: an operation reads none past its
- * command, and one would be dropped. Its flags were checked before dispatch (`modeOf`).
+ * Why `cli`'s command refuses these positionals, if it does: past its command an operation reads
+ * only its `word`, and any other would be dropped. Its flags were checked before dispatch (`modeOf`).
  */
 export function operationPositionalRefusal(
   cli: CliAddress,
   positionals: readonly string[]
 ): string | undefined {
-  const stray = positionals[cli.command.length];
+  const stray = positionals[cli.command.length + (cli.word === undefined ? 0 : 1)];
   if (stray !== undefined)
     return `'${stray}' does not apply to this command.\n${operationUsage(cli)}`;
   return undefined;
+}
+
+/** `route` with the word after `cli`'s command as the value of the input it gives. */
+function withWord(cli: CliAddress, route: WorkflowCommandRoute): WorkflowCommandRoute {
+  const word = route.positionals[cli.command.length];
+  const input = cli.word === undefined ? undefined : cli.input[cli.word];
+  if (cli.word === undefined || input === undefined || word === undefined) return route;
+  return { ...route, values: { ...route.values, [inputFlagName(cli.word, input)]: word } };
 }
 
 /** Run operation `name` of `operations` from its command, once its argv is checked. */
@@ -227,7 +244,8 @@ export async function runOperation<T extends Declarations>(
   name: keyof T & string
 ): Promise<CliExit> {
   const { positionals, json } = route;
-  const refusal = operationPositionalRefusal(operations.declarations[name].cli, positionals);
+  const { cli } = operations.declarations[name];
+  const refusal = operationPositionalRefusal(cli, positionals);
   if (refusal !== undefined) return await fail(json, refusal);
-  return await operations.run(route, name);
+  return await operations.run(withWord(cli, route), name);
 }

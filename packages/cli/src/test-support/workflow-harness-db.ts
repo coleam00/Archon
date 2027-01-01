@@ -1,4 +1,5 @@
 /** Fakes for the `@archon/core/db/*` modules the workflow commands read and write. */
+import { noRunCounts } from '@archon/workflows/schemas/workflow-run-listing';
 import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
 import { mock } from 'bun:test';
 
@@ -83,34 +84,6 @@ const mockCreateWorkflowRun = mock(
     })
 );
 
-const EMPTY_STATUS_COUNTS = {
-  all: 0,
-  running: 0,
-  completed: 0,
-  failed: 0,
-  cancelled: 0,
-  pending: 0,
-  paused: 0,
-};
-export const mockListDashboardRuns = mock(() =>
-  Promise.resolve({ runs: [] as unknown[], total: 0, counts: EMPTY_STATUS_COUNTS })
-);
-export function statusRuns(runs: unknown[]): {
-  runs: unknown[];
-  total: number;
-  counts: typeof EMPTY_STATUS_COUNTS;
-} {
-  // A stored row always carries `metadata`, `completed_at` and `parent_run_id`; hand-written
-  // fixture rows may leave them out, and the owner observation, the run's time line and its
-  // answer lines (a sub-run's are by ref) read them.
-  const full = runs.map(run =>
-    typeof run === 'object' && run !== null
-      ? { metadata: {}, completed_at: null, parent_run_id: null, ...run }
-      : run
-  );
-  return { runs: full, total: full.length, counts: EMPTY_STATUS_COUNTS };
-}
-
 export const mockLookupWorkflowRun = mock<
   typeof import('@archon/core/db/workflows').getWorkflowRun
 >(async () => null);
@@ -145,7 +118,7 @@ mock.module('@archon/core/db/workflows', () => ({
   findWorkflowRunsByIdPrefix: mock(() => Promise.resolve([])),
   updateWorkflowRun: mock(() => Promise.resolve()),
   listWorkflowRuns: mock(() => Promise.resolve([])),
-  listDashboardRuns: mockListDashboardRuns,
+  listDashboardRuns: mock(async () => ({ runs: [], total: 0, counts: noRunCounts() })),
   deleteOldWorkflowRuns: mock(() => Promise.resolve({ runs: [] })),
 }));
 

@@ -147,14 +147,6 @@ export const orderedFlags: FlagHelp[] = [
       'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
   },
-  {
-    spec: '--events',
-    description: 'With --json --verbose: raw event rows instead of node summaries',
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'get' },
-    ],
-  },
   // The same row every operator operation that takes --as shows in its own help.
   { ...OPERATION_FLAG_ROWS.as, owners: [{ command: 'workflow', subcommand: 'answer' }] },
   {
@@ -234,7 +226,7 @@ export const orderedFlags: FlagHelp[] = [
 /**
  * The help rows of an operator operation's mode flag, input flags (a pairs flag's `files` flag
  * after it) and switches, from its declaration, so a flag an operation gains is in its help
- * with no second edit.
+ * with no second edit. The input its word gives is in its usage line.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
   const mode =
@@ -242,7 +234,7 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
       ? []
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
   const inputs = Object.entries(cli.input).flatMap(([key, input]) => {
-    if (input === undefined) return [];
+    if (input === undefined || key === cli.word) return [];
     const files =
       input.files !== undefined
         ? [

@@ -3,7 +3,10 @@
  * in-memory committed event feed.
  */
 import { mock } from 'bun:test';
-import type { WorkflowEventCursor } from '@archon/workflows/store';
+import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
+import type { IWorkflowStore, WorkflowEventCursor } from '@archon/workflows/store';
+import { noRunCounts } from '@archon/workflows/schemas/workflow-run-listing';
+import type { ListedRunRead, ListedRunRow } from '@archon/workflows/run-list';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { mockCreateWorkflowEvent, mockPersistWorkflowEvent } from './workflow-harness-core';
@@ -104,16 +107,58 @@ mock.module('@archon/core/workflows/sql-host', () => ({
 const { createSqlWorkflowHost } = await import('@archon/core/workflows/sql-host');
 const coreCapabilities = await import('@archon/core');
 const { createSqlWorkflowOperations } = await import('@archon/core/workflows/sql-host');
+export const listedRow = (run: WorkflowRun): ListedRunRow => ({
+  ...mockWorkflowRun,
+  ...run,
+  codebase_name: null,
+  item_key: null,
+  item_project_key: null,
+  item_title: null,
+  platform_type: null,
+  worker_platform_id: null,
+  parent_platform_id: null,
+  active_nodes: [],
+  queued_nodes: [],
+  start_origin: null,
+});
+/** The next page of runs a command lists; a read by id takes the faked row instead. */
+export const mockListRuns = mock<IWorkflowStore['listRuns']>(async () => []);
+/** A page of `runs`, each a stored row with what a fixture leaves out filled in. */
+export const statusRuns = (runs: Partial<ListedRunRow>[]): ListedRunRead[] =>
+  runs.map(run => {
+    const row = { ...listedRow(mockWorkflowRun), codebase_id: null, ...run };
+    return { position: { startedAt: '', id: row.id }, run: row };
+  });
 export function createTestWorkflowHost(): import('@archon/core/workflows/host-store').WorkflowHost {
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
+  // Nothing does a failed run's work again.
+  host.deps.store.readRunRepair = async () => null;
   // No run here is in a registered project, so what it needs names none.
   host.deps.store.getProjectIdentity = async () => null;
   // No start is queued, so an id with no run names nothing (`queueStart` queues one).
   host.deps.store.getResourceStartRequest = async () => null;
   host.deps.store.findStart = async () => null;
+  // The run list shows a faked row as its last read by id gave it, with nothing joined to it.
+  const rows = new Map<string, WorkflowRun>();
+  host.deps.store.getWorkflowRun = async id => {
+    const run = await operationWorkflowDb.getWorkflowRun(id);
+    if (run !== null) rows.set(run.id, run);
+    return run;
+  };
+  host.deps.store.listRuns = async query =>
+    'ids' in query
+      ? query.ids.flatMap(id => {
+          const run = rows.get(id);
+          return run === undefined
+            ? []
+            : [{ position: { startedAt: '', id }, run: listedRow(run) }];
+        })
+      : mockListRuns(query);
+  host.deps.store.countRuns = async () => noRunCounts();
+  host.deps.store.listAttentionClaims = async () => new Map();
   // No database to watch: waits fall back to their own poll over the faked rows.
   host.deps.store.subscribeAttention = undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;

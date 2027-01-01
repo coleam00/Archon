@@ -151,8 +151,8 @@ export const windowItemRunSchema = runFieldsSchema.extend({
   /**
    * The run completed with a readable `returns:` value: the value a `result_of` input
    * naming its workflow reads while it is the latest completed run. Read it with
-   * `runResult(id)` in `archon:script`, `archon workflow get <id> --json` at
-   * `terminal_record.returns.value`, or from the run detail API.
+   * `runResult(id)` in `archon:script`, or at `result.value` in `archon workflow get <id> --json`
+   * and the `runGet` operation.
    */
   hasResult: z.boolean(),
   /**

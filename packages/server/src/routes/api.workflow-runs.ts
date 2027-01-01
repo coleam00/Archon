@@ -8,16 +8,15 @@ import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
-import {
-  readRunOwnItems,
-  withAttentionClaims,
-  withObservedOwners,
-  type RunAttentionQueueItem,
-} from '@archon/workflows/attention-queue';
+import { readContinuingRuns, readNeedsOf } from '@archon/core/workflows/run-facts';
+import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
-import { readRefusedResume, type RefusedResume } from '@archon/workflows/refused-resume';
+import {
+  readFailedRunWayOn,
+  refusedResume,
+  type RefusedResume,
+} from '@archon/workflows/failed-run-way-on';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
-import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { FailedResumeRefusal, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -202,7 +201,9 @@ async function failedRunFields(
   const resume = await readFailedResume(store, run, events);
   return {
     resume_refusal: resume.resumeRefusal,
-    refused_resume: await readRefusedResume(store, run, resume),
+    refused_resume: refusedResume(run.id, await readFailedRunWayOn(store, run, resume), {
+      page: true,
+    }),
   };
 }
 
@@ -217,22 +218,16 @@ async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> 
   return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
 }
 
-/**
- * The attention items `run` itself holds, as the attention list serves them. It throws when they
- * could not all be read: an empty list says that the run holds none.
- */
+/** The attention items `run` itself holds. It throws when they could not all be read. */
 async function readAttentionItems(
   { store, records }: Pick<RouteStores, 'store' | 'records'>,
   run: WorkflowRun,
   owner: RunOwnerObservation | null
-): Promise<RunAttentionQueueItem[]> {
-  const source = withObservedOwners(
-    attentionQueueSource(store, records.isolation),
-    new Map([[run.id, owner]])
-  );
-  const { values, degraded } = splitAttentionRead(await readRunOwnItems(source, run));
-  if (degraded.length > 0) throw new Error(`The attention items of run ${run.id} do not read`);
-  return withAttentionClaims(source, values);
+): Promise<readonly RunAttentionQueueItem[]> {
+  const { items, unread } = await readNeedsOf(store, records.isolation, run, owner);
+  // The sub-runs under it are not part of the answer.
+  if (unread?.what === 'attention') throw unread.error;
+  return items;
 }
 
 export function registerWorkflowRunReadRoutes(
@@ -328,13 +323,14 @@ export function registerWorkflowRunReadRoutes(
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
-      const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
+      const continuingRuns = await readContinuingRuns(store, run);
       // The page shows the item's questions and waits, not its spend.
       const currentItem = await readWindowItemOfRun(
         attentionQueueSource(store, records.isolation),
         run.id
       );
-      const adoptedBy = adoptingRuns
+      // The page links only the runs of this project that adopted it, oldest first.
+      const adoptedBy = continuingRuns
         .filter(
           adopter =>
             run.codebase_id !== null &&

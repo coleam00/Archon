@@ -1,4 +1,5 @@
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { STATUS_PAGE } from '../utils/status-page';
 import { inputFlagRows, OPERATION_FLAG_ROWS, operationEntry } from './options';
 import type { HelpGroup } from './types';
 
@@ -62,8 +63,12 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status [--json]',
       description: 'Show running/paused workflows for this project',
-      prints:
-        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, { runs, ownerFilter, scopeFallback, holds, heldStarts }',
+      prints: `each active run with its owner and what it waits for, after any holds and the starts they keep:
+the newest ${String(STATUS_PAGE)}, or with --lost every lost one;
+with --json, the document of \`workflow runs --json\` for these runs, with ownerFilter, holds and
+heldStarts, and on each run notice, attentionItems, waits and unread. When there are more runs,
+total counts them, next is not null, and the rest, with the same project or --all, is
+\`workflow runs --status running --status paused --after <next> --json\``,
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
     operationEntry(
@@ -100,21 +105,19 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runGet',
+      "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
+    ),
     {
       kind: 'command',
       command: 'workflow',
       subcommand: 'get',
-      spec: 'workflow get <run-id> [--json]',
-      description: 'Show detail for a single run (any status)',
+      spec: 'workflow get <run-id> --events [--json]',
+      description: "Read one run's raw events",
       prints:
-        "the run's status, usage, attention, outcome and what it leaves behind;\nwith --json, the run's record with the same facts as one JSON document",
-      scopedFlags: [
-        { spec: '--verbose, -v', description: 'Add the per-node summary and each loop round' },
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per recorded agent attempt and run',
-        },
-      ],
+        'with --json, { ok, runId, events }: every event row as stored;\nwithout it, what workflow get prints',
+      scopedFlags: [{ spec: '--events', description: "With --json: the run's raw event rows" }],
     },
     {
       kind: 'command',

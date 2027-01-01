@@ -188,7 +188,7 @@ describe('a --branch start on a promised worktree', () => {
       code: 'unknown_run',
       start: { status: 'refused', receiptId: receipt?.receipt_id },
     });
-    expect(refusal.message).toContain('\nThe start was refused: ');
+    expect(refusal.message).toContain(' The start was refused: ');
     expect(refusal.message).toContain(`run ${asking?.id.slice(0, 8)}`);
     const request = await fixture.cli(route.start, ['start', 'inspect', oldId]);
     expect(JSON.parse(request.stdout)).toMatchObject({

@@ -13,7 +13,8 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { answered } from '../test-support/answered';
 import { workflowEventEmitCommand } from './workflow';
-import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './workflow-query';
+import { getRun } from '../test-support/get-run';
+import { workflowLogsCommand, workflowWaitCommand } from './workflow-query';
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
 import { resolveAttentionRunId, workflowAttentionCommand } from './workflow-attention';
@@ -120,9 +121,10 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         ]);
       }
       find.mockResolvedValue([]);
+      // The id names a run of another project, which each read refuses like an unknown id.
+      host.deps.store.getWorkflowRun = async () => ({ ...run, codebase_id: 'cb-2' });
       const refused = [
         ...[false, true].flatMap(json => [
-          () => workflowGetCommand(host, FULL_ID, json, undefined, '/repo'),
           () => workflowWaitCommand(host, FULL_ID, json, '/repo'),
           () => workflowArtifactsCommand(host, [FULL_ID], { json, cwd: '/repo' }),
         ]),
@@ -148,7 +150,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       await expect(resolveAttentionRunId(host, FULL_ID, '/repo')).rejects.toThrow(
         ' in this project.'
       );
-      expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();
       find.mockResolvedValueOnce([run, { ...run, id: FULL_ID + '-other' }]);
       await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow(
         `Run id '0b1ee8da' matches 2 runs in this project: ${FULL_ID}, ${FULL_ID}-other.`
@@ -178,11 +179,11 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       scopeSpy.mockRestore();
     });
 
-    /** Everything `workflow get` gave: its exit code, or what it threw, and its output. */
+    /** Everything `workflow artifacts` gave: its exit code, or what it threw, and its output. */
     async function read(host: ReturnType<typeof createTestWorkflowHost>, json: boolean) {
       consoleSpy.mockClear();
       stdoutSpy.mockClear();
-      const end = await workflowGetCommand(host, id, json, undefined, '/repo').catch(String);
+      const end = await workflowArtifactsCommand(host, [id], { json, cwd: '/repo' }).catch(String);
       const [document] = stdoutSpy.mock.calls;
       return { end, text: consoleSpy.mock.calls, json: document?.[0] };
     }
@@ -193,7 +194,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         const { host } = queueStart(createTestWorkflowHost());
         scopeSpy.mockReturnValue(undefined);
         const unscoped = await read(host, json);
-        expect(unscoped.end).toBe(0);
+        expect(unscoped.end).toContain('is queued and has not started');
         scopeSpy.mockReturnValue('project');
         expect(await read(host, json)).toEqual(unscoped);
       }
@@ -233,13 +234,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       metadata: {},
     });
 
-    const code = await workflowGetCommand(
-      createTestWorkflowHost(),
-      '0b1ee8da',
-      true,
-      undefined,
-      '/repo'
-    );
+    const code = await getRun(createTestWorkflowHost(), '0b1ee8da', { json: true, cwd: '/repo' });
 
     expect(workflowDb.findWorkflowRunsByIdPrefix).toHaveBeenCalledWith('0b1ee8da', 'cb-1');
     expect(workflowDb.getWorkflowRun).toHaveBeenCalledWith(FULL_ID);
@@ -259,13 +254,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       metadata: {},
     });
 
-    const code = await workflowGetCommand(
-      createTestWorkflowHost(),
-      FULL_ID,
-      true,
-      undefined,
-      '/repo'
-    );
+    const code = await getRun(createTestWorkflowHost(), FULL_ID, { json: true, cwd: '/repo' });
 
     expect(codebaseDb.findCodebaseByDefaultCwd).not.toHaveBeenCalled();
     expect(workflowDb.findWorkflowRunsByIdPrefix).not.toHaveBeenCalled();
@@ -287,13 +276,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       metadata: {},
     });
 
-    const code = await workflowGetCommand(
-      createTestWorkflowHost(),
-      undashedId,
-      true,
-      undefined,
-      '/repo'
-    );
+    const code = await getRun(createTestWorkflowHost(), undashedId, { json: true, cwd: '/repo' });
 
     expect(codebaseDb.findCodebaseByDefaultCwd).not.toHaveBeenCalled();
     expect(workflowDb.findWorkflowRunsByIdPrefix).not.toHaveBeenCalled();
@@ -305,7 +288,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   it.each([
     [
       'get',
-      () => workflowGetCommand(host(), '0b1ee8da', true, undefined, '/repo'),
+      () => getRun(host(), '0b1ee8da', { json: true, cwd: '/repo' }),
       undefined,
       'Error: Failed to get workflow run: ',
     ],
@@ -360,13 +343,10 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     const codebaseDb = await import('@archon/core/db/codebases');
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
 
-    const code = await workflowGetCommand(
-      createTestWorkflowHost(),
-      'deadbeef',
-      true,
-      undefined,
-      '/somewhere'
-    );
+    const code = await getRun(createTestWorkflowHost(), 'deadbeef', {
+      json: true,
+      cwd: '/somewhere',
+    });
 
     expect(workflowDb.findWorkflowRunsByIdPrefix).not.toHaveBeenCalled();
     expect(workflowDb.getWorkflowRun).not.toHaveBeenCalled();
@@ -383,7 +363,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
 
     const code = await answered(
-      workflowGetCommand(createTestWorkflowHost(), 'deadbeef', true, undefined, '/repo')
+      getRun(createTestWorkflowHost(), 'deadbeef', { json: true, cwd: '/repo' })
     );
 
     expect(workflowDb.getWorkflowRun).toHaveBeenCalledWith('deadbeef');
@@ -630,7 +610,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     const codebaseDb = await import('@archon/core/db/codebases');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
 
-    const code = await answered(workflowGetCommand(createTestWorkflowHost(), 'deadbeef', true));
+    const code = await answered(getRun(createTestWorkflowHost(), 'deadbeef', { json: true }));
 
     expect(codebaseDb.findCodebaseByDefaultCwd).not.toHaveBeenCalled();
     expect(workflowDb.findWorkflowRunsByIdPrefix).not.toHaveBeenCalled();

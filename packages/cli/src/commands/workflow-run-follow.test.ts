@@ -98,6 +98,7 @@ async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
     deps: {
       store: {
         getProjectIdentity: async () => null,
+        listAttentionClaims: async () => new Map(),
         ...store,
         getStartReceipt: async () => admittedAs(run.id),
       },

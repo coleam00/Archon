@@ -60,7 +60,7 @@ import { routeContext } from '../test-support/cli-route';
 import { operationOf } from '../routes/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/start-commands';
-import { workflowGetCommand } from './workflow-query';
+import { getRun } from '../test-support/get-run';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 
 // The trigger store and `trigger fire`: admission, receipts, preparation and what the commands
@@ -1610,11 +1610,11 @@ test('a fire from inside a run records that run, and the started run and its req
     expect(
       await printedJson(() => startCommand(host, 'inspect', [disposition.requestId]))
     ).toMatchObject({ requestedBy: origin });
-    const got = await captureStreams(() => workflowGetCommand(host, disposition.runId, true));
+    const got = await captureStreams(() => getRun(host, disposition.runId, { json: true }));
     expect(got.value).toBe(0);
     expect(lastDocument(got.stdout)).toMatchObject({
       id: disposition.runId,
-      requested_by: origin,
+      requestedBy: origin,
     });
   } finally {
     restore();
@@ -1827,9 +1827,8 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
     const inspect = (id: string) => printedJson(() => startCommand(host, 'inspect', [id]));
     expect((await inspect(receipt.id)).bindings[0].run).toMatchObject(failed);
     expect((await inspect(binding.disposition.requestId)).run).toMatchObject(failed);
-    const got = await printedJson(() => workflowGetCommand(host, runId, true));
-    expect(got.metadata.error).toBe(diagnostic);
-    expect(got.terminal_record.error).toBe(diagnostic);
+    const got = await printedJson(() => getRun(host, runId, { json: true }));
+    expect(got.error).toBe(diagnostic);
   } finally {
     restore();
   }

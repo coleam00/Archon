@@ -32,10 +32,10 @@ export async function workflowTryCommand(
 ): ReturnType<OperatorOperationsModule['workflowTryCommand']> {
   return (await import('./operator-operations')).workflowTryCommand(...args);
 }
-export async function workflowGetCommand(
-  ...args: Parameters<GetModule['workflowGetCommand']>
-): ReturnType<GetModule['workflowGetCommand']> {
-  return (await import('./workflow-get')).workflowGetCommand(...args);
+export async function writeRunEvents(
+  ...args: Parameters<GetModule['writeRunEvents']>
+): ReturnType<GetModule['writeRunEvents']> {
+  return (await import('./workflow-get')).writeRunEvents(...args);
 }
 export async function workflowLogsCommand(
   ...args: Parameters<QueryModule['workflowLogsCommand']>

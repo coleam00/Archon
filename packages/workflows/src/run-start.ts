@@ -177,8 +177,8 @@ function recordStartEvents(
   // `workflow:` child included, brings the warnings of the definition it froze,
   // whatever surface started it; a resume brings none, so they are recorded once.
   // The chat message and the lines `workflow run` prints are best-effort; this is
-  // the durable trace, readable via `archon workflow get <id> --verbose` and the
-  // events API.
+  // the durable trace, readable as `ignoredKeys` of `archon workflow get <id> --json`
+  // and via the events API.
   const { parseWarnings } = opts;
   if (parseWarnings && parseWarnings.length > 0) {
     deps.store

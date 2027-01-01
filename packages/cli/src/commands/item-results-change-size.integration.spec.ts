@@ -117,7 +117,7 @@ test('each run that ended at a commit shows the size of its own change over the 
     ['review', 'completed', { base: landed, commit: landed, files: 0, added: 0, removed: 0 }],
   ]);
   // A script's item() read carries the sizes the earlier runs recorded.
-  expect((await detail(fixture, runs[2]?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, runs[2]?.id)).result.value).toEqual({
     sizes: [runs[0]?.changeSize, runs[1]?.changeSize, null],
   });
 

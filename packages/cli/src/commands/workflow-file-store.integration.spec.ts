@@ -72,7 +72,7 @@ test('a run paused at its attention wait is answered and resumed by later hosts 
   expect(resumed.error).toContain('[after] Started\n');
   expect(resumed.error).toMatch(/\[after\] Completed \(\d/);
   expect(resumed.error).not.toContain('[before] Started');
-  const get = await workflow(f, ['get', id], { json: true, events: true });
+  const get = await workflow(f, ['get', id], { json: true });
   expect(get.code).toBe(0);
   expect(JSON.parse(get.output)).toMatchObject({ id, status: 'completed' });
   const final = await workflow(f, ['runs'], { json: true });

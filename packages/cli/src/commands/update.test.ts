@@ -2592,6 +2592,8 @@ describe('live runs', () => {
       deps: {
         store: {
           listHolds: async () => ({ holds: [hold], allows: [] }),
+          listRuns: async () =>
+            runs.pending.map(run => ({ position: { startedAt: '', id: run.id }, run })),
           listWorkflowRuns: async ({ status }: { status?: string[] } = {}) => ({
             runs: (status ?? []).flatMap(name => runs[name as keyof typeof runs] ?? []),
           }),

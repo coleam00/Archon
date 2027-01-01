@@ -1,13 +1,15 @@
 /**
- * Which start an id names (`startNamed`) and where a start stands (`startStateOf`): the one place
- * that decides each, for the follow of `archon workflow run`, the by-id reads, the run verbs
- * (`resolveRunTarget`), `archon start` and what `trigger fire` answers (`currentStart`).
+ * Which run or start an id names (`readNamedRun`, `startNamed`) and where a start stands
+ * (`startStateOf`): the one place that decides each, for the follow of `archon workflow run`, the
+ * by-id reads, the run verbs (`resolveRunTarget`), `archon start` and what `trigger fire` answers
+ * (`currentStart`).
  *
  * Its receipt's binding says where it stands, not its request: an operator's withdrawal leaves a
  * request `withdrawn`, and so does a drain that sends a queued start back to preparation
  * (`returnQueuedStartToPreparation`), whose start goes on.
  */
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
+import { replacedStartText } from '@archon/workflows/start-commands';
 import type {
   ResourceStartRequestInspection,
   StartBindingInspection,
@@ -245,6 +247,84 @@ export async function startNamed(store: StartReads, id: string): Promise<NamedSt
     request,
   };
 }
+
+/** The states a start ends in without a run. */
+type EndedStart = Exclude<StartState, { status: 'pending' | 'queued' | 'admitted' }>;
+
+/** A start that waits to be prepared; `startId` is null for one an older binary recorded. */
+export type UnpreparedStart = Pick<NamedStart, 'workflow' | 'hostId' | 'codebaseId'> & {
+  startId: string | null;
+  start: Extract<StartState, { status: 'pending' }>;
+};
+
+/** A start that waits, queued or to be prepared, one no id names included. */
+export type StartInWait =
+  | { kind: 'queued'; request: ResourceStartRequestInspection }
+  | ({ kind: 'pending' } & UnpreparedStart);
+
+/**
+ * What a full id names: a run, a start that still waits, or no run, with how the start that had
+ * the id ended. `codebaseId` is the start's project.
+ */
+export type NamedRun =
+  | { kind: 'run'; run: WorkflowRun }
+  | { kind: 'queued'; request: ResourceStartRequestInspection; codebaseId: string | null }
+  | ({ kind: 'pending'; startId: string } & UnpreparedStart)
+  | {
+      kind: 'missing';
+      start?: { state: EndedStart; receiptId: string | null };
+      codebaseId?: string | null;
+    };
+
+/** The run or start `id` names: the one place that decides it for every read of a run by its id. */
+export async function readNamedRun(
+  store: StartReads & Pick<IWorkflowStore, 'getWorkflowRun'>,
+  id: string
+): Promise<NamedRun> {
+  const run = await store.getWorkflowRun(id);
+  if (run) return { kind: 'run', run };
+  const named = await startNamed(store, id);
+  if (named === null) return { kind: 'missing' };
+  const { request, receiptId, start, codebaseId } = named;
+  switch (start.status) {
+    case 'queued':
+      // Null only when it left the queue between the reads, which the next read tells.
+      return request === null ? readNamedRun(store, id) : { kind: 'queued', request, codebaseId };
+    case 'admitted': {
+      // Admitted between the two reads, or run by an older binary under an id of its own.
+      const admitted = await store.getWorkflowRun(start.runId);
+      return admitted ? { kind: 'run', run: admitted } : { kind: 'missing', codebaseId };
+    }
+    case 'pending':
+      return { kind: 'pending', ...named, start };
+    default:
+      return { kind: 'missing', start: { state: start, receiptId }, codebaseId };
+  }
+}
+
+/** How a start that has no run ended, as every surface that finds one says it. */
+export function endedStartText(state: EndedStart): string {
+  switch (state.status) {
+    case 'withdrawn':
+      return 'The start was withdrawn before it ran.';
+    case 'replaced':
+      return `The start ${replacedStartText(state.by)}.`;
+    case 'skipped':
+      return 'The start was skipped, so it will not run.';
+    case 'refused':
+      return `The start was refused: ${state.refused.reason}`;
+    case 'unmatched':
+      return `The start matched nothing to run: ${state.reason ?? 'no reason was recorded'}`;
+    case 'unreadable':
+      return `The start does not read: ${state.error}`;
+  }
+}
+
+/** The `start` a refusal of an id with no run gains when a start had the id. */
+export const missingStartField = ({
+  start,
+}: Pick<Extract<NamedRun, { kind: 'missing' }>, 'start'>) =>
+  start === undefined ? {} : { start: { status: start.state.status, receiptId: start.receiptId } };
 
 /** A start as an operator names it, `bindingId` undefined while its receipt may have made several. */
 export interface StartTarget {

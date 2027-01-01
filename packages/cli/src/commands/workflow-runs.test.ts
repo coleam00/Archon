@@ -1,5 +1,5 @@
-import { describe, expect, it, mock, spyOn } from 'bun:test';
-import type { RunList } from '@archon/core/operations/run-list-operation';
+import { describe, expect, it, mock } from 'bun:test';
+import type { RunList } from '@archon/core/workflows/run-list-read';
 import type { RunSummary } from '@archon/workflows/run-summary';
 import type { RunStartOrigin } from '@archon/workflows/schemas/resource-start';
 import { startOriginText, startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
@@ -10,7 +10,7 @@ import { throughputEvents } from '../test-support/throughput-fixtures';
 import type { OperationCall, OperationTextStore } from './operator-operations';
 import { runListText } from './run-list-text';
 import { workflowResultCommand } from './workflow-result';
-import { listedThroughputLines, printRunThroughput } from './workflow-throughput';
+import { listedThroughputLines, runThroughputLines } from './workflow-throughput';
 
 type Call = Parameters<typeof runListText>[2];
 
@@ -248,32 +248,26 @@ it('shows loop exclusions on attempts, runs and model summaries without inventin
       },
     },
   ];
-  const output = spyOn(console, 'log').mockImplementation(() => {});
-  try {
-    printRunThroughput(runThroughput('one', events));
-    const lines = await listedThroughputLines(
-      {
-        listEventsForRuns: async () =>
-          new Map([['one', events]]) as unknown as Awaited<
-            ReturnType<OperationTextStore['listEventsForRuns']>
-          >,
-      },
-      ['one']
-    );
-    const shown = [
-      ...output.mock.calls.map(call => String(call[0])),
-      ...lines.of('one'),
-      ...lines.after,
-    ].join('\n');
-    expect(shown).toContain('Run: unavailable; 1 loop nodes not measured');
-    expect(shown).toContain('one effective throughput: unavailable; 1 loop nodes not measured');
-    expect(shown).toContain('codex/large: unavailable; 1 loop nodes not measured');
-    expect(shown).toContain('unavailable (loop duration may include approval pauses)');
-    expect(shown).not.toContain('0.00 tok/s');
-    expect(shown).not.toContain('without token data');
-  } finally {
-    output.mockRestore();
-  }
+  const lines = await listedThroughputLines(
+    {
+      listEventsForRuns: async () =>
+        new Map([['one', events]]) as unknown as Awaited<
+          ReturnType<OperationTextStore['listEventsForRuns']>
+        >,
+    },
+    ['one']
+  );
+  const shown = [
+    ...runThroughputLines(runThroughput('one', events)),
+    ...lines.of('one'),
+    ...lines.after,
+  ].join('\n');
+  expect(shown).toContain('Run: unavailable; 1 loop nodes not measured');
+  expect(shown).toContain('one effective throughput: unavailable; 1 loop nodes not measured');
+  expect(shown).toContain('codex/large: unavailable; 1 loop nodes not measured');
+  expect(shown).toContain('unavailable (loop duration may include approval pauses)');
+  expect(shown).not.toContain('0.00 tok/s');
+  expect(shown).not.toContain('without token data');
 });
 
 describe('workflow result', () => {

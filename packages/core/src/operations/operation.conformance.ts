@@ -54,6 +54,7 @@ import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
 import { runStartConformance } from './run-start.conformance';
+import { runGetConformance } from './run-get.conformance';
 import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
@@ -131,6 +132,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runResumeConformance,
   runRestartConformance,
   runStartConformance,
+  runGetConformance,
   runListConformance,
   runListEndedConformance,
   runCleanupConformance,
@@ -288,6 +290,7 @@ export function runOperatorConformance(
         '../workflows/resource-start-host'
       );
       const { runRestartDeps } = await import('./run-restart-operation');
+      const { runReader } = await import('../workflows/run-read');
       const { runStartDeps } = await import('./run-start-operation');
       const operatorTokens = await import('../db/operator-tokens');
       const oauthGrants = await import('../db/oauth-grants');
@@ -389,6 +392,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases, store },
+        runReads: runReader({ store, ...records }),
         runLists: { store },
         runCleanup: { store },
         startRepairs: { store },

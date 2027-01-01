@@ -54,6 +54,11 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 
 `--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending. Other `archon` commands that can change your install [are refused](#test-steps-that-call-other-archon-commands).
 
+Two things hold for executed code as they do in a run:
+
+- **Without a `timeout` it runs until it ends.** A `bash` or `script` node or an `until_bash` check that hangs also hangs the dry run or the fixture. Give a node that can hang a `timeout`. With `on_timeout: skip`, a timed-out step is skipped as in a run.
+- **It can read [`$NODE_OUTCOMES_FILE` and `$TYPED_ARTIFACTS_FILE`](/reference/variables/#report-what-other-nodes-did)**, which list what the dry run produced so far, stubs included. A generated placeholder is not listed. After a node that got one, both variables are empty: a body that names them fails, and `outcomes()` throws. The reason of the failed step names the nodes that need a stub.
+
 With `--exec-code`, the trace shows `[REDACTED]` for each secret Archon knows, also under `--json`. The next step still gets the real value. In the reason of a failure, a secret shorter than 8 characters, or only a part of a secret, can still show.
 
 ## Keep tests as fixtures
@@ -91,7 +96,7 @@ The `fixture:` block takes these keys:
 | `session-continues` | Which node's session a `context: { resume }` node continues |
 | `state` | The state documents that code finds, by name. Needs `exec-code: true` |
 
-Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network. Its calls to `archon` [cannot change your install](#test-steps-that-call-other-archon-commands).
+Beside the block, `exec-code: true` runs code as [`--exec-code`](#dry-run) does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network. Its calls to `archon` [cannot change your install](#test-steps-that-call-other-archon-commands).
 
 ### Check what a script returned
 

@@ -326,10 +326,13 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
  * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
  * and in `workflow get`, which `trigger fire` points to for a detached run.
  */
+export function refusedStartLines(run: WorkflowRun): string[] {
+  const stopped = readItemStopped(run.metadata);
+  return stopped === undefined ? [] : runStopRecordLines(run.id, stopped).map(line => `  ${line}`);
+}
+
 export function printRefusedStart(run: WorkflowRun | null): void {
-  const stopped = run === null ? undefined : readItemStopped(run.metadata);
-  if (run === null || stopped === undefined) return;
-  for (const line of runStopRecordLines(run.id, stopped)) console.log(`  ${line}`);
+  if (run !== null) for (const line of refusedStartLines(run)) console.log(line);
 }
 
 async function presentDurableWait(

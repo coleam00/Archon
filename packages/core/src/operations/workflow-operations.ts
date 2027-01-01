@@ -27,7 +27,7 @@ import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
 import { endRunProcesses, type EndedProcess } from './workflow/end-processes';
 import { releaseRunContainer } from './workflow/release-container';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
-import { getWorkflowStatus, resumeWorkflow, type WorkflowStatusData } from './workflow/run-actions';
+import { resumeWorkflow } from './workflow/run-actions';
 
 export type { WorkflowOperationsDeps } from './workflow/context';
 export {
@@ -69,18 +69,13 @@ export {
   ReleaseContainerRefusedError,
   type ReleaseContainerRefusal,
 } from './workflow/release-container';
-export { restartCommandFor, type WorkflowStatusData } from './workflow/run-actions';
+export { restartCommandFor } from './workflow/run-actions';
 export { ResumeRefusedError, resumeRefusalOf, type ResumeRefusal } from './workflow/resume-refusal';
 
 export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
-  getWorkflowStatus: (options?: {
-    codebaseId?: string;
-    every?: boolean;
-  }) => Promise<WorkflowStatusData>;
   resumeWorkflow: (runId: string, actor: RunActor) => Promise<WorkflowRun>;
   abandonWorkflow: (
     runId: string,
@@ -118,7 +113,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     listWorkflowRuns: options => deps.store.listWorkflowRuns(options),
     findWorkflowRunsByIdPrefix: (prefix, codebaseId) =>
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
-    getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),

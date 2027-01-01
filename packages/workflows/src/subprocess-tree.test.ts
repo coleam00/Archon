@@ -73,8 +73,8 @@ test('a recorded node timeout ends the wrapper and its grandchild', async () => 
   }
 }, 15_000);
 
-test.skipIf(process.platform !== 'win32')(
-  'an unrecorded Windows node timeout ends the wrapper and its grandchild',
+test(
+  'an unrecorded node timeout ends the wrapper and its grandchild',
   expectTimeoutEndsGrandchild,
   15_000
 );

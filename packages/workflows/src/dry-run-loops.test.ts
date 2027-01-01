@@ -329,6 +329,52 @@ describe('dry-run loops', () => {
     });
   });
 
+  test.each(['true', 'false'])(
+    "a later step reads every field of a group's result, until_bash: %s",
+    async until_bash => {
+      const group = (id: string, value: string, output_format: object) => ({
+        id,
+        loop_group: {
+          until_bash,
+          max_iterations: 1,
+          on_exhausted: 'complete' as const,
+          nodes: [{ id: `${id}-body`, bash: `echo '${value}'`, output_format }],
+        },
+      });
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'group-result',
+          nodes: [
+            group('g', '{"a":1}', {
+              type: 'object',
+              properties: { a: { type: 'number' }, note: { type: 'string' } },
+              required: ['a'],
+            }),
+            group('none', 'null', { type: 'null' }),
+            {
+              id: 'read',
+              depends_on: ['g', 'none'],
+              bash: 'note=$g.output.note; a=$g.output.a; printf "[%s][%s]" "$note" "$a"',
+            },
+            {
+              id: 'listed',
+              depends_on: ['g', 'none'],
+              runtime: 'bun',
+              script:
+                "import { outcomes } from 'archon:script';\nconsole.log(JSON.stringify(outcomes().nodes.find(n => n.node_id === 'none')));",
+            },
+          ],
+        }),
+        cwd: temporaryDirectory(),
+        execCode: true,
+      });
+      expect(result.outcome).toBe('completed');
+      const output = (id: string) => result.trace.find(({ nodeId }) => nodeId === id)?.output;
+      expect(output('read')).toBe('[][1]');
+      expect(JSON.parse(output('listed') ?? '')).toMatchObject({ output: null });
+    }
+  );
+
   test('simulates loop-group body outputs without leaking iteration state', async () => {
     const workflow = makeTestWorkflow({
       name: 'loop-group',
