@@ -24,10 +24,10 @@ ones, and resume the failed ones you still want. End the others with
 `archon workflow abandon --run <run-id>`, which also deletes the uncommitted files in the run's
 worktree.
 
-A run that is left over cannot be resumed, answered or woken to go on. The refusal is
-`workflow_not_loadable` and names the load error. Abandon the run, change the workflow, and start
-it again. `archon workflow attention` shows a paused one as `unreadable` once something tried to
-continue it, and offers only to abandon it.
+A run that is left over does not go on. Resuming it is refused with `workflow_not_loadable` and the
+load error. An answer to a question it waits at is still recorded, but the run stays paused, and
+`archon workflow attention` then shows the reason and offers only to abandon it. Abandon the run,
+change the workflow, and start it again.
 
 **What breaks.** There were two loops: `loop:` repeated one prompt, `loop_group:` a list of nodes.
 Now there is one, `loop:`, and it always has `nodes:`. `loop_group:`, `loop.prompt`, `loop.command`
