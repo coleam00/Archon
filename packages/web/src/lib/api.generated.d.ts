@@ -12902,6 +12902,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -28739,6 +28741,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -28904,6 +28908,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -29942,6 +29948,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
