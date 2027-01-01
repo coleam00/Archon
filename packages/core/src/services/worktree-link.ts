@@ -78,7 +78,8 @@ export class WorktreeUnlinkedError extends Error {
 /**
  * The error to report when Git could not read `worktree`: a `WorktreeUnlinkedError` that adds how
  * to mend the link when a broken link is what is wrong, and otherwise `error` itself. A worktree
- * that works with another clone has a link, so the failure was something else.
+ * that works with another clone has a link, and one that is not on disk has none to mend, so the
+ * failure was something else.
  */
 export async function explainWorktreeLink(
   error: unknown,
@@ -86,6 +87,7 @@ export async function explainWorktreeLink(
   project: LinkedProject
 ): Promise<unknown> {
   try {
+    if (!(await checkoutExists(worktree))) return error;
     await verifyWorktreeOwnership(worktree, toRepoPath(project.default_cwd));
   } catch (failure) {
     if (

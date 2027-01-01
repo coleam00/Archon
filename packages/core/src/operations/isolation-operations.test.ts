@@ -892,7 +892,7 @@ describe('completeBranch', () => {
         ok: false,
         refusal: {
           code: 'not_removable',
-          message: expect.stringContaining(unproven.message),
+          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Archon keeps the directory at /w/done because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and complete the branch again.`,
         },
       });
     }

@@ -189,3 +189,22 @@ test('completing a branch whose worktree lost its repository names the move, for
   expect(forced).toMatchObject({ refusal: { code: 'not_removable', message: fix } });
   expect(await linkOf(path)).toContain('gitdir:');
 });
+
+test('completing a branch that is gone with its worktree reports only what Git said', async () => {
+  const path = await worktree('b1');
+  const [env] = await createSqlWorkflowHost().records.isolation.listByCodebase(project.id);
+  if (!env?.branch_name) throw new Error('The worktree has no branch');
+  git(original, 'worktree', 'remove', '--force', path);
+  git(original, 'branch', '-qD', env.branch_name);
+
+  const blocked = await completeBranch({ branch: env.branch_name });
+
+  if (blocked.ok) throw new Error('The branch was completed');
+  expect(blocked.refusal).toMatchObject({
+    code: 'completion_blocked',
+    blockers: [
+      { reason: 'commits_unverified', message: expect.stringContaining('unknown revision') },
+    ],
+  });
+  expect(blocked.refusal.message).not.toContain('git worktree repair');
+});
