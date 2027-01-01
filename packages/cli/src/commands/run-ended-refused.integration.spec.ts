@@ -244,7 +244,7 @@ describe('a start refused before launch', () => {
     const view = () => fixture.cli(route.get, ['workflow', 'get', failed?.id ?? '']);
     const [refused] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
     const before = await view();
-    for (const fact of ["'isue'", 'repair-after-failure.json', refused?.start_id ?? 'a start'])
+    for (const fact of ["'isue'", 'archon trigger add', refused?.start_id ?? 'a start'])
       expect(before).toContain(fact);
     const attention = await fixture.cli(route.attention, [
       ...['workflow', 'attention', '--all', '--json'],
@@ -256,7 +256,7 @@ describe('a start refused before launch', () => {
     expect(await view()).not.toContain(refused?.start_id ?? 'a start');
   });
 
-  test('at its limit after a failure shows on the failed run and in attention', async () => {
+  test('at its limit after a failure shows on the failed run, and in attention once, until a later step replaces it', async () => {
     const fixture = await makeFixture(track, 'failed-limit');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'), BREAKS);
     fixture.bind(
@@ -271,13 +271,17 @@ describe('a start refused before launch', () => {
     }
     const failed = fixture.rows<RunRow>(RUNS_SQL).filter(run => run.status === 'failed');
     expect(failed).toHaveLength(2);
-    const [refused] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
-    for (const text of [
-      await fixture.cli(route.get, ['workflow', 'get', failed[1]?.id ?? '']),
-      await fixture.cli(route.attention, ['workflow', 'attention', '--all']),
-    ])
-      for (const fact of ["'repairs'", refused?.start_id ?? 'a start', '--grant'])
-        expect(text).toContain(fact);
+    const startId = fixture.rows<{ start_id: string }>(REFUSED_SQL)[0]?.start_id ?? 'a start';
+    const view = () => fixture.cli(route.get, ['workflow', 'get', failed[1]?.id ?? '']);
+    const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    for (const text of [await view(), attention])
+      for (const fact of ["'repairs'", startId, '--grant']) expect(text).toContain(fact);
+    // The retry names the start too, so the refusal is counted by its inspection.
+    expect(attention.split(`archon start inspect ${startId}`)).toHaveLength(2);
+
+    await fixture.cli(route.run, runOn('stage-b', 'issue-1'));
+    await fixture.settle();
+    expect(await view()).not.toContain(startId);
   });
 
   test('is recorded on a run that also left an ask, and stops its item once the ask is answered', async () => {

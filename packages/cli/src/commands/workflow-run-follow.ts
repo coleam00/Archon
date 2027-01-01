@@ -320,18 +320,15 @@ async function awaitCausedStarts(
 /** Print the next stages that the end of `run` could not start, and how to start them. */
 async function printNextStages(host: Follow, run: WorkflowRun, signal: AbortSignal): Promise<void> {
   let waiting: UnpreparedItemStart[] = [];
-  let ended = run;
   try {
     waiting = await awaitCausedStarts(host, run, signal);
-    // A limit or preparation refusal is written on the run's stop after the run failed.
-    if (run.status === 'failed') ended = (await host.deps.store.getWorkflowRun(run.id)) ?? run;
   } catch (error) {
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_caused_starts_failed');
     console.error(
       'Whether a start this failure caused still waits to be prepared could not be read.'
     );
   }
-  await printRefusedStart(host, ended);
+  await printRefusedStart(host, run);
   for (const start of waiting)
     console.error(
       `The start of ${start.workflow ?? 'a workflow'} that this failure caused is not prepared yet, so it may still be refused. Inspect it: ${inspectStartCommand(start)}`

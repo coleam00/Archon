@@ -207,13 +207,16 @@ test('a follow of a failed run waits for the start its failure caused, and print
     const { code } = await onPollClock(() =>
       followOn(run, {
         // The limit refusal is written as the start leaves the unprepared ones.
-        getWorkflowRun: async () => (reads > 1 ? refused : run),
+        getWorkflowRun: async () => run,
+        listStoppedItemRuns: async () => [reads > 1 ? refused : run],
         listItemStarts: async () => (reads++ === 0 ? [unprepared] : []),
         getItem: async () => null,
       })
     );
     expect(code).toBe(1);
-    expect(stdout.mock.calls.flat().join('\n')).toContain('archon start inspect start-2');
+    const printed = stdout.mock.calls.flat().join('\n');
+    expect(printed).toContain('archon start inspect start-2');
+    expect(printed).toContain('archon start retry --start start-2 --grant');
   } finally {
     stdout.mockRestore();
   }

@@ -125,7 +125,7 @@ nodes:
     ) as { questions: { kind: string }[] };
     const attention = JSON.parse(
       (await fixture.cli(route.attention, ['workflow', 'attention', '--json'])).stdout
-    ) as { items: { kind: string }[] };
+    ) as { items: { kind: string; refused?: { startId: string }[] }[] };
     for (const items of [read.questions, attention.items])
       expect(items.filter(item => item.kind === 'stopped')).toEqual([
         expect.objectContaining({
@@ -133,6 +133,13 @@ nodes:
           refused,
         }),
       ]);
+    // Attention's text gives the reason the start itself does.
+    const startId = attention.items.find(item => item.kind === 'stopped')?.refused?.[0]?.startId;
+    const inspected = JSON.parse(
+      (await fixture.cli(route.start, ['start', 'inspect', startId ?? ''])).stdout
+    ) as { start: { refused: { refusal: { problem: string } } } };
+    const text = (await fixture.cli(route.attention, ['workflow', 'attention'])).stdout;
+    expect(text).toContain(inspected.start.refused.refusal.problem);
   });
 
   test('trigger check reports a workflow pinned in place on either side, and fire refuses', async () => {

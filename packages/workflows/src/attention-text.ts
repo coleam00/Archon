@@ -457,11 +457,12 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
 }
 
 /**
- * What run `runId`'s stop recorded about the starts its end caused, as `workflow get` and the
- * item read print it under the run: a header, then its details indented; empty for none. Each
- * refusal reads as attention's, with the way past it. An accepted retry or grant takes it off; a
- * later step does not, so whether it still stops the item is attention's, checked again on retry.
- * `refusedStarts` are the open refusals the run caused that its stop does not record.
+ * What run `runId` records about the starts its end caused, as `workflow get` and the item read
+ * print it under the run: a header, then its details indented; empty for none. Each refusal reads
+ * as attention's, with the way past it. An accepted retry or grant takes it off the stored stop; a
+ * later step does not, so a caller that passes the stop as stored may show one that step answered,
+ * which attention leaves out and a retry refuses. `refusedStarts` are open refusals the run caused
+ * that its stop does not record.
  */
 export function runStopRecordLines(
   runId: string,
