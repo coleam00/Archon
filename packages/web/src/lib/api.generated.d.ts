@@ -20163,15 +20163,8 @@ export interface components {
       links: {
         continues: string | null;
         continuedBy: string[] | null;
-        unfinishedSubRuns:
-          | {
-              id: string;
-              workflow: string;
-              /** @enum {string} */
-              status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-              parentRunId: string;
-            }[]
-          | null;
+        /** @description Every run this one started directly, finished or not, oldest first. What a sub-run started itself is in its own document */
+        subRuns: components['schemas']['SubRun'][] | null;
       };
       checkout: {
         path: string | null;
@@ -20514,10 +20507,20 @@ export interface components {
         | 'attentionItems'
         | 'requestedBy'
         | 'links.continuedBy'
-        | 'links.unfinishedSubRuns'
+        | 'links.subRuns'
         | 'checkout.branch'
         | 'waits.capacity'
       )[];
+    };
+    SubRun: {
+      id: string;
+      workflow: string;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      /** @description The step of the parent that started it, as the parent's `nodes` name it; null when it was not recorded */
+      nodeId: string | null;
+      /** @description Its zero-based position in the step's fan-out, as `fanOutOutcome` counts them; null for a step that starts one sub-run */
+      index: number | null;
     };
     WaitingStart:
       | {
@@ -29139,6 +29142,8 @@ export interface components {
         continued_from_run_id: string | null;
         /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
         adopted_by: string[];
+        /** @description Every run this one started directly, finished or not, oldest first. Null when they could not be read. */
+        sub_runs: components['schemas']['SubRun'][] | null;
         current_item: components['schemas']['RunCurrentItem'];
         /** @description The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open. */
         open_restart?: {

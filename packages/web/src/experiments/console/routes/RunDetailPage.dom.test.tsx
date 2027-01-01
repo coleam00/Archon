@@ -37,17 +37,16 @@ afterEach(async () => {
 
 /** Puts the run of `raw` in the cache, as a read of it would. */
 function cacheRun(raw: Partial<DetailRun>): void {
-  const run = toDetailRun(
-    detailRun({
-      id: 'run-1',
-      workflow_name: 'build',
-      codebase_id: null,
-      status: 'running',
-      started_at: '2026-12-07T00:00:00.000Z',
-      ...raw,
-    })
-  );
-  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
+  const sent = detailRun({
+    id: 'run-1',
+    workflow_name: 'build',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-07T00:00:00.000Z',
+    ...raw,
+  });
+  const run = toDetailRun(sent);
+  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [], subRuns: sent.sub_runs });
   set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
 
@@ -177,6 +176,13 @@ test('a run an older version paused at a removed gate opens, and asks for repair
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
   expect(root.textContent).not.toMatch(/approve|reject|resume/i);
   expect(actions(root)).toEqual(['Cancel']);
+});
+
+test('sub-runs that could not be read are not shown as none', async () => {
+  const unread = await page({ sub_runs: null }, []);
+  expect(unread.textContent).toContain('sub-runs');
+  await unmount();
+  expect((await page({ sub_runs: [] }, [])).textContent).not.toContain('sub-runs');
 });
 
 test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {

@@ -83,3 +83,17 @@ test('the detail header names an unreachable owner and stops the live dot', () =
   expect(html).toContain('since launch');
   expect(html).not.toContain('animate-ping');
 });
+
+test('a sub-run that completed links the run that started it', () => {
+  const run = toDetailRun({
+    ...detailFixture.run,
+    codebase_id: 'project-1',
+    parent_run_id: '4f035b1e-1111-4111-8111-111111111111',
+  });
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunDetailHeader run={run} projectName="Archon" projectId="project-1" />
+    </MemoryRouter>
+  );
+  expect(html).toContain('href="/console/p/project-1/r/4f035b1e-1111-4111-8111-111111111111"');
+});

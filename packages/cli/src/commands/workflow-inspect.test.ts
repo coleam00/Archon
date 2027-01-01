@@ -1178,6 +1178,34 @@ describe('workflow get', () => {
     }
   );
 
+  it('names every sub-run of a run, finished or not, and says nothing for a run without any', async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const started = async (parent?: string) => {
+      const run = await store.createWorkflowRun({
+        workflow_name: 'part',
+        user_message: '',
+        ...(parent === undefined ? {} : { parent_run_id: parent }),
+      });
+      await store.claimPendingWorkflowRun(run.id, '/tmp/wt');
+      return run.id;
+    };
+    const parent = await started();
+    const completed = await started(parent);
+    await store.completeWorkflowRun(completed, { duration_ms: 1 });
+    const running = await started(parent);
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    const textOf = async (id: string): Promise<string> => {
+      consoleSpy.mockClear();
+      expect(await getRun(host, id)).toBe(0);
+      return consoleSpy.mock.calls.flat().join('\n');
+    };
+    const text = await textOf(parent);
+    for (const id of [completed, running]) expect(text).toContain(id);
+    expect(await textOf(completed)).not.toContain('Sub-runs');
+  });
+
   const mockFailedGet = async (
     node: TerminalRecord['nodes'][number],
     error: string

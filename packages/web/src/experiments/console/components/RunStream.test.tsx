@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { RunStream } from './RunStream';
 import type { ProviderEventRecord, RunProviderEvents } from '../lib/provider-events';
 import { mergeProviderEventRecords } from '../lib/provider-events';
@@ -36,6 +37,7 @@ function renderLog(input: Partial<RunLogInput>, view: View = {}): string {
     messages: [],
     events: [],
     nodes: [],
+    subRuns: [],
     providerEvents: new Map(),
     selectedNodeId: null,
     waitingNodeId: null,
@@ -45,16 +47,19 @@ function renderLog(input: Partial<RunLogInput>, view: View = {}): string {
     filter,
   });
   return renderToStaticMarkup(
-    <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
-      <RunStream
-        entries={log.entries}
-        filter={filter}
-        showSystem={showSystem}
-        fullPaths={view.fullPaths ?? false}
-        knownPaths={knownPaths}
-        live
-      />
-    </StreamContextProvider>
+    <MemoryRouter>
+      <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+        <RunStream
+          entries={log.entries}
+          filter={filter}
+          showSystem={showSystem}
+          fullPaths={view.fullPaths ?? false}
+          knownPaths={knownPaths}
+          projectId="project-1"
+          live
+        />
+      </StreamContextProvider>
+    </MemoryRouter>
   );
 }
 
@@ -590,3 +595,15 @@ test.each([
     expect(html).toContain(`· ${scope === 'total' ? 'total ' : ''}at least $${formatted}`);
   }
 );
+
+test('a sub-run that completed is a link to its page, under the step that started it', () => {
+  const html = renderLog({
+    events: [nodeStarted, completed()],
+    nodes: [{ node_id: 'implement', state: 'completed' }],
+    subRuns: [
+      { id: 'part-run', workflow: 'part', status: 'completed', nodeId: 'implement', index: 0 },
+    ],
+  });
+  expect(html).toContain('href="/console/p/project-1/r/part-run"');
+  expect(html).toContain('Completed');
+});
