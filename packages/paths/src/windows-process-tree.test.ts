@@ -101,7 +101,7 @@ describe('terminateWindowsTree', () => {
     const late = row(12, 10, 250);
     const stop = scripted([listing(200, [root]), listing(300, [late])], refused);
     await expect(terminateWindowsTree(10, undefined, stop.deps)).rejects.toThrow(
-      'processes 12 (p12.exe) are still running after 1500 ms (could not open process 12)'
+      /processes 12 \(p12\.exe, started .*\) are still running after 1500 ms \(could not open process 12\)/
     );
     expect(stop.ended).toEqual([10, 12]);
     expect(stop.elapsed()).toBeGreaterThanOrEqual(1500);
@@ -152,7 +152,7 @@ describe('terminateWindowsTree', () => {
   test('rejects, ending nothing, when a root already gone is named as a parent and its spawn time is unknown', async () => {
     const stop = scripted([listing(200, [row(11, 10, 150, 'winlogon.exe')])]);
     await expect(terminateWindowsTree(10, undefined, stop.deps)).rejects.toThrow(
-      'processes 11 (winlogon.exe) name it as their parent'
+      /processes 11 \(winlogon\.exe, started .*\) name it as their parent/
     );
     expect(stop.ended).toEqual([]);
   });
@@ -303,7 +303,7 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
         );
         expect(refusal).toMatch(
           new RegExp(
-            `its root was already gone, and processes .*\\b${String(childPid)} \\(bun\\.exe\\).* name it as their parent`
+            `its root was already gone, and processes .*\\b${String(childPid)} \\(bun\\.exe, started .* name it as their parent`
           )
         );
       } finally {

@@ -193,7 +193,7 @@ The first ends by itself when `issue-41` has landed: its merge is recorded, or e
 
 ### A hold on an ended run
 
-When Archon ends a run and cannot confirm that all its processes stopped, it holds the slot and the checkout of that run. `archon hold list` says what it could not confirm. Find the processes, for example with `lsof +D <checkout>`, and stop them. Then release the run:
+When Archon ends a run and cannot confirm that all its processes stopped, it holds the slot and the checkout of that run. `archon hold list` says what it could not confirm. On Windows it names each process it can still list by number, program and start time. On macOS and Linux, find the processes, for example with `lsof +D <checkout>`. Stop them. Then release the run:
 
 ```bash
 archon hold withdraw --run <run-id>

@@ -2,6 +2,7 @@
  * Test factories for workflow types.
  * Use these instead of inline fixture objects — schema changes update one file.
  */
+import { inspect } from 'node:util';
 import { workflowDefinitionSchema } from './schemas/workflow';
 import type { DagNode } from './schemas/dag-node';
 import type {
@@ -179,13 +180,15 @@ export function inMemoryEventRows(events: readonly InMemoryStoreEvent[]): Workfl
 }
 
 // Throws rather than rejects, so a caller that discards the promise cannot hide the call.
-const unexpectedStoreCall = (method: string) => (): never => {
-  throw new Error(`Unexpected ${method}`);
-};
+const unexpectedStoreCall =
+  (method: string) =>
+  (...args: unknown[]): never => {
+    throw new Error(`Unexpected ${method}(${args.map(arg => inspect(arg)).join(', ')})`);
+  };
 
 /**
  * A prototype that answers every store method a double leaves out with `fallback(method)`,
- * which by default throws `Unexpected <method>`. Each fallback is made once, so a mock
+ * which by default throws `Unexpected <method>(<arguments>)`. Each fallback is made once, so a mock
  * fallback keeps its calls.
  *
  * It sits at the end of the double's prototype chain rather than wrapping the double:

@@ -48,6 +48,24 @@ export interface WindowsProcessIdentity {
   readonly created: bigint | null;
 }
 
+/** A process as a listing shows it to a reader: its name and start time where they are known. */
+export interface TreeProcess {
+  readonly pid: number;
+  readonly name?: string;
+  readonly startedAt?: Date;
+}
+
+/** `6496 (conhost.exe, started 2027-01-01T18:49:40.123Z)`, without what is not known. */
+export function describeProcess({ pid, name, startedAt }: TreeProcess): string {
+  const known = [name, startedAt && `started ${startedAt.toISOString()}`].filter(Boolean);
+  return known.length === 0 ? String(pid) : `${String(pid)} (${known.join(', ')})`;
+}
+
+/** What a reader is told of a row of the table. */
+export function toTreeProcess({ pid, name, created }: WindowsProcessRow): TreeProcess {
+  return { pid, name, startedAt: created === null ? undefined : fromFileTime(created) };
+}
+
 interface TreeMember extends WindowsProcessIdentity {
   /** Time of the first listing that no longer showed this process. */
   goneBy: bigint | undefined;
@@ -115,8 +133,12 @@ export class WindowsProcessTree {
     return new WindowsProcessTree({ pid: rootPid, created: spawnedAt, goneBy: listing.takenAt });
   }
 
-  /** Record `listing` and return the members it still shows running. */
-  observe(listing: WindowsProcessListing): WindowsProcessIdentity[] {
+  /**
+   * Record `listing` and return its rows of the members it still shows running. Each row keeps
+   * the creation time its member joined with: one that was unreadable then stays null, since a
+   * time read later may be that of another process with the same PID.
+   */
+  observe(listing: WindowsProcessListing): WindowsProcessRow[] {
     for (const member of this.members) {
       if (member.goneBy !== undefined) continue;
       if (!listing.rows.some(row => isMember(row, member))) member.goneBy = listing.takenAt;
@@ -132,9 +154,11 @@ export class WindowsProcessTree {
         }
       }
     }
-    return this.members
-      .filter(member => member.goneBy === undefined)
-      .map(({ pid, created }) => ({ pid, created }));
+    return this.members.flatMap(member => {
+      if (member.goneBy !== undefined) return [];
+      const row = listing.rows.find(candidate => isMember(candidate, member));
+      return row ? [{ ...row, created: member.created }] : [];
+    });
   }
 }
 
@@ -284,19 +308,20 @@ const defaultDeps: WindowsTreeStopDeps = {
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 };
 
+/** Milliseconds from the FILETIME epoch, 1601, to the JavaScript one. */
+const FILETIME_EPOCH_MS = 11_644_473_600_000n;
+
 /** FILETIME (100 ns units since 1601) of a JavaScript time in milliseconds. */
 export function toFileTime(ms: number): bigint {
-  return (BigInt(Math.floor(ms)) + 11_644_473_600_000n) * 10_000n;
+  return (BigInt(Math.floor(ms)) + FILETIME_EPOCH_MS) * 10_000n;
 }
 
-function namePids(pids: readonly number[], listing: WindowsProcessListing): string {
-  return pids
-    .map(pid => {
-      const name = listing.rows.find(row => row.pid === pid)?.name;
-      return name ? `${String(pid)} (${name})` : String(pid);
-    })
-    .join(', ');
+function fromFileTime(created: bigint): Date {
+  return new Date(Number(created / 10_000n - FILETIME_EPOCH_MS));
 }
+
+const describeRows = (rows: readonly WindowsProcessRow[]): string =>
+  rows.map(row => describeProcess(toTreeProcess(row))).join(', ');
 
 /**
  * End the tree rooted at `pid` and return only once a listing shows no member of it.
@@ -324,18 +349,17 @@ export async function terminateWindowsTree(
     spawnedAt === undefined ? undefined : toFileTime(spawnedAt)
   );
   if (!tree) {
-    const claimants = first.rows.filter(row => row.parentPid === pid).map(row => row.pid);
+    const claimants = first.rows.filter(row => row.parentPid === pid);
     if (claimants.length === 0) return;
     throw new Error(
       `Could not confirm process tree ${String(pid)} ended: its root was already gone, and ` +
-        `processes ${namePids(claimants, first)} name it as their parent`
+        `processes ${describeRows(claimants)} name it as their parent`
     );
   }
   const deadline = deps.now() + CONFIRM_DEADLINE_MS;
   const ended = new Set<number>();
   let failure: string | undefined;
-  let listing = first;
-  let survivors = tree.observe(listing);
+  let survivors = tree.observe(first);
   while (survivors.length > 0 && deps.now() < deadline) {
     for (const member of survivors) {
       if (ended.has(member.pid) || member.created === null) continue;
@@ -343,16 +367,12 @@ export async function terminateWindowsTree(
       failure = deps.end(member) ?? failure;
     }
     await deps.sleep(CONFIRM_POLL_MS);
-    listing = await deps.list();
-    survivors = tree.observe(listing);
+    survivors = tree.observe(await deps.list());
   }
   if (survivors.length === 0) return;
   throw new Error(
     `Could not confirm process tree ${String(pid)} ended: processes ` +
-      `${namePids(
-        survivors.map(member => member.pid),
-        listing
-      )} are still running after ${String(CONFIRM_DEADLINE_MS)} ms` +
+      `${describeRows(survivors)} are still running after ${String(CONFIRM_DEADLINE_MS)} ms` +
       (failure === undefined ? '' : ` (${failure})`)
   );
 }

@@ -89,7 +89,7 @@ async function leftoverPids(
   tree: OwnedTree,
   call: { cwd: string; nodeExecution: string | undefined; startedAt: number }
 ): Promise<number[]> {
-  if (process.platform === 'win32') return tree.members();
+  if (process.platform === 'win32') return (await tree.members()).map(({ pid }) => pid);
   return readOwnProcesses()
     .filter(({ env, startedAt, cwd }) => {
       if (Object.keys(env).length > 0)
