@@ -1074,8 +1074,9 @@ describe('GitHub source plugin observing open waits', () => {
     const { forge } = reader([], [{ ...review('300', 'APPROVED', revision), author: null }]);
     const observed = await observe({ labels: [], waits: [reviewWait], forge });
     expect(observed.acceptances).toEqual([]);
-    expect(observed.unserved).toHaveLength(1);
-    expect(observed.unserved[0]?.reason).toContain('review.author.login');
+    expect(observed.unserved).toEqual([]);
+    expect(observed.rejected).toHaveLength(1);
+    expect(observed.rejected?.[0]?.reason).toContain('review.author.login');
   });
 
   test('one unreadable commit does not stop the others', async () => {

@@ -86,7 +86,14 @@ function install(
           if (typeof about === 'string')
             await forge.commitChecks({ remote: remote ?? '', revision: about });
         for (const { label } of reads.labels) await forge.issuesWithLabel({ repo, label });
-        return { admitted: [], conflicts: 0, unserved: [], failedWaits: [], failures: [] };
+        return {
+          admitted: [],
+          conflicts: 0,
+          unserved: [],
+          rejected: [],
+          failedWaits: [],
+          failures: [],
+        };
       },
     },
     store: {

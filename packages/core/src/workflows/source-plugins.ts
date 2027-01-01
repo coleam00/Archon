@@ -73,6 +73,8 @@ export interface SourceObservationAdmitted {
   conflicts: number;
   /** Each reason with its credentials masked: it is logged, reported and stored on the wait. */
   unserved: SourceObservation['unserved'];
+  /** The events a binding could not start on, masked alike; they say nothing of the wait. */
+  rejected: SourceObservation['rejected'];
   /** The waits whose read failed, also named in `failures`. */
   failedWaits: SourceObservation['failed'][number]['wait'][];
   failures: ObserveFailure[];
@@ -229,10 +231,8 @@ export function createWebhookSourceHost(
       const result: SourceObservationAdmitted = {
         admitted: [],
         conflicts: 0,
-        unserved: observation.unserved.map(({ wait, reason }) => ({
-          wait,
-          reason: redactCredentialText(reason),
-        })),
+        unserved: observation.unserved.map(masked),
+        rejected: observation.rejected.map(masked),
         failedWaits: observation.failed.map(({ wait }) => wait),
         failures: [
           ...observation.failed.map(({ wait, reason }) => ({
@@ -323,6 +323,11 @@ export function createWebhookSourceHost(
   };
 }
 
+const masked = <T extends { reason: string }>(entry: T): T => ({
+  ...entry,
+  reason: redactCredentialText(entry.reason),
+});
+
 /** What is kept of `request`: its body and the headers its source named, so never a signature. */
 function keptOf(
   { body, headers }: WebhookSourceRequest,
@@ -374,6 +379,7 @@ export interface ObservedSourceReport {
    */
   replayed: string[];
   conflicts: number;
+  /** What was not observed: the waits no binding can meet, and the events a binding rejected. */
   unserved: SourceObservation['unserved'];
   /** The bindings the source declared it cannot observe, of any kind; none on an `event` read. */
   unservedBindings: readonly UnservedBinding[];
@@ -644,7 +650,7 @@ export function createItemWaitObserver(input: {
         .filter(receipt => receipt.replay)
         .map(receipt => receipt.receiptId),
       conflicts: admitted?.conflicts ?? 0,
-      unserved: admitted?.unserved ?? [],
+      unserved: [...(admitted?.unserved ?? []), ...(admitted?.rejected ?? [])],
       unservedBindings: cause === 'event' ? [] : source.unservedBindings,
       bindings: readBindings(source, reads, admitted?.failures ?? [], error),
       ...(error === undefined ? {} : { error }),

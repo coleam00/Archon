@@ -285,6 +285,15 @@ const checksSettled = (wait: string, cwd: string) => ({
   wake: { workflow: 'land', wait, about: { field: 'checks.revision' }, input: 'waited' },
 });
 
+/** A binding launched in `cwd` that a check at the waited commit wakes, for wait `wait`. */
+const checkChanged = (bindingId: string, wait: string, cwd: string, input: string) => ({
+  ...checksSettled(wait, cwd),
+  bindingId,
+  selector: { kind: 'check.changed', actions: ['changed'] },
+  inputMapping: { head: { source: 'field', field: input } },
+  wake: { workflow: 'land', wait, about: { field: 'check.revision' }, input: 'waited' },
+});
+
 const PR_CHECKS = {
   ...DEV_GREEN,
   event: 'checks',
@@ -294,31 +303,33 @@ const PR_CHECKS = {
 
 /** A forge whose pull request 7 has one check; what is required of it is unknown when `now.unknown` says why. */
 function pullRequestChecks(now: { state: 'pending' | 'green'; unknown?: string }) {
+  const repo = { host: 'github.com', path: 'acme/widgets' };
+  const checksAt = (revision: string) => {
+    const green = now.state === 'green';
+    const units = [
+      {
+        unit: { kind: 'check' as const, id: '1', name: 'test' },
+        nativeState: green ? 'completed' : 'in_progress',
+        phase: green ? ('completed' as const) : ('running' as const),
+        nativeResult: green ? 'success' : null,
+        result: green ? ('success' as const) : null,
+        state: now.state,
+      },
+    ];
+    return {
+      revision,
+      units,
+      summary: summarizeChecks(units),
+      ...(now.unknown === undefined
+        ? { required: { units: [], summary: summarizeChecks([]) } }
+        : { required: null, requiredUnknownReason: now.unknown }),
+      runsPending: false,
+    };
+  };
   return {
     ...greenDev([]),
-    prChecks: async ({ number, revision }) => {
-      const green = now.state === 'green';
-      const units = [
-        {
-          unit: { kind: 'check' as const, id: '1', name: 'test' },
-          nativeState: green ? 'completed' : 'in_progress',
-          phase: green ? ('completed' as const) : ('running' as const),
-          nativeResult: green ? 'success' : null,
-          result: green ? ('success' as const) : null,
-          state: now.state,
-        },
-      ];
-      return {
-        ref: { repo: { host: 'github.com', path: 'acme/widgets' }, number },
-        revision,
-        units,
-        summary: summarizeChecks(units),
-        ...(now.unknown === undefined
-          ? { required: { units: [], summary: summarizeChecks([]) } }
-          : { required: null, requiredUnknownReason: now.unknown }),
-        runsPending: false,
-      };
-    },
+    commitChecks: async ({ revision }) => ({ repo, branch: null, ...checksAt(revision) }),
+    prChecks: async ({ number, revision }) => ({ ref: { repo, number }, ...checksAt(revision) }),
   } satisfies SourceForgeReader;
 }
 
@@ -395,6 +406,48 @@ test('a wait for checks that settles normally never shows a reason', async () =>
       [run]
     );
     expect(met.rows).toEqual([{ closed_as: 'met', cannot_end_reason: null }]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('a wait that a later check can still meet shows no reason, whatever one binding says now', async () => {
+  const { harness, passAt } = await landObserver(
+    pullRequestChecks({ state: 'pending', unknown: 'HTTP 403' }),
+    cwd => [
+      // The running check has no result yet, so this binding rejects its event.
+      checkChanged('per-check', 'rejects', cwd, 'check.result'),
+      // Its required checks are unknown, but the other binding needs none.
+      { ...checksSettled('either', cwd), item: { field: 'subject.number', prefix: 'pr-' } },
+      {
+        ...checkChanged('completed', 'either', cwd, 'check.revision'),
+        selector: {
+          kind: 'check.changed',
+          actions: ['changed'],
+          predicates: [{ field: 'check.phase', equals: 'completed' }],
+        },
+      },
+    ]
+  );
+  try {
+    const wait = { ...PR_CHECKS, subject: null };
+    await completeWithWaits(
+      harness,
+      [
+        { ...wait, event: 'rejects' },
+        { ...wait, event: 'either' },
+      ],
+      { workflow: 'land' }
+    );
+    const [report] = await passAt(0);
+    expect(report?.unserved).toMatchObject([
+      { wait: { event: 'rejects' }, reason: expect.stringContaining('check.result') },
+    ]);
+    const none = { rejects: undefined, either: undefined };
+    expect(await shownReasons(harness)).toEqual({ item: none, attention: none });
+    // Past the deadline only the settled checks are polled; a delivery still meets the wait.
+    await passAt(200 * 86_400);
+    expect(await shownReasons(harness)).toEqual({ item: none, attention: none });
   } finally {
     await harness.close();
   }
