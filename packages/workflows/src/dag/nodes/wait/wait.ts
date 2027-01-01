@@ -83,9 +83,10 @@ function resumableWaitContext(
 
 /**
  * An answer belongs to the question it answered: the message, form, options and named files
- * recorded when the wait paused. What is in those files is not compared. When a resume re-ran something upstream (a failed node retried,
- * an `always_run` producer, a stale cache) and the question this pass renders differs,
- * the answer is discarded so the run never acts on an answer to a different question.
+ * recorded when the wait paused; what is in those files is not compared. When a resume re-ran
+ * something upstream (a failed node retried, an `always_run` producer, a stale cache) and the
+ * question this pass renders differs, the answer is discarded so the run never acts on an
+ * answer to a different question.
  *
  * A wait that was already re-asked once keeps its answer, so a question rendered from a
  * value that changes on every resume cannot be asked forever. An expiry is kept too: it says
