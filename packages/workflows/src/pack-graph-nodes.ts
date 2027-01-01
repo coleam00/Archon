@@ -31,6 +31,8 @@ export const packGraphNodeSchema = z.object({
    * time; `workflow` names its body in the graph's `fanOutBlocks`. Null for any other node.
    */
   fanOut: z.object({ workflow: z.string() }).nullable(),
+  /** A loop group's authored `max_iterations`; absent for any other node. */
+  maxIterations: z.number().int().positive().optional(),
   /** The node's `display:`, an included node's as its included workflow authored it. */
   display: nodeDisplaySchema.optional(),
 });
@@ -56,6 +58,7 @@ export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = n
         workflow: boundary.workflow,
       })),
       fanOut: isComposeFanOutNode(node) ? { workflow: node.include } : null,
+      ...(isLoopGroupNode(node) ? { maxIterations: node.loop_group.max_iterations } : {}),
       ...(node.display === undefined ? {} : { display: node.display }),
     };
     return isLoopGroupNode(node)

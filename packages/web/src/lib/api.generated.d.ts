@@ -3292,8 +3292,8 @@ export interface paths {
           };
         };
         /**
-         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.
-         *     - `workspace_retained`: The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.
+         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause, names any worktree already removed, and says when part of this one may be gone and where the rest is. Resolve the cause, then remove the project again.
+         *     - `workspace_retained`: The project's registration is deleted, but its managed clone, or the link to its checkout, could not be removed from disk. Remove what the message names by hand; of a link, only the link.
          *
          *     Without a refusal: a server error.
          */
@@ -4356,6 +4356,8 @@ export interface paths {
          *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.
          *     - `ai_not_ready`: The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
+         *     - `other_home`: The run belongs to another Archon home on the same database, which has its workflow files. The run is unchanged. host, when present, names the machine it last ran on; resume it there.
+         *     - `source_home_unknown`: The run's workflow files are not on this machine, and the run, which an older version started, does not say which machine has them. The run is unchanged. Resume it on the machine that started it, or abandon it if the files are gone.
          *     - `requirement_unmet`: The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.
          *     - `not_continuable_here`: This surface cannot continue the run; reason says why. The run is unchanged. message says what to do: when the server answers this, resume the run on the host that runs it; when the CLI does, fix the cause and resume again, or start the run again.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
@@ -9870,7 +9872,7 @@ export interface paths {
     };
     /**
      * Get the nodes and dependencies of the workflow a run ran
-     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup. The states of the nodes are in the run detail.
+     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup, and the loop group carries its round limit as maxIterations. The states of the nodes are in the run detail.
      */
     get: {
       parameters: {
@@ -12164,7 +12166,8 @@ export interface components {
             | 'requirement_unmet'
             | 'checkout_unlinked'
             | 'ai_not_ready'
-            | 'checkout_missing';
+            | 'checkout_missing'
+            | 'source_home_unknown';
           detail: string;
         }
       | {
@@ -12902,6 +12905,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -12923,6 +12928,8 @@ export interface components {
         | 'no_checkout'
         | 'checkout_released'
         | 'checkout_missing'
+        | 'other_home'
+        | 'source_home_unknown'
         | 'budget_refused'
         | 'max_iterations'
         | 'child_limit'
@@ -13639,7 +13646,8 @@ export interface components {
         | 'requirement_unmet'
         | 'checkout_unlinked'
         | 'ai_not_ready'
-        | 'checkout_missing';
+        | 'checkout_missing'
+        | 'source_home_unknown';
       detail: string;
       cause?: string;
       moves?: components['schemas']['RunMove'][];
@@ -13947,11 +13955,14 @@ export interface components {
           | 'no_checkout'
           | 'checkout_released'
           | 'checkout_missing'
+          | 'other_home'
+          | 'source_home_unknown'
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
           | 'child_cancelled'
           | null;
+        resumeHost?: string;
         childLimits?: {
           workflow: string;
           /** @enum {string} */
@@ -14105,11 +14116,14 @@ export interface components {
           | 'no_checkout'
           | 'checkout_released'
           | 'checkout_missing'
+          | 'other_home'
+          | 'source_home_unknown'
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
           | 'child_cancelled'
           | null;
+        resumeHost?: string;
         childLimits?: {
           workflow: string;
           /** @enum {string} */
@@ -15047,6 +15061,12 @@ export interface components {
                 /** @enum {string} */
                 kind: 'not_continuable';
                 resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'other_home';
+                host?: string;
+                message: string;
               };
         };
     UserLookupFailure: {
@@ -15494,7 +15514,20 @@ export interface components {
             runId: string;
             deferError?: string;
             /** @enum {string} */
-            kind: 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing';
+            kind:
+              | 'requirement_unmet'
+              | 'checkout_unlinked'
+              | 'ai_not_ready'
+              | 'checkout_missing'
+              | 'source_home_unknown';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'other_home';
+            host?: string;
             message: string;
           }
         | {
@@ -15527,6 +15560,13 @@ export interface components {
             /** @enum {string} */
             kind: 'not_continuable';
             resumeCommand: string;
+            runId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'other_home';
+            host?: string;
+            message: string;
             runId: string;
           };
     };
@@ -15736,6 +15776,11 @@ export interface components {
         name: string;
       };
       keptCheckout?: string;
+      keptStorage?: string;
+      keptWorktrees?: {
+        reason: string;
+        paths: string[];
+      };
     };
     ProjectRemoveInput: {
       project: string;
@@ -17794,6 +17839,27 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'other_home';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+          host?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'source_home_unknown';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
           code: 'requirement_unmet';
           message: string;
           /**
@@ -18094,6 +18160,27 @@ export interface components {
                    */
                   final: true;
                   restartCommand?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'other_home';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
+                  host?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'source_home_unknown';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
                 }
               | {
                   /** @enum {string} */
@@ -28739,6 +28826,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -28760,6 +28849,8 @@ export interface components {
         | 'no_checkout'
         | 'checkout_released'
         | 'checkout_missing'
+        | 'other_home'
+        | 'source_home_unknown'
         | 'budget_refused'
         | 'max_iterations'
         | 'child_limit'
@@ -28904,6 +28995,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -28925,6 +29018,8 @@ export interface components {
         | 'no_checkout'
         | 'checkout_released'
         | 'checkout_missing'
+        | 'other_home'
+        | 'source_home_unknown'
         | 'budget_refused'
         | 'max_iterations'
         | 'child_limit'
@@ -29942,6 +30037,8 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+        /** @description Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields. */
+        who: string;
       } | null;
       /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
       stop_request: {
@@ -29963,6 +30060,8 @@ export interface components {
         | 'no_checkout'
         | 'checkout_released'
         | 'checkout_missing'
+        | 'other_home'
+        | 'source_home_unknown'
         | 'budget_refused'
         | 'max_iterations'
         | 'child_limit'
@@ -30115,6 +30214,7 @@ export interface components {
         fanOut: {
           workflow: string;
         } | null;
+        maxIterations?: number;
         display?: {
           label: string;
           text?: string;
@@ -30636,6 +30736,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;
@@ -30853,6 +30954,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;

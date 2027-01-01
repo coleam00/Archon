@@ -13,7 +13,7 @@ import {
   type ResourceCapacityOverride,
   resumeRefusal,
 } from '../resource-start-store';
-import { WorkflowResourceBusyError, pauseCursorMatches } from '../store';
+import { WorkflowResourceBusyError, pauseCursorMatches, takeDue } from '../store';
 import { createFileRunList, listedRuns } from './run-list';
 import { createFileStateDocumentStore } from './state-documents';
 import { fileStoreEventRetention } from './snapshot';
@@ -583,10 +583,16 @@ export async function createFileWorkflowStore(
       const listed = listedRuns(root);
       return { ...result, runs: await Promise.all(result.runs.map(listed)) };
     },
-    listDueWorkflowContinuations: async (now, limit = 25) => {
+    // Its files are in this home.
+    canBeShared: () => false,
+    listDueWorkflowContinuations: async (now, limit = 25, takes) => {
       const due = await query('all', view => view.listDueWorkflowContinuations(now));
       const kept = await keptFromSlot(due);
-      return due.filter(run => !kept.has(run.id)).slice(0, limit);
+      return takeDue(
+        due.filter(run => !kept.has(run.id)),
+        limit,
+        takes
+      );
     },
     deferWorkflowContinuation: (id, retry, cursor, refused) =>
       write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
