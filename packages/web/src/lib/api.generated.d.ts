@@ -30712,6 +30712,8 @@ export interface components {
         official: boolean;
         archived: boolean;
         archon: string | null;
+        /** @description Why no Archon can install it, as of `generatedAt` */
+        problems?: string[];
         pushedAt: string;
         compatible: boolean;
         installCommand: string;

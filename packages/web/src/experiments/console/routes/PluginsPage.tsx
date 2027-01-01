@@ -402,6 +402,7 @@ function InstallLine({
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)
     return <Note>Needs Archon {plugin.archon}, which this install is not</Note>;
+  if (plugin.problems?.length) return <Note>Can't be installed: {plugin.problems.join('. ')}</Note>;
   return (
     <PluginChangeButton
       change="add"

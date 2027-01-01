@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { pluginManifestSchema } from '@archon/plugin-manifest';
-import { publishedState } from './plugin-release';
+import { publishedState, refusedToday } from './plugin-release';
 
 const DOWNLOAD = 'https://github.com/acme/tools/releases/download/v1';
 const manifest = pluginManifestSchema.parse({
@@ -73,6 +73,10 @@ test.each([
 test('the Archon range that counts is the one at the release tag', async () => {
   const released = JSON.stringify({ ...manifest, compatibility: { archon: '<0.21.0' } });
   const checksums = `${'a'.repeat(64)}  ${linux}\n`;
-  const { problems } = await state(release('v1', linux, 'checksums.txt'), { released, checksums });
-  expect(problems).toEqual(['It accepts Archon <0.21.0, and the latest release is 0.21.0']);
+  const published = await state(release('v1', linux, 'checksums.txt'), { released, checksums });
+  // An older Archon can install it, so this is no problem of the plugin's.
+  expect(published.problems).toEqual([]);
+  expect(refusedToday(published)).toEqual([
+    'It accepts Archon <0.21.0, and the latest release is 0.21.0',
+  ]);
 });

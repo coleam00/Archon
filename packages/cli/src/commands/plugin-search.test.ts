@@ -81,6 +81,15 @@ test('a result says when it is unvetted and when this Archon is outside its rang
   expect(out).toContain('runs code as your user');
 });
 
+test('a result no Archon can install says so and why, on a line of its own', async () => {
+  answer = () =>
+    catalog([entry('acme/stuck', { problems: ['acme/stuck has no\nrelease'] }), entry('acme/ok')]);
+  const { out } = await search([]);
+  expect(out).toContain("acme/stuck  provider  unvetted, can't be installed\n");
+  expect(out).toContain('\n  acme/stuck has no release\n');
+  expect(out).toContain('acme/ok  provider  unvetted\n');
+});
+
 test('a description cannot print a second result row or a terminal code', async () => {
   answer = () =>
     catalog([

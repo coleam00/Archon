@@ -94,6 +94,9 @@ const marketplaceSchema = z
         official: z.boolean(),
         archived: z.boolean(),
         archon: z.string().nullable(),
+        problems: z.array(z.string()).optional().openapi({
+          description: 'Why no Archon can install it, as of `generatedAt`',
+        }),
         pushedAt: z.string(),
         compatible: z.boolean(),
         installCommand: z.string(),

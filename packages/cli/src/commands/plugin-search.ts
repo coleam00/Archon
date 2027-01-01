@@ -14,7 +14,7 @@ export interface SearchOptions {
 }
 
 /**
- * A publisher writes the description and nobody reviews it. A line break in it could print
+ * A publisher writes the description, and names what a problem quotes, and nobody reviews it. A line break in it could print
  * what reads as another result, marked official, and an escape code could rewrite the
  * terminal, so every run of such characters becomes one space.
  */
@@ -48,10 +48,13 @@ export async function searchPlugins(
       plugin.official ? 'official' : 'unvetted',
       ...(plugin.archived ? ['archived'] : []),
       ...(plugin.compatible ? [] : [`needs Archon ${plugin.archon}`]),
+      ...(plugin.problems?.length ? ["can't be installed"] : []),
     ];
     console.log(
       `${plugin.id}  ${plugin.kind}  ${notes.join(', ')}\n  ${oneLine(plugin.description)}`
     );
+    // A problem quotes the publisher's own release and manifest.
+    for (const problem of plugin.problems ?? []) console.log(`  ${oneLine(problem)}`);
   }
   console.log('\nInstall one with: archon plugin add <id>');
   if (found.some(plugin => !plugin.official)) {
