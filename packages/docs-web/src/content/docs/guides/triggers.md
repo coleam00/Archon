@@ -50,7 +50,7 @@ archon event list          # which watcher runs, and when each label was last re
 
 ## Write a rule
 
-This rule runs a workflow every 30 minutes. Save it anywhere, here as `refresh.json`:
+This rule runs a workflow every 30 minutes. Save it as `refresh.json`, anywhere:
 
 ```json
 {
@@ -209,7 +209,7 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` places nothing and fails when the file does not read, and says why. `trigger check` finds unread files and what else keeps a rule from starting, and lists the outcomes that no rule follows.
+- `trigger add` places nothing and fails when the file does not read, and says why. `trigger check` finds what keeps a rule from starting, and lists the outcomes that no rule follows.
 - The `fix` of each entry repairs what its problem names: the base branch, the checkout, the config, or the rule. It offers `archon trigger remove` only for a file that does not read, for two rules that do the same work, or, beside the repair, when a workflow or directory is gone.
 - A clean check does not prove that a start will be accepted. It does not test the forge access that a pack requires, for example, nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
