@@ -18,6 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -390,7 +391,14 @@ describe('cold CLI continuation host', () => {
       const f = await seed('    wait:\n      duration_ms: 1000');
       makeDue(f);
       const worktree = join(f.root, 'worktree');
-      mkdirSync(worktree);
+      // A linked worktree on the recorded branch: a resume refuses any other directory.
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: f.project });
+      git('init', '-q');
+      git('config', 'user.name', 'Test');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'commit.gpgsign', 'false');
+      git('commit', '-q', '--allow-empty', '-m', 'seed');
+      git('worktree', 'add', '-q', '-b', 'removed', worktree);
       const checkout = await moveToCheckout(f, worktree);
       const lost = missing === 'directory' ? worktree : metadata(f).workflow_source.root;
       renameSync(lost, `${lost}-away`);

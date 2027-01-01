@@ -91,16 +91,30 @@ export type ContinuationContext =
     }
   | { kind: 'unavailable'; reason: string };
 
-/** The project a run belongs to: where its workflow source resolves and what the engine needs. */
-export interface ResolvedProject {
-  sourceCwd: string;
-  options: Pick<WorkflowResumeOptions, 'codebaseId' | 'baseBranch' | 'resolveChildIsolation'>;
-}
-/** Resolves a run's registered project from host-owned records (codebases, child isolation). */
+/**
+ * The project a run belongs to: where its workflow source resolves and what the engine needs,
+ * or why the run's checkout cannot be used for it.
+ */
+export type ResolvedProject =
+  | {
+      kind: 'ready';
+      sourceCwd: string;
+      options: Pick<WorkflowResumeOptions, 'codebaseId' | 'baseBranch' | 'resolveChildIsolation'>;
+    }
+  | { kind: 'unavailable'; reason: string };
+/** Resolves a run's registered project from host-owned records (codebases, isolation). */
 export type ResolveProject = (
   run: WorkflowRun,
   resumer: { platform: IWorkflowPlatform; userId: string | undefined }
 ) => Promise<ResolvedProject>;
+
+const resolveWithoutRecords: ResolveProject = async run =>
+  run.codebase_id
+    ? {
+        kind: 'unavailable',
+        reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
+      }
+    : { kind: 'ready', sourceCwd: getArchonWorkspacesPath(), options: {} };
 
 /**
  * Why the workflow source a run recorded cannot be read, if it cannot. A source that is gone
@@ -163,19 +177,12 @@ export async function resumeRunContinuation(
   if (isContainerRun(run)) {
     return { kind: 'unavailable', reason: 'container isolation requires manual workflow resume' };
   }
-  const { resolveProject, actorUserId, ...executionOptions } = options;
-  if (run.codebase_id && !resolveProject) {
-    return {
-      kind: 'unavailable',
-      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
-    };
-  }
+  const { resolveProject = resolveWithoutRecords, actorUserId, ...executionOptions } = options;
   const context = await resolveContext(run);
   if (context.kind === 'unavailable') return context;
   const userId = actorUserId ?? run.user_id ?? undefined;
-  const project: ResolvedProject = resolveProject
-    ? await resolveProject(run, { platform: context.platform, userId })
-    : { sourceCwd: getArchonWorkspacesPath(), options: {} };
+  const project = await resolveProject(run, { platform: context.platform, userId });
+  if (project.kind === 'unavailable') return project;
   const source = await resolveRunWorkflow(host.deps, run, project.sourceCwd, context.platform);
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
