@@ -62,6 +62,7 @@ import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
 import { registerWorkflowListRoute } from './api.workflows';
+import { messageAttachmentsSchema } from './schemas/conversation.schemas';
 import type { AppCommit } from './schemas/system.schemas';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import {
@@ -116,6 +117,7 @@ export function registerApiRoutes(
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowStepSseEvent', workflowStepSseEventSchema);
   app.openAPIRegistry.register('MessagesStoredSseEvent', messagesStoredSseEventSchema);
+  app.openAPIRegistry.register('MessageAttachments', messageAttachmentsSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);

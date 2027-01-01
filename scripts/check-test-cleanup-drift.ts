@@ -428,7 +428,6 @@ export const LEGACY_RECURSIVE_CLEANUP: ReadonlyMap<string, number> = buildLedger
   ['packages/paths/src/env-integration.test.ts', 2],
   ['packages/paths/src/env-loader.test.ts', 1],
   ['packages/paths/src/strip-cwd-env.test.ts', 3],
-  ['packages/paths/src/tier-notice.test.ts', 1],
   ['packages/providers/src/community/pi/model-store.integration.test.ts', 1],
   ['packages/providers/src/community/pi/options-translator.test.ts', 1],
   ['packages/providers/src/community/pi/resource-loader.test.ts', 1],

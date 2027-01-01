@@ -48,6 +48,18 @@ import {
 /** The simulated run's id: what its processes are told and its scratch store knows it by. */
 export const DRY_RUN_ID = 'dry-run';
 
+/** What a step's invocation came to, or `undefined` while it only holds its place. */
+export interface RecordedOutcome {
+  key: string;
+  outcome: NodeOutcome | undefined;
+}
+
+/**
+ * Outcomes in listing order. Each node of a layer records into a nested list of its own, so the
+ * order in which the layer's nodes run and end cannot change the listing.
+ */
+export type OutcomeList = (RecordedOutcome | OutcomeList)[];
+
 export interface DryRunContext
   extends Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'> {
   workflow: ResolvedWorkflow;
@@ -96,11 +108,10 @@ export interface DryRunContext
    * With execution enabled, authored and executed outputs are also published once.
    */
   typedOutputs: { recorded: RecordedTypedOutput; output: NodeOutput }[];
-  /** Shared by parallel peers. An unfinished body step can reserve its place in the listing. */
-  nodeOutcomes: {
-    byInvocation: Map<string, NodeOutcome | undefined>;
-    firstFailedNode: string | null;
-  };
+  /** One object for the whole simulation, so the context copies of parallel peers share it. */
+  nodeOutcomes: { recorded: OutcomeList; firstFailedNode: string | null };
+  /** Where this context records: `nodeOutcomes.recorded`, or the list of the node being simulated. */
+  outcomeList: OutcomeList;
   /**
    * Paths of the reached nodes that `nodeOutcomes` leaves out because their output is a
    * generated placeholder. A Set, so the context copies of parallel peers share it.
@@ -374,11 +385,11 @@ export function recordNodeOutcome(
   const frames = [...ctx.loopGroupPath];
   const key = nodeInvocationKey(path, frames);
   if (result === undefined) {
-    ctx.nodeOutcomes.byInvocation.set(key, undefined);
+    ctx.outcomeList.push({ key, outcome: undefined });
     return;
   }
   if (result.state === 'failed') ctx.nodeOutcomes.firstFailedNode ??= path;
-  ctx.nodeOutcomes.byInvocation.set(key, {
+  const outcome: NodeOutcome = {
     node_id: path,
     state: result.state,
     ...(frames.length > 0 ? { loop_group_path: frames } : {}),
@@ -391,7 +402,8 @@ export function recordNodeOutcome(
     'structuredOutput' in result
       ? { output: result.structuredOutput }
       : {}),
-  });
+  };
+  ctx.outcomeList.push({ key, outcome });
 }
 
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {

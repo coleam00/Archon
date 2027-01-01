@@ -21,8 +21,6 @@ import {
   readWorktreeBaseBranch,
   refuseUnappliedStartPoint,
   recordWorktreeAdoption,
-  type ContainerBackend,
-  type PreparedEnv,
   type TaskIsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
@@ -54,9 +52,11 @@ import {
 import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
+  containerRunOptions,
   prepareRunContainer,
   resolveContainerBackendConfig,
   runsInContainer,
+  type RunContainer,
 } from './run-container';
 
 /**
@@ -498,10 +498,7 @@ async function assertAskingWorktree(
 export interface ExecutionLane extends Partial<WorktreeLane> {
   cwd: string;
   /** The container a container lane runs in; the engine tears it down when the run ends. */
-  container?: { backend: ContainerBackend; envId: string } & Pick<
-    PreparedEnv,
-    'execContext' | 'overlayMode'
-  >;
+  container?: RunContainer;
 }
 
 /** What the engine learns about the checkout from the lane its run was placed in. */
@@ -518,19 +515,8 @@ export function executionLaneOptions(
   | 'execContext'
   | 'container'
 > {
-  if (lane.container) {
-    const { backend, envId, execContext, overlayMode } = lane.container;
-    // A container's env id names a container, not a worktree at `cwd`: no `worktreeEnvId`.
-    return {
-      execContext,
-      container: {
-        envId,
-        writeBack: workflow.container?.write_back ?? 'approve',
-        backend,
-        ...(overlayMode ? { overlayMode } : {}),
-      },
-    };
-  }
+  // A container's env id names a container, not a worktree at `cwd`: no `worktreeEnvId`.
+  if (lane.container) return containerRunOptions(lane.container, workflow);
   return {
     ownedWorktree: lane.ownedWorktree,
     // Set only for a worktree lane: the registered environment whose checkout is `cwd`.

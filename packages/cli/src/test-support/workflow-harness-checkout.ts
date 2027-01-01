@@ -8,25 +8,6 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 
-export const mockFolderBackendPrepare = mock(
-  async (): Promise<import('@archon/isolation').PreparedEnv> => ({
-    cwd: '/test/path',
-    execContext: { kind: 'host' },
-    envId: 'container-env-1',
-    overlayMode: 'fuse',
-  })
-);
-export const mockFolderBackendDestroy = mock(() => Promise.resolve());
-export const mockFolderBackendReleaseImages = mock(
-  async (_runId: string, _envId: string) => undefined
-);
-export const mockResolveFolderBackend = mock(() => ({
-  prepare: mockFolderBackendPrepare,
-  resumeEnv: mockFolderBackendPrepare,
-  destroy: mockFolderBackendDestroy,
-  releaseVerificationImages: mockFolderBackendReleaseImages,
-}));
-
 export const mockRefuseUnappliedStartPoint = mock(
   async (_worktreePath: string, _branch: string, _fromBranch: string) => undefined
 );
@@ -39,9 +20,7 @@ const {
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  releaseRunVerificationImages: realReleaseRunVerificationImages,
 } = await import('@archon/isolation');
-export { realReleaseRunVerificationImages };
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
@@ -85,7 +64,9 @@ mock.module('@archon/isolation', () => ({
     ),
     healthCheck: mock(() => Promise.resolve(true)),
   })),
-  resolveFolderBackend: mockResolveFolderBackend,
+  resolveFolderBackend: mock(() => {
+    throw new Error('resolveFolderBackend is not mocked here');
+  }),
   refuseUnappliedStartPoint: mockRefuseUnappliedStartPoint,
 }));
 

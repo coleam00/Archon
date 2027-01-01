@@ -11888,6 +11888,13 @@ export interface components {
       type: 'messages_stored';
       timestamp: number;
     };
+    MessageAttachments: {
+      files: {
+        name: string;
+        mimeType: string;
+        size: number;
+      }[];
+    };
     /** @enum {string} */
     WorkflowEventType:
       | 'run_attention_changed'

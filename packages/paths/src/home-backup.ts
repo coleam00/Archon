@@ -189,7 +189,11 @@ export const HOME_ENTRIES = {
     backup: 'skip',
     reason: 'telemetry state',
   },
-  'tier-notice.json': { holds: 'which notices were shown', backup: 'skip', reason: 'notice state' },
+  'tier-notice.json': {
+    holds: 'which notices an earlier version showed',
+    backup: 'skip',
+    reason: 'notice state',
+  },
   'update-check.json': {
     holds: 'the last look for a newer release',
     backup: 'skip',
