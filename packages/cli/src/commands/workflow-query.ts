@@ -9,7 +9,6 @@ import { attentionItemLines } from './workflow-attention-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import {
   describeHold,
   describeHolds,
@@ -51,11 +50,11 @@ import {
   writeWaitOutcome,
 } from './workflow-inspect';
 import {
-  lostOnly,
   printStatusText,
+  readActiveRuns,
   resolveStatusCodebase,
-  statusOwners,
   writeStatusJson,
+  type ActiveRuns,
 } from './workflow-status';
 import { findRunsCodebase } from './workflow-item-runs';
 
@@ -66,26 +65,19 @@ export async function workflowStatusCommand(
   opts: {
     json?: boolean;
     verbose?: boolean;
-    rawEvents?: boolean;
     all?: boolean;
     lost?: boolean;
   } = {}
 ): Promise<void> {
   const codebase = await resolveStatusCodebase(host, cwd, opts.all);
-  let runs: DashboardWorkflowRun[];
+  let active: ActiveRuns;
   let notices: Awaited<ReturnType<typeof latestWorkflowNotices>>;
   try {
-    // `--lost` answers "which runs were left behind", so it reads every active run rather
-    // than the dashboard's bounded listing.
-    const result = await host.operations.getWorkflowStatus({
-      ...(codebase ? { codebaseId: codebase.id } : {}),
-      every: opts.lost === true,
-    });
-    runs = result.runs;
+    active = await readActiveRuns(host, codebase?.id, opts.lost === true);
     // What each live run last said it is doing, so one read answers "what is running".
     notices = await latestWorkflowNotices(
       host.deps.store,
-      runs.map(run => run.id)
+      active.entries.map(({ row }) => row.id)
     );
   } catch (error) {
     const err = error as Error;
@@ -93,16 +85,16 @@ export async function workflowStatusCommand(
     throw new Error(`Failed to list workflow runs: ${err.message}`);
   }
 
-  const scopeFallback = !opts.all && !codebase;
-  const { holds, heldStarts } = await readHeldStarts(host, codebase?.id);
-  const owners = await statusOwners(host, runs);
-  if (opts.lost) runs = lostOnly(runs, owners);
+  const held = await readHeldStarts(host, codebase?.id);
+  // A pending run that could not be read may be a start the hold keeps, so it is named too.
+  active.list.degraded.push(...held.degraded);
   if (opts.json) {
-    await writeStatusJson(host, runs, owners, notices, scopeFallback, holds, heldStarts, opts);
+    await writeStatusJson(host, active, notices, held, opts);
     return;
   }
 
-  if (scopeFallback) {
+  const { holds, heldStarts } = held;
+  if (!opts.all && !codebase) {
     console.log('(not a registered project — showing all runs)');
   }
 
@@ -120,7 +112,7 @@ export async function workflowStatusCommand(
     for (const start of heldStarts) console.log(heldStartLine(start));
   }
 
-  await printStatusText(host, runs, owners, notices, opts);
+  await printStatusText(host, active, notices, opts);
 }
 
 /**

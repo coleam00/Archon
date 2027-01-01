@@ -269,6 +269,7 @@ test('the oldest held hand start is listed behind more newer pending runs than o
   expect(await readHeldStarts(host, undefined)).toEqual({
     holds: { holds: [hold], allows: [] },
     heldStarts: [{ kind: 'run', runId: hand.id, workflow: 'oldest', holds: [hold] }],
+    degraded: [],
   });
   // What `archon update` waits on: the running parent and its pending children, read past
   // one page, and not the hand start the hold keeps.
@@ -276,6 +277,60 @@ test('the oldest held hand start is listed behind more newer pending runs than o
   expect(live).toHaveLength(401);
   expect(live).toContain(parent.id);
   expect(live).not.toContain(hand.id);
+});
+
+test('a run this version cannot read hides no other run of workflow status, and keeps the install live', async () => {
+  const host = createSqlWorkflowHost();
+  const { store } = host.deps;
+  const started = async (workflow_name: string): Promise<string> => {
+    const run = await store.createWorkflowRun({ workflow_name, user_message: '' });
+    await store.claimPendingWorkflowRun(run.id);
+    return run.id;
+  };
+  const active = await started('active');
+  const unknown = await started('unknown-status');
+  const damaged = await started('damaged');
+  const db = getDatabase();
+  await db.query('PRAGMA ignore_check_constraints = 1');
+  await db.query("UPDATE remote_agent_workflow_runs SET status = 'archiving' WHERE id = $1", [
+    unknown,
+  ]);
+  await db.query("UPDATE remote_agent_workflow_runs SET started_at = 'broken' WHERE id = $1", [
+    damaged,
+  ]);
+  const text = async (): Promise<string> => {
+    const log = spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await workflowStatusCommand(host, root, { all: true });
+      return log.mock.calls.flat().join('\n');
+    } finally {
+      log.mockRestore();
+    }
+  };
+  const listsTheOthers = async (degraded: string[]): Promise<void> => {
+    const [status] = await jsonLines(() =>
+      workflowStatusCommand(host, root, { json: true, all: true })
+    );
+    expect(status).toMatchObject({
+      runs: [{ id: active }],
+      degraded: degraded.map(runId => ({ runId })),
+    });
+    const printed = await text();
+    expect(printed).toContain(`ID:     ${active}`);
+    expect(printed).toEndWith(`Could not be read: ${degraded.join(', ')}`);
+  };
+  await listsTheOthers([damaged]);
+
+  // With a hold the pending runs are read too, and one of them may be a start it keeps.
+  const hand = await store.createWorkflowRun({ workflow_name: 'hand', user_message: '' });
+  await db.query("UPDATE remote_agent_workflow_runs SET started_at = 'broken' WHERE id = $1", [
+    hand.id,
+  ]);
+  await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+  await listsTheOthers([damaged, hand.id]);
+
+  // `archon update`, restore and compact must not call an install quiet that they cannot read.
+  await expect(listLiveRuns(host)).rejects.toThrow('archiving');
 });
 
 test('a project hold outlives the install withdrawal, which names it as what still keeps the start', async () => {

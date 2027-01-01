@@ -33,7 +33,6 @@ type EngineCallback =
 export interface CliReaders {
   deps: Omit<WorkflowHost['deps'], 'store' | EngineCallback> & { store: WorkflowStoreReader };
   records: WorkflowHostRecordsReader;
-  operations: Pick<WorkflowHost['operations'], 'getWorkflowStatus'>;
   engine: Pick<WorkflowHost['engine'], 'watchAttention'>;
 }
 

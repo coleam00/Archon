@@ -10,7 +10,7 @@ import { observeRunOwners, unfinishedSubRuns } from '@archon/workflows/owner-obs
 import type { RunRead } from '@archon/workflows/run-document';
 import type { ListedProject } from '@archon/workflows/run-fields';
 import type { ListedRunRow } from '@archon/workflows/run-list';
-import type { RunNeeds } from '@archon/workflows/run-needs';
+import { attentionItemsOf, type RunNeeds } from '@archon/workflows/run-needs';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
@@ -154,7 +154,7 @@ export function runReader({ store, isolation, codebases }: RunReadDeps): RunRead
         owner,
         usage: await readRunUsageReport(store, run),
         project: await projectOf(run.codebase_id),
-        attentionItems: needs.unread?.what === 'attention' ? undefined : needs.items,
+        attentionItems: attentionItemsOf(needs),
         capacityWait: await readCapacityWaitNow(store, run),
         requestedBy: await optionalFact(run.id, 'requested_by', () =>
           readRequestingRun(store, run)

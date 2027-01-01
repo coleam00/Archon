@@ -2,6 +2,7 @@
 import { formatAge } from '@archon/paths/duration';
 import type { runListOperationEntries } from '@archon/core/operations/run-list-operation';
 import type { RunSummary } from '@archon/workflows/run-summary';
+import type { AttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
 import type { ResultOf } from '@archon/core/operations/operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -57,6 +58,12 @@ function runLines(runs: readonly RunSummary[], open: boolean): (run: RunSummary)
   };
 }
 
+/** The line that names the runs a list could not read; none when it read them all. */
+export const unreadableRunLines = (degraded: readonly AttentionDegraded[]): string[] =>
+  degraded.length === 0
+    ? []
+    : [`Could not be read: ${degraded.map(({ runId }) => runId).join(', ')}`];
+
 async function readThroughput(
   store: OperationTextStore,
   runs: readonly RunSummary[]
@@ -94,17 +101,13 @@ export async function runListText(
     ? `Open work (${String(listed)}):`
     : `Recent runs (${String(listed)} of ${String(total)}):`;
   const line = runLines(runs, open);
-  const unreadable =
-    degraded.length === 0
-      ? []
-      : [`Could not be read: ${degraded.map(({ runId }) => runId).join(', ')}`];
   return [
     ...note,
     '',
     heading,
     '',
     ...runs.flatMap(run => [...(throughput?.of(run.id) ?? []), line(run)]),
-    ...unreadable,
+    ...unreadableRunLines(degraded),
     ...(throughput?.after ?? []),
     '',
   ].join('\n');

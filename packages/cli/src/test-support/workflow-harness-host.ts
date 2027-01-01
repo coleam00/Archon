@@ -4,8 +4,9 @@
  */
 import { mock } from 'bun:test';
 import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
-import type { WorkflowEventCursor } from '@archon/workflows/store';
-import type { ListedRunRow } from '@archon/workflows/run-list';
+import type { IWorkflowStore, WorkflowEventCursor } from '@archon/workflows/store';
+import { noRunCounts } from '@archon/workflows/schemas/workflow-run-listing';
+import type { ListedRunRead, ListedRunRow } from '@archon/workflows/run-list';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { mockCreateWorkflowEvent, mockPersistWorkflowEvent } from './workflow-harness-core';
@@ -120,6 +121,14 @@ export const listedRow = (run: WorkflowRun): ListedRunRow => ({
   queued_nodes: [],
   start_origin: null,
 });
+/** The next page of runs a command lists; a read by id takes the faked row instead. */
+export const mockListRuns = mock<IWorkflowStore['listRuns']>(async () => []);
+/** A page of `runs`, each a stored row with what a fixture leaves out filled in. */
+export const statusRuns = (runs: Partial<ListedRunRow>[]): ListedRunRead[] =>
+  runs.map(run => {
+    const row = { ...listedRow(mockWorkflowRun), codebase_id: null, ...run };
+    return { position: { startedAt: '', id: row.id }, run: row };
+  });
 export function createTestWorkflowHost(): import('@archon/core/workflows/host-store').WorkflowHost {
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
@@ -138,10 +147,15 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
     return run;
   };
   host.deps.store.listRuns = async query =>
-    ('ids' in query ? query.ids : []).flatMap(id => {
-      const run = rows.get(id);
-      return run === undefined ? [] : [{ position: { startedAt: '', id }, run: listedRow(run) }];
-    });
+    'ids' in query
+      ? query.ids.flatMap(id => {
+          const run = rows.get(id);
+          return run === undefined
+            ? []
+            : [{ position: { startedAt: '', id }, run: listedRow(run) }];
+        })
+      : mockListRuns(query);
+  host.deps.store.countRuns = async () => noRunCounts();
   host.deps.store.listAttentionClaims = async () => new Map();
   // No database to watch: waits fall back to their own poll over the faked rows.
   host.deps.store.subscribeAttention = undefined;

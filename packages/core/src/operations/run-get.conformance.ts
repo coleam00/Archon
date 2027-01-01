@@ -27,7 +27,7 @@ import { invokeOperation, type Refusal } from './operation';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { operatorOperations } from './operator-operations';
 import { signedIn } from './operator-permissions.conformance';
-import type { RunList } from './run-list-operation';
+import type { RunList } from '../workflows/run-list-read';
 
 type NewRun = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 

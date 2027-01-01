@@ -1092,7 +1092,10 @@ test.each(['beta', 'scratch'])(
       await workflowStatusCommand(host, cwd, { json: true });
       return 0;
     });
-    expect(status.json).toMatchObject({ runs: [{ id: alpha.run.id }], scopeFallback: false });
+    expect(status.json).toMatchObject({
+      project: { id: alpha.project.id },
+      runs: [{ id: alpha.run.id }],
+    });
     for (const project of [
       undefined,
       alpha.project.id,

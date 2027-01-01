@@ -12,11 +12,11 @@ import type { ListedProject } from '@archon/workflows/run-fields';
 import type { RunSummary } from '@archon/workflows/run-summary';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { startRunLiveOwner } from '../services/run-live-owner';
+import type { RunList } from '../workflows/run-list-read';
 import { invokeOperation } from './operation';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { operatorOperations } from './operator-operations';
 import { signedIn } from './operator-permissions.conformance';
-import type { RunList } from './run-list-operation';
 
 type NewRun = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 type Input = Record<string, unknown>;
