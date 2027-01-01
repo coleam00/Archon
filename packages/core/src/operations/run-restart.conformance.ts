@@ -439,7 +439,9 @@ export function runRestartConformance(host: ConformanceHost): void {
     test('restart by item names the superseding start that waits to be prepared, and restarts once it is withdrawn', async () => {
       const item = newItem();
       const failed = await failedRun({ item });
+      const startId = randomUUID();
       const accepted = operatorStart({
+        startId,
         // No drain of this install prepares another host's start.
         hostId: 'another-host',
         runAsUserId: 'operator',
@@ -457,7 +459,6 @@ export function runRestartConformance(host: ConformanceHost): void {
       });
       await host.store.acceptStartReceipt(accepted);
       const receiptId = accepted.receipt.id;
-      const startId = (await host.store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? '';
       await expectUnderRepair(item, failed.runId, {
         by: 'start',
         start: {
