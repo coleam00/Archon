@@ -300,7 +300,16 @@ const overdueWaitItemSchema = z
     /** The completed run that left the waits, which holds nothing while the item waits. */
     waitingIn: z.object({ runId: z.string(), workflow: z.string() }),
     /** What the item waits for: any one of them meets the set. */
-    waits: z.array(z.object({ event: z.string(), about: itemWaitAboutSchema })).min(1),
+    waits: z
+      .array(
+        z.object({
+          event: z.string(),
+          about: itemWaitAboutSchema,
+          /** Why this wait cannot end at the moment; absent when no source reported a reason. */
+          cannotEndReason: z.string().optional(),
+        })
+      )
+      .min(1),
     /** The earliest deadline of the set, which has passed. `pausedAt` is when it opened. */
     deadline: z.string().datetime(),
   })

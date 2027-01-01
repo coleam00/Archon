@@ -13,6 +13,7 @@ describe('the next moment a set of waits goes overdue', () => {
     about: 'abc123',
     subject: null,
     sinceCommit: null,
+    cannotEndReason: null,
     openedAt: '2026-12-17T11:00:00.000Z',
     deadlineAt,
     closed: null,
