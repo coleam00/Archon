@@ -141,9 +141,13 @@ afterAll(async () => {
 type OfferedInput = NonNullable<Parameters<typeof toWorkflow>[0]['workflow']['inputs']>[string];
 
 /** The workflows the card offers now; `inputs` is each one's current declaration. */
-function offer(...workflows: { name: string; inputs: Record<string, OfferedInput> }[]) {
+function offer(
+  ...workflows: { name: string; inputs: Record<string, OfferedInput>; includeOnly?: boolean }[]
+) {
   set(K.workflows(projectCwd), {
-    workflows: workflows.map(workflow => toWorkflow({ workflow, source: 'project' })),
+    workflows: workflows.map(({ includeOnly, ...workflow }) =>
+      toWorkflow({ workflow, source: 'project', includeOnly })
+    ),
     recommended: [],
   });
 }
@@ -583,4 +587,30 @@ test('a start refused for want of a message shows the engine text and marks the 
   });
   expect(box?.hasAttribute('aria-invalid')).toBe(false);
   expect(container.textContent).not.toContain(refusal);
+});
+
+// The block sorts first and is the last-used workflow, so both ways to a default pick reach it.
+test('the form neither offers nor selects an include-only workflow, and starts its includer', async () => {
+  localStorage.setItem('archon.console.lastWorkflow', 'a-block');
+  try {
+    const block = {
+      name: 'a-block',
+      inputs: { implementor: { session: true } },
+      includeOnly: true,
+    };
+    offer(block);
+    await follow(startRunPath('p1', ''));
+    expect(startButton()?.disabled).toBe(true);
+
+    await act(async () => offer(block, { name: 'includer', inputs: {} }));
+    expect(field('implementor')).toBeNull();
+    await click(container.querySelector<HTMLElement>('[data-keymap-workflow-trigger]'));
+    const options = [...document.querySelectorAll('[role="option"]')].map(o => o.textContent);
+    expect(options).toHaveLength(1);
+    expect(options[0]).toContain('includer');
+
+    expect((await start())?.workflow).toBe('includer');
+  } finally {
+    localStorage.removeItem('archon.console.lastWorkflow');
+  }
 });

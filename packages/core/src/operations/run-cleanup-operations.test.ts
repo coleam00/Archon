@@ -125,6 +125,7 @@ function fakeStore(
     getStartReceipt: async () => null,
     getResourceStartRequest: async () => null,
     getWorkflowRun: async (runId: string) => (options.withRow?.includes(runId) ? {} : null),
+    canBeShared: () => false,
     listRunFilesRetention: async () => ({
       eligible: (options.eligible ?? []).filter(run => !retired.has(run.id)),
       kept: options.kept ?? [],

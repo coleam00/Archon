@@ -20,6 +20,7 @@ export type StoreStorage = DatabaseStorage;
 
 export type InspectionStore = Pick<
   IWorkflowStore,
+  | 'canBeShared'
   | 'listRunFilesRetention'
   | 'retireRunFiles'
   | 'countRunEventsPastRetention'
@@ -59,7 +60,7 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
   }
   const [
     { listRunFilesRetention, countRunEventsPastRetention },
-    { getWorkflowRun },
+    { canBeShared, getWorkflowRun },
     { getCodebase },
     { getProjectByKey },
     { measureDatabaseStorage },
@@ -77,6 +78,7 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
   return {
     kind,
     store: {
+      canBeShared,
       listRunFilesRetention,
       retireRunFiles: refuseRetire,
       countRunEventsPastRetention,
@@ -105,6 +107,7 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
   return {
     kind: 'files',
     store: {
+      canBeShared: () => false,
       listRunFilesRetention: days => snapshot.listRunFilesRetention(days),
       retireRunFiles: refuseRetire,
       countRunEventsPastRetention: fileStoreEventRetention,

@@ -47,10 +47,13 @@ mock.module('@archon/paths', () => ({
 }));
 
 export const mockAccess = mock((_path?: unknown): Promise<void> => Promise.resolve());
-export const mockLstat = mock(
-  (_path?: unknown): Promise<{ isDirectory: () => boolean }> =>
-    Promise.resolve({ isDirectory: () => true })
-);
+/** What `lstat` reads of an entry, as far as the code under test looks. */
+export const lstatOf = (entry: 'directory' | 'link') => ({
+  isDirectory: () => entry === 'directory',
+  isSymbolicLink: () => entry === 'link',
+  mode: 0o755,
+});
+export const mockLstat = mock((_path?: unknown) => Promise.resolve(lstatOf('directory')));
 export const mockReadFile = mock((_path?: unknown): Promise<string> => Promise.resolve(''));
 export const mockRm = mock((_path?: unknown): Promise<void> => Promise.resolve());
 export const mockChmod = mock((_path?: unknown): Promise<void> => Promise.resolve());
@@ -204,7 +207,7 @@ export function resetWorktreeMocks(): void {
   mockAccess.mockImplementation(defaultAccess);
   mockLstat.mockImplementation(async path => {
     await mockAccess(path);
-    return { isDirectory: () => true };
+    return lstatOf('directory');
   });
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);

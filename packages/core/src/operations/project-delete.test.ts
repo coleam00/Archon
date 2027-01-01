@@ -30,7 +30,10 @@ describe('projectRemovalRefusalOf', () => {
     [new WorktreeRegistrationChangedError('env-1'), 'registration_changed'],
     [new WorktreeRemovalInProgressError('env-1', currentProcessOwner), 'registration_changed'],
     [new ProjectWorktreeCleanupError('env-1', new Error('busy')), 'worktree_cleanup_failed'],
-    [new ProjectWorkspaceRetainedError('/x', new Error('EBUSY')), 'workspace_retained'],
+    [
+      new ProjectWorkspaceRetainedError({ kind: 'clone', path: '/x' }, new Error('EBUSY')),
+      'workspace_retained',
+    ],
   ];
 
   test.each(cases)('%p is a %p refusal carrying its message', (error, kind) => {
@@ -41,4 +44,17 @@ describe('projectRemovalRefusalOf', () => {
     expect(projectRemovalRefusalOf(new Error('x'))).toBeUndefined();
     expect(projectRemovalRefusalOf('x')).toBeUndefined();
   });
+});
+
+test('only a worktree known to be untouched is reported as nothing removed', () => {
+  const message = (...args: ConstructorParameters<typeof ProjectWorktreeCleanupError>) =>
+    new ProjectWorktreeCleanupError(...args).message;
+  const cause = new Error('busy');
+  expect(message('env-2', cause)).toContain('Nothing was removed');
+  const partly = message('env-2', cause, { partlyRemoved: '/worktrees/two' });
+  expect(partly).not.toContain('Nothing was removed');
+  expect(partly).toContain('/worktrees/two');
+  const after = message('env-2', cause, { removed: ['env-1'] });
+  expect(after).not.toContain('Nothing was removed');
+  expect(after).toContain('env-1');
 });

@@ -22,7 +22,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `commands`: your command files for every project
 - `scripts`: your scripts for every project
 - `web-push-vapid.json`: the keys for browser alerts
-- `store-id`: this home's own id
+- `store-id`: this home's own id, which its runs record; keep it when you move the home, and never copy it to a second machine
 - `trigger-host.json`: the host whose starts this install runs
 - `archon.db`: the SQLite database: runs, items, projects, credentials
 
@@ -63,5 +63,7 @@ Each project has a folder, such as `workspaces/acme/widgets/`:
 - `artifacts/runs/<run-id>/`: what a run wrote to `$ARTIFACTS_DIR`
 - `logs/<run-id>.jsonl`: the log of a run
 - `workflow-source/`: the workflow files of runs, read-only
+
+`archon project remove` removes the clone or the link, and the worktrees. It keeps the folder with the logs, artifacts and state, and names it. A project added again under the same name uses that folder.
 
 Do not delete these by hand. `archon workflow cleanup` and `archon isolation cleanup` know what is still in use. See [storage](/reference/storage/).

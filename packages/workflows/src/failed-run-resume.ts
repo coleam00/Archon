@@ -17,7 +17,7 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ChildLimit, FailedResumeRefusal, WorkflowRun } from './schemas/workflow-run';
 import { recordedResumeRefusal } from './schemas/workflow-run';
 import { isRecoverableFanOutCancel, isResumeCheckoutMissing, type IWorkflowStore } from './store';
-import { recordedSourceGone } from './workflow-source';
+import { locateRunSource } from './workflow-source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -29,7 +29,7 @@ function getLog(): ReturnType<typeof createLogger> {
 /** The store reads the decision needs. */
 export type FailedResumeStore = Pick<
   IWorkflowStore,
-  'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
+  'canBeShared' | 'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
 >;
 
 /** The events of a failed run that `failed` on its attention entry is read from. */
@@ -165,6 +165,12 @@ function childLimitsOf(run: WorkflowRun, limited: readonly LimitedChild[]): Chil
   return [...limits.values()];
 }
 
+/** Why a failed run cannot be resumed here; `resumeHost` is where it can, as its item says. */
+interface ResumeRefusalRead {
+  resumeRefusal: FailedResumeRefusal | null;
+  resumeHost?: string;
+}
+
 /**
  * Whether failed run `run` can be resumed, and the limits its children used up, which a resume
  * and a restart both meet again until they are raised. `events` are the run's
@@ -175,7 +181,7 @@ export async function readFailedResume(
   store: FailedResumeStore,
   run: WorkflowRun,
   events: readonly WorkflowEventRow[]
-): Promise<{ resumeRefusal: FailedResumeRefusal | null; childLimits?: ChildLimit[] }> {
+): Promise<ResumeRefusalRead & { childLimits?: ChildLimit[] }> {
   const { limited, cancelled } = await readChildFailures(store, run, events);
   const childLimits = limited.length === 0 ? {} : { childLimits: childLimitsOf(run, limited) };
   const own = usedUpLimit(run, events);
@@ -186,7 +192,7 @@ export async function readFailedResume(
   // Before the checks of this host: `checkout_missing` sends the resume to another one, where it
   // would fail on the cancelled sub-run too.
   if (cancelled) return { resumeRefusal: 'child_cancelled', ...childLimits };
-  return { resumeRefusal: await readResumeRefusal(store, run), ...childLimits };
+  return { ...(await readResumeRefusal(store, run)), ...childLimits };
 }
 
 /**
@@ -199,17 +205,29 @@ export async function readFailedResume(
 async function readResumeRefusal(
   store: FailedResumeStore,
   run: WorkflowRun
-): Promise<FailedResumeRefusal | null> {
+): Promise<ResumeRefusalRead> {
   const recorded = recordedResumeRefusal(run);
-  if (recorded !== undefined) return recorded;
-  if (await store.readCheckoutRefusal(run.id)) return 'checkout_released';
-  if (await recordedSourceGone(run.metadata)) return 'source_unavailable';
+  if (recorded !== undefined) return { resumeRefusal: recorded };
+  if (await store.readCheckoutRefusal(run.id)) return { resumeRefusal: 'checkout_released' };
+  const source = await locateRunSource(store, run);
+  switch (source.kind) {
+    case 'gone':
+      return { resumeRefusal: 'source_unavailable' };
+    case 'other_home':
+      return {
+        resumeRefusal: 'other_home',
+        ...(source.host === undefined ? {} : { resumeHost: source.host }),
+      };
+    case 'home_unknown':
+      return { resumeRefusal: 'source_home_unknown' };
+    case 'here':
+  }
   try {
-    return isResumeCheckoutMissing(run) ? 'checkout_missing' : null;
+    return { resumeRefusal: isResumeCheckoutMissing(run) ? 'checkout_missing' : null };
   } catch (err) {
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.
     getLog().warn({ err, runId: run.id }, 'attention.failed_run_checkout_unreadable');
-    return null;
+    return { resumeRefusal: null };
   }
 }
