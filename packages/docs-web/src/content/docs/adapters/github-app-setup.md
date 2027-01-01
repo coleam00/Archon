@@ -91,7 +91,7 @@ In a run that works as the App, `git`, `gh` and `archon forge` ask Archon for a 
 - **In the shell of a Codex agent.** Let a bash or script node do that step.
 - **On Windows, in every node.** Nothing in the run works around it. When such a step fails, resume the run: it then gets a token again.
 
-A run that works with a person's connected account keeps that person's token from its start, on every system. If it expires, resume the run.
+A run that works with a person's connected account keeps that person's token from its start, on every system. If it expires, resume the run. If that does not help, the person connects the account again first.
 
 **A clone that Archon made gives your own shell no token.** Log in with `gh auth login`, or use an SSH remote.
 
