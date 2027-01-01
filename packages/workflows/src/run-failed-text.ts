@@ -110,9 +110,12 @@ const supersedeRunCommand = (run: RunRecord): string =>
     projectFlag({ project: { codebaseId: run.codebase_id } })
   );
 
-/** What `supersedeCommand` leaves to the reader: a superseding start is a new run, not a restart. */
+/**
+ * What `supersedeCommand` leaves to the reader: a superseding start is a new run, not a restart. A
+ * chat or MCP caller reads it in a refusal, so it names operations and labels their CLI forms.
+ */
 const supersedeTakesNothing = (runId: string): string =>
-  `the new run does not take over the inputs or message of run ${runId} (\`${command(`get ${runId} --json`)}\` shows both), so give them again with --input <name>=<value> and --message <text>`;
+  `the new run does not take over the inputs or message of run ${runId}: read them with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give them again as its inputs and message (on the CLI: --input <name>=<value> and --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
