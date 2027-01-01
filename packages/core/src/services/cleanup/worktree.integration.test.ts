@@ -92,6 +92,7 @@ async function sweepMerged(
 const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
 const { checkRemoval } = await import('./run-lock');
 const { completeBranch } = await import('../../operations/isolation-complete');
+const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
@@ -1062,8 +1063,7 @@ describe('completed run worktree release', () => {
   );
 });
 
-test('both sweeps keep a worktree in a repository with no remote, reporting why', async () => {
-  await git(repo, 'remote', 'remove', 'upstream');
+test('every sweep keeps a worktree in a repository with no merge remote, reporting why', async () => {
   await writeFile(join(env.working_path, 'work'), 'work');
   await git(env.working_path, 'add', 'work');
   await git(env.working_path, 'commit', '-qm', 'work');
@@ -1071,7 +1071,11 @@ test('both sweeps keep a worktree in a repository with no remote, reporting why'
     `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
     [env.id]
   );
+  // Pushed to a remote nobody named for merges, so no unpushed commit keeps it from --days.
+  await git(env.working_path, 'push', '-q', 'upstream', `HEAD:refs/heads/${env.branch_name}`);
+  expect(await cleanByDays(14)).toEqual([NO_MERGE_REMOTE_REASON]);
 
+  await git(repo, 'remote', 'remove', 'upstream');
   const manual = await sweepMerged(codebaseId, repo);
   expect(manual).toMatchObject({
     errors: [],
@@ -1148,7 +1152,6 @@ test.each(['without its .git file', 'with a .git file that leads nowhere'] as co
   'every sweep says how to clear the rest of an unfinished removal: %s',
   async rest => {
     setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const dotGit = await readFile(join(env.working_path, '.git'), 'utf8');
     await git(repo, 'worktree', 'remove', env.working_path);
     await mkdir(env.working_path);
@@ -1464,12 +1467,30 @@ const NONE_OPEN = {
   ended: [],
   commits: { kind: 'answered' as const, unknown: false },
 };
+/** `isolation cleanup --days <days>` on the fixture's worktree: why it was not removed, if so. */
+async function cleanByDays(days: number): Promise<string[]> {
+  setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_by_platform = 'cli' WHERE id = $1`,
+    [env.id]
+  );
+  const { projects } = await sweepStaleCleanup(days);
+  return projects.flatMap(({ worktrees }) =>
+    worktrees.flatMap(tree => (tree.outcome === 'cleaned' ? [] : [tree.reason]))
+  );
+}
 const FORGE_ROWS = [
   {
     row: 'a named branch, pushed and idle for six weeks, by the schedule',
     named: true,
     merged: false,
     clean: async () => (await runScheduledCleanup()).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch, pushed and idle for six weeks, by --days',
+    named: true,
+    merged: false,
+    clean: () => cleanByDays(14),
   },
   {
     row: 'a named branch already on the base branch, by the merged cleanup',
@@ -1577,6 +1598,23 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
     await clean();
     await expectKept(true);
   });
+});
+
+test('--days keeps an old worktree whose last commit is recent, and says so', async () => {
+  await git(repo, 'remote', 'rename', 'upstream', 'origin');
+  await writeFile(join(env.working_path, 'work'), 'work');
+  await git(env.working_path, 'add', 'work');
+  await git(env.working_path, 'commit', '-qm', 'work');
+  await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-42 days') WHERE id = $1`,
+    [env.id]
+  );
+
+  expect(await cleanByDays(14)).toEqual(['its last commit is newer than 14 day(s)']);
+  expect(await status()).toBe('active');
+  expect(existsSync(env.working_path)).toBe(true);
+  expect(await branchExists(env.branch_name)).toBe(true);
 });
 
 test('merged cleanup reports a gone checkout and leaves its worktrees and records alone', async () => {
@@ -2044,7 +2082,6 @@ describe('cleanup retires only the registration it observed', () => {
   // A window no worktree is stale in: the stale sweep only reconciles.
   test('stale cleanup reconciles only the observed missing registration', async () => {
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const acquire = isolationDb.withCheckoutRemoval;
     const update = isolationDb.updateStatus;
     let replacement: IsolationEnvironmentRow | undefined;
@@ -2486,7 +2523,6 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   test('stale cleanup keeps the record of a vanished checkout a run started on after the pre-check', async () => {
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
