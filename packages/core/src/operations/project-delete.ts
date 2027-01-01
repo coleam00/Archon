@@ -206,7 +206,7 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
 
 /** What a finished removal left behind. */
 export interface ProjectRemoval {
-  /** The project's checkout, when it is still on disk because Archon did not clone it. */
+  /** The project's checkout, when it stays on disk because it is not at its managed `source/`. */
   keptCheckout?: string;
 }
 

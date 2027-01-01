@@ -308,7 +308,7 @@ export const removeProjectInputSchema = z.strictObject({
 
 export const removeProjectResultSchema = z.object({
   removed: targetProjectSchema,
-  /** The project's checkout, when it stays on disk because Archon did not clone it. */
+  /** The project's checkout, when it stays on disk because it is not at its managed `source/`. */
   keptCheckout: z.string().optional(),
 });
 
