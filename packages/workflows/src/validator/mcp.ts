@@ -1,7 +1,8 @@
 import { readHomeMcpDirectory } from '../compiled-command';
 import { resolveNodeMcp } from '../dag/provider-resolution';
-import { nodeIgnoresField } from '../schemas';
+import { mcpDeclaration, nodeIgnoresField } from '../schemas';
 import type { NodeValidation, ResourceValidation } from './context';
+import { reportMissing } from './missing';
 import type { ValidationIssue } from './types';
 
 /**
@@ -27,9 +28,11 @@ export async function validateMcp(
     readHomeMcpDirectory(node)
   );
   const issue = mcpIssue(resolved);
-  if (issue !== undefined) {
-    validation.issues.push({ level: 'error', nodeId: node.id, field: 'mcp', ...issue });
-  }
+  if (issue === undefined) return;
+  const reported = { nodeId: node.id, field: 'mcp', ...issue };
+  if (resolved.kind === 'missing')
+    reportMissing(validation, mcpDeclaration(node.mcp)?.path ?? resolved.path, reported);
+  else validation.issues.push({ level: 'error', ...reported });
 }
 
 function mcpIssue(

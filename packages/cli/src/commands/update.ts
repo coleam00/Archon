@@ -99,10 +99,7 @@ export interface UpdateFlags {
   /** PostgreSQL only: the operator took a backup the update cannot take. */
   databaseBackedUp: boolean;
   workflowSources: string[];
-  /**
-   * The flags above that the command line named, as it takes them: what a printed "run it again"
-   * repeats. Not `ref`, which only an install kind that never prints it takes.
-   */
+  /** The flags the command line named, as it named them: what a printed "run it again" repeats. */
   given: string[];
 }
 

@@ -532,7 +532,8 @@ export async function runValidate(ctx: CliRouteContext): Promise<PlainExit> {
         cwd,
         source,
         await readValidationInstall(),
-        all
+        all,
+        ctx.outsideProject
       );
     }
 

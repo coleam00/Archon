@@ -24,12 +24,12 @@ export const metaHelp: HelpGroup = {
         {
           spec: '--all',
           description:
-            "Also validate the bundled and installed workflows; outside a project, those and the home's",
+            "Also validate the bundled and installed workflows; outside a project, those and the home's,\nand what only a project supplies is listed as not checked",
         },
         {
           spec: '--workflow-source <dir>',
           description:
-            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them, without those Git ignores in a pack folder;\nconfig and pack settings stay with the project",
+            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them, without those Git ignores in a pack folder;\nconfig and pack settings stay with the project, and outside a project are not checked",
         },
       ],
     },

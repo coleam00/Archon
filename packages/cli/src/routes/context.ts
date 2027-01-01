@@ -14,6 +14,8 @@ export interface CliRouteContext {
   cwd: string;
   /** The directory the project gate resolved; equals `cwd` for commands the gate skips. */
   effectiveCwd: string;
+  /** The project gate found `effectiveCwd` in no project and let the command run there. */
+  outsideProject?: boolean;
   json: boolean | undefined;
   /** The environment the CLI inherited, before Archon env files loaded. */
   inheritedEnv: NodeJS.ProcessEnv;

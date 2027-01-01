@@ -63,7 +63,12 @@ import {
   packBindingResults,
   type LoosePack,
 } from './pack-bindings';
-import { packSettingsIssues, packSettingsResults, type RunSettingsDeps } from './pack-settings';
+import {
+  packSettingsIssues,
+  packSettingsResults,
+  type RunSettingsDeps,
+  uncheckedPackSettings,
+} from './pack-settings';
 
 /** Where a check reads, as absolute paths. */
 export interface CheckTarget {
@@ -80,6 +85,11 @@ export interface CheckTarget {
    * resolve against, but must not pass in the source's place.
    */
   source?: string;
+  /**
+   * `cwd` is in no project. What a project supplies, such as a pack's settings or a command of
+   * its own, is then reported as not checked, never as an error.
+   */
+  outsideProject?: boolean;
 }
 
 /** What one check reports: a workflow, every one (`all`), or with neither the author's own. */
@@ -129,26 +139,32 @@ export async function checkWorkflows(
   request: CheckRequest,
   deps: CheckDeps
 ): Promise<WorkflowCheck> {
-  const { cwd, pluginRoot, source } = target;
+  const { cwd, pluginRoot, source, outsideProject = false } = target;
   const discovery = await discoverForValidation(target, request, deps);
   const selected = selectReported(discovery, request.name);
   const loose = await loosePacks(source ?? cwd, source === undefined);
   if ((request.name || source !== undefined) && reportsNothing(selected))
     return nothingToReport(request.name, discovery, loose);
   const { workflowEntries, unreported } = discovery;
-  let results = await collectWorkflowResults(cwd, selected, deps.discoverForgePlugins);
+  let results = await collectWorkflowResults(
+    { cwd, outsideProject },
+    selected,
+    deps.discoverForgePlugins
+  );
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
   // use are not workflows, so the name filter does not apply to them.
   const carried = new Set(results.flatMap(({ issues }) => issues.map(issue => issue.message)));
   results.push(
-    ...(await packSettingsResults(
-      cwd,
-      source,
-      deps,
-      packGroups(workflowEntries),
-      unreported.workflows,
-      carried
-    )),
+    ...(outsideProject
+      ? []
+      : await packSettingsResults(
+          cwd,
+          source,
+          deps,
+          packGroups(workflowEntries),
+          unreported.workflows,
+          carried
+        )),
     ...(await packBindingResults(
       source ?? cwd,
       source === undefined ? pluginRoot : undefined,
@@ -305,7 +321,7 @@ function loadErrorResult(loadError: WorkflowLoadError): WorkflowValidationResult
 
 /** One result per reported load error and workflow of `discovery`. */
 async function collectWorkflowResults(
-  cwd: string,
+  { cwd, outsideProject }: { cwd: string; outsideProject: boolean },
   { config, catalog, workflowEntries, reported, loadErrors }: ValidationDiscovery,
   discoverForgePlugins: CheckDeps['discoverForgePlugins']
 ): Promise<WorkflowValidationResult[]> {
@@ -322,12 +338,15 @@ async function collectWorkflowResults(
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
       ...config,
       workflowSource: source,
+      outsideProject,
     });
 
-    issues.push(
-      ...(await packSettingsIssues(cwd, workflow)),
-      ...(await childSettingsIssues(workflow, workflows, cwd))
-    );
+    if (outsideProject) issues.push(...(await uncheckedPackSettings(cwd, workflow)));
+    else
+      issues.push(
+        ...(await packSettingsIssues(cwd, workflow)),
+        ...(await childSettingsIssues(workflow, workflows, cwd))
+      );
 
     if (workflow.pack?.forge !== undefined) {
       forgePlugins ??= discoverForgePlugins().catch((error: unknown) =>

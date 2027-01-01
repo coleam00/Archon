@@ -3310,25 +3310,73 @@ it('validate workflows --workflow-source reports the source and only its workflo
   }
 });
 
-// `archon update` in Docker runs it there: the image's own folder is no project.
-it("validate --all checks the home's workflows outside a project", async () => {
+// `archon update` in Docker runs it there: the image's own folder is no project. What a
+// project supplies is then named and left open; what fails in every project still fails.
+it('validate --all outside every project fails only on what no project can supply', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-validate-home-'));
   const home = join(root, 'home');
   const folder = join(root, 'folder');
-  mkdirSync(join(home, 'workflows'), { recursive: true });
+  const pack = join(root, 'kit');
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const flow = (name: string, nodes: string): string =>
+    `name: ${name}\ndescription: d\nnodes:\n${nodes}`;
   mkdirSync(folder);
-  writeFileSync(
-    join(home, 'workflows', 'broke.yaml'),
-    'name: broke\ndescription: Broken\nnodes:\n  - id: a\n    command: no-such-command\n'
+  write(
+    join(pack, 'archon-plugin.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'kit',
+      owner: 'acme',
+      description: 'd',
+      entrypoints: { spend: 'spend/spend.yaml' },
+    })
   );
-  try {
+  write(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  max_usd:\n    required: true\n');
+  write(join(pack, 'spend', 'spend.yaml'), flow('spend', '  - id: a\n    bash: "true"\n'));
+  write(
+    join(home, 'workflows', 'team.yaml'),
+    flow(
+      'team',
+      '  - id: ask\n    command: team-task\n  - id: run\n    script: team-script\n    runtime: bun\n'
+    )
+  );
+  const broken = join(home, 'workflows', 'broken.yaml');
+  write(broken, flow('broken', '  - id: a\n    bash: "true"\n    prompt: hi\n'));
+  const validate = async () => {
     const args = ['validate', 'workflows', '--all', '--json', '--cwd', folder];
-    const result = await captureCli(args, { ARCHON_HOME: home });
-    expect(result.status, result.stdout + result.stderr).toBe(1);
-    const report = JSON.parse(result.stdout) as {
-      results: { workflowName: string; valid: boolean }[];
+    const { status, stdout, stderr } = await captureCli(args, {
+      ARCHON_HOME: home,
+      DEFAULT_AI_ASSISTANT: 'claude',
+    });
+    const { results } = JSON.parse(stdout) as {
+      results: {
+        workflowName: string;
+        valid: boolean;
+        issues: { level: string; field: string; message: string }[];
+      }[];
     };
-    expect(report.results.find(r => r.workflowName === 'broke')?.valid).toBe(false);
+    return { status, results, stderr };
+  };
+  try {
+    const added = await captureCli(['plugin', 'add', pack], { ARCHON_HOME: home });
+    expect(added.status, added.stdout + added.stderr).toBe(0);
+
+    const failed = await validate();
+    expect(failed.status, failed.stderr).toBe(1);
+    expect(failed.results.filter(r => !r.valid).map(r => r.workflowName)).toEqual(['broken']);
+
+    rmSync(broken);
+    const passed = await validate();
+    expect(passed.status, JSON.stringify(passed.results)).toBe(0);
+    const unchecked = passed.results.flatMap(r => r.issues).filter(i => i.level === 'info');
+    for (const name of ['team-task', 'team-script', 'kit'])
+      expect(
+        unchecked.filter(i => i.message.includes(`'${name}'`) || i.message.includes(`.${name}'`))
+      ).toHaveLength(1);
   } finally {
     await removeTempTree(root);
   }

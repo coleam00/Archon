@@ -12,6 +12,7 @@ import {
   resolveNodeSkills,
 } from '../dag/provider-resolution';
 import type { NodeValidation, ResourceValidation } from './context';
+import { reportMissing } from './missing';
 
 /** Where one node's provider looks for skills, and which of those roots are the project's. */
 interface SkillScope {
@@ -103,8 +104,7 @@ async function validateSkill(
 
   if (unreachable) {
     const displayName = descriptor?.displayName ?? invocation?.provider;
-    issues.push({
-      level: 'error',
+    reportMissing(validation, skillName, {
       nodeId: node.id,
       field: 'skills',
       message: `${displayName} skill '${skillName}' not found in an enabled skill directory, though it is installed elsewhere`,

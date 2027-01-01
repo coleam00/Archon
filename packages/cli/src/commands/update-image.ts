@@ -158,12 +158,16 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
     return undefined;
   }
 
-  /** The install's own workflows, which need no project to be read. */
+  /**
+   * The home's, the bundled and the installed workflows. The image's folder is no project, so the
+   * validation itself leaves open what a project supplies.
+   */
   protected override ownChecks(): Check[] {
     return [
       {
         name: 'validate',
-        summary: 'archon validate workflows --all',
+        summary:
+          'archon validate workflows --all, outside every project: what a project supplies is not checked',
         args: ['validate', 'workflows', '--all', '--json'],
         cwd: this.cwd,
       },
