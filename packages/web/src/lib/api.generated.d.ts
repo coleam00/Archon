@@ -20623,7 +20623,7 @@ export interface components {
         at: string;
       }[];
       ignoredKeys: string[];
-      /** @description Every Archon that ran the run, in order, each as `archon version` names it. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
+      /** @description Every Archon that ran the run, in order, each with its version and commit. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
       archonBuilds: {
         version: string;
         commit: string | null;
