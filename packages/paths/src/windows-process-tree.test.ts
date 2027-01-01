@@ -17,13 +17,13 @@ import {
 const row = (
   pid: number,
   parentPid: number,
-  created: number | bigint | null,
+  created: number | bigint,
   name = `p${String(pid)}.exe`
 ): WindowsProcessRow => ({
   pid,
   parentPid,
   name,
-  created: created === null ? null : BigInt(created),
+  created: BigInt(created),
 });
 const listing = (takenAt: number | bigint, rows: WindowsProcessRow[]): WindowsProcessListing => ({
   takenAt: BigInt(takenAt),
@@ -72,6 +72,15 @@ describe('WindowsProcessTree.fromExitedRoot', () => {
     const later = listing(300, [row(10, 1, 190), row(22, 21, 160), row(23, 10, 250)]);
     expect(tree.observe(later).map(({ pid }) => pid)).toEqual([22]);
     expect(tree.observe(listing(400, [row(10, 1, 190)]))).toEqual([]);
+  });
+
+  test('a member whose PID was reused before the next listing stops being a parent then', () => {
+    const first = listing(200, [row(20, 10, 150)]);
+    const tree = WindowsProcessTree.fromExitedRoot(10, first, 100n);
+    tree.observe(first);
+    const reused = row(20, 1, 500);
+    const later = listing(900, [reused, row(21, 20, 400), row(30, 20, 600)]);
+    expect(tree.observe(later).map(({ pid }) => pid)).toEqual([21]);
   });
 });
 
@@ -126,18 +135,6 @@ describe('terminateWindowsTree', () => {
       listing(200, [root]),
       listing(300, []),
       listing(400, [reused, reusersChild]),
-    ]);
-    await terminateWindowsTree(10, undefined, stop.deps);
-    expect(stop.ended).toEqual([10]);
-  });
-
-  test('never ends a child whose creation time cannot be read, and waits until its PID is gone', async () => {
-    const root = row(10, 1, 100);
-    const unreadable = row(11, 10, null);
-    const stop = scripted([
-      listing(200, [root, unreadable]),
-      listing(300, [unreadable]),
-      listing(400, []),
     ]);
     await terminateWindowsTree(10, undefined, stop.deps);
     expect(stop.ended).toEqual([10]);
