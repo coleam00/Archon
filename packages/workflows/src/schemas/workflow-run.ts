@@ -214,7 +214,8 @@ export function recordedResumeRefusal(
  * record refuses, its worktree was released (`checkout_released`) or is not on this host
  * (`checkout_missing`), or a resume would only fail again, at its run budget
  * (`budget_refused`) or at a `loop_group`'s used-up `max_iterations`, or at such a limit in
- * a `workflow:` child from an installed pack, which a resume keeps as it was (`child_limit`).
+ * a `workflow:` child from an installed pack, which a resume keeps as it was (`child_limit`), or
+ * on a cancelled sub-run, which a resume takes as it ended (`child_cancelled`).
  */
 export const failedResumeRefusalSchema = z.enum([
   ...recordedResumeRefusalSchema.options,
@@ -223,6 +224,7 @@ export const failedResumeRefusalSchema = z.enum([
   'budget_refused',
   'max_iterations',
   'child_limit',
+  'child_cancelled',
 ]);
 export type FailedResumeRefusal = z.infer<typeof failedResumeRefusalSchema>;
 

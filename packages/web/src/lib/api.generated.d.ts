@@ -13691,6 +13691,7 @@ export interface components {
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
+          | 'child_cancelled'
           | null;
         childLimits?: {
           workflow: string;
@@ -13848,6 +13849,7 @@ export interface components {
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
+          | 'child_cancelled'
           | null;
         childLimits?: {
           workflow: string;
