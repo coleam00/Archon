@@ -773,6 +773,24 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     expect(await kept()).toEqual([]);
   });
 
+  test('a message without the item field, and one whose value makes no key, start nothing and are in attention', async () => {
+    const host = await standardRules({
+      inputMapping: { name: '/data/name' },
+      item: { field: 'name', prefix: 'mail-' },
+    });
+    await host.receive('standard', message('absent', { note: 'one' }));
+    await host.receive('standard', message('unusable', { name: 'ada b' }));
+    const faults = (await entries()).map(({ start }) => start.fault);
+    expect(faults).toHaveLength(2);
+    expect(faults).toEqual(
+      expect.arrayContaining([
+        { kind: 'input', input: 'name', field: '/data/name', problem: 'missing' },
+        { kind: 'item', field: 'name', problem: 'unusable' },
+      ])
+    );
+    expect(await startedWith()).toEqual([]);
+  });
+
   test('messages that name an item but lack another field are one entry, and start on their item once the rule is fixed', async () => {
     const rule = (text: string) =>
       standardRules({
