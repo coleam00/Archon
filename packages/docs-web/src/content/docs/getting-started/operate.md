@@ -86,6 +86,8 @@ A failed run on an item is listed as `stopped`, or as `run_failed` when it only 
 - You abandon the failed run.
 - The item merges, or you end it with `archon item end`. The failure stays closed when work starts on the item again. A run that failed at launch usually stays listed.
 
+A refused restart of the failed run closes with its failure. Any other refused start that the failure made stays: [that step is still missing](/guides/starts/#what-replaces-a-refused-start).
+
 A question or a wait on the item does not hide the failure. While a restart or resume of the run, or a run on the item that `--supersedes` it, waits or runs, the failure is not listed. If that fails too, there is one entry, for the run that failed last, however often you restart. If you cancel or withdraw what was to repair it, the failure is listed again. A restart you cancel while it runs is also listed as a stop of its own, which a new run on the item or `archon item end` closes. When a failure closes, the item can show the stop of a stage that was still running when the failed one started and that ended later. A run with the stop reason [`outcome_unknown`](/guides/failure-and-resume/#a-failure-whose-outcome-is-unknown) stays listed until you resume or abandon it.
 
 ### When a failure on no item closes

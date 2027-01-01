@@ -16,6 +16,9 @@
  * lists old ones again nor closes ones still listed: any later work on its item answers it
  * (`laterWorkOn`).
  *
+ * A refused restart also closes when the failure it was to repair ends, whatever ends it: that write
+ * owns it (`endFailures` in `item-failures.ts`), since the restart is then no missing step.
+ *
  * The transaction that records the later work closes the refusal and names that work
  * (`closeReplaced`), so its end outlives the run. A message its source refused before a start was
  * recorded (`refusalRedelivers`) is never closed either, though a run that stands in for it takes

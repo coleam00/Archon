@@ -75,6 +75,7 @@ A [message that did not fit its event binding](/guides/event-sources/#when-a-mes
 - A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry or [withdraw it](#withdraw-a-start).
 - Any other start on an item: a later run of the same workflow there, or one that resumes. Other work on the item does not replace it, so a missing step stays in attention while the item goes on, and after it merged. A run with the same cause does not count.
 - A start on an item that a run's end, its failure or its settled asks made: also the next start of its rule on that item.
+- A restart of a failed run: also [what closes the failure](/getting-started/operate/#when-a-failure-on-an-item-closes), such as a later step that completes, or the item's merge. The state is then `withdrawn`.
 - A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
 - Any other start on no item: nothing. Each start stays in attention until you retry or withdraw it.
 

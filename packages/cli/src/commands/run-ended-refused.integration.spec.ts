@@ -1,8 +1,8 @@
 // @archon-test-isolated
 /**
  * A start a run's end caused that is refused before launch stops its item on that run, in
- * the item read and attention, until a later run on the item: real SQLite, every command
- * and every start it hands off run in this process.
+ * the item read and attention, until a run of the refused workflow on the item: real SQLite, every
+ * command and every start it hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -61,7 +61,7 @@ nodes:
 `;
 
 describe('a start refused before launch', () => {
-  test('stops its item on the run whose end caused it, in the item read and attention, until a later run on the item', async () => {
+  test('stops its item on the run whose end caused it, in the item read and attention, until a run of the refused workflow on the item', async () => {
     const { fixture, cli, settle } = await noProviderFixture(track, 'no-provider');
     fixture.bind('judge-after-plan', RUN_ENDED, { workflowName: 'stage-ai' });
     const run = async (workflow: string) => {

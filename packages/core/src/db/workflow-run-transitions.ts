@@ -89,13 +89,17 @@ import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
-import { endFailuresAfter, recordOutlasted } from './item-failures';
+import {
+  endAbandonedFailures,
+  endFailuresAfter,
+  recordOutlasted,
+  takeRefusedRestartTurns,
+} from './item-failures';
 import { recordRefusedHandoffStops } from './item-stops';
 import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { newRunMetadata } from './run-repairs';
 import { sqlInList } from './sql-in-list';
 import { takeItemTurnsOf } from './take-turn';
-import { closeAbandonedFailures, takeRefusedRestarts } from './withdrawn-starts';
 
 export type WorkflowRunInsert = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 
@@ -341,10 +345,7 @@ export async function cancelResumableRunsForConversation(
     const artifacts = await observeTerminalArtifacts(candidates);
     cancelledRuns = await getDatabase().withTransaction(async query => {
       await takeItemTurnsOf(query, inConversation, [conversationId]);
-      const refusedRestarts = await takeRefusedRestarts(
-        query,
-        candidates.map(run => run.id)
-      );
+      await takeRefusedRestartTurns(query, candidates);
       const snapshot = await query<WorkflowRunRow>(
         `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
          WHERE ${inConversation}
@@ -361,7 +362,7 @@ export async function cancelResumableRunsForConversation(
         throw error;
       }
       if (resumable.length === 0) return [];
-      await closeAbandonedFailures(query, resumable, refusedRestarts);
+      await endAbandonedFailures(query, resumable);
 
       const cancelParams: unknown[] = [conversationId];
       const result = await query(
@@ -598,14 +599,13 @@ export async function cancelWorkflowRun(
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       await takeItemTurnsOf(query, 'id = $1', [id]);
-      const refusedRestarts = await takeRefusedRestarts(query, [id]);
-      // The locked row decides whether this cancel applies and whether it records its metadata
-      // (and a `cancel:` node's completion): as in the other stores, a run another writer failed
-      // first gets neither.
+      await takeRefusedRestartTurns(query, [{ id }]);
+      // The locked row decides whether this cancel applies and records its metadata (and a `cancel:`
+      // node's completion): as in the other stores, a run another writer failed first gets neither.
       const locked = await lockedRunRow(query, id);
       if (!locked || !cancellationApplies(locked, options)) return { cancelled: false };
       const merged = locked.status !== 'failed' ? recorded : undefined;
-      await closeAbandonedFailures(query, [{ id, ...locked }], refusedRestarts);
+      await endAbandonedFailures(query, [{ id }]);
       const params: unknown[] = [id];
       const merge = merged
         ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(merged)))}`

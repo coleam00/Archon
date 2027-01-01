@@ -25,7 +25,7 @@ import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { getDatabase, pool } from './connection';
 import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
-import { endFailuresOnEndedItem } from './item-failures';
+import { endFailuresOnClosedItem } from './item-failures';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
@@ -177,7 +177,7 @@ export async function recordCompletedRunEnd(
  * before the check is seen, and one committed after it is not among the runs the end saw,
  * so it opens the item. While anything on the item is active or waiting, throws
  * `ItemEndRefusedError` and writes nothing. The end closes the item's failures for good
- * (`endFailuresOnEndedItem`); everything else it only hides while it holds. An end the engine
+ * (`endFailuresOnClosedItem`); everything else it only hides while it holds. An end the engine
  * records needs no such write: the run that finished the item ended them as it completed.
  */
 export async function recordItemEnd(
@@ -189,7 +189,7 @@ export async function recordItemEnd(
     const row = await insertItemEnd(query, input);
     const blocker = await blockerOf(query, input.itemId);
     if (blocker !== null) throw new ItemEndRefusedError(input.key, blocker);
-    await endFailuresOnEndedItem(query, input.itemId);
+    await endFailuresOnClosedItem(query, input.itemId);
     const read = endRead(row);
     if ('type' in read) throw new Error(`End '${row.id}' was written but does not read back`);
     return read;
