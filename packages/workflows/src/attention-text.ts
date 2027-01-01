@@ -54,7 +54,7 @@ import { projectFlag } from './schemas/registered-project';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
-import { refusedMessagesLines } from './refused-messages-text';
+import { refusedMessagesLines, refusedMessagesText } from './refused-messages-text';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
@@ -295,6 +295,17 @@ function refusedStartText(start: RefusedStart): string {
   return start.limit === undefined
     ? `${what}: ${bindingRefusalText(start)}`
     : `${what} at ${limitUseText(start.limit)}`;
+}
+
+/**
+ * Why a refused start's entry needs someone, as one clause: the one its lines open with
+ * (`cause` on the refused start's queue item).
+ */
+export function refusedStartCause({
+  start,
+  messages,
+}: Pick<RefusedStartQueueItem, 'start' | 'messages'>): string {
+  return messages === undefined ? refusedStartText(start) : refusedMessagesText(start, messages);
 }
 
 /**

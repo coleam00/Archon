@@ -3911,6 +3911,7 @@ declare module 'archon:script' {
         readonly firstReceivedAt: string;
         readonly lastReceivedAt: string;
       };
+      readonly cause?: string;
     } | {
       readonly kind: 'preparation_lost';
       readonly ref: string;
@@ -5799,6 +5800,7 @@ declare module 'archon:script' {
           readonly firstReceivedAt: string;
           readonly lastReceivedAt: string;
         };
+        readonly cause?: string;
       } | {
         readonly kind: 'preparation_lost';
         readonly ref: string;
