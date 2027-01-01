@@ -447,8 +447,9 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     await writeFile(join(artifacts, 'out.bin'), 'x'.repeat(65_536));
     await mkdir(join(projectRoot, 'logs'), { recursive: true });
     await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(123));
-    // Its files can be read but not unlinked.
-    await chmod(artifacts, 0o555);
+    // The folder that holds the run's artifacts refuses to let go of them.
+    const parent = dirname(artifacts);
+    await chmod(parent, 0o555);
     try {
       const { store } = storeOf({ eligible: [run(1)], kept: [] });
       const dry = await runRetentionPass(store, { days: 14, apply: false });
@@ -464,8 +465,54 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       ]);
       expect(applied.projects).toMatchObject([{ runs: 0, byKind: { artifacts: 0, logs: 123 } }]);
     } finally {
-      await chmod(artifacts, 0o755);
+      await chmod(parent, 0o755);
     }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a run that locked folders in its files is removed, and a dry run before it leaves their modes',
+  async () => {
+    const paths = await writeRunFiles(projectRoot, id(1));
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    const modes = [0o600, 0o000];
+    const locked = modes.map(mode => join(artifacts, `locked-${mode}`));
+    for (const [at, folder] of locked.entries()) {
+      await mkdir(folder);
+      await writeFile(join(folder, 'inside.txt'), 'x'.repeat(1000));
+      await chmod(folder, modes[at] ?? 0);
+    }
+    const { store } = storeOf({ eligible: [run(1)], kept: [] });
+
+    const dry = await runRetentionPass(store, { days: 14, apply: false });
+    expect(dry.failed).toEqual([]);
+    expect(dry.projects).toMatchObject([{ runs: 1 }]);
+    for (const [at, folder] of locked.entries())
+      expect((await lstat(folder)).mode & 0o777).toBe(modes[at] ?? -1);
+
+    const applied = await runRetentionPass(store, { days: 14, apply: true });
+    expect(applied.failed).toEqual([]);
+    expect(applied.projects).toEqual(dry.projects);
+    for (const path of paths) expect(existsSync(path)).toBe(false);
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a run kept for a link inside a folder it locked is not claimed, and the folder keeps its mode',
+  async () => {
+    const outside = roots(await mkdtemp(join(tmpdir(), 'run-retention-outside-')));
+    await writeRunFiles(projectRoot, id(1));
+    const locked = join(getRunArtifactsDirForRoot(projectRoot, id(1)), 'locked');
+    await mkdir(locked);
+    await symlink(outside, join(locked, 'out'));
+    await chmod(locked, 0o600);
+    const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(report.failed).toEqual([]);
+    expect(report.kept).toMatchObject([{ runId: id(1), reason: 'outside_workspace' }]);
+    expect(claims).toEqual([]);
+    expect((await lstat(locked)).mode & 0o777).toBe(0o600);
   }
 );
 

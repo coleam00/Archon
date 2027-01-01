@@ -294,6 +294,50 @@ test('a recorded run whose link cannot be resolved is reported, and the scan goe
   expect(orphans.map(entry => entry.path).sort()).toEqual([...orphan].sort());
 });
 
+/** A folder of mode 0600 with a file, inside a run's artifacts. */
+async function lockFolder(artifacts: string): Promise<string> {
+  const locked = join(artifacts, 'locked');
+  await mkdir(locked);
+  await writeFile(join(locked, 'inside.txt'), 'x');
+  await chmod(locked, 0o600);
+  return locked;
+}
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a deleted run that locked a folder in its files is removed whole',
+  async () => {
+    const paths = await writeRunFiles(projectRoot, id(1));
+    await lockFolder(paths[0] ?? '');
+    const report = await removeRunFiles(
+      [{ id: id(1), output_root: projectRoot, codebase_id: null }],
+      noCodebase
+    );
+    expect(report.failed).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(false);
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'the orphan sweep looks into a locked folder of an old orphan only, never of a run that may be live',
+  async () => {
+    const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+    const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+    const [orphan = ''] = await writeRunFiles(projectRoot, id(1));
+    const [recent = ''] = await writeRunFiles(projectRoot, id(2));
+    const [recorded = ''] = await writeRunFiles(projectRoot, live.id);
+    for (const artifacts of [orphan, recent, recorded]) await lockFolder(artifacts);
+    await age([orphan, recorded], DAY);
+
+    const { orphans, failed } = await findOrphanRunFiles(host.deps.store);
+    expect(orphans.map(({ path }) => path)).toEqual([orphan]);
+    expect(failed.map(({ path }) => path).sort()).toEqual([recent, recorded].sort());
+
+    const report = await removeOrphanRunFiles(orphans);
+    expect(report.failed).toEqual([]);
+    expect(existsSync(orphan)).toBe(false);
+  }
+);
+
 test('a link out of the workspace placed in an orphan after it was listed is not removed', async () => {
   const outside = roots(await mkdtemp(join(tmpdir(), 'run-files-outside-')));
   const external = join(outside, 'kept.txt');

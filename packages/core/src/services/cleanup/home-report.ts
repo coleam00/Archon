@@ -3,8 +3,9 @@
  * retention pass would free.
  *
  * Read-only: this module removes, moves and records nothing, and it reads the store opened
- * for inspection (`openStoreForInspection`). It composes the cleanup service's own reads,
- * so the report cannot disagree with them:
+ * for inspection (`openStoreForInspection`). The pass's dry run and the orphan scan may open a
+ * folder that an ended run locked, and put its mode back (`removalCandidate`). It composes the
+ * cleanup service's own reads, so the report cannot disagree with them:
  * - what the next pass frees is `runRetentionPass`'s dry run, never applied;
  * - files no recorded run owns are `findOrphanRunFiles`'s;
  * - every size is `pathBytes`, the walk removal measures with;
