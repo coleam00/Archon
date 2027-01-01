@@ -83,7 +83,7 @@ nodes:
       import { emit, input } from 'archon:script';
       const id = process.env.WORKFLOW_ID;
       const at = String(Math.floor(Date.now() / 1000));
-      const body = JSON.stringify({ type: 'attention.changed', data: { open: JSON.parse(input('changes')).length } });
+      const body = JSON.stringify({ type: 'attention.changed', data: { new: JSON.parse(input('changes')).length } });
       const key = Buffer.from(process.env.NOTIFY_SECRET.replace(/^whsec_/, ''), 'base64');
       const signature = createHmac('sha256', key).update(`${id}.${at}.${body}`).digest('base64');
       const reply = await fetch(process.env.NOTIFY_URL, {
@@ -95,6 +95,7 @@ nodes:
           'webhook-signature': `v1,${signature}`,
         },
         body,
+        redirect: 'manual', // a followed redirect would drop the message
       });
       if (!reply.ok) throw new Error(`The receiver answered ${reply.status}`);
       emit({ sent: true });
@@ -107,9 +108,11 @@ NOTIFY_URL=https://agent.example.com/hooks/archon
 NOTIFY_SECRET=whsec_...
 ```
 
+A container run does not get that file. There, set both as the project's variables.
+
 Then register an [attention rule](/guides/triggers/#when-something-needs-someone) that starts `notify-webhook` and passes what is new in `changes`.
 
-- **The message only counts.** The receiver reads the rest with `archon workflow attention` or over [MCP](/guides/mcp-connector/).
+- **The message only says how many entries are new**, not how many are open. The receiver reads the rest with `archon workflow attention` or over [MCP](/guides/mcp-connector/).
 - **Each message is a run**, and the rule's `minIntervalSeconds` is the shortest time between two. One rule covers one project.
 - A message that the receiver refuses fails the run, and attention lists it. A resume sends it again under the same `webhook-id`, so the receiver can drop a repeat.
 - An agent that takes MCP events needs none of this: see [MCP](/guides/mcp-connector/).
