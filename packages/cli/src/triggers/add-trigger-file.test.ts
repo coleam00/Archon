@@ -179,6 +179,26 @@ describe('addTriggerFile and a file that does not read', () => {
     );
     expect(await readdir(triggers)).toEqual(['first.json']);
   });
+
+  // One file on a volume that ignores case, two on one that does not.
+  it('takes a name in another case as the file system does', async () => {
+    const placed = await addTriggerFile(
+      store,
+      await source('report.json', rule(clockAt('09:00'), 'shared'))
+    );
+    const oneFile = existsSync(join(triggers, 'REPORT.json'));
+    await mkdir(join(root, 'edited'));
+    const edited = join(root, 'edited', 'REPORT.json');
+    await writeFile(edited, rule(clockAt('10:00'), 'shared'));
+
+    if (oneFile) {
+      await addTriggerFile(store, edited);
+      expect(await readFile(placed, 'utf8')).toBe(rule(clockAt('10:00'), 'shared'));
+    } else {
+      await expect(addTriggerFile(store, edited)).rejects.toThrow('shares sourceInstanceId');
+    }
+    expect(await readdir(triggers)).toHaveLength(1);
+  });
 });
 
 describe('changeTriggerFiles', () => {

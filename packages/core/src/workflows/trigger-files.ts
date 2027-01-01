@@ -12,7 +12,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
-import { canonicalPath } from '@archon/paths/canonical-path';
+import { canonicalPath, isSameFileIgnoringCase } from '@archon/paths/canonical-path';
 import {
   ON_KINDS,
   triggerConfigSchema,
@@ -497,20 +497,15 @@ export async function assertReadsAsRegistered(
   if ('unread' in read) throw read.error;
   const key = sourceKey(read.config);
   if (key === undefined) return;
-  const own = (
-    { sourceInstanceId, binding, pack }: TriggerConfig,
-    file: string
-  ): OnBindingFile => ({
-    file,
-    sourceInstanceId,
-    binding,
-    pack,
-  });
-  const others = ((await readTriggerFiles(getTriggersPath())) ?? []).flatMap(other =>
-    !('unread' in other) && basename(other.file) !== name && sourceKey(other.config) === key
-      ? [own(other.config, other.file)]
-      : []
-  );
+  const own = (config: TriggerConfig, file: string): OnBindingFile => ({ ...config, file });
+  const target = join(getTriggersPath(), name);
+  const others: OnBindingFile[] = [];
+  for (const other of (await readTriggerFiles(getTriggersPath())) ?? []) {
+    if ('unread' in other || sourceKey(other.config) !== key) continue;
+    // The file this add replaces shares nothing with its replacement.
+    if (!(await isSameFileIgnoringCase(other.file, target)))
+      others.push(own(other.config, other.file));
+  }
   const { unread } = withOwnSources(key, [own(read.config, source), ...others], () => ({}));
   const shared = unread.find(({ file }) => file === source);
   if (shared) throw new TriggerFileError(shared.reason);
