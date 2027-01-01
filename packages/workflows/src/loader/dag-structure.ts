@@ -4,9 +4,9 @@ import {
   canSuspend,
   isExecNode,
   isAgentNode,
-  isLoopNode,
   isLoopGroupNode,
   loopGroupSoleTerminalSink,
+  loopSessionNode,
   isWaitNode,
   isWorkflowNode,
   isIncludeDirective,
@@ -158,7 +158,7 @@ export function checkNodeIds(
   for (const node of nodes) {
     if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
     const error = checkNodeIds(node.loop_group.nodes, scopeNodes);
-    if (error !== null) return `loop_group '${node.id}' body: ${error}`;
+    if (error !== null) return `loop '${node.id}' body: ${error}`;
   }
   return null;
 }
@@ -230,7 +230,7 @@ function checkSharedContextLayers(
       );
     if (sharedNode === undefined) continue;
     if (insideLoopGroup) {
-      return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel loop_group body. Scalar 'shared' only inherits the ambient session in sequential layers. Serialize the body nodes with 'depends_on' or use fresh context; use context: { resume: <pre-loop-node-id> } for a private owner session`;
+      return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel loop body. Scalar 'shared' only inherits the ambient session in sequential layers. Serialize the body nodes with 'depends_on' or use fresh context; use context: { resume: <pre-loop-node-id> } for a private owner session`;
     }
     return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel layer. Scalar 'shared' only inherits the ambient session in sequential layers. Use 'context: { resume: <upstream-node-id> }' to fork an exact upstream session, or serialize the nodes with 'depends_on'`;
   }
@@ -285,7 +285,7 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
   const upstream = scope.upstreamOf(node.id).has(sourceId);
   const source = nodesById.get(sourceId) ?? (upstream ? enclosingNodes?.get(sourceId) : undefined);
   if (source === undefined && enclosingNodes?.has(sourceId)) {
-    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop_group`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop`;
   }
   if (source === undefined) {
     return `${resumeSubject(node)} references unknown node '${sourceId}'`;
@@ -293,11 +293,15 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
   // An include names the session of the node its workflow returns. Expansion rebinds the
   // reference to that node and validates the flattened graph again, so the node it
   // resolves to is judged below on that second pass.
-  if (!isIncludeDirective(source) && !(isAgentNode(source) || isLoopNode(source))) {
+  const producesSession =
+    isIncludeDirective(source) ||
+    isAgentNode(source) ||
+    (isLoopGroupNode(source) && loopSessionNode(source) !== undefined);
+  if (!producesSession) {
     const alias = scope.includeAliases?.get(sourceId);
     const found =
       alias === undefined ? `'${sourceId}'` : `'${alias}' (include returns '${sourceId}')`;
-    return `${resumeSubject(node)} source ${found} is not a session-producing command, prompt, or loop node`;
+    return `${resumeSubject(node)} source ${found} is not a prompt or command node, or a loop whose one output node is one`;
   }
   if (!upstream) {
     return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency`;
@@ -365,12 +369,7 @@ function checkoutStartError(
   if (producer === undefined) {
     return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but no node '${producerId}' exists in this workflow`;
   }
-  if (
-    !isIncludeDirective(producer) &&
-    !isAgentNode(producer) &&
-    !isExecNode(producer) &&
-    !isLoopNode(producer)
-  ) {
+  if (!isIncludeDirective(producer) && !isAgentNode(producer) && !isExecNode(producer)) {
     return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${producer.kind} node, which does not execute against the checkout and records no checkout start`;
   }
   const reference = `$${authoredProducerId(producerId, scope)}.execution.checkoutStart`;
@@ -398,7 +397,7 @@ function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null 
     n => !isIncludeDirective(n) && isWorkflowNode(n)
   );
   if (workflowInBody) {
-    return `loop_group '${node.id}' body: 'workflow' (sub-run) is not supported inside a loop_group body`;
+    return `loop '${node.id}' body: 'workflow' (sub-run) is not supported inside a loop body`;
   }
   // A wait pauses the enclosing loop only as the body's sole terminal sink (#2707 step
   // 3). Anywhere else its resume would replay or skip sibling work.
@@ -407,13 +406,13 @@ function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null 
     (n): n is WaitNode => !isIncludeDirective(n) && isWaitNode(n) && n !== soleSink
   );
   if (misplacedPause) {
-    return `loop_group '${node.id}' body: wait node '${misplacedPause.id}' must be the body's sole terminal sink`;
+    return `loop '${node.id}' body: wait node '${misplacedPause.id}' must be the body's sole terminal sink`;
   }
   const nestedWaitGroup = node.loop_group.nodes.find(
     n => !isIncludeDirective(n) && isLoopGroupNode(n) && hasDurableWait(n)
   );
   if (nestedWaitGroup) {
-    return `loop_group '${node.id}' body: wait nodes nested below another loop_group are not supported`;
+    return `loop '${node.id}' body: wait nodes nested below another loop are not supported`;
   }
   const bodyError = validateDagStructure(node.loop_group.nodes, {
     within: { scope, groupId: node.id },
@@ -424,7 +423,7 @@ function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null 
     admittedRun: scope.admittedRun,
   });
   if (bodyError) {
-    return `loop_group '${node.id}' body: ${bodyError}`;
+    return `loop '${node.id}' body: ${bodyError}`;
   }
   return null;
 }

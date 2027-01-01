@@ -140,8 +140,8 @@ export function resolveNamedSchemas(
   for (const node of nodes) {
     if (!isMapping(node)) continue;
     error ??= resolveNodeOutputSchema(node, context);
-    if (isMapping(node.loop_group) && Array.isArray(node.loop_group.nodes)) {
-      error ??= resolveNamedSchemas(node.loop_group.nodes, context);
+    if (isMapping(node.loop) && Array.isArray(node.loop.nodes)) {
+      error ??= resolveNamedSchemas(node.loop.nodes, context);
     }
   }
   return error;

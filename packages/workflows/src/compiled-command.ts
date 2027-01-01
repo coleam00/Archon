@@ -30,11 +30,6 @@ const ENGINE_METADATA = Symbol('archon.engine-metadata');
  */
 interface NodeEngineMetadata {
   /**
-   * A `loop.command` body as composition compiled it. Holds refs: both rewrite passes
-   * visit its prompt through the template walker.
-   */
-  compiledLoopCommand?: CompiledLoopCommand;
-  /**
    * The node-local `with:` map a command node carried before include expansion compiled
    * its body into an inline prompt (#2964). Holds refs: both rewrite passes visit it.
    *
@@ -128,17 +123,6 @@ function setEngineMetadata<K extends keyof NodeEngineMetadata>(
   if (value === undefined) delete next[field];
   else next[field] = value;
   (node as NodeWithEngineMetadata)[ENGINE_METADATA] = next;
-}
-
-export type CompiledLoopCommand =
-  { prompt: string; error?: never } | { prompt?: never; error: string };
-
-export function readCompiledLoopCommand(node: object): CompiledLoopCommand | undefined {
-  return readEngineMetadata(node)?.compiledLoopCommand;
-}
-
-export function attachCompiledLoopCommand(node: object, compiled: CompiledLoopCommand): void {
-  setEngineMetadata(node, 'compiledLoopCommand', compiled);
 }
 
 export type ComposedBindings = Record<string, JsonValue | BindingDirective>;

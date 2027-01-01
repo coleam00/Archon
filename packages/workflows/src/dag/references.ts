@@ -247,7 +247,6 @@ export function resolveValueTemplate(template: string, ctx: ShellInputContext): 
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    undefined,
     {
       stateDir: ctx.stateDir,
       inputs: ctx.inputs,
@@ -362,7 +361,7 @@ export function resolveBindingDirective(
 
 export interface RequiredOutputRefContext {
   consumerId: string;
-  field: 'loop.until_bash' | 'loop_group.until_bash';
+  field: 'loop.until_bash';
 }
 
 export function requiredOutputRefError(
@@ -754,7 +753,6 @@ export function aiConfigTextResolver(
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      undefined,
       {
         stateDir: ctx.stateDir,
         inputs: ctx.inputs,

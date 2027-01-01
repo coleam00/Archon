@@ -5,12 +5,11 @@ import type { LoopGroupBodyResult, LoopGroupRun } from './loop-group-state';
 /** The group's until_bash for one iteration; a cancelled run fails the group. */
 export async function groupUntilBash(
   run: LoopGroupRun,
-  untilBash: string,
   iteration: number,
   check: { references: TemplateSources; loopPrevOutput: string }
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const outcome = await runUntilBash(run.ctx, run.node, {
-    script: untilBash,
+    script: run.node.loop_group.until_bash,
     iteration,
     ...check,
     execution: run.execution,

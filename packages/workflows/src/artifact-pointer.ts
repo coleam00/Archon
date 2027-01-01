@@ -167,7 +167,7 @@ async function checkPointerFile(full: string, where: string): Promise<string | n
  *
  * Returns `null` when the value carries no pointer or every pointer is valid, and the
  * rejection reason otherwise. A reason, not a throw: the producers that call this each have
- * their own failure convention (a thrown contract error, a `failResult`, a `failLoopNode`),
+ * their own failure convention (a thrown contract error, a `failResult`),
  * and the message is written to complete `Node '<id>': <reason>.`
  */
 export async function validateArtifactPointers(

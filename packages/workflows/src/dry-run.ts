@@ -27,6 +27,7 @@ import {
   isExecNode,
   isAgentNode,
   isLoopGroupNode,
+  outputContractNode,
   type DagNode,
   type NodeOutput,
   type ResolvedWorkflow,
@@ -117,19 +118,17 @@ function resolveDryRunOutcome(
   const returns = workflow.returns;
   if (declared === undefined || returns === undefined) return null;
 
-  const selectedNode = workflow.nodes.find(node => node.id === returns);
-  if (
-    !consumedStubs.has(returns) &&
-    !(execCode && selectedNode !== undefined && isExecNode(selectedNode))
-  )
-    return null;
+  const returned = workflow.nodes.find(node => node.id === returns);
+  const selectedNode = returned && outputContractNode(returned);
+  if (selectedNode === undefined) return null;
+  if (!consumedStubs.has(selectedNode.id) && !(execCode && isExecNode(selectedNode))) return null;
 
   const selectedOutput = outputs.get(returns);
   if (selectedOutput?.state !== 'completed' || !('structuredOutput' in selectedOutput)) return null;
 
   const structured = selectedOutput.structuredOutput;
   if (
-    selectedNode?.output_format === undefined ||
+    selectedNode.output_format === undefined ||
     !validateNodeOutput(selectedNode, structured).valid
   ) {
     return null;

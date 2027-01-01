@@ -13,7 +13,6 @@ import {
 } from '../../../schemas';
 import { isWorkflowWaitContext, isLoopGroupNode, isNodeContextSame } from '../../../schemas';
 import { isAttentionExpiry } from '../../../schemas/run-wait';
-import { safeSendMessage } from '../../../platform-messages';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
   exportableSources,
@@ -34,7 +33,7 @@ import {
   type LoopGroupState,
 } from './loop-group-state';
 import { groupUntilBash } from './until-bash';
-import { checkLoopCompletion, loopCompletedNotice } from '../../loop-completion';
+import { completeLoopGroup, outputOf, settleRound } from './iteration';
 import { restorePreviousIteration } from './previous-iteration';
 import { ownerCursorsFromRounds } from './sessions';
 
@@ -146,12 +145,14 @@ export async function completeInterruptedRound(
 ): Promise<LoopGroupBodyResult | undefined> {
   const round = run.resume.interruptedRound;
   if (round?.done !== true || round.checked) return undefined;
-  const roundResult = loopGroupIterationOutput(run.bodyNodes, roundOutputs);
-  const rawIterationOutput = roundResult?.output ?? '';
   const completed = await resumedCompletion(run, roundOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
-  return completeResumedIteration(run, roundResult, rawIterationOutput);
+  return completeLoopGroup(
+    run,
+    outputOf(loopGroupIterationOutput(run.bodyNodes, roundOutputs)),
+    run.resume.resumeIteration
+  );
 }
 
 function hasIncompleteGroupCost(ctx: RunLayersContext, ownerInvocationKey: string): boolean {
@@ -287,7 +288,7 @@ function restoreBodySessionCursors(
   ]);
   if (shape.rawLoopWait && !shape.isEscalatedWaitResume) {
     throw new Error(
-      `Loop group '${node.id}' cannot restore named owner sessions: invalid loop wait state.`
+      `Loop '${node.id}' cannot restore named owner sessions: invalid loop wait state.`
     );
   }
   const restoredOwnerCursors = shape.restoredAncestry?.[shape.ownerInvocationKey];
@@ -306,12 +307,12 @@ function restoreBodySessionCursors(
   );
   if (!parsed.success) {
     throw new Error(
-      `Loop group '${node.id}' cannot restore named owner sessions: missing or invalid bodySessionCursors.`
+      `Loop '${node.id}' cannot restore named owner sessions: missing or invalid bodySessionCursors.`
     );
   }
   for (const [id, cursor] of Object.entries(parsed.data)) {
     if (!ownerIds.has(id))
-      throw new Error(`Loop group '${node.id}' has an unknown restored session owner '${id}'.`);
+      throw new Error(`Loop '${node.id}' has an unknown restored session owner '${id}'.`);
     bodySessionCursors.set(id, cursor);
   }
   return bodySessionCursors;
@@ -334,7 +335,7 @@ export async function resumeTerminalWait(
   const { ctx, node, bodyStepNamePrefix, resume } = run;
   const terminalNode = findLoopGroupTerminalSuspendNode(run.bodyNodes);
   if (terminalNode?.kind !== 'wait') {
-    throw new Error(`Loop group '${node.id}' resumed with wait state but has no terminal wait`);
+    throw new Error(`Loop '${node.id}' resumed with wait state but has no terminal wait`);
   }
   const { resumeIteration, loopOwnedWaitMeta, bodySessionCursors } = resume;
   const waitOutput = await executeWaitNode(
@@ -424,59 +425,34 @@ export async function completeEscalatedResume(
   if (currentBodyOutputs === undefined) return undefined;
   const terminalNode = findLoopGroupTerminalSuspendNode(bodyNodes);
   if (terminalNode === undefined || !currentBodyOutputs.has(terminalNode.id)) return undefined;
-  const resumedResult = loopGroupIterationOutput(bodyNodes, currentBodyOutputs);
-  const rawIterationOutput = resumedResult?.output ?? '';
   const completed = await resumedCompletion(run, currentBodyOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
-  return completeResumedIteration(run, resumedResult, rawIterationOutput);
+  return completeLoopGroup(
+    run,
+    outputOf(loopGroupIterationOutput(bodyNodes, currentBodyOutputs)),
+    resume.resumeIteration
+  );
 }
 
 async function resumedCompletion(
   run: LoopGroupRun,
   currentBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | LoopGroupBodyResult> {
-  const completion = await checkLoopCompletion(run.node.loop_group, {
-    runUntilBash: async script =>
-      resumedUntilBash(run, script, currentBodyOutputs, await restorePreviousIteration(run)),
+  return settleRound(run, run.resume.resumeIteration, async () => {
+    const previousBodyOutputs = await restorePreviousIteration(run);
+    const completed = await resumedUntilBash(run, currentBodyOutputs, previousBodyOutputs);
+    return typeof completed === 'boolean' ? completed : completed.failed;
   });
-  if (completion.kind === 'failed') return completion.failure;
-  return completion.checks.some(check => check.completed);
-}
-
-async function completeResumedIteration(
-  run: LoopGroupRun,
-  resumedResult: NodeOutput | undefined,
-  rawIterationOutput: string
-): Promise<LoopGroupBodyResult> {
-  const resumedIteration = run.resume.resumeIteration;
-  const resumedStructuredOutput =
-    resumedResult !== undefined && 'structuredOutput' in resumedResult
-      ? resumedResult.structuredOutput
-      : undefined;
-  await safeSendMessage(
-    run.ctx.platform,
-    run.ctx.conversationId,
-    loopCompletedNotice(run.node, resumedIteration),
-    run.msgContext
-  );
-  return {
-    state: 'completed',
-    output: rawIterationOutput,
-    ...run.progress.usage,
-    loopIterations: resumedIteration,
-    ...(resumedStructuredOutput !== undefined ? { structuredOutput: resumedStructuredOutput } : {}),
-  };
 }
 
 function resumedUntilBash(
   run: LoopGroupRun,
-  untilBash: string,
   currentBodyOutputs: Map<string, NodeOutput>,
   previousBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const { ctx } = run;
-  return groupUntilBash(run, untilBash, run.resume.resumeIteration, {
+  return groupUntilBash(run, run.resume.resumeIteration, {
     references: {
       nodeOutputs: new Map([...ctx.nodeOutputs, ...currentBodyOutputs]),
       loopBodyScopes: [
@@ -509,16 +485,7 @@ export function initialLoopGroupState(
       : loopGroupIterationOutput(bodyNodes, loopPrevOutputs);
   return {
     loopPrevOutputs,
-    lastOutput: prevResult?.output ?? '',
-    // An interrupted round restores its payload with its text, so a group that then
-    // completes on exhaustion keeps the finished round's structured output. Wait shapes
-    // keep their existing state.
-    lastStructuredOutput:
-      resume.interruptedRound !== undefined &&
-      prevResult !== undefined &&
-      'structuredOutput' in prevResult
-        ? prevResult.structuredOutput
-        : undefined,
+    ...outputOf(prevResult),
     lastSequentialSession: resumedSequentialSession(resume),
   };
 }

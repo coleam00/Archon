@@ -1,6 +1,6 @@
 import { getHomeCommandsPath } from '@archon/paths';
 import type { DagNode } from '../schemas';
-import { isAgentNode, isLoopNode } from '../schemas';
+import { isAgentNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
 import { parsePackagedResourceReference } from '../packaged-workflow';
@@ -82,7 +82,7 @@ async function commandIssue(
 }
 
 /**
- * Command nodes and `loop.command` resolve to a command file. Returns false when the
+ * Command nodes resolve to a command file. Returns false when the
  * node's command name is invalid; the node's remaining checks are then skipped.
  */
 export async function validateCommandReferences(
@@ -90,10 +90,7 @@ export async function validateCommandReferences(
   node: DagNode
 ): Promise<boolean> {
   if (isAgentNode(node) && node.source.kind === 'command') {
-    return validateCommandReference(validation, node.id, 'command', node.source.name);
-  }
-  if (isLoopNode(node) && node.loop.command !== undefined) {
-    await validateCommandReference(validation, node.id, 'loop.command', node.loop.command);
+    return validateCommandReference(validation, node.id, node.source.name);
   }
   return true;
 }
@@ -102,14 +99,13 @@ export async function validateCommandReferences(
 async function validateCommandReference(
   validation: ResourceValidation,
   nodeId: string,
-  field: 'command' | 'loop.command',
   commandName: string
 ): Promise<boolean> {
   if (!isValidCommandName(commandName)) {
     validation.issues.push({
       level: 'error',
       nodeId,
-      field,
+      field: 'command',
       message: `Invalid command name '${commandName}' — must not contain '/', '\\', '..', or start with '.'`,
       hint: 'Use a simple name like "my-command" (without path separators or the .md extension)',
     });
@@ -123,7 +119,7 @@ async function validateCommandReference(
   );
   if (issue !== undefined) {
     const { kind: _kind, ...reported } = issue;
-    validation.issues.push({ ...reported, nodeId, field });
+    validation.issues.push({ ...reported, nodeId, field: 'command' });
   }
   return true;
 }

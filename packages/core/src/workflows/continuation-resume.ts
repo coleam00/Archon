@@ -219,6 +219,12 @@ export async function resumeRunContinuation(
     project.sourceCwd ?? cwd,
     context.platform
   );
+  if (!source.ok && source.loadError !== undefined)
+    return {
+      kind: 'refused',
+      refusal: { kind: 'workflow_not_loadable', message: source.loadError.message },
+      error: source.loadError,
+    };
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
   return resumeWithLiveOwner(
@@ -393,6 +399,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'checkout_unlinked':
     case 'ai_not_ready':
     case 'checkout_missing':
+    case 'workflow_not_loadable':
       return { kind: refusal.kind, message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };

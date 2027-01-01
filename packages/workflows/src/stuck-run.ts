@@ -49,6 +49,9 @@ function unreadableMoves(
     // continues the run.
     case 'checkout_missing':
       return ['abandon'];
+    // A resume loads the same file, which this version refuses.
+    case 'workflow_not_loadable':
+      return ['abandon'];
     case 'continuation_given_up':
       return checkoutGone ? ['abandon'] : ['resume', 'abandon'];
     case 'paused_without_wait':

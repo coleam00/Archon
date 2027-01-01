@@ -474,6 +474,7 @@ export const CANNOT_CONTINUE_LABEL: Partial<
   checkout_unlinked: 'Worktree not linked',
   checkout_missing: 'Directory not found',
   ai_not_ready: 'AI not ready',
+  workflow_not_loadable: 'Workflow no longer loads',
 };
 
 /**

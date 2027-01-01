@@ -70,7 +70,7 @@ interface StructuredOutputMiss {
 
 /**
  * Runs one attempt's provider turn and decides how it ended. The one owner of what follows
- * the stream, for an agent node and a `loop:` iteration alike: the structured-output reask
+ * the stream: the structured-output reask
  * loop and schema gate, cancellation, an unsettled or empty turn, and the artifact pointers
  * a structured payload names. It never throws for the turn's own failures; the caller
  * records the verdict and its retry loop reads the failure kind.

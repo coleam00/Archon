@@ -471,29 +471,6 @@ function subprocessStreamTails(stderr: string, stdout: string) {
   return { stderrTail, stdoutTail };
 }
 
-// ─── Completion Signal Detection ────────────────────────────────────────────
-
-/**
- * Name the completion channels a loop declared, for the max-iterations failure
- * message (#2563).
- *
- * Both loop variants read this so they can never describe the same loop
- * differently — the divergence between them is exactly what #2563 asked to fix.
- *
- * The schema guarantees at least one channel, so the empty case is unreachable;
- * it is handled rather than asserted because this is only an error message.
- */
-export function describeUnmetCompletion(control: {
-  until_bash?: string;
-  until_field?: string;
-}): string {
-  const channels: string[] = [];
-  if (control.until_bash) channels.push("a passing 'until_bash' check");
-  if (control.until_field) channels.push(`'${control.until_field}' ever being true`);
-  if (channels.length === 0) return 'without a completion channel';
-  return `without ${channels.join(' or ')}`;
-}
-
 /**
  * Determine whether a script string is "inline" code or a named script reference.
  * A named script is a simple identifier (no newlines, no whitespace, no shell metacharacters).

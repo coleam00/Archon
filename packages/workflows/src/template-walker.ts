@@ -5,7 +5,6 @@ import type {
   DagNode,
   ExecNode,
   AuthoredLoopGroupNode,
-  LoopNode,
   WaitNode,
   WorkflowNode,
 } from './schemas';
@@ -20,13 +19,11 @@ import {
   isHaltNode,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './schemas';
 import {
   cloneNodeWithEngineMetadata,
-  readCompiledLoopCommand,
   readComposedBindings,
   readComposedMeta,
 } from './compiled-command';
@@ -45,10 +42,7 @@ export type TemplateSlotName =
   | 'binding.if_skipped'
   | 'exec.bash'
   | 'exec.script'
-  | 'loop.prompt'
   | 'loop.until_bash'
-  | 'loop.compiled_prompt'
-  | 'loop_group.until_bash'
   | 'cancel.reason'
   | 'wait.until'
   | 'wait.event'
@@ -88,10 +82,7 @@ export const SLOT_SPEC = {
   },
   'exec.bash': { surface: 'shell', outputReference: true },
   'exec.script': { surface: 'script', outputReference: true },
-  'loop.prompt': { surface: 'prompt', outputReference: true },
   'loop.until_bash': { surface: 'shell', outputReference: true },
-  'loop.compiled_prompt': { surface: 'prompt', outputReference: true },
-  'loop_group.until_bash': { surface: 'shell', outputReference: true },
   'cancel.reason': { surface: 'prompt', outputReference: true },
   'wait.until': { surface: 'value', outputReference: true },
   'wait.event': { surface: 'value', outputReference: true },
@@ -170,7 +161,6 @@ function walk(
   walkSharedSlots(node, emit);
   if (isAgentNode(node)) walkAgent(node, emit);
   else if (isExecNode(node)) walkExec(node, emit);
-  else if (isLoopNode(node)) walkLoop(node, emit);
   else if (isLoopGroupNode(node)) {
     walkLoopGroup(node, emit);
     if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
@@ -289,34 +279,13 @@ function walkExec(node: ExecNode, emit: SlotEmitter): void {
   });
 }
 
-function walkLoop(node: LoopNode, emit: SlotEmitter): void {
-  if (typeof node.loop.prompt === 'string')
-    emit.slot('loop.prompt', 'loop.prompt', node.loop.prompt, value => (node.loop.prompt = value));
-  if (node.loop.until_bash !== undefined)
-    emit.slot(
-      'loop.until_bash',
-      'loop.until_bash',
-      node.loop.until_bash,
-      value => (node.loop.until_bash = value)
-    );
-  const compiled = readCompiledLoopCommand(node);
-  if (compiled?.prompt !== undefined)
-    emit.slot(
-      'loop.compiled_prompt',
-      'loop.compiled_prompt',
-      compiled.prompt,
-      value => (compiled.prompt = value)
-    );
-}
-
 function walkLoopGroup(node: AuthoredLoopGroupNode, emit: SlotEmitter): void {
-  if (node.loop_group.until_bash !== undefined)
-    emit.slot(
-      'loop_group.until_bash',
-      'loop_group.until_bash',
-      node.loop_group.until_bash,
-      value => (node.loop_group.until_bash = value)
-    );
+  emit.slot(
+    'loop.until_bash',
+    'loop.until_bash',
+    node.loop_group.until_bash,
+    value => (node.loop_group.until_bash = value)
+  );
 }
 
 function walkLoopGroupBodies(
@@ -325,8 +294,7 @@ function walkLoopGroupBodies(
   prefix: string
 ): void {
   for (const [index, body] of node.loop_group.nodes.entries())
-    if (!isIncludeDirective(body))
-      walk(body, callbacks, `${prefix}loop_group.nodes.${index}.`, true);
+    if (!isIncludeDirective(body)) walk(body, callbacks, `${prefix}loop.nodes.${index}.`, true);
 }
 
 function walkWait(node: WaitNode, emit: SlotEmitter): void {

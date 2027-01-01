@@ -94,7 +94,6 @@ function substituteScript(
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    undefined,
     {
       shellSafe: true,
       stateDir: ctx.stateDir,

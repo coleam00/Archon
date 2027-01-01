@@ -23,7 +23,6 @@ import {
 import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
-import { simulateLoop } from './nodes/loop';
 import { simulateLoopGroup } from './nodes/loop-group';
 import { simulateWait } from './nodes/wait';
 import { simulateChildRunNode } from './nodes/workflow';
@@ -107,8 +106,6 @@ function simulateNodeKind(
   execution: SimulatedExecution
 ): Promise<void> | void {
   switch (node.kind) {
-    case 'loop':
-      return simulateLoop(node, outputs, ctx, iteration);
     case 'loop_group':
       return simulateLoopGroup(node, outputs, ctx, iteration);
     case 'wait':

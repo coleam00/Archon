@@ -740,9 +740,7 @@ export function scopedCapabilityField(capability: ScopedCapability): string {
 
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
   // Only a kind that never invokes a provider with its own fields is exempt: nothing
-  // spends there, and the loader already warned that the field is ignored. A `loop:`
-  // drops `mcp`/`skills`/`plugins`/`tools` the same way and names no requirement for
-  // them; `agents:` it cannot name at all, because that node does not load.
+  // spends there, and the loader already warned that the field is ignored.
   if (providerInvocation(node).kind !== 'invokes') return false;
   switch (capability) {
     case 'mcp':

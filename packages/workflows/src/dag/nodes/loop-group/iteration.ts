@@ -1,15 +1,11 @@
 import { loopBodyAdmission } from '../../../interaction-admission';
-import {
-  checkLoopCompletion,
-  loopCompletedNotice,
-  stopStatusBetweenIterations,
-  type CompletionResult,
-} from '../../loop-completion';
+import { loopCompletedNotice, stopStatusBetweenIterations } from '../../loop-completion';
 import type { NodeOutput, WaitNode } from '../../../schemas';
-import { canSuspend } from '../../../schemas';
+import { canSuspend, definedOutputPaths } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { aggregateProviderFailure, forwardedFailure, rootFailures } from '../../../executor-shared';
+import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
@@ -21,6 +17,7 @@ import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   findLoopGroupTerminalSuspendNode,
+  leftToRecovery,
   ownsTerminalWait,
   logGroupIterationEventError,
   loopGroupIterationOutput,
@@ -49,20 +46,56 @@ export async function runLoopGroupIteration(
   state: LoopGroupState,
   i: number
 ): Promise<LoopGroupBodyResult | undefined> {
-  const { ctx, node } = run;
-  const iterationStart = Date.now();
-
   const stopped = await stopBeforeIteration(run, state, i);
   if (stopped !== undefined) return stopped;
   recordIterationStarted(run, i);
+  return settleRound(run, i, () => runRound(run, state, i));
+}
 
+/**
+ * Run `round`, all of iteration `i` or the check a resume still owes it, and record the
+ * iteration as failed when that is how it ends: on a failed body node, a check that could
+ * not run, or any other error. A cancelled run, a pause and an interruption left to run
+ * recovery do not fail the iteration.
+ */
+export async function settleRound<R extends LoopGroupBodyResult | undefined | boolean>(
+  run: LoopGroupRun,
+  i: number,
+  round: () => Promise<R>
+): Promise<R> {
+  const startedAt = Date.now();
+  try {
+    const result = await round();
+    if (
+      typeof result === 'object' &&
+      result.state === 'failed' &&
+      result.failureKind !== 'cancelled'
+    )
+      recordIterationFailed(run, i, result.error, Date.now() - startedAt);
+    return result;
+  } catch (error) {
+    if (!leftToRecovery(error)) {
+      const reason = error instanceof Error ? error.message : String(error);
+      recordIterationFailed(run, i, reason, Date.now() - startedAt);
+    }
+    throw error;
+  }
+}
+
+async function runRound(
+  run: LoopGroupRun,
+  state: LoopGroupState,
+  i: number
+): Promise<LoopGroupBodyResult | undefined> {
+  const { ctx, node } = run;
+  const iterationStart = Date.now();
   const body = bodyIteration(run, state, i);
   await runLayers(body.iterCtx);
   addIterationUsage(run, body.iterCtx, i);
 
   // A body wait/cancel node may have paused or cancelled the run mid-iteration.
-  // `paused` is tolerated (a sibling wait in the same iteration layer) — mirror
-  // executeLoopNode's between-iteration tolerance — but a terminal/cancelled state
+  // `paused` is tolerated (a sibling wait in the same iteration layer) — the
+  // same tolerance as between iterations — but a terminal/cancelled state
   // means the loop must stop now, skipping snapshot/completion handling for this
   // iteration. Re-check before proceeding.
   const postBodyStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
@@ -109,12 +142,10 @@ export async function runLoopGroupIteration(
   state.loopPrevOutputs = new Map(body.scopedNodeOutputs);
   const prevIterationOutput = acceptIterationOutput(run, state, body);
 
-  const completion = await checkCompletion(run, i, { body, prevIterationOutput });
-  if (completion.kind === 'failed') return completion.failure;
-  const completionChecks = completion.checks;
+  const completionDetected = await iterationUntilBash(run, i, { body, prevIterationOutput });
+  if (typeof completionDetected !== 'boolean') return completionDetected.failed;
 
   const duration = Date.now() - iterationStart;
-  const completionDetected = completionChecks.some(check => check.completed);
   recordIterationCompleted(run, i, duration, completionDetected);
 
   return completionDetected ? completeLoopGroup(run, state, i) : undefined;
@@ -289,8 +320,7 @@ function addIterationUsage(run: LoopGroupRun, iterCtx: RunLayersContext, i: numb
 
 /**
  * A failed body node fails the group immediately — mirrors the top-level DAG
- * (any failed node fails the run) and executeLoopNode (an iteration failure stops
- * the loop). Silently re-running the body would burn AI cost every remaining
+ * (any failed node fails the run). Silently re-running the body would burn AI cost every remaining
  * iteration and bury the root cause under a generic max-iterations error.
  */
 async function failedBody(
@@ -313,7 +343,7 @@ async function failedBody(
     Date.now(),
     ctx.providerLimitDeadline
   );
-  const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
+  const errorMsg = `Loop node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
     'loop_group_node.body_node_failed'
@@ -376,8 +406,8 @@ async function ownedSuspension(
 
 /**
  * Make this iteration's output the group's last output. Returns the previous iteration's
- * output, which the until_bash env exposes as LOOP_PREV_OUTPUT (previous iteration, same
- * semantics as executeLoopNode; empty on the first iteration).
+ * output, which the until_bash env exposes as LOOP_PREV_OUTPUT (empty on the first
+ * iteration).
  */
 function acceptIterationOutput(run: LoopGroupRun, state: LoopGroupState, body: BodyRun): string {
   // DELIBERATELY NOT `returns:`-aware (#2470): a loop_group's per-iteration output is
@@ -385,32 +415,26 @@ function acceptIterationOutput(run: LoopGroupRun, state: LoopGroupState, body: B
   // result and only rebinds a child run's terminal output (see executeDagWorkflow). Leave
   // this positional scan as-is; do not "fix" the inconsistency.
   const iterationResult = loopGroupIterationOutput(run.bodyNodes, body.scopedNodeOutputs);
-  const iterationOutput = iterationResult?.output ?? '';
   const prevIterationOutput = state.lastOutput;
-  state.lastOutput = iterationOutput;
-  // The sink's structured payload rides along AS-IS (#2637).
-  state.lastStructuredOutput =
-    iterationResult !== undefined && 'structuredOutput' in iterationResult
-      ? iterationResult.structuredOutput
-      : undefined;
+  Object.assign(state, outputOf(iterationResult));
   return prevIterationOutput;
 }
 
-/** The group's completion channels for one iteration; a cancelled until_bash fails the group. */
-function checkCompletion(
-  run: LoopGroupRun,
-  i: number,
-  iteration: { body: BodyRun; prevIterationOutput: string }
-): Promise<CompletionResult<LoopGroupBodyResult>> {
-  return checkLoopCompletion(run.node.loop_group, {
-    runUntilBash: script => iterationUntilBash(run, i, script, iteration),
-  });
+/** What an iteration's output node left; its structured payload rides along AS-IS (#2637). */
+export function outputOf(
+  result: NodeOutput | undefined
+): Pick<LoopGroupState, 'lastOutput' | 'lastStructuredOutput'> {
+  return {
+    lastOutput: result?.output ?? '',
+    lastStructuredOutput:
+      result !== undefined && 'structuredOutput' in result ? result.structuredOutput : undefined,
+  };
 }
 
+/** Whether iteration `i` completed the loop; a cancelled until_bash fails it. */
 function iterationUntilBash(
   run: LoopGroupRun,
   i: number,
-  untilBash: string,
   iteration: { body: BodyRun; prevIterationOutput: string }
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const { ctx } = run;
@@ -426,7 +450,7 @@ function iterationUntilBash(
     knownBodyIds: run.directBodyIds,
     directBodyIds: run.directBodyIds,
   };
-  return groupUntilBash(run, untilBash, i, {
+  return groupUntilBash(run, i, {
     references: {
       nodeOutputs: iteration.body.scopedNodeOutputs,
       loopBodyScopes: [...ctx.loopBodyScopes, ownScope],
@@ -455,7 +479,35 @@ function recordIterationCompleted(
       workflow_run_id: ctx.workflowRun.id,
       event_type: 'loop_iteration_completed',
       step_name: run.stepName,
-      data: { iteration: i, duration, completionDetected, nodeId: node.id },
+      data: { iteration: i, duration_ms: duration, completionDetected, nodeId: node.id },
+    })
+    .catch((err: Error) => {
+      logGroupIterationEventError(node.id, err, i);
+    });
+}
+
+function recordIterationFailed(
+  run: LoopGroupRun,
+  i: number,
+  reason: string,
+  duration: number
+): void {
+  const { ctx, node } = run;
+  // An iteration has no node record of its own to mask it.
+  const error = maskFailureText(reason);
+  getWorkflowEventEmitter().emit({
+    type: 'loop_iteration_failed',
+    runId: ctx.workflowRun.id,
+    nodeId: node.id,
+    iteration: i,
+    error,
+  });
+  ctx.deps.store
+    .createWorkflowEvent({
+      workflow_run_id: ctx.workflowRun.id,
+      event_type: 'loop_iteration_failed',
+      step_name: run.stepName,
+      data: { iteration: i, error, duration_ms: duration, nodeId: node.id },
     })
     .catch((err: Error) => {
       logGroupIterationEventError(node.id, err, i);
@@ -463,15 +515,16 @@ function recordIterationCompleted(
 }
 
 /**
- * Complete the group with its last iteration's output. `exhaustedAt` is the iteration
- * limit when the group ran out under `on_exhausted: complete`.
+ * Complete the group with its last iteration's output, run now or restored by a resume.
+ * `exhaustedAt` is the iteration limit when the group ran out under `on_exhausted: complete`.
  */
 export async function completeLoopGroup(
   run: LoopGroupRun,
-  state: LoopGroupState,
+  last: Pick<LoopGroupState, 'lastOutput' | 'lastStructuredOutput'>,
   i: number,
   exhaustedAt?: number
 ): Promise<LoopGroupBodyResult> {
+  const declaredOutputPaths = definedOutputPaths(run.node);
   await safeSendMessage(
     run.ctx.platform,
     run.ctx.conversationId,
@@ -480,15 +533,15 @@ export async function completeLoopGroup(
   );
   return {
     state: 'completed',
-    output: state.lastOutput,
+    output: last.lastOutput,
     ...run.progress.usage,
     loopIterations: i,
     ...(exhaustedAt !== undefined ? { maxIterations: exhaustedAt } : {}),
-    // The final iteration's sink payload, so downstream `$group.output.field`
-    // resolves from the logical value (#2637). No declaredOutputPaths: a group's
-    // own output_format is ignored, so field access stays tier-2 lenient.
-    ...(state.lastStructuredOutput !== undefined
-      ? { structuredOutput: state.lastStructuredOutput }
+    // The final iteration's output payload and its node's contract, so downstream
+    // `$loop.output.field` resolves as it does on that node (#2637).
+    ...(last.lastStructuredOutput !== undefined
+      ? { structuredOutput: last.lastStructuredOutput }
       : {}),
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
   };
 }

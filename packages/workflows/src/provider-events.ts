@@ -1,8 +1,7 @@
 import type { createRunToolCallAttention, StreamStall } from './tool-call-attention';
 /**
- * What the engine does with each non-terminal event a provider streams. Both AI-node
- * loops (the agent node and the loop node, under `dag/nodes/`) hand every event to one
- * handler, so neither keeps its own per-type branches.
+ * What the engine does with each non-terminal event a provider streams. The agent
+ * node (`dag/nodes/agent/`) hands every event to one handler.
  *
  * Every event is recorded unchanged inside the engine envelope (see
  * `schemas/provider-event.ts`): appended to the run's JSONL log as a `provider_event`
@@ -36,7 +35,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 /**
  * One node attempt's emission order. An attempt can stream more than once (a
- * structured-output reask, a loop node's iterations), and every pass shares this, so
+ * structured-output reask), and every pass shares this, so
  * `seq` stays contiguous across the attempt.
  */
 export interface AttemptEventSequence {
@@ -69,8 +68,7 @@ export interface ProviderEventHandlerDeps {
   /** MCP servers the node's `mcp:` file declares. Only their failures reach the user. */
   configuredMcpServers: ReadonlySet<string>;
   /**
-   * One block of the agent's reply. The node owns its output and how the block is shown
-   * (an agent node batches it; a loop node strips its completion tag).
+   * One block of the agent's reply. The node owns its output and how the block is shown.
    */
   onMessageText(text: string): Promise<void>;
   /** The pass's channel for engine messages, told when the provider refuses one. */

@@ -1,5 +1,5 @@
 /**
- * The checkout one agent node, or one `loop:` iteration, works in across its attempts. It is
+ * The checkout one agent node works in across its attempts. It is
  * noted before the first attempt. Between a failed attempt and its retry, what the attempt left
  * is saved on a branch and the checkout put back, or it stays as it is and the run says why.
  * Local branches that appeared meanwhile are only named to the next attempt: worktrees share

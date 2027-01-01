@@ -59,9 +59,8 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 /**
  * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
- * A run budget refuses on every pass, an unknown cost included. A `loop_group` that ran out of
- * rounds starts no other one, also inside another group, whose round runs again up to it. A plain
- * `loop` starts over from round one, so a resume of it works.
+ * A run budget refuses on every pass, an unknown cost included. A loop that ran out of rounds
+ * starts no other one, also inside another loop, whose round runs again up to it.
  */
 function usedUpLimit(
   run: WorkflowRun,
@@ -73,6 +72,16 @@ function usedUpLimit(
       metadata.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
   );
   return outOfRounds ? 'max_iterations' : undefined;
+}
+
+/**
+ * Whether a single-prompt loop of an older version failed in `run` (stored kind `loop`): this
+ * version no longer loads the workflow the run started with. A run that holds one and failed
+ * elsewhere says so when it is resumed (`CapturedWorkflowLoadError`): finding it here would
+ * load the captured workflow of every failed run on each attention read.
+ */
+function failedInRemovedLoop(run: WorkflowRun, events: readonly WorkflowEventRow[]): boolean {
+  return nodeFailures(run, events).some(({ metadata }) => metadata.node.kind === 'loop');
 }
 
 /**
@@ -178,6 +187,8 @@ export async function readFailedResume(
 ): Promise<{ resumeRefusal: FailedResumeRefusal | null; childLimits?: ChildLimit[] }> {
   const { limited, cancelled } = await readChildFailures(store, run, events);
   const childLimits = limited.length === 0 ? {} : { childLimits: childLimitsOf(run, limited) };
+  if (failedInRemovedLoop(run, events))
+    return { resumeRefusal: 'workflow_not_loadable', ...childLimits };
   const own = usedUpLimit(run, events);
   if (own !== undefined) return { resumeRefusal: own, ...childLimits };
   // Every resume takes installed packs from the parent's capture (`resolveChildInstalledPacks`),

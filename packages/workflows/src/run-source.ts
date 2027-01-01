@@ -25,6 +25,7 @@ import {
   type RunPackSettings,
 } from './schemas';
 import { isContainerRun } from './schemas/workflow-run';
+import { findWorkflowLoadError } from './schemas/workflow';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import {
@@ -42,6 +43,7 @@ import {
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
   type WorkflowSourceConfig,
+  CapturedWorkflowLoadError,
   type WorkflowSourceManifest,
   type WorkflowSourceRoots,
 } from './workflow-source';
@@ -219,7 +221,8 @@ export async function withCapturedSource<T>(
  *
  * Returns `undefined` only for a run created before captures existed — nothing recorded,
  * so the caller keeps its old live behavior. THROWS when a run recorded a source that
- * cannot be read, verified, or no longer contains its workflow: a run that froze its
+ * cannot be read, verified, or no longer contains its workflow, and with
+ * `CapturedWorkflowLoadError` when this version no longer loads it: a run that froze its
  * source must continue with that source or stop.
  *
  * The workflow comes back with its parse warnings, and with the full discovery result, so a
@@ -256,6 +259,13 @@ export async function resolveContinuationWorkflow(
         `Cannot continue run of '${run.workflow_name}': captured source discovery at ` +
           `${capture.anchor.root} could not finish reading its workflows.`,
         { cause: readErrors }
+      );
+    }
+    const loadError = findWorkflowLoadError(errors, run.workflow_name);
+    if (loadError !== undefined) {
+      throw new CapturedWorkflowLoadError(
+        run.id,
+        `Run ${run.id} of '${run.workflow_name}' started from a workflow file that this version of Archon no longer loads: ${loadError.error.trimEnd()}`
       );
     }
     throw new WorkflowSourceIntegrityError(

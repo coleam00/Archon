@@ -6,6 +6,7 @@ import {
   isLoopGroupNode,
   isWaitNode,
   isWorkflowNode,
+  outputContractNode,
 } from '../schemas';
 import { isOutputFormatEnforced } from '../schemas/node-ignored-fields';
 import { declaredFieldsFromSchema, outputFieldConstraints } from '../output-ref';
@@ -42,8 +43,10 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
   const declared = declaredResultFields(workflow.result);
   const lists = outcomeListsUseError(workflow);
   if (lists !== null) return lists;
+  const returned = workflow.nodes.find(node => node.id === workflow.returns);
+  const returnsProducer = returned && outputContractNode(returned);
   for (const node of asksNodes(workflow.nodes)) {
-    const error = asksNodeError(node, workflow.returns, declared);
+    const error = asksNodeError(node, returnsProducer, declared);
     if (error !== null) return error;
   }
   return returnsNodeError(workflow, declared);
@@ -64,16 +67,14 @@ function returnsNodeError(
   if (selectedNode === undefined) {
     return `Workflow declares returns: '${workflow.returns}' but no top-level node has that id`;
   }
-  if (isIncludeDirective(selectedNode)) return null;
+  // A loop's result is its output node's, so the contract is read there. An include, selected
+  // or ending the loop, is judged once expansion has replaced it.
+  const producer = outputContractNode(selectedNode);
+  if (producer === undefined)
+    return `Workflow returns.${first.key}: '${first.field}' cannot select loop '${workflow.returns}' because its nodes end in several, so its output has no one contract; end them in one node that declares the output_format`;
+  if (isIncludeDirective(producer)) return null;
   for (const { key, field, engineSchema } of declared) {
-    const error = resultFieldError(
-      workflow.name,
-      key,
-      field,
-      workflow.returns,
-      selectedNode,
-      engineSchema
-    );
+    const error = resultFieldError(workflow.name, key, field, producer, engineSchema);
     if (error !== null) return error;
   }
   return outcomeListsError(workflow);
@@ -155,10 +156,10 @@ function resultFieldError(
   workflowName: string,
   key: DeclaredResultField['key'],
   field: string,
-  nodeId: string,
   node: AuthoredDagNode,
   engineSchema: DeclaredResultField['engineSchema']
 ): string | null {
+  const nodeId = node.id;
   const subject = `Workflow returns.${key}: '${field}'`;
   if (key === 'summary')
     return (
@@ -183,9 +184,6 @@ function selectedNodeShapeError(
   node: AuthoredDagNode,
   needs: string
 ): string | null {
-  if (isLoopGroupNode(node)) {
-    return `${subject} cannot select loop_group node '${nodeId}' because loop_group output_format is ignored and its runtime output is raw text; select a schema-enforced collector node instead`;
-  }
   if (isWorkflowNode(node) && node.fan_out !== undefined) {
     return `${subject} cannot select fan-out workflow node '${nodeId}' because its runtime output is an aggregate array; select a collector node with ${needs} instead`;
   }
@@ -212,17 +210,18 @@ function asksNodes(nodes: readonly AuthoredNode[]): AuthoredDagNode[] {
  */
 function asksNodeError(
   node: AuthoredDagNode,
-  returns: string | undefined,
+  returnsProducer: AuthoredNode | undefined,
   declared: readonly DeclaredResultField[]
 ): string | null {
   const subject = `Node '${node.id}': asks: true`;
   // A wait's output is the engine's own contract; it writes no asks.
   if (isWaitNode(node))
     return `${subject} is not supported on a wait node: its output is fixed by the engine`;
-  // A loop_group's output_format is never enforced and a workflow: node may declare none,
-  // so both are refused here.
+  if (isLoopGroupNode(node))
+    return `${subject} is not supported on a loop: it writes no output of its own; put it on the node inside 'loop.nodes' that judges`;
+  // A workflow: node may declare no output_format, so it is refused here.
   const error = objectOutputError(subject, node.id, NODE_ASKS_PROPERTY, node);
-  if (error !== null || node.id !== returns) return error;
+  if (error !== null || node !== returnsProducer) return error;
   const carried = declared.find(({ key, field }) => key === 'asks' || field === NODE_ASKS_PROPERTY);
   return carried === undefined
     ? null
@@ -344,7 +343,6 @@ const RUN_BUDGET_SUPPORTS_KIND: Record<AuthoredNode['kind'], boolean> = {
   halt: true,
   wait: true,
   include: true,
-  loop: false,
   loop_group: false,
   workflow: false,
   compose_fan_out: false,
@@ -369,7 +367,12 @@ export function validateRunBudgetShape(
   if (workflow.budget === undefined) return null;
   const node = workflow.nodes.find(n => !RUN_BUDGET_SUPPORTS_KIND[n.kind]);
   if (node === undefined) return null;
-  const shape = node.kind === 'compose_fan_out' ? 'include with fan_out' : node.kind;
+  const shape =
+    node.kind === 'compose_fan_out'
+      ? 'include with fan_out'
+      : isLoopGroupNode(node)
+        ? 'loop'
+        : node.kind;
   return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (${RUN_BUDGET_LIMITS}). Remove budget: or restructure the workflow without that node.`;
 }
 
