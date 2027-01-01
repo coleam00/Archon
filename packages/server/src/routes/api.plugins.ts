@@ -11,6 +11,7 @@ import { RECEIPT_REPAIRS } from '@archon/core/plugins/common';
 import type { InstalledPlugins } from '@archon/core/plugins/installed';
 import {
   matchingPlugins,
+  pluginCatalogSchema,
   UNVETTED_PLUGIN_NOTICE,
   type Marketplace,
 } from '@archon/core/plugins/catalog';
@@ -94,6 +95,7 @@ const marketplaceSchema = z
         official: z.boolean(),
         archived: z.boolean(),
         archon: z.string().nullable(),
+        ...pluginCatalogSchema.shape.plugins.element.pick({ problems: true }).shape,
         pushedAt: z.string(),
         compatible: z.boolean(),
         installCommand: z.string(),

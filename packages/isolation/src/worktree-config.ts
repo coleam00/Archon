@@ -51,6 +51,27 @@ export const worktreeConfigSchema = z
   })
   .partial();
 
+/** The base branch a project's settings name, and which setting named it. */
+export const settingsBaseSchema = z.object({
+  branch: z.string(),
+  source: z.enum(['worktree_config', 'project']),
+});
+export type SettingsBase = z.infer<typeof settingsBaseSchema>;
+
+/**
+ * The repository's `worktree.baseBranch` (`configured`) wins over the branch stored with the
+ * project. Undefined when neither is set: the remote's default branch, or with no remote the
+ * current branch.
+ */
+export function settingsBase(
+  configured: string | undefined,
+  stored: string | null | undefined
+): SettingsBase | undefined {
+  if (configured) return { branch: configured, source: 'worktree_config' };
+  if (stored) return { branch: stored, source: 'project' };
+  return undefined;
+}
+
 /**
  * Throws when a copied or linked entry names the repository root, or a linked path overlaps
  * a copied one; the schema checks each field on its own. Pass `checkout`, the canonical repo
