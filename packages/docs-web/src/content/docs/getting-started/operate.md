@@ -34,7 +34,7 @@ It prints what is open now, then one line whenever something opens, changes, clo
 
 ```text
 answer  ask:56d0c1f2  issue-8983  Should PR 9149 land, which makes container runs resume through the shared function? …
-look  stopped:4b7e90aa  issue-9012  deliver ended as 'replan'
+look  stopped:4b7e90aa  issue-9012  check failed: (exec_failed) no pr input given
 nothing  ask:56d0c1f2  closed: answered via cli by operator ana (declared)
 ```
 
