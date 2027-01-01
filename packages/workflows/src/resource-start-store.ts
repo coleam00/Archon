@@ -8,6 +8,8 @@ import type { IStartWithdrawalStore, StartEnded } from './store/start-withdrawal
 export * from './store/start-withdrawal';
 import type { IDrainReportStore } from './store/drain-reports';
 export * from './store/drain-reports';
+import type { IStartsWithoutRunStore } from './store/starts-without-run';
+export type * from './store/starts-without-run';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -586,21 +588,10 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-/** A start that waits after a fault stopped its last preparation. */
-export interface StartNotPrepared {
-  startId: string | null;
-  receiptId: string;
-  bindingId: string;
-  hostId: string;
-  /** Null when the stored intent does not read. */
-  workflow: string | null;
-  reason: string;
-  receivedAt: string;
-}
-
 export interface IResourceStartStore
   extends IHandOffStore,
     IDrainReportStore,
+    IStartsWithoutRunStore,
     IHoldStore,
     IStartWithdrawalStore,
     IStartGrantStore,
@@ -696,12 +687,6 @@ export interface IResourceStartStore
     limit?: number;
     receiptIds?: readonly string[];
   }): Promise<PendingStartBindingInspection[]>;
-  /**
-   * The starts on any host that wait after a fault stopped their last preparation, oldest first,
-   * each with the reason its put-back stored (`resetStartBindingPreparation`). One a hold keeps
-   * now is left out: the hold is then why it waits.
-   */
-  listStartsNotPrepared(): Promise<StartNotPrepared[]>;
   getResourceStartRequest(id: string): Promise<ResourceStartRequestInspection | null>;
   /**
    * The start requests on item `itemId` that were refused (`skipped`), oldest first. A

@@ -78,7 +78,7 @@ import {
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
-import type { QueuedStartRead } from '@archon/core/workflows/waiting-start-read';
+import type { WaitingStartStoreRead } from '@archon/core/workflows/waiting-start-read';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost } from './run-list-text';
@@ -118,7 +118,8 @@ export type OperationTextStore = Pick<
   | 'listQueuedStartsOffHosts'
   | 'getProjectByKey'
   | 'listEventsForRuns'
-  | QueuedStartRead
+  | 'getResourceStartRequest'
+  | WaitingStartStoreRead
 >;
 
 /**
