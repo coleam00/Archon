@@ -152,7 +152,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'attention',
       spec: 'workflow attention [<run-id>] [--json]',
       description:
-        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project)',
+        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project; outside a registered one the whole\ninstall, except that --wait refuses)',
       prints:
         "the items, the counts, or one run's item; with --watch, each change as it happens;\nwith --json, { ok, action, ... } as one JSON document, or with --watch one per line",
       scopedFlags: [
