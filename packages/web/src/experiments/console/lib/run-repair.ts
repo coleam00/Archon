@@ -1,10 +1,12 @@
 import type { Run } from '../primitives/run';
 
-/** What does a failed run's work again now, as the server decided it. */
+/** What does a failed run's work again, or waits to, as the server decided it. */
 export type RunRepair = NonNullable<Run['repair']>;
 
-/** What the console calls a restart: its id, or its receipt when an older version recorded none. */
-export function restartName(open: NonNullable<Run['openRestart']>): string {
+/** What the console calls an open start: its id, or its receipt when an older version recorded none. */
+export function openStartName(
+  open: Pick<NonNullable<Run['openRestart']>, 'runId' | 'startId' | 'receiptId'>
+): string {
   return open.runId ?? open.startId ?? `receipt ${open.receiptId}`;
 }
 

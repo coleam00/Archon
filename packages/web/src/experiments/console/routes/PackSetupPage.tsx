@@ -24,6 +24,7 @@ import {
   type CapacityListResult,
   type CapacitySetResult,
 } from '../skills/capacity';
+import { useProviders } from '../lib/use-providers';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { projectPath } from '../primitives/run';
@@ -98,7 +99,7 @@ export function providerState(
 
 function ProviderCheck(): ReactElement | null {
   const { data: config } = useEntity(K.config, skill.getConfig);
-  const { data: providers } = useEntity(K.providers, skill.listProviders);
+  const { data: providers } = useProviders();
   if (config === undefined || providers === undefined) return null;
   const state = providerState(
     config.config.assistant,
