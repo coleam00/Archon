@@ -247,7 +247,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  project: { name: 'test/repo', storage_key: null },
+  project: { name: 'test/repo', storage_key: null, repository_url: null },
   workflowType: 'task' as const,
   identifier: 'release',
 });
@@ -2527,6 +2527,7 @@ describe('a checkout someone holds is never removed', () => {
     default_cwd: path,
     kind: 'repo' as const,
     storage_key: null,
+    repository_url: null,
   });
 
   /** The refusal the assistant reads. */

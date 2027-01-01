@@ -143,7 +143,7 @@ describe('missing registered project directory', () => {
       const error = await provider
         .create({
           codebaseId: 'cb-missing',
-          project: { name: CODEBASE_NAME, storage_key: null },
+          project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'issue',
           identifier: '1778',
@@ -168,7 +168,7 @@ describe('missing registered project directory', () => {
     const error = await provider
       .create({
         codebaseId: 'cb-missing',
-        project: { name: CODEBASE_NAME, storage_key: null },
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(repoPath),
         workflowType: 'issue',
         identifier: '1778',
@@ -279,7 +279,7 @@ describe('WorktreeProvider against real git', () => {
     provider = new WorktreeProvider();
     request = {
       codebaseId: 'cb-1',
-      project: { name: CODEBASE_NAME, storage_key: null },
+      project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repoPath),
       workflowType: 'task',
       identifier: 'login',
@@ -1095,7 +1095,7 @@ describe('WorktreeProvider against real git', () => {
       const cut = (identifier: string, token: string, base: object, branch?: string) =>
         provider.create({
           codebaseId: request.codebaseId,
-          project: { name: CODEBASE_NAME, storage_key: null },
+          project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'task',
           identifier,
@@ -1144,7 +1144,7 @@ describe('WorktreeProvider against real git', () => {
     const cut = (extra: Partial<TaskIsolationRequest> = {}) =>
       provider.create({
         codebaseId: request.codebaseId,
-        project: { name: CODEBASE_NAME, storage_key: null },
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(clone),
         workflowType: 'task',
         identifier: 'cut',
@@ -1244,7 +1244,7 @@ describe('WorktreeProvider against real git', () => {
     const cut = (identifier: string) =>
       provider.create({
         codebaseId: request.codebaseId,
-        project: { name: CODEBASE_NAME, storage_key: null },
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(inPlace),
         workflowType: 'task',
         identifier,
@@ -1277,7 +1277,7 @@ describe('WorktreeProvider against real git', () => {
           ['1', '2'].map(n =>
             provider.create({
               codebaseId: request.codebaseId,
-              project: { name: CODEBASE_NAME, storage_key: null },
+              project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
               canonicalRepoPath: toRepoPath(clone),
               workflowType: 'issue',
               identifier: `${String(round)}${n}`,

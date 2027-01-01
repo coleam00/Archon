@@ -9,8 +9,8 @@ import {
 } from '@archon/core/operations/project-delete';
 import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
-import { dirname, join } from 'path';
+import { getArchonWorkspacesPath, projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -51,7 +51,7 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 // ---------------------------------------------------------------------------
 
 // Capture before Bun replaces the shared export with the route mock.
-const workspacesRoot = join(tmpdir(), '.archon', 'workspaces');
+const workspacesRoot = getArchonWorkspacesPath();
 const canonicalForReal = canonicalPath;
 const removeRealWorktree = realRemoveWorktree;
 const BaseBranchNotFoundError = ConfiguredBaseBranchNotFoundError;
@@ -1223,12 +1223,7 @@ describe('POST /api/project/remove', () => {
     ]);
     mockListByCodebase.mockResolvedValueOnce([]);
     mockRm.mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
-    const previousHome = process.env.ARCHON_HOME;
-    process.env.ARCHON_HOME = dirname(workspacesRoot);
-    const response = await removeRequest(makeApp(), 'codebase-uuid-1').finally(() => {
-      if (previousHome === undefined) delete process.env.ARCHON_HOME;
-      else process.env.ARCHON_HOME = previousHome;
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
     // The operator needs the retained path to clean it up by hand.
     expect(((await response.json()) as { error: string }).error).toContain(path);

@@ -75,7 +75,13 @@ for (const suffix of ['/', '/../missing/../source']) {
     await mkdir(source, { recursive: true });
     const saved = source + suffix;
     const checkout = await resolveSavedCheckout(
-      { kind: 'repo', name: 'owner/repo', default_cwd: saved, storage_key: null },
+      {
+        kind: 'repo',
+        name: 'owner/repo',
+        default_cwd: saved,
+        storage_key: null,
+        repository_url: remote,
+      },
       remote,
       {}
     );

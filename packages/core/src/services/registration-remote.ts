@@ -2,7 +2,7 @@ import { existsSync, type Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
-import { createLogger, getManagedSourcePath } from '@archon/paths';
+import { createLogger, getManagedSourcePath, type ProjectCheckoutIdentity } from '@archon/paths';
 import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { shellWord } from '@archon/paths/shell-word';
 import { loadRepoConfig } from '../config/config-loader';
@@ -229,7 +229,7 @@ async function inspectPath(path: string): Promise<Stats | null> {
  * differs from the saved one.
  */
 export async function resolveSavedCheckout(
-  project: Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
+  project: ProjectCheckoutIdentity,
   remoteUrl: string,
   remoteAliases: RemoteAliases
 ): Promise<string> {

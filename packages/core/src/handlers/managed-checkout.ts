@@ -143,12 +143,15 @@ export async function placeCheckout(
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     // ENOTDIR: a link to a directory. Windows and Linux report a full directory differently.
-    if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
-    throw new ProjectRegistrationError(
-      `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
-        'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
-      { cause: error }
-    );
+    if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR')
+      throw new ProjectRegistrationError(
+        `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
+          'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
+        { cause: error }
+      );
+    // ENOENT: storage is made under the project's key, which does not name every clone's `source/`
+    // (see `getManagedSourcePath`).
+    if (code !== 'ENOENT') throw error;
   }
   await retryWindowsHandles('rename', clonePath, () => rename(clonePath, targetPath));
 }

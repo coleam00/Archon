@@ -3,10 +3,11 @@
  * directory tree under `workspaces/` that every project kind gets.
  */
 
-import { join, basename, isAbsolute, resolve, relative } from 'path';
+import { join, basename, dirname, isAbsolute, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
 import { mkdir, symlink, lstat, readdir, readlink, rmdir } from 'fs/promises';
 import { sameDirectory } from './canonical-path';
+import { parseGitRemote } from './git-remote';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
 import { isMissingPathError } from './missing-path';
 
@@ -245,20 +246,53 @@ export function storageKeyToRecord(project: ProjectStorageIdentity): string | nu
   }
 }
 
+/** What decides which checkout is a project's clone: its storage identity and its remote. */
+export interface ProjectCheckoutIdentity extends ProjectStorageIdentity {
+  repository_url: string | null;
+}
+
 /**
- * The managed `source/` a project's clone lives in, or null when it has none: a folder
- * project, or a row with no recorded key whose name is not `owner/repo`. A `_local`
- * source is a link to the registered checkout, so it counts only when the project is
- * registered at that path; repairing another checkout onto it would hide the refusal
- * that names `project move`.
+ * The owner and repository directory a remote is cloned under: its last two path
+ * segments. A single-segment remote keeps its host and port, as written, as the owner, so
+ * repositories on two ports of one host stay apart. A source the remote parser does not read,
+ * such as the relative path `mirrors/app.git`, is a path: its parent directory and base name.
+ * Null when the source names no two directories.
  */
-export function getManagedSourcePath(project: ProjectStorageIdentity): string | null {
-  if (project.storage_key === null && !parseOwnerRepo(project.name)) return null;
+export function cloneOwnerRepo(source: string): { owner: string; repo: string } | null {
+  const parsed = parseGitRemote(source);
+  let owner: string | undefined;
+  let repo: string | undefined;
+  if (parsed.kind === 'git') {
+    const { authority, segments } = parsed.remote;
+    repo = segments.at(-1);
+    owner = segments.at(-2) ?? authority;
+  } else {
+    repo = basename(source).replace(/\.git$/, '');
+    const parent = dirname(source);
+    owner = parent === '.' ? undefined : basename(parent);
+    // A login and host can hold a credential, and these names are stored, shown and logged.
+    if ([owner, repo].some(name => name && /:.*[@?#]|[@?#].*:/.test(name))) return null;
+  }
+  if (!isDirectoryName(owner) || !isDirectoryName(repo)) return null;
+  // A backslash separates on Windows only, and a home may be read from both.
+  return /[\\\0]/.test(owner + repo) ? null : { owner, repo };
+}
+
+/**
+ * The managed `source/` a project's clone lives in, or null when it has none. An `owner/repo`
+ * storage key names it. A `_local` key does not: it is a checkout registered by path, or a clone
+ * whose name does not fit {@link parseOwnerRepo} (`_git/My%20Service`) and which lives where its
+ * remote puts it. Such a source counts only when the project is registered there; repairing
+ * another checkout onto it would hide the refusal that names `project move`.
+ */
+export function getManagedSourcePath(project: ProjectCheckoutIdentity): string | null {
   const key = resolveProjectStorageKey(project, project.default_cwd);
   if (key.kind !== 'repo') return null;
   const source = getProjectSourcePath(key.owner, key.repo);
-  if (key.owner === '_local' && resolve(project.default_cwd) !== resolve(source)) return null;
-  return source;
+  if (key.owner !== '_local') return source;
+  const cloned = project.repository_url === null ? null : cloneOwnerRepo(project.repository_url);
+  const sources = cloned ? [source, getProjectSourcePath(cloned.owner, cloned.repo)] : [source];
+  return sources.find(path => relative(path, project.default_cwd) === '') ?? null;
 }
 
 /**
@@ -272,7 +306,7 @@ export function getManagedSourcePath(project: ProjectStorageIdentity): string | 
  * has a `source` link to the operator's checkout, so a real-path comparison would hand that
  * checkout to Archon. `relative` ignores case on Windows, as the file system there does.
  */
-export function managedCheckoutPath(project: ProjectStorageIdentity): string | null {
+export function managedCheckoutPath(project: ProjectCheckoutIdentity): string | null {
   if (!isAbsolute(project.default_cwd)) return null;
   const source = getManagedSourcePath(project);
   if (source === null || relative(source, project.default_cwd) !== '') return null;

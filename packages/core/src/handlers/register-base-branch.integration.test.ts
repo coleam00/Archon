@@ -268,7 +268,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   const provider = new WorktreeProvider(async () => ({ remote: 'upstream' }));
   const env = await provider.create({
     codebaseId: project.codebaseId,
-    project: { name: project.name, storage_key: null },
+    project: { name: project.name, storage_key: null, repository_url: null },
     canonicalRepoPath: toRepoPath(local),
     workflowType: 'task',
     identifier: 'upstream-dispatch',

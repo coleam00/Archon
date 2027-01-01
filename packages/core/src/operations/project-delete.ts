@@ -15,7 +15,7 @@ import {
   toWorktreePath,
   type RepoPath,
 } from '@archon/git';
-import { createLogger, isPathInside } from '@archon/paths';
+import { createLogger, isPathInside, type ProjectCheckoutIdentity } from '@archon/paths';
 import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { shellWord } from '@archon/paths/shell-word';
@@ -204,6 +204,12 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
   return undefined;
 }
 
+/** What a finished removal left behind. */
+export interface ProjectRemoval {
+  /** The project's checkout, when it is still on disk because Archon did not clone it. */
+  keptCheckout?: string;
+}
+
 /**
  * Delete a project. Refuses, before removing anything, while active containers remain
  * (ActiveContainerEnvironmentsError); while a run, a waiting start, or open asks or
@@ -224,9 +230,9 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * Callers classify what it throws with `projectRemovalRefusalOf`.
  */
 export async function deleteProject(
-  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd' | 'kind' | 'storage_key'>,
+  codebase: Pick<Codebase, 'id'> & ProjectCheckoutIdentity,
   options: { force?: boolean } = {}
-): Promise<void> {
+): Promise<ProjectRemoval> {
   const force = options.force === true;
   const environments = await isolationDb.listByCodebase(codebase.id);
   const containers = environments.filter(env => env.provider === 'container');
@@ -255,8 +261,15 @@ export async function deleteProject(
     throw new ProjectWorktreeCleanupError(outcome.envId, outcome.error, outcome.removed);
 
   await codebaseDb.deleteCodebase(codebase.id);
-  if (managedClone) await removeManagedWorkspace(managedClone);
-  else getLog().info({ path: codebase.default_cwd }, 'project.registered_checkout_kept');
+  if (managedClone) {
+    await removeManagedWorkspace(managedClone);
+    return {};
+  }
+  const { default_cwd: path } = codebase;
+  // The project is gone by now, so a path that cannot be read is reported as kept, not thrown.
+  if (!isAbsolute(path) || !(await checkoutExists(path).catch(() => true))) return {};
+  getLog().info({ path }, 'project.registered_checkout_kept');
+  return { keptCheckout: path };
 }
 
 /**

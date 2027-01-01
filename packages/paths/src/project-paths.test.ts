@@ -247,21 +247,36 @@ describe('project-paths', () => {
 
     test('names the managed source, but never a `_local` link to another checkout', () => {
       const source = getProjectSourcePath('acme', 'widget');
-      expect(getManagedSourcePath(recorded('acme/widget'))).toBe(source);
-      expect(getManagedSourcePath(recorded('_folder/ops', 'folder'))).toBeNull();
-      expect(
-        getManagedSourcePath({ ...recorded(''), name: 'plain', storage_key: null })
-      ).toBeNull();
+      const managed = (project: ReturnType<typeof recorded>) =>
+        getManagedSourcePath({ ...project, repository_url: null });
+      expect(managed(recorded('acme/widget'))).toBe(source);
+      expect(managed(recorded('_folder/ops', 'folder'))).toBeNull();
       const local = recorded('_local/widget');
-      expect(getManagedSourcePath(local)).toBeNull();
+      expect(managed(local)).toBeNull();
       const linked = getProjectSourcePath('_local', 'widget');
-      expect(getManagedSourcePath({ ...local, default_cwd: linked })).toBe(linked);
+      expect(managed({ ...local, default_cwd: linked })).toBe(linked);
+    });
+
+    test('a `_local` key names a clone only where its remote puts it', () => {
+      const clone = getProjectSourcePath('_git', 'My%20Service');
+      const at = (default_cwd: string, repository_url: string | null) =>
+        getManagedSourcePath({ ...recorded('_local/source'), default_cwd, repository_url });
+      const remote = 'https://dev.azure.com/org/proj/_git/My%20Service';
+      expect(at(clone, remote)).toBe(clone);
+      expect(at(clone, null)).toBeNull();
+      expect(at(getProjectSourcePath('mine', 'repo'), remote)).toBeNull();
     });
 
     test('only a project registered at its own managed source has a checkout Archon cloned', () => {
       const source = getProjectSourcePath('acme', 'widget');
       const at = (default_cwd: string, kind = 'repo') =>
-        managedCheckoutPath({ kind, name: 'acme/widget', default_cwd, storage_key: null });
+        managedCheckoutPath({
+          kind,
+          name: 'acme/widget',
+          default_cwd,
+          storage_key: null,
+          repository_url: 'https://github.com/acme/widget.git',
+        });
       expect(at(source)).toBe(source);
       for (const elsewhere of [
         dirname(source),
@@ -282,7 +297,12 @@ describe('project-paths', () => {
         await mkdir(checkout, { recursive: true });
         await createProjectSourceSymlink('acme', 'widget', checkout);
         expect(
-          managedCheckoutPath({ name: 'acme/widget', default_cwd: checkout, storage_key: null })
+          managedCheckoutPath({
+            name: 'acme/widget',
+            default_cwd: checkout,
+            storage_key: null,
+            repository_url: null,
+          })
         ).toBeNull();
       } finally {
         await removeTempTree(root);

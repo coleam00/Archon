@@ -10,6 +10,7 @@
  */
 import { describe, test, expect, mock, afterEach, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   access,
   mkdir,
@@ -2006,11 +2007,12 @@ describe('cloning a registered project again', () => {
 });
 
 describe('removing a project', () => {
-  const remove = async (codebaseId: string, options: { force?: boolean }): Promise<void> => {
+  const remove = async (codebaseId: string, options: { force?: boolean }) => {
     const project = await getCodebase(codebaseId);
     if (!project) throw new Error(`codebase ${codebaseId} missing`);
-    await deleteProject(project, options);
+    const removal = await deleteProject(project, options);
     expect(await getCodebase(codebaseId)).toBeNull();
+    return removal;
   };
   const note = async (directory: string): Promise<string> => {
     await mkdir(directory, { recursive: true });
@@ -2019,10 +2021,9 @@ describe('removing a project', () => {
     return file;
   };
   /** A project cloned from a URL that Git reads from a local repository. */
-  const addByUrl = async (root: string) => {
-    const upstream = await gitCheckout(join(root, 'upstream'));
-    commitEmpty(upstream);
-    const url = 'https://github.com/acme/widget.git';
+  const addByUrl = async (root: string, url = 'https://github.com/acme/widget.git') => {
+    const upstream = join(root, 'upstream');
+    if (!existsSync(upstream)) commitEmpty(await gitCheckout(upstream));
     return withIsolatedGitConfig(root, async () => {
       execFileSync('git', [
         'config',
@@ -2042,13 +2043,15 @@ describe('removing a project', () => {
 
       const folderFile = await note(join(mine, 'notes'));
       const folder = await registerFolder(dirname(folderFile));
-      await remove(folder.codebaseId, options);
+      expect(await remove(folder.codebaseId, options)).toEqual({
+        keptCheckout: dirname(folderFile),
+      });
       expect(await readFile(folderFile, 'utf8')).toBe('keep');
 
       const repo = await gitCheckout(join(mine, 'repo'));
       const untracked = await note(repo);
       const repository = await registerRepository(repo);
-      await remove(repository.codebaseId, options);
+      expect(await remove(repository.codebaseId, options)).toEqual({ keptCheckout: repo });
       expect(await readFile(untracked, 'utf8')).toBe('keep');
       await access(join(repo, '.git'));
     }
@@ -2069,9 +2072,35 @@ describe('removing a project', () => {
     const clone = await addByUrl(root);
     expect(clone.defaultCwd).toBe(getProjectSourcePath('acme', 'widget'));
     await access(join(clone.defaultCwd, '.git'));
-    await remove(clone.codebaseId, {});
+    expect(await remove(clone.codebaseId, {})).toEqual({});
     await expect(access(clone.defaultCwd)).rejects.toThrow('ENOENT');
   });
+
+  // The storage key of these clones does not name the directory they are in.
+  test.each([
+    ['https://dev.azure.com/org/proj/_git/My%20Service', '_git', 'My%20Service'],
+    ['https://git.sr.ht/~sircmpwn/scdoc', '~sircmpwn', 'scdoc'],
+  ])(
+    'deletes the clone of %s, also once renamed, and clones it again',
+    async (url, owner, repo) => {
+      const root = await makeHome();
+      const source = getProjectSourcePath(owner, repo);
+      for (const rename of [false, true]) {
+        const clone = await addByUrl(root, url);
+        expect(clone).toMatchObject({ defaultCwd: source, alreadyExisted: false });
+        if (rename) await codebases.renameCodebase(clone.codebaseId, 'service');
+        // A clone that went missing is made again where it was.
+        await rm(source, { recursive: true });
+        expect(await addByUrl(root, url)).toMatchObject({
+          defaultCwd: source,
+          alreadyExisted: true,
+        });
+        await access(join(source, '.git'));
+        expect(await remove(clone.codebaseId, {})).toEqual({});
+        await expect(access(source)).rejects.toThrow('ENOENT');
+      }
+    }
+  );
 });
 
 describe('clone sources the remote parser does not read', () => {

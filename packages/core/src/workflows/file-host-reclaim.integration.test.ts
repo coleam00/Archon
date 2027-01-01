@@ -80,7 +80,7 @@ async function fileHostWithWorktree() {
   const created = await new WorktreeProvider(config).create({
     canonicalRepoPath: toRepoPath(repo),
     codebaseId: codebase.id,
-    project: { name: 'repo', storage_key: null },
+    project: { name: 'repo', storage_key: null, repository_url: null },
     workflowType: 'task',
     identifier: 'release',
   });

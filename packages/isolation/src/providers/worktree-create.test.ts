@@ -260,7 +260,7 @@ describe('a new checkout', () => {
   test('creates worktree under project-scoped path for locally-registered repo', async () => {
     const env = await provider.create({
       codebaseId: 'cb-local',
-      project: { name: 'Widinglabs/sasha-demo', storage_key: null },
+      project: { name: 'Widinglabs/sasha-demo', storage_key: null, repository_url: null },
       canonicalRepoPath: git.toRepoPath('/Users/rasmus/Projects/sasha-demo'), // not under workspaces
       workflowType: 'task',
       identifier: 'fix-issue-42',
@@ -927,7 +927,7 @@ describe('base branch and remote', () => {
     const repoPath = '/test/.archon/workspaces/owner/repo/source';
     await withConfig({}).create({
       ...issueRequest,
-      project: { name: 'owner/repo', storage_key: null },
+      project: { name: 'owner/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: git.toRepoPath(repoPath),
     });
 
@@ -938,7 +938,7 @@ describe('base branch and remote', () => {
     const repoPath = '/test/.archon/workspaces/mine/repo';
     await withConfig({}).create({
       ...issueRequest,
-      project: { name: 'owner/repo', storage_key: null },
+      project: { name: 'owner/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: git.toRepoPath(repoPath),
     });
 
@@ -1523,7 +1523,7 @@ describe('infrastructure failures during creation', () => {
       }
       // Only a clone Archon manages is compared with its remote branch.
       const managed = {
-        project: { name: 'owner/repo', storage_key: null },
+        project: { name: 'owner/repo', storage_key: null, repository_url: null },
         canonicalRepoPath: git.toRepoPath('/test/.archon/workspaces/owner/repo/source'),
       };
       const error = await rejection(
