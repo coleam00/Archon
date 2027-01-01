@@ -2545,7 +2545,7 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
       wake: { workflow: 'host', wait: 'review', about: { field: 'review.commit' } },
     });
     const plugin = await source([labelled(['removed']), comments, wrongItem, settled], true);
-    const starts = '; it starts from its signed delivery';
+    const starts = '; it starts from its signed delivery to archon serve';
     expect(unserved(plugin)).toEqual([
       { bindingId: 'labelled', reason: `only an added label is observed${starts}` },
       { bindingId: 'comments', reason: `a comment.changed event is not observed${starts}` },

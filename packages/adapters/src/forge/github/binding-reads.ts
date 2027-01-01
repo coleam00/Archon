@@ -174,7 +174,9 @@ function describeBinding(
     reads: describedReads(binding, read),
     delivered,
     ...(read.kind === 'none' && {
-      unserved: delivered ? `${read.reason}; it starts from its signed delivery` : read.reason,
+      unserved: delivered
+        ? `${read.reason}; it starts from its signed delivery to archon serve`
+        : read.reason,
     }),
     ...(wake && {
       wake: {

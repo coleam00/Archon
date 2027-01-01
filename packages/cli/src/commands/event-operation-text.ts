@@ -15,10 +15,30 @@ function servedText({ described, observed, everySeconds, delivered, reason }: Li
   if (!described) return reason ?? 'not described';
   const ways = [
     ...(observed ? [`observed every ${String(everySeconds)}s`] : []),
-    ...(delivered ? ['delivered'] : []),
+    ...(delivered ? ['started by a delivery to archon serve'] : []),
   ];
   return `${ways.join(' and ') || 'nothing starts it'}${reason === null ? '' : ` (${reason})`}`;
 }
+
+/** What a binding cannot expect of a watcher's webhook address, so that nobody waits for it. */
+const ADDRESS_LINES = {
+  all: [],
+  some: ['    the webhook address takes only its events that a read covers'],
+  none: ['    the webhook address does not take its events'],
+} satisfies Record<NonNullable<ListedEventBinding['addressTakes']>, string[]>;
+
+/** Where a watcher takes signed deliveries, or why it does not. */
+const addressLines = ({ webhookAddress }: EventsRead['watchers'][number]): string[] => [
+  ...(webhookAddress?.url === undefined
+    ? []
+    : [`    webhook address: listens on ${webhookAddress.url}`]),
+  ...(webhookAddress?.problem === undefined
+    ? []
+    : [
+        `    webhook address: ${webhookAddress.problem.reason}`,
+        `      fix: ${webhookAddress.problem.fix}`,
+      ]),
+];
 
 /** Who may start a binding by adding its label. */
 const labellersText = (labellers: string[] | null): string =>
@@ -40,6 +60,7 @@ function bindingLines(binding: ListedEventBinding): string[] {
       ({ label, labellers }) => `    label ${label}, added by ${labellersText(labellers)}`
     ),
     `    ${servedText(binding)}`,
+    ...(binding.addressTakes === null ? [] : ADDRESS_LINES[binding.addressTakes]),
     ...(binding.described && !binding.observed
       ? []
       : [`    ${lastRead === null ? 'not read yet' : `last read ${lastRead}`}`]),
@@ -129,9 +150,11 @@ export function eventsText(read: EventsRead): string {
       ? ['No watcher has recorded a pass: archon workflow wake schedule install, or archon serve']
       : [
           'Watchers:',
-          ...watchers.flatMap(({ name, standing, at, differences }) => [
-            `  ${name}: ${standing}, last pass ${at}`,
-            ...(standing === 'ended' ? [] : differences.map(line => `    ${line}`)),
+          ...watchers.flatMap(watcher => [
+            `  ${watcher.name}: ${watcher.standing}, last pass ${watcher.at}`,
+            ...(watcher.standing === 'ended'
+              ? []
+              : [...addressLines(watcher), ...watcher.differences.map(line => `    ${line}`)]),
           ]),
         ]),
     ...olderWakers.map(

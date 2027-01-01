@@ -46,6 +46,7 @@ import {
   latestBindingReads,
   readEventWatchers,
   type RecordedEventWatcher,
+  webhookAddressSchema,
 } from './event-watchers';
 import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
@@ -83,8 +84,14 @@ export const listedEventBindingSchema = z.object({
   /** Whether a watcher's reads start it, and how often its source is polled. */
   observed: z.boolean().nullable(),
   everySeconds: z.number().nullable(),
-  /** Whether a signed delivery to a server starts it by itself. */
+  /** Whether a signed delivery starts it by itself: only one to `archon serve` does. */
   delivered: z.boolean().nullable(),
+  /**
+   * Which of its events reach it through a watcher's webhook address, which only makes a read
+   * happen at once: `some` when a read covers part of them and the rest are `delivered`. Null
+   * when no running watcher has such an address, or the binding is not described.
+   */
+  addressTakes: z.enum(['all', 'some', 'none']).nullable(),
   /** The running watchers that still run the version they loaded, when its files do not load. */
   keptBy: z.array(z.string()),
   /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
@@ -182,6 +189,8 @@ export const eventsReadSchema = z.object({
       record: z.string(),
       /** How the files it last read differ from the ones there now. */
       differences: z.array(z.string()),
+      /** Where it takes signed deliveries, or why it does not; null for one without an address. */
+      webhookAddress: webhookAddressSchema.nullable(),
     })
   ),
   /** The files that do not load as they are, each with its fix; the others are unaffected. */
@@ -339,6 +348,15 @@ function reasonOf(
     : null;
 }
 
+/** Which of a binding's events a webhook address takes: those one of its reads covers. */
+function addressTakes(
+  source: LoadedSource | undefined,
+  { reads, delivered }: DescribedBinding
+): ListedEventBinding['addressTakes'] {
+  if (source?.bells === undefined || reads.length === 0) return 'none';
+  return delivered ? 'some' : 'all';
+}
+
 /** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
 function describedPart(
   source: LoadedSource | undefined,
@@ -376,11 +394,16 @@ function listedBinding(
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
   const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  const hasAddress = watchers.some(
+    ({ watcher }) =>
+      watcher.webhookAddress !== undefined && eventWatcherStanding(watcher) === 'running'
+  );
   return {
     sourceInstanceId,
     bindingId,
     file: file.file,
     ...describedPart(source, description),
+    addressTakes: hasAddress && description ? addressTakes(source, description) : null,
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     keptBy,
@@ -534,6 +557,7 @@ export async function readEvents(
       at: watcher.at,
       record: path,
       differences: eventFileDifferences(watcher, files),
+      webhookAddress: watcher.webhookAddress ?? null,
     })),
     faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
     oldSources: distinct([
