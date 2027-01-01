@@ -172,9 +172,10 @@ export function servedText(binding: EventBinding): string {
   if (!binding.described) return binding.reason ?? 'not described';
   const ways = [
     ...(binding.observed ? [`observed every ${String(binding.everySeconds)} s`] : []),
-    ...(binding.delivered ? ['delivered by webhook'] : []),
+    ...(binding.delivered ? ['started by a delivery to archon serve'] : []),
   ];
-  return `${ways.join(' and ') || 'nothing starts it'}${binding.reason === null ? '' : ` (${binding.reason})`}`;
+  const served = `${ways.join(' and ') || 'nothing starts it'}${binding.reason === null ? '' : ` (${binding.reason})`}`;
+  return binding.addressNote === null ? served : `${served}; ${binding.addressNote}`;
 }
 
 /** The label that starts a binding, and who may add it. */

@@ -9,11 +9,15 @@ export function formatDuration(ms: number): string {
   return `${mins}m${remSecs}s`;
 }
 
-/** How long ago `at` was, coarse enough to read at a glance: `42s`, `3h 20m`, `2d 4h`. */
+/** How long ago `at` was, as {@link formatCoarseDuration} prints it. */
 export function formatAge(at: Date | string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return 'unknown';
-  const ms = Date.now() - date.getTime();
+  return formatCoarseDuration(Date.now() - date.getTime());
+}
+
+/** A length of time in at most two units, coarse enough to read at a glance: `42s`, `3h 20m`, `2d 4h`. */
+export function formatCoarseDuration(ms: number): string {
   const secs = Math.floor(ms / 1000);
   if (secs < 60) return `${secs}s`;
   const mins = Math.floor(secs / 60);

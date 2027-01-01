@@ -37,6 +37,7 @@ import {
   type SourceRelease,
   type WorkflowWaitContext,
 } from '../schemas/workflow-run';
+import type { WaitLimitRecord } from '../schemas/wait-limit';
 import type { WorkflowWaitResult } from '../schemas/wait-node';
 import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
@@ -95,21 +96,29 @@ export interface WorkflowWaitCompletion {
 /**
  * How a wait pause reaches the event feed. `nodeEvent` is the node's own state row, for a
  * node whose re-entry reads it (a `children` wait's `node_suspended`): it commits in the
- * pause's transaction, so a resume never finds the pause without it.
+ * pause's transaction, so a resume never finds the pause without it. `limit` is what a
+ * provider-limit wait waits for; no other kind of wait has one.
  */
 export type WorkflowWaitPause =
-  { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput } | { kind: 'continued' };
+  | {
+      kind: 'started';
+      stepName: string;
+      nodeEvent?: NodeStateEventInput;
+      limit?: WaitLimitRecord;
+    }
+  | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.
  * An attention wait records the labels it opened with and its ask record
  * (`attentionAskRecord`), which is what `countAttentionWaitStarts` counts once the wait
- * is answered and its context is gone.
+ * is answered and its context is gone. A provider-limit wait records its limit, which
+ * `readLimitWaits` lists.
  */
 export function waitStartedEvent(
   workflowRunId: string,
   wait: WorkflowWaitContext,
-  stepName: string
+  { stepName, limit }: Extract<WorkflowWaitPause, { kind: 'started' }>
 ): ObservabilityEventInput {
   return {
     workflow_run_id: workflowRunId,
@@ -123,6 +132,7 @@ export function waitStartedEvent(
           ? { child_run_ids: wait.childRunIds }
           : { resume_at: wait.resumeAt }),
       ...(wait.kind === 'event' ? { event: wait.event } : {}),
+      ...(wait.kind === 'quota' ? limit : {}),
     },
   };
 }
