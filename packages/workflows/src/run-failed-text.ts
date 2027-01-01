@@ -39,6 +39,9 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   child_limit: {
     why: 'that workflow is in an installed pack, and a resume keeps the pack as it was when the run started',
   },
+  child_cancelled: {
+    why: 'a sub-run was cancelled, and a resume takes it as it ended and fails again',
+  },
 };
 
 /** A limit a `workflow:` child used up (`failed.childLimits`): what happened, and what raises it. */

@@ -42,6 +42,7 @@ import {
   type RunFilesRetention,
   waitCompletionEvents,
   FAN_OUT_CANCEL_REASONS,
+  isRecoverableFanOutCancel,
   requireOwnerlessLease,
   resumeCursorMatches,
   signaledEventWait,
@@ -653,12 +654,7 @@ export function createTransactionView(
     },
     recoverCancelledFanOutRun: async id => {
       const run = row(id);
-      if (
-        run.status !== 'cancelled' ||
-        !FAN_OUT_CANCEL_REASONS.some(
-          reason => reason === run.metadata[CANCELLED_REASON_METADATA_KEY]
-        )
-      )
+      if (!isRecoverableFanOutCancel(run))
         throw new WorkflowRunStateError(id, 'Not an engine-cancelled fan-out child');
       assertRunFilesNotRetired(run);
       for (let index = events.length - 1; index >= 0; index--) {

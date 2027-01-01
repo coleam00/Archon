@@ -12,7 +12,7 @@ import {
 } from '../schemas/run-terminal-reason';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import { EXECUTION_CLAIM_METADATA_KEY, executionClaim } from '../schemas/execution-claim';
-import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
+import { CANCELLED_REASON_METADATA_KEY, type ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
   operatorPause,
@@ -343,6 +343,22 @@ export function waitCompletionEvents(
   };
 }
 
+/**
+ * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
+ * ITSELF (so the cancel is attributable and, unlike a user's out-of-band cancel,
+ * recoverable on resume). `fan_out_orphan`: a child whose `child_index` fell out of range
+ * when the item list shrank. `fan_out_checkout_check`: a child whose checkout or
+ * checkout-sharing store access failed before it ran any node (run-admission.ts).
+ *
+ * `fan_out_sibling` and `fan_out_gate` are READ-ONLY legacy. `fan_out_sibling` marked an
+ * in-flight sibling cancelled once an earlier revision's fail-fast sealed the node's fate;
+ * `fan_out_gate` marked a child cancelled because it paused, before a paused child could
+ * wait as its own run (#4044). Nothing writes either any more. They stay in the list on
+ * purpose: a run from before the upgrade has rows carrying them, and dropping them would
+ * make those children read as user-cancelled: terminal, never re-driven, so the parent
+ * would fail every resume with no way back. Delete them only once no resumable run can
+ * predate the change.
+ */
 export const FAN_OUT_CANCEL_REASONS = [
   'fan_out_gate',
   'fan_out_sibling',
@@ -350,6 +366,12 @@ export const FAN_OUT_CANCEL_REASONS = [
   'fan_out_checkout_check',
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
+
+/** Whether `run` was cancelled by the fan-out path itself, so a resume of its parent runs it again. */
+export function isRecoverableFanOutCancel(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
+  const tag = run.metadata[CANCELLED_REASON_METADATA_KEY];
+  return run.status === 'cancelled' && FAN_OUT_CANCEL_REASONS.some(reason => reason === tag);
+}
 
 /**
  * A cancellation's event details; a `cancel:` node always names itself and gives its reason,

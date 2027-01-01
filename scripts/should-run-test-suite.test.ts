@@ -662,8 +662,11 @@ describe('what a pull request leaves to the push', () => {
     expect(shouldRunPushOnlyJob('serve-binary', ['scripts/smoke-release-binaries.ts'])).toBe(true);
     expect(shouldRunPushOnlyJob('serve-binary', ['Dockerfile'])).toBe(false);
     expect(shouldRunPushOnlyJob('docker-build', ['packages/core/src/index.ts'])).toBe(false);
-    // No path list names platform-dependent code, so only a run of every job has the Windows
-    // legs and the macOS job.
+    expect(shouldRunPushOnlyJob('macos', ['packages/paths/src/process-table.ts'])).toBe(true);
+    expect(shouldRunPushOnlyJob('windows-set', ['packages/paths/src/process-table.ts'])).toBe(
+      false
+    );
+    // No path list names other platform-dependent code, so it waits for a run of every job.
     for (const mode of ['windows-set', 'macos'] as const)
       expect(shouldRunPushOnlyJob(mode, ['Dockerfile', 'packages/paths/src/a.ts'])).toBe(false);
   });

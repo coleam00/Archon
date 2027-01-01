@@ -3756,7 +3756,7 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
           readonly limit: 'budget_refused' | 'max_iterations';
@@ -3791,7 +3791,7 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
           readonly limit: 'budget_refused' | 'max_iterations';
@@ -5637,7 +5637,7 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
             readonly limit: 'budget_refused' | 'max_iterations';
@@ -5672,7 +5672,7 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
             readonly limit: 'budget_refused' | 'max_iterations';

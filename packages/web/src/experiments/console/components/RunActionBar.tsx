@@ -29,9 +29,8 @@ interface RunActionBarProps {
  *               step, or when it reports the owner unreachable: that is how the operator
  *               releases a run whose process is gone. A paused run at a question or a
  *               provider limit offers it from the start (`offeredEndings`)
- *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
- *               says refuses one (`resumeRefusal`: no checkout, retired files, or a
- *               workflow source that could not be used), nor while a restart of the run is
+ *   failed    → Resume · Abandon · Re-run; no Resume for a run the server says cannot be
+ *               resumed (`resumeRefusal`), nor while a restart of the run is
  *               open: the bar names that restart, with the command to withdraw it while it waits
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run

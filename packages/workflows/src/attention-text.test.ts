@@ -261,6 +261,11 @@ describe('how a failed run goes on', () => {
       'that workflow is in an installed pack, and a resume keeps the pack as it was when the run started',
       '',
     ],
+    [
+      'child_cancelled',
+      'a sub-run was cancelled, and a resume takes it as it ended and fails again',
+      '',
+    ],
   ] as const)('one refused as %s says why in place of the resume', (resumeRefusal, why, first) => {
     const failed = { error: 'boom', resumeRefusal };
     for (const [lines, others] of [

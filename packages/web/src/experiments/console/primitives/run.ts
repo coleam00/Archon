@@ -131,8 +131,8 @@ export interface Run {
    */
   stopReason?: WorkflowRunStopReason | null;
   /**
-   * Why the run's record alone refuses a resume, as the server derives it
-   * (`resume_refusal`); null when the record allows one.
+   * Why the server refuses a resume (`resume_refusal`), or null. A run page gets all of what
+   * attention knows of a failed run; a list only what the run's record says.
    */
   resumeRefusal: WorkflowRun['resume_refusal'];
   /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */

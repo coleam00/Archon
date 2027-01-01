@@ -410,14 +410,21 @@ describe('an entry no run holds that is not an ask', () => {
           kind: 'run_failed',
           ref,
           failedIn,
-          failed: { error: 'refused', resumeRefusal: null },
+          failed: { error: 'refused', resumeRefusal: 'child_cancelled' },
+          restart: 'record',
         },
       ],
       answerRefusals: {},
       lines: { [ref]: ['inspect failed: refused'] },
     });
     expect((await listRunsNeedingAttention()).entries).toMatchObject([
-      { ref, kind: 'run_failed', lines: ['inspect failed: refused'], failedIn },
+      {
+        ref,
+        kind: 'run_failed',
+        lines: ['inspect failed: refused'],
+        failedIn,
+        resumable: false,
+      },
     ]);
   });
 
