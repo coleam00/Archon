@@ -144,7 +144,7 @@ Optional `input` names the declared input that gets what changed:
 
 - **One start takes everything new that is still open.** A refused start's changes are in the next one, unless you retry or withdraw it.
 - **A new or changed rule starts with what opens from then on.** An entry without a time, such as a lost owner, counts as open before.
-- **An entry counts again when reopened** or gets a new date, as when its timer fails again.
+- **An entry counts again** when it is reopened or gets a new date, as when its timer fails again.
 - **The rule does not wake itself** for what its own runs need. A run that one of them fires is not its own, so two rules can start each other, once per gap.
 - Entries about the whole install, such as `no_waker`, never count.
 - A start whose process died holds the rule until someone acts.
