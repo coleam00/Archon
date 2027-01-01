@@ -161,17 +161,17 @@ Git says `Could not read <id>`, `unable to read tree` or `unable to read sha1 fi
 rm -f "$(git rev-parse --git-path objects/pack/multi-pack-index)"
 ```
 
-The table holds no objects. Git reads the packs without it, and writes a new one when it next packs the clone.
+The table holds no objects, and git reads the packs without it.
 
 If git still cannot read, run `git fsck --connectivity-only`. What it reports as missing is really gone from this clone. Do no more work in it until you have the commits back: fetch pushed ones into a fresh clone, and take the others from another clone that has them.
 
-**How it happens.** Git packs a clone by itself after a commit or a fetch. In git 2.54 that work drops its lock when it moves to the background, so two worktrees can repack one clone at the same time. That can leave a wrong table, and it can lose new commits for good. Git in a run therefore never starts it, and Archon packs the clone when a run ends. Your own shell still does, and Archon does not change your clone's settings. If you commit or fetch by hand in a clone that runs share, make git keep its lock there:
+**How it happens.** Git packs a clone by itself after a commit or a fetch. Since git 2.54 that work drops its lock when it moves to the background, so two worktrees can repack one clone at the same time. That can leave a wrong table, and it can lose new commits for good. Git that Archon or a run on the host starts uses `git gc` for it, as older versions do, and the lock of `git gc` holds. This goes for every repository they commit or fetch in.
+
+Your own shell is not covered, and Archon does not change a repository's settings. If you commit or fetch by hand in a clone that runs share, set the same there:
 
 ```bash
-git config maintenance.autoDetach false
+git config maintenance.strategy gc
 ```
-
-**The clone keeps growing.** A crash or a killed git can leave `objects/maintenance.lock` in the clone's `.git` folder. Git then packs nothing and does not say so. Delete the file when no `git maintenance` process runs.
 
 ## A repository was renamed or transferred
 

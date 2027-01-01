@@ -220,7 +220,7 @@ export async function stalePackTableReport(
     return (
       "Git's pack table (multi-pack-index) in this clone names packs that are gone, so git does " +
       `not find objects that are there. Delete the table with \`${remove}\`, then start again. ` +
-      'Git reads the packs without it and writes a new one when it next packs the clone.'
+      'Git reads the packs without it.'
     );
   } catch {
     // Failed inspection leaves git's own message as it is.

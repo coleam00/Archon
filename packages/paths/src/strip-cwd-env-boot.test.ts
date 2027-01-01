@@ -159,14 +159,14 @@ test('a source boot keeps exported install keys when no checkout env file names 
   expect(env.dev).toBeNull();
 });
 
-test('no git a boot starts runs automatic maintenance, set once', async () => {
-  const off = "'user.name=Operator' 'maintenance.auto=false'";
-  for (const inherited of ["'user.name=Operator'", off]) {
+test('every git a boot starts does automatic maintenance with gc, set once', async () => {
+  const set = "'user.name=Operator' 'maintenance.strategy=gc'";
+  for (const inherited of ["'user.name=Operator'", set]) {
     const { stdout } = await bootFromTarget('', {
       noEnvFile: true,
       exported: { GIT_CONFIG_PARAMETERS: inherited },
     });
-    expect(JSON.parse(stdout).gitConfig).toBe(off);
+    expect(JSON.parse(stdout).gitConfig).toBe(set);
   }
 });
 

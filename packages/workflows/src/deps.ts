@@ -352,7 +352,7 @@ export interface GitHubAppInstallations {
 export interface WorkflowDeps {
   /**
    * What a host does once a run has ended, after its own process trees are stopped: looks for
-   * processes its agents left, tidies up its clone, then releases its recorded verification images. Retains live
+   * processes its agents left, then releases its recorded verification images. Retains live
    * writers and returns non-fatal warnings. Container cleanup requires a supplied effect or a
    * bound resource owner.
    */
