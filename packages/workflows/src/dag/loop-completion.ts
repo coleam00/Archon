@@ -56,6 +56,15 @@ const EVALUATION_ORDER = [
   ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field !== 'until_field'),
 ];
 
+/** Whether the payload's `until_field` is exactly `true`. */
+export function fieldCompletes(field: string, payload: unknown): boolean {
+  return (
+    payload !== null &&
+    typeof payload === 'object' &&
+    (payload as Record<string, unknown>)[field] === true
+  );
+}
+
 /**
  * Evaluate every declared completion channel for one iteration. A skipped `until_bash`
  * reports not completed. An undeclared channel is not evaluated. `until_field` is
@@ -70,18 +79,13 @@ export async function checkLoopCompletion<F>(
     const declared = control[channel];
     if (declared === undefined) continue;
     switch (channel) {
-      case 'until_field': {
-        const { payload } = probe;
+      case 'until_field':
         checks.push({
           channel,
           field: declared,
-          completed:
-            payload !== null &&
-            typeof payload === 'object' &&
-            (payload as Record<string, unknown>)[declared] === true,
+          completed: fieldCompletes(declared, probe.payload),
         });
         break;
-      }
       case 'until_bash': {
         let completed = false;
         if (!checks.some(check => check.completed)) {
@@ -108,32 +112,37 @@ export type ExhaustionVerdict =
 
 /**
  * The end of a loop that reached its iteration limit unmet: it completes under
- * `on_exhausted: complete`, and otherwise fails after telling the operator.
+ * `on_exhausted: complete`, and otherwise fails.
  */
+export function exhaustionVerdict(
+  node: LoopNode | LoopGroupNode,
+  { startIteration, iterationLimit }: { startIteration: number; iterationLimit: number }
+): ExhaustionVerdict {
+  const control = loopControl(node);
+  // A resume past the cap runs nothing.
+  const iterations = Math.max(iterationLimit, startIteration - 1);
+  if (control.on_exhausted === 'complete')
+    return { kind: 'complete', iterations, exhaustedAt: iterationLimit };
+  const message = `${LOOP_KIND_WORDS[node.kind].label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
+  return { kind: 'fail', iterations, maxIterations: iterationLimit, message };
+}
+
+/** A run's {@link exhaustionVerdict}: logged, and a failure is told to the operator. */
 export async function exhaustLoop(
   ctx: Pick<RunLayersContext, 'platform' | 'conversationId' | 'workflowRun'>,
   node: LoopNode | LoopGroupNode,
   limits: { startIteration: number; iterationLimit: number }
 ): Promise<ExhaustionVerdict> {
-  const { startIteration, iterationLimit } = limits;
-  const { label, log } = LOOP_KIND_WORDS[node.kind];
-  const control = loopControl(node);
-  // A resume past the cap runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (control.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      `${log}.max_iterations_reached_completed`
-    );
-    return { kind: 'complete', iterations, exhaustedAt: iterationLimit };
+  const verdict = exhaustionVerdict(node, limits);
+  const { log } = LOOP_KIND_WORDS[node.kind];
+  const fields = { nodeId: node.id, maxIterations: limits.iterationLimit };
+  if (verdict.kind === 'complete') {
+    getLog().info(fields, `${log}.max_iterations_reached_completed`);
+    return verdict;
   }
-  const message = `${label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit },
-    `${log}.max_iterations_reached`
-  );
-  await safeSendMessage(ctx.platform, ctx.conversationId, message, msgContext(ctx, node));
-  return { kind: 'fail', iterations, maxIterations: iterationLimit, message };
+  getLog().warn(fields, `${log}.max_iterations_reached`);
+  await safeSendMessage(ctx.platform, ctx.conversationId, verdict.message, msgContext(ctx, node));
+  return verdict;
 }
 
 /**

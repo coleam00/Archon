@@ -1,13 +1,14 @@
-import { bashInvocation } from '../../../bash-invocation';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
-import { resolveBashPath } from '@archon/git';
 import type { ExecNode } from '../../../schemas';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
 import { type RunLayersContext } from '../../run-context';
 import { nodeTemplateReferences } from '../../references';
 import { buildNodeShellEnvironment } from '../../../env-delivery';
-import { runAndRecordExec, startExecNode } from './exec-run';
+import type { ExecInputSource } from '../../../exec-input-validation';
+import { attemptExec } from './exec-attempt';
+import { recordExecEnd, runExecSite, startExecNode } from './exec-run';
+import { captureExecSource } from './script-source';
 
 /**
  * Execute a bash (shell script) DAG node.
@@ -44,12 +45,8 @@ export async function executeBashNode(
 
   // Archon-managed env only — runSubprocess adds the host env for host runs and
   // delivers ONLY this bag into the container (host process.env never crosses).
-  const subprocessEnv: NodeJS.ProcessEnv = await buildNodeShellEnvironment(
-    node,
-    { text: node.script, label: 'bash', runtime: 'sh' },
-    ctx,
-    ctx.config.envVars,
-    {
+  const env = (body: ExecInputSource): Promise<NodeJS.ProcessEnv> =>
+    buildNodeShellEnvironment(node, body, ctx, ctx.config.envVars, {
       artifactsDir,
       stateDir,
       logDir: ctx.logDir,
@@ -60,16 +57,9 @@ export async function executeBashNode(
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,
-    }
-  );
+    });
 
-  return runAndRecordExec(
-    ctx,
-    node,
-    execution,
-    resolveBashPath(),
-    () => bashInvocation(finalScript),
-    subprocessEnv,
-    nodeStartTime
-  );
+  const site = runExecSite(ctx, node);
+  const end = await attemptExec(site, node, await captureExecSource(site, node, finalScript), env);
+  return recordExecEnd(ctx, node, execution, end, nodeStartTime);
 }

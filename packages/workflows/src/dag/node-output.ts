@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join as joinPath } from 'path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { buildTruncationMarker } from '../utils/output-truncation';
-import type { WorkflowRun } from '../schemas';
-import { validateArtifactPointers } from '../artifact-pointer';
+import { validateArtifactPointers, type ArtifactPointerRun } from '../artifact-pointer';
 import { writeSpillFile } from './shell-quote';
 
 /** UTF-16 code-unit threshold for shell reference spills (JavaScript string.length). */
@@ -107,7 +106,7 @@ export function persistedExecutionOutput(
  * Returns the rejection reason, phrased to complete `Node '<id>': <reason>.`, or `null`.
  */
 export async function rejectedArtifactPointer(
-  run: WorkflowRun,
+  run: ArtifactPointerRun,
   value: unknown
 ): Promise<string | null> {
   return validateArtifactPointers(value, run);
