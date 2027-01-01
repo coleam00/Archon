@@ -60,7 +60,12 @@ test('a pull request merged into a base branch deleted since is recorded with it
   const landings: string[] = [];
   const store: ItemMergeStore = {
     getItem: async () => item,
-    getItemChange: async () => ({ change: url, recordedAt: mergedAt, fromRun: null }),
+    getItemChange: async () => ({
+      change: url,
+      number: null,
+      recordedAt: mergedAt,
+      fromRun: null,
+    }),
     getItemMerge: async () => merges[0] ?? null,
     recordItemMerge: async ({ change, commit, at, via, fromRun }) => {
       merges.push({ change, commit, at, recordedAt: at, via, fromRun });

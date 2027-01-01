@@ -3,7 +3,7 @@ import type { runListEndedOperationEntries } from '@archon/core/operations/run-l
 import type { EndedRun, EndedRunList } from '@archon/workflows/run-ended-list';
 import type { OperationText } from './operator-operations';
 import { unreadableRunLines } from './run-list-text';
-import { minute } from './workflow-item-text';
+import { minute, pullRequestText } from './workflow-item-text';
 
 /** One run: what it is, how and when it ended, and in the list of failed runs, why it failed. */
 function endedRunLines(run: EndedRun): string[] {
@@ -14,6 +14,9 @@ function endedRunLines(run: EndedRun): string[] {
     `  ${run.completedAt === null ? `end time not recorded, started ${minute(run.startedAt)}` : `ended ${minute(run.completedAt)}`}`,
     ...(run.project === null ? [] : [`  project ${run.project.name}`]),
     ...(run.item === null ? [] : [`  item ${run.item.key}${title}`]),
+    ...(run.item?.pullRequest == null
+      ? []
+      : [`  pull request ${pullRequestText(run.item.pullRequest)}`]),
     ...(run.parentRunId === null ? [] : [`  sub-run of ${run.parentRunId}`]),
     ...(run.reason === undefined
       ? []

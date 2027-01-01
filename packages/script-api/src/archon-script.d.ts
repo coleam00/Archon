@@ -4494,6 +4494,11 @@ declare module 'archon:script' {
         readonly nodePath: string;
       } | null;
     } | null;
+    readonly pullRequest: {
+      readonly url: string;
+      readonly number: number | null;
+      readonly merged: boolean;
+    } | null;
     readonly landing: {
       readonly branch: string;
       readonly from: {
@@ -6375,6 +6380,11 @@ declare module 'archon:script' {
           readonly nodePath: string;
         } | null;
       } | null;
+      readonly pullRequest: {
+        readonly url: string;
+        readonly number: number | null;
+        readonly merged: boolean;
+      } | null;
       readonly landing: {
         readonly branch: string;
         readonly from: {
@@ -6624,6 +6634,7 @@ declare module 'archon:script' {
   /** The change proposed for an item, such as its pull request URL. */
   export type ItemChange = {
     readonly change: string;
+    readonly number: number | null;
     readonly recordedAt: string;
     readonly fromRun: {
       readonly runId: string;
@@ -6900,7 +6911,8 @@ declare module 'archon:script' {
   export function recordLanding(branch: string): ItemLanding;
   /**
    * Record the change proposed for this run's own item, such as its pull request URL
-   * (`archon item change-record`); recording again replaces it. When a run on the item ends and
+   * (`archon item change-record`), with the forge's `number` for it, which the reads of runs and
+   * items show beside it; recording again replaces both. When a run on the item ends and
    * the item has no merge on record, the engine reads the forge through the change and
    * records a merge it reports, with its landing branch, however the change was merged.
    * A `pr.create` through {@link forge} on a run with an item records the pull request by
@@ -6908,7 +6920,9 @@ declare module 'archon:script' {
    * and {@link HostCommandError} when the host gives no answer, in which case the change may
    * or may not have been recorded. A container run cannot call it, as it has no host CLI.
    */
-  export function recordChange(change: string): ItemChange;
+  export function recordChange(change: string, { number }?: {
+      readonly number?: number;
+  }): ItemChange;
   /**
    * Set what this run's own item, the one {@link item} reads, is called (`archon item
    * title-set`); setting it again replaces it. Every read of the item returns it beside the

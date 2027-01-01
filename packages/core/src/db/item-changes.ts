@@ -3,7 +3,8 @@
  * proposed for the item, such as a pull request URL, one row per item. Recording again
  * replaces the row, so a new pull request on the item takes the old one's place. The engine
  * never parses it; a run's end, and a pass for an item another one waits for, hand it to the
- * forge to read the change's merge.
+ * forge to read the change's merge. With the item's recorded merge it is also the item's pull
+ * request, which the reads of runs and items show (`listItemPullRequests`).
  */
 import {
   itemChangeSchema,
@@ -11,6 +12,7 @@ import {
   type ItemChangeDegraded,
   type ItemChangeReport,
 } from '@archon/workflows/schemas/item-change';
+import type { ItemPullRequest } from '@archon/workflows/schemas/item-pull-request';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, pool } from './connection';
 import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
@@ -19,9 +21,16 @@ import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 
+/**
+ * The number of change row `c`, null once it belongs to another change: an older binary on the
+ * same database replaces `change` and leaves `number` and `number_of` as they were.
+ */
+const CHANGE_NUMBER = 'CASE WHEN c.number_of = c.change THEN c.number END';
+
 interface ChangeRow {
   item_id: string;
   change: string;
+  change_number: number | null;
   from_run_id: string | null;
   from_node_path: string | null;
   recorded_at: string | Date;
@@ -30,6 +39,7 @@ interface ChangeRow {
 function changeRead(row: ChangeRow): ItemChange | ItemChangeDegraded {
   const parsed = itemChangeSchema.safeParse({
     change: row.change,
+    number: row.change_number,
     recordedAt: toIsoTimestamp(row.recorded_at),
     fromRun:
       row.from_run_id === null
@@ -46,7 +56,8 @@ export async function readChange(
   itemId: string
 ): Promise<ItemChange | ItemChangeDegraded | null> {
   const result = await query<ChangeRow>(
-    'SELECT * FROM remote_agent_item_changes WHERE item_id = $1',
+    `SELECT c.*, ${CHANGE_NUMBER} AS change_number
+       FROM remote_agent_item_changes c WHERE c.item_id = $1`,
     [itemId]
   );
   const row = result.rows[0];
@@ -73,19 +84,57 @@ export function getItemChange(itemId: string): Promise<ItemChange | ItemChangeDe
   return readChange(pool.query, itemId);
 }
 
+/**
+ * The pull request of each of `itemIds` that has one on record: its recorded change, or, without
+ * one, the change its merge names. `merged` says whether the recorded merge names that same
+ * change, compared as exact text. The one owner of this rule, read in one query for any number
+ * of items.
+ */
+export async function listItemPullRequests(
+  itemIds: readonly string[]
+): Promise<ReadonlyMap<string, ItemPullRequest>> {
+  if (itemIds.length === 0) return new Map();
+  const params: unknown[] = [];
+  const { rows } = await pool.query<{
+    item_id: string;
+    url: string;
+    change_number: number | null;
+    merged: boolean | number | null;
+  }>(
+    `SELECT i.id AS item_id, COALESCE(c.change, m.change) AS url,
+            ${CHANGE_NUMBER} AS change_number,
+            m.change = COALESCE(c.change, m.change) AS merged
+       FROM remote_agent_items i
+       LEFT JOIN remote_agent_item_changes c ON c.item_id = i.id
+       LEFT JOIN remote_agent_item_merges m ON m.item_id = i.id
+      WHERE i.id IN (${sqlInList(params, itemIds)})
+        AND COALESCE(c.change, m.change) IS NOT NULL`,
+    params
+  );
+  return new Map(
+    rows.map(({ item_id, url, change_number, merged }) => [
+      item_id,
+      { url, number: change_number, merged: Boolean(merged) },
+    ])
+  );
+}
+
 export async function recordItemChange(input: ItemChangeReport): Promise<ItemChange> {
   return getDatabase().withTransaction(async query => {
     const itemId = await ensureItemInProject(query, input.projectKey, input.key);
     await query(
       `INSERT INTO remote_agent_item_changes
-         (item_id, change, from_run_id, from_node_path, recorded_at)
-       VALUES ($1, $2, $3, $4, $5)
+         (item_id, change, number, number_of, from_run_id, from_node_path, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (item_id) DO UPDATE SET change = excluded.change,
+         number = excluded.number, number_of = excluded.number_of,
          from_run_id = excluded.from_run_id, from_node_path = excluded.from_node_path,
          recorded_at = excluded.recorded_at`,
       [
         itemId,
         input.change,
+        input.number,
+        input.number === null ? null : input.change,
         input.fromRun?.runId ?? null,
         input.fromRun?.nodePath ?? null,
         new Date().toISOString(),

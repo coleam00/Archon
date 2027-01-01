@@ -18970,6 +18970,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -20845,6 +20851,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -21048,6 +21060,12 @@ export interface components {
       item: {
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       reason?: string[];
@@ -22094,6 +22112,7 @@ export interface components {
     };
     ItemChangeRecordResult: {
       change: string;
+      number: number | null;
       /** Format: date-time */
       recordedAt: string;
       fromRun: {
@@ -22134,6 +22153,7 @@ export interface components {
       project: string;
       item: string;
       change: string;
+      number?: number;
     };
     ItemMergeRecordResult: {
       merge: {
@@ -22354,6 +22374,12 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       waitsOn: (
         | {
@@ -26754,6 +26780,12 @@ export interface components {
           nodePath: string;
         } | null;
       } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
       landing: {
         branch: string;
         from:
@@ -27877,6 +27909,12 @@ export interface components {
           runId: string;
           nodePath: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       landing: {
         branch: string;

@@ -53,7 +53,8 @@ function fakeStore(
         return { type: 'degraded', reason: 'change_unreadable', itemId: item.id };
       // Recorded by an earlier run on the item: the run that ends is seldom the one that
       // opened the pull request.
-      return { change, recordedAt: mergedAt, fromRun: { runId: 'earlier-run', nodePath: 'pr' } };
+      const fromRun = { runId: 'earlier-run', nodePath: 'pr' };
+      return { change, number: null, recordedAt: mergedAt, fromRun };
     },
     getItemMerge: async () => merges[0] ?? null,
     recordItemMerge: async (report: ItemMergeReport) => {

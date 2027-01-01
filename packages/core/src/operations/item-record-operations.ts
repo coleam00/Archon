@@ -10,7 +10,7 @@
  */
 import { InvalidBaseBranchError, validateBranchName } from '@archon/git';
 import { recordForgeMerge } from '@archon/workflows/item-merge-record';
-import { itemChangeSchema } from '@archon/workflows/schemas/item-change';
+import { itemChangeNumberSchema, itemChangeSchema } from '@archon/workflows/schemas/item-change';
 import {
   forgeMergeRecordSchema,
   itemMergeChangeSchema,
@@ -85,7 +85,10 @@ const operation = operationOver<ItemRecordDeps>();
 
 /** Record the item's change, writing the item on first use; recording again replaces it. */
 const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
-  input: itemTargetSchema.extend({ change: itemMergeChangeSchema }),
+  input: itemTargetSchema.extend({
+    change: itemMergeChangeSchema,
+    number: itemChangeNumberSchema.optional(),
+  }),
   result: itemChangeSchema,
   refusals: { set: itemChangeRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
@@ -97,6 +100,7 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
       projectKey: project.project.key,
       key: input.item,
       change: input.change,
+      number: input.number ?? null,
       fromRun,
     });
     return { ok: true, result };

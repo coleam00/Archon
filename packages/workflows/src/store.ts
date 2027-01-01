@@ -343,6 +343,13 @@ export interface IWorkflowStore
     | null
   >;
   /**
+   * The pull request of each of these items that has one on record, by item id, in one read for
+   * any number of items: the recorded change, else the one the recorded merge names.
+   */
+  listItemPullRequests(
+    itemIds: readonly string[]
+  ): Promise<ReadonlyMap<string, import('./schemas/item-pull-request').ItemPullRequest>>;
+  /**
    * Record the change proposed for the item `key` names, such as its pull request URL,
    * writing the item on first use. Recording again replaces it.
    */

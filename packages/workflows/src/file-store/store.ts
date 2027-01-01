@@ -516,6 +516,9 @@ export async function createFileWorkflowStore(
     getItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    listItemPullRequests: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     recordItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },

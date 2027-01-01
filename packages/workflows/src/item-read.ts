@@ -39,6 +39,7 @@ import {
   itemMergeSchema,
   type ItemMergeDegraded,
 } from './schemas/item-merge';
+import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
 import {
   itemRunConfigDegradedSchema,
@@ -251,7 +252,8 @@ export const itemOpenWaitSchema = z.object({
  * its run config, or a held start naming its key that could not be placed in a project
  * (`held_start_unplaced`). The
  * rest still reads. `merged` is the merge the forge reported for the item's change, recorded once;
- * null while none is recorded or when its row could not be read. `landing` is the branch a fresh
+ * null while none is recorded or when its row could not be read. `pullRequest` is the item's current
+ * pull request, open or merged, from its recorded change and merge. `landing` is the branch a fresh
  * run on the item is cut from and proposes against, and where it came from: the item's own record,
  * or the nearest item it is `part_of`. Null when neither records one, or when it cannot be
  * resolved. The read does not check that the branch is on the remote; a run does when it starts.
@@ -289,6 +291,7 @@ export const windowItemSchema = z.object({
   answers: z.array(itemAnswerSchema),
   links: z.array(itemReadLinkSchema),
   merged: itemMergeSchema.nullable(),
+  pullRequest: itemPullRequestSchema,
   landing: resolvedItemLandingSchema.nullable(),
   runConfig: itemRunConfigViewSchema.nullable(),
   priority: itemPrioritySchema.nullable(),
@@ -317,7 +320,15 @@ export type WindowItem = z.infer<typeof windowItemSchema>;
  */
 export type ItemRecord = Omit<
   WindowItem,
-  'project' | 'standing' | 'runs' | 'queued' | 'skipped' | 'withdrawn' | 'runLimit' | 'startLimits'
+  | 'project'
+  | 'standing'
+  | 'runs'
+  | 'queued'
+  | 'skipped'
+  | 'withdrawn'
+  | 'pullRequest'
+  | 'runLimit'
+  | 'startLimits'
 > & { runs: z.infer<typeof runFieldsSchema>[] };
 
 export const itemRunSchema = windowItemRunSchema.extend({ spend: recordedSpendSchema });
@@ -345,6 +356,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listEventsForRuns'
       | 'listItemRulings'
       | 'getItemMerge'
+      | 'listItemPullRequests'
       | 'getItemLanding'
       | 'getItemRunConfig'
       | 'getItemPriority'
@@ -785,6 +797,8 @@ export async function placeItem(
     return {
       ...recorded,
       project: await source.store.getProjectByKey(found.item.projectKey),
+      pullRequest:
+        (await source.store.listItemPullRequests([found.item.id])).get(found.item.id) ?? null,
       standing,
       runs: await Promise.all(
         own.values.map(async run =>

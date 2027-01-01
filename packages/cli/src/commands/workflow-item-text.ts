@@ -15,6 +15,7 @@ import {
   type HoldUntil,
 } from '@archon/workflows/schemas/hold';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
+import type { ItemPullRequest } from '@archon/workflows/schemas/item-pull-request';
 import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
@@ -470,6 +471,10 @@ function dependsOnLines(read: WindowItem): string[] {
  * The facts under the item's name: its end, its merge, its work order, what it depends on,
  * the branch it lands on and the run config it carries.
  */
+/** An item's pull request in one phrase. Never "open": Archon knows only what it recorded. */
+export const pullRequestText = ({ url, number, merged }: ItemPullRequest): string =>
+  `${number === null ? '' : `#${String(number)} `}${url}, ${merged ? 'merged' : 'no merge recorded'}`;
+
 function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
   if (read.ended !== null)
@@ -478,6 +483,7 @@ function itemFactLines(read: WindowItem): string[] {
     );
   if (read.degraded.some(report => report.reason === 'end_unreadable'))
     lines.push('The end recorded on this item could not be read.');
+  if (read.pullRequest !== null) lines.push(`Pull request: ${pullRequestText(read.pullRequest)}`);
   if (read.merged !== null) lines.push(`Merged ${minute(read.merged.at)}: ${read.merged.change}`);
   if (read.degraded.some(report => report.reason === 'merge_unreadable'))
     lines.push('The merge recorded on this item could not be read.');
