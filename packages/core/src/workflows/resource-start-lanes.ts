@@ -118,7 +118,7 @@ export async function bindingIsolation(
     conversation !== undefined
       ? ((await conversationWorktree(host, conversation, codebase)) ?? resolved)
       : resolved;
-  await assertLaneStartable(isolation, codebase, config, intent.launch.cwd);
+  await assertLaneStartable(isolation, codebase, config);
   return isolation;
 }
 
@@ -201,17 +201,12 @@ export function assertWorktreeStart(
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
   codebase: Codebase,
-  config: { container?: ContainerConfig } | undefined,
-  launchCwd: string
+  config: { container?: ContainerConfig } | undefined
 ): Promise<void> {
   if (lane.kind === 'container')
     return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
   if (lane.kind === 'worktree' && lane.fromBranch)
-    await refuseMissingStartPoint(
-      toRepoPath(codebase.default_cwd),
-      lane.fromBranch,
-      toRepoPath(launchCwd)
-    );
+    await refuseMissingStartPoint(toRepoPath(codebase.default_cwd), lane.fromBranch);
 }
 
 /**

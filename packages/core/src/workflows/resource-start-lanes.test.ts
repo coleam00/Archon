@@ -295,12 +295,7 @@ describe('the lane a binding start is prepared with', () => {
     );
     try {
       await expect(
-        assertLaneStartable(
-          { kind: 'container' },
-          FOLDER,
-          { container: { image: 'mine:1' } },
-          FOLDER.default_cwd
-        )
+        assertLaneStartable({ kind: 'container' }, FOLDER, { container: { image: 'mine:1' } })
       ).rejects.toThrow('Cannot connect to the Docker daemon.');
       expect(preflight).toHaveBeenCalledWith('mine:1');
     } finally {
@@ -328,37 +323,22 @@ describe('the lane a binding start is prepared with', () => {
 });
 
 describe('the start point of a worktree lane', () => {
-  /** A repository with no remote and one commit, and a clone of it that also has `only-here`. */
-  function launchedFromClone() {
-    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-start-point-'))));
-    const repo = join(root, 'repo');
-    const clone = join(root, 'clone');
-    git(root, 'init', '-q', '--initial-branch=main', repo);
+  test.each([
+    ['a generated branch', {}],
+    ['a named branch', { branch: 'fix' }],
+  ])('that names no commit is refused before admission on %s', async (_label, named) => {
+    const repo = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-start-point-'))));
+    git(repo, 'init', '-q', '--initial-branch=main');
     git(
       repo,
       ...['-c', 'user.name=Test', '-c', 'user.email=test@example.com'],
       ...['commit', '-q', '--allow-empty', '-m', 'a']
     );
-    git(root, 'clone', '-q', repo, clone);
-    git(clone, 'branch', 'only-here');
-    return { codebase: { ...REPO, default_cwd: repo } as Codebase, clone };
-  }
-
-  test.each([
-    ['a generated branch', {}],
-    ['a named branch', { branch: 'fix' }],
-  ])('that names no commit is refused before admission on %s', async (_label, named) => {
-    const { codebase, clone } = launchedFromClone();
+    const codebase = { ...REPO, default_cwd: repo } as Codebase;
     const lane = { kind: 'worktree' as const, ...named, fromBranch: 'missing' };
-    await expect(assertLaneStartable(lane, codebase, undefined, clone)).rejects.toMatchObject({
+    await expect(assertLaneStartable(lane, codebase, undefined)).rejects.toMatchObject({
       kind: 'start_commit_missing',
     });
-  });
-
-  test('that only the clone it launches from has is not refused', async () => {
-    const { codebase, clone } = launchedFromClone();
-    const lane = { kind: 'worktree' as const, fromBranch: 'only-here' };
-    await assertLaneStartable(lane, codebase, undefined, clone);
   });
 });
 
