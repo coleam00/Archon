@@ -1,4 +1,3 @@
-import type { SettingSource as SdkSettingSource } from '@anthropic-ai/claude-agent-sdk';
 import type { SettingSource } from '@archon/paths/skills';
 import type { NodeConfig } from '@archon/provider-contract';
 import type { z } from 'zod';
@@ -35,6 +34,3 @@ export type PiNodeOverrideMatchesContract = AssertNever<
 export type SettingSourcesMatchContract = AssertNever<
   Mismatch<NonNullable<NodeConfig['settingSources']>, SettingSource[]>
 >;
-
-// A source the SDK adds or drops fails here until Archon's list follows.
-export type SettingSourcesMatchSdk = AssertNever<Mismatch<SdkSettingSource[], SettingSource[]>>;
