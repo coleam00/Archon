@@ -4,6 +4,7 @@ import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeRouteId, type AttentionNoticeRoute } from '@archon/core/config';
 import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
+import type { AttentionOption } from '@archon/workflows/schemas/wait-node';
 import {
   isTerminalRunStatus,
   runAttention,
@@ -22,15 +23,29 @@ import {
 import type { ChatPluginState, ChatSupervisor } from './supervisor';
 import { chatRunOutcome, runTotalCostUsd } from './run-events';
 
+type NoticeOption = Extract<ChatAttentionNotice, { type: 'attention' }>['options'][number];
+
+/** An option's `value` is the workflow's own data; a plugin gets what it can show. */
+function noticeOption({ id, label, does }: AttentionOption): NoticeOption {
+  return {
+    id,
+    ...(label !== undefined ? { label } : {}),
+    ...(does !== undefined ? { does } : {}),
+  };
+}
+
 /**
- * A chat control sends an option with no text, and the reserved `other` option of a wait
- * declared with `other: true` is refused without text. So it is never offered as a
- * control: `cliAnswer` says how to answer it in words.
+ * The reserved option of a wait declared with `other: true` is refused without text. It goes
+ * in the notice's `other`, never in `options`, because a plugin may turn each of those into a
+ * control that sends no text. Without the flag, an option with that id is the author's own.
  */
 function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
   if (attention?.kind !== 'attention')
     throw new Error(`Run ${run.id} is no longer paused at an attention wait`);
+  const isOther = (option: AttentionOption): boolean =>
+    attention.other === true && option.id === OTHER_ATTENTION_OPTION.id;
+  const other = attention.options.find(isOther);
   return {
     type: 'attention',
     runId: run.id,
@@ -41,15 +56,8 @@ function waitNotice(run: WorkflowRun): ChatAttentionNotice {
     message: attention.message,
     cliAnswer: pauseAnswer(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
-    // An option's `value` is the workflow's own data; a plugin gets what it can show.
-    options: (attention.other === true
-      ? attention.options.filter(option => option.id !== OTHER_ATTENTION_OPTION.id)
-      : attention.options
-    ).map(({ id, label, does }) => ({
-      id,
-      ...(label !== undefined ? { label } : {}),
-      ...(does !== undefined ? { does } : {}),
-    })),
+    options: attention.options.filter(option => !isOther(option)).map(noticeOption),
+    ...(other !== undefined ? { other: noticeOption(other) } : {}),
     ...(attention.recommendation !== undefined ? { recommendation: attention.recommendation } : {}),
   };
 }
