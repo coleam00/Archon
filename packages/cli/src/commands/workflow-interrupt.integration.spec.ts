@@ -152,7 +152,7 @@ function readRuns(fixture: Fixture, workflow: string): RunRow[] | undefined {
     try {
       return database
         .query<RunRow, [string]>(
-          'SELECT id, status, item_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC'
+          'SELECT id, status, item_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC, rowid DESC'
         )
         .all(workflow);
     } catch {
