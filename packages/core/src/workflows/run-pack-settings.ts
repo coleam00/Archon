@@ -52,8 +52,8 @@ export interface RunPackSettingsView {
  * The pack settings a worktree run started from `cwd` would use, for the reads that report
  * them (`pack graph`, `validate`), with the workflows it would find: from the same base,
  * since a pack declares its settings there, or from the explicit `source` as a run copies it
- * (`explicitSourceRoots`). A folder project, or a directory in no repository, is read as it is. A base that cannot be composed
- * comes back as `refused`, with no fallback to the checkout.
+ * (`explicitSourceRoots`). A folder project, or a directory in no repository, is read as it is.
+ * A base that cannot be composed comes back as `refused`, with no fallback to the checkout.
  */
 export async function withRunPackSettings<T>(
   cwd: string,

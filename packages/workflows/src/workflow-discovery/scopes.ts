@@ -35,6 +35,7 @@ import {
   parsedWorkflowFile,
   type DirLoadResult,
   type PackLoad,
+  type PackWorkflowFile,
   type ParsedWorkflowFile,
   type ScopeFile,
   type WorkflowParseContext,
@@ -398,16 +399,13 @@ async function addSourcePack(
   }
   if (pack === null) return;
   getLog().debug({ pack: pack.name, packDir: pack.dir }, 'source_pack_folder_found');
-  const copy = context.roots.kind === 'live' ? context.roots.packCopy : undefined;
-  const rootFiles = copy === undefined ? [] : await rootFilesLeftOut(context, pack, copy);
-  if (rootFiles.length > 0) {
-    into.errors.push(...rootFiles);
+  const copied = await asRunCopies(context, pack);
+  if (copied.rootFiles.length > 0) {
+    into.errors.push(...copied.rootFiles);
     return;
   }
-  const leftOut = copy === undefined ? [] : await workflowsLeftOut(context, pack, copy);
-  const packaged: DirLoadResult = { workflows: new Map(), errors: [...leftOut] };
-  const read =
-    copy === undefined ? context : { ...context, files: packCopyView(context.files, copy) };
+  const packaged: DirLoadResult = { workflows: new Map(), errors: [...copied.workflows] };
+  const read = { ...context, files: copied.files };
   const files = await addPackToScope(read, packaged, new Set(), {
     name: pack.name,
     path: pack.dir,
@@ -416,18 +414,52 @@ async function addSourcePack(
       ? { published: await publishedIdentity(context, pack.owner, pack.name) }
       : {}),
   });
-  // As `plugin add` and an installed pack do, a declared entrypoint the pack layout does
-  // not load is an error, so local validation fails where installing would.
-  for (const [entry, path] of Object.entries(pack.entrypoints)) {
-    if (files.some(file => `${file.folder}/${file.filename}` === path)) continue;
-    if (leftOut.some(({ filename }) => filename === path)) continue;
-    packaged.errors.push({
+  packaged.errors.push(...entrypointErrors(pack, files, copied.workflows));
+  mergeScopeResults(into, packaged);
+}
+
+/**
+ * As `plugin add` and an installed pack do, a declared entrypoint the pack layout does not
+ * load is an error, so local validation fails where installing would. One `leftOut` already
+ * names is reported once.
+ */
+function entrypointErrors(
+  pack: SourcePackFolder,
+  files: readonly PackWorkflowFile[],
+  leftOut: readonly WorkflowLoadError[]
+): WorkflowLoadError[] {
+  const known = new Set([
+    ...files.map(file => `${file.folder}/${file.filename}`),
+    ...leftOut.map(({ filename }) => filename),
+  ]);
+  return Object.entries(pack.entrypoints)
+    .filter(([, path]) => !known.has(path))
+    .map(([entry, path]) => ({
       filename: path,
       error: `Entrypoint '${entry}' in ${PLUGIN_MANIFEST_FILE} names ${path}, which did not load as a workflow of pack '${pack.name}'.`,
       errorType: 'validation_error',
-    });
-  }
-  mergeScopeResults(into, packaged);
+    }));
+}
+
+/**
+ * The reads of the pack folder, as a run's copy of it when the roots carry one (`packCopy`),
+ * and the load errors of the pack's root files and workflows that copy leaves out.
+ */
+async function asRunCopies(
+  context: DiscoveryContext,
+  pack: SourcePackFolder
+): Promise<{
+  files: WorkflowFiles;
+  rootFiles: readonly WorkflowLoadError[];
+  workflows: readonly WorkflowLoadError[];
+}> {
+  const copy = context.roots.kind === 'live' ? context.roots.packCopy : undefined;
+  if (copy === undefined) return { files: context.files, rootFiles: [], workflows: [] };
+  return {
+    files: packCopyView(context.files, copy),
+    rootFiles: await rootFilesLeftOut(context, pack, copy),
+    workflows: await workflowsLeftOut(context, pack, copy),
+  };
 }
 
 /**
