@@ -156,6 +156,34 @@ const timeWait = {
   },
 };
 
+/** A wait of `kind` a host resumes at its deadline. */
+const hostedWait = (kind: string) => ({
+  owner: 'node',
+  nodeId: 'hold',
+  kind,
+  pauseId: 'hold-1',
+  waitingSince: '2026-08-28T10:00:00.000Z',
+  resumeAt: '2026-08-28T11:00:00.000Z',
+  ...(kind === 'event' ? { event: 'checks' } : {}),
+});
+
+/** A run paused at `hostedWait(kind)` that a host gave up on, at that wait unless `cursor` says. */
+function givenUp(kind: string, reason?: 'checkout_gone', cursor: Record<string, unknown> = {}) {
+  const pause = hostedWait(kind);
+  const { nodeId, resumeAt, pauseId } = pause;
+  return {
+    ...localOwner,
+    wait: pause,
+    continuation_given_up: {
+      ...(reason === undefined ? {} : { reason }),
+      at: '2026-08-28T11:05:00.000Z',
+      attempts: 3,
+      path: '/tmp/gone',
+      cursor: { kind: 'wait', nodeId, resumeAt, pauseId, ...cursor },
+    },
+  };
+}
+
 const wait = (runId: string, over: Record<string, unknown> = {}) =>
   waitForRunAttention({ ...store, subscribeAttention }, runId, {
     pollIntervalMs: 5,
@@ -617,6 +645,51 @@ describe('waitForRunAttention', () => {
       observedStatus: 'paused',
     });
     expect(mockWatchRunLiveOwner).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    ['its worktree was removed', 'checkout_gone'],
+    ['its source could not be read', undefined],
+  ] as const)('a run a host gave up on because %s', (_why, reason) => {
+    test.each(['time', 'event', 'quota'])(
+      'ends a wait on it, and one on its parent, at a %s wait',
+      async kind => {
+        putRun('parent', { status: 'paused', metadata: children('sub', 'r1') });
+        putRun('r1', {
+          status: 'paused',
+          parent_run_id: 'parent',
+          metadata: givenUp(kind, reason),
+        });
+        const needed = {
+          kind: 'attention',
+          attention: { kind: 'unreadable', reason: 'continuation_given_up', runId: 'r1' },
+        };
+
+        expect(await wait('r1', { deadlineMs: 60 })).toMatchObject(needed);
+        expect(await wait('parent', { deadlineMs: 60 })).toMatchObject(needed);
+      }
+    );
+  });
+
+  test.each(['time', 'event'])(
+    'a give-up at an earlier pause leaves a %s wait open: a host still resumes it',
+    async kind => {
+      putRun('r1', {
+        status: 'paused',
+        metadata: givenUp(kind, undefined, { pauseId: 'earlier-1' }),
+      });
+
+      expect(await wait('r1', { deadlineMs: 30 })).toMatchObject({ kind: 'deadline' });
+    }
+  );
+
+  test('a given-up run asked to stop waits for the process that records it cancelled', async () => {
+    putRun('r1', {
+      status: 'paused',
+      metadata: { ...givenUp('time', 'checkout_gone'), stop_requested: stopRequest },
+    });
+
+    expect(await wait('r1', { deadlineMs: 30 })).toMatchObject({ kind: 'deadline' });
   });
 
   test('a root pending row is intentionally ownerless', async () => {

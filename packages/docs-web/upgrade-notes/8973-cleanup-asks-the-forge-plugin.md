@@ -5,6 +5,12 @@ credential of the install, and no longer through `gh` and its login. A server th
 GitHub App starts to remove merged and old worktrees that it kept until now, possibly many in
 the first pass. The server's schedule makes that pass when it starts.
 
+`archon isolation cleanup --days <n>` (issue 8926) did not ask before, and now keeps worktrees
+that it used to remove: one with an open pull request, one whose lookup failed (every GitHub
+project without the plugin included), one with a commit newer than `<n>` days, and every one in
+a repository with no `origin` remote and no `worktree.remote` in its config. The output gives the
+reason for each.
+
 **How to see it.** `archon isolation list` shows the worktrees. `archon plugin list` shows
 whether the GitHub plugin is installed, and its version.
 

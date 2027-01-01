@@ -8,8 +8,9 @@
  * here signals a process; `workflow end-processes` does, for one run an operator names.
  *
  * A search reads the whole process table, so it runs when a run ends and in a waker's pass, and
- * leaves its answer in `ARCHON_HOME/leftover-processes.json`. Reading attention reads that file
- * and checks only the processes it lists.
+ * leaves its answer in `ARCHON_HOME/leftover-processes.json`. The attention list and the host's
+ * attention observer (`attention-observer.ts`), which wakes waiters when the answer changes, read
+ * that file and check only the processes it lists.
  *
  * Not covered: Windows, container runs, a program whose environment macOS hides, and a run
  * whose record was deleted.
@@ -253,11 +254,17 @@ export async function searchLeftoversIfDue(store: LeftoverStore): Promise<void> 
   await searchLeftovers(store);
 }
 
+/** What attention shows, with the identity of each process. */
+export interface StoredLeftovers extends LeftoverProcessRead {
+  left: readonly { run: WorkflowRun; processes: readonly ListedProcess[] }[];
+}
+
 /**
  * What attention shows: the listed processes that still run, by the run that left them, and why
- * the listing may be out of date. Never searches, and never throws.
+ * the listing may be out of date. Never searches, and never throws. A failure is returned and not
+ * logged: attention shows it, and the host's attention observer reads this every two seconds.
  */
-export async function readLeftovers(store: LeftoverStore): Promise<LeftoverProcessRead> {
+export async function readLeftovers(store: LeftoverStore): Promise<StoredLeftovers> {
   if (!processTableSupported) return { left: [] };
   try {
     const listing = await readListing();
@@ -273,7 +280,6 @@ export async function readLeftovers(store: LeftoverStore): Promise<LeftoverProce
       failure: listing.failure,
     };
   } catch (error) {
-    log.warn({ err: error }, 'leftover_processes.listing_unreadable');
     return { left: [], failure: { at: null, reason: (error as Error).message } };
   }
 }

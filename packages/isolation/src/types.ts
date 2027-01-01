@@ -11,6 +11,7 @@ import type { worktreeConfigSchema } from './worktree-config';
 import { isDeepStrictEqual } from 'node:util';
 import type { RepoPath, BranchName, WorktreeProject } from '@archon/git';
 import type { ExecutionContext } from '@archon/provider-contract';
+import type { ProjectCheckoutIdentity } from '@archon/paths';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type {
   OverlayMode,
@@ -38,8 +39,11 @@ interface IsolationRequestBase {
   /** Database ID for the codebase */
   codebaseId: string;
 
-  /** The project's name and recorded storage identity, which places its worktrees. */
-  project: WorktreeProject;
+  /**
+   * The project's name and recorded storage identity, which place its worktrees, and its
+   * remote, which helps tell a clone Archon made from a checkout registered by path.
+   */
+  project: WorktreeProject & Pick<ProjectCheckoutIdentity, 'repository_url'>;
 
   /**
    * Absolute, resolved filesystem path to a registered repository checkout.

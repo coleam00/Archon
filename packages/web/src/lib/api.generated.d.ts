@@ -12671,10 +12671,20 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
-       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @description Why the run cannot be resumed. Every read says what the run's record alone refuses: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). `GET /api/workflows/runs/{runId}` gives a failed run the answer of `failed.resumeRefusal` on its attention item, which also covers a checkout that is gone and a resume that would only fail again; a list does not read that. Null when nothing read refuses one; a resume still checks the run's status, owner, waits and source.
        * @enum {string|null}
        */
-      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      resume_refusal:
+        | 'files_retired'
+        | 'source_unavailable'
+        | 'no_checkout'
+        | 'checkout_released'
+        | 'checkout_missing'
+        | 'budget_refused'
+        | 'max_iterations'
+        | 'child_limit'
+        | 'child_cancelled'
+        | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
       /**
@@ -13695,6 +13705,7 @@ export interface components {
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
+          | 'child_cancelled'
           | null;
         childLimits?: {
           workflow: string;
@@ -13852,6 +13863,7 @@ export interface components {
           | 'budget_refused'
           | 'max_iterations'
           | 'child_limit'
+          | 'child_cancelled'
           | null;
         childLimits?: {
           workflow: string;
@@ -15475,6 +15487,7 @@ export interface components {
         id: string;
         name: string;
       };
+      keptCheckout?: string;
     };
     ProjectRemoveInput: {
       project: string;
@@ -26478,10 +26491,20 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
-       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @description Why the run cannot be resumed. Every read says what the run's record alone refuses: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). `GET /api/workflows/runs/{runId}` gives a failed run the answer of `failed.resumeRefusal` on its attention item, which also covers a checkout that is gone and a resume that would only fail again; a list does not read that. Null when nothing read refuses one; a resume still checks the run's status, owner, waits and source.
        * @enum {string|null}
        */
-      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      resume_refusal:
+        | 'files_retired'
+        | 'source_unavailable'
+        | 'no_checkout'
+        | 'checkout_released'
+        | 'checkout_missing'
+        | 'budget_refused'
+        | 'max_iterations'
+        | 'child_limit'
+        | 'child_cancelled'
+        | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
       /**
@@ -26633,10 +26656,20 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
-       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @description Why the run cannot be resumed. Every read says what the run's record alone refuses: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). `GET /api/workflows/runs/{runId}` gives a failed run the answer of `failed.resumeRefusal` on its attention item, which also covers a checkout that is gone and a resume that would only fail again; a list does not read that. Null when nothing read refuses one; a resume still checks the run's status, owner, waits and source.
        * @enum {string|null}
        */
-      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      resume_refusal:
+        | 'files_retired'
+        | 'source_unavailable'
+        | 'no_checkout'
+        | 'checkout_released'
+        | 'checkout_missing'
+        | 'budget_refused'
+        | 'max_iterations'
+        | 'child_limit'
+        | 'child_cancelled'
+        | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
     };
@@ -27617,10 +27650,20 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
-       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @description Why the run cannot be resumed. Every read says what the run's record alone refuses: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). `GET /api/workflows/runs/{runId}` gives a failed run the answer of `failed.resumeRefusal` on its attention item, which also covers a checkout that is gone and a resume that would only fail again; a list does not read that. Null when nothing read refuses one; a resume still checks the run's status, owner, waits and source.
        * @enum {string|null}
        */
-      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      resume_refusal:
+        | 'files_retired'
+        | 'source_unavailable'
+        | 'no_checkout'
+        | 'checkout_released'
+        | 'checkout_missing'
+        | 'budget_refused'
+        | 'max_iterations'
+        | 'child_limit'
+        | 'child_cancelled'
+        | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
     };

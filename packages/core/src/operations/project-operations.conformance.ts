@@ -285,7 +285,7 @@ export function projectConformance(host: ConformanceHost): void {
       });
       expect(await call('projectRemove', { project: key })).toEqual({
         ok: true,
-        result: { removed: renamed },
+        result: { removed: renamed, keptCheckout: project.default_cwd },
       });
     });
 
@@ -507,11 +507,14 @@ export function projectConformance(host: ConformanceHost): void {
       expect((await getCodebase(project.id))?.storage_key).toBe(project.storage_key);
     });
 
-    test('a project is removed and named, and is then unknown', async () => {
+    test('a project is removed and named with the checkout it leaves, and is then unknown', async () => {
       const project = await registered('repo');
       expect(await call('projectRemove', { project: project.id, force: true })).toEqual({
         ok: true,
-        result: { removed: { id: project.id, name: project.name } },
+        result: {
+          removed: { id: project.id, name: project.name },
+          keptCheckout: project.default_cwd,
+        },
       });
       expect(await call('projectRemove', { project: project.id })).toEqual(
         refused('unknown_project')

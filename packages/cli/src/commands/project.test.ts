@@ -410,7 +410,11 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       const removed = await cli('project', 'remove', '--project', id, '--force');
       expect(removed).toEqual({
         status: 0,
-        body: { ok: true, removed: { id, name: expect.any(String) } },
+        body: {
+          ok: true,
+          removed: { id, name: expect.any(String) },
+          keptCheckout: (added.body as { project: { path: string } }).project.path,
+        },
       });
       expect(remove.mock.calls.map(([, options]) => options)).toEqual([
         { force: false },

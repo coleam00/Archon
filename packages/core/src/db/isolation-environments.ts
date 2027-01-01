@@ -55,7 +55,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * (container `destroy()`) still throws loudly when the resulting object lacks the
  * fields it needs. The same boundary hydrates `created_at`: SQLite stores it as
  * zone-less UTC TEXT that JavaScript parses as LOCAL time, so staleness math like
- * cleanup's `isEnvironmentStale` shifts every environment's computed age by the
+ * cleanup's `judgeStaleness` shifts every environment's computed age by the
  * host's UTC offset (older-looking east of UTC, younger west) without
  * re-anchoring. Mirrors `normalizeWorkflowRun` in workflows.ts.
  */

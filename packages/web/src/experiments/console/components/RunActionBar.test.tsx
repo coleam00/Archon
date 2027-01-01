@@ -237,14 +237,14 @@ test.each([
   }
 );
 
-// The server derives `resume_refusal` from the run's record by the rule the resume route reads.
 test.each([
-  ['refuses a resume', 'source_unavailable', false],
-  ['refuses a resume', 'no_checkout', false],
-  ['allows a resume', null, true],
+  ['source_unavailable', false],
+  ['no_checkout', false],
+  ['child_cancelled', false],
+  [null, true],
 ] as const)(
-  'a failed run whose record %s (%s) offers Re-run, and Resume only when allowed',
-  (_, refusal, resume) => {
+  'a failed run with resume refusal %s offers Re-run, and Resume only without one',
+  (refusal, resume) => {
     const run = toDetailRun(
       detailRun({
         id: 'failed-run',

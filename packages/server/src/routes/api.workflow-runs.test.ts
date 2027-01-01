@@ -1,5 +1,6 @@
 import {
   mockGetWorkflowRun,
+  mockGetWorkflowRunsByIds,
   mockListWorkflowRuns,
   mockListOpenRunCandidates,
   mockGetHoldingItemEnd,
@@ -284,6 +285,35 @@ describe('workflow run API wait metadata', () => {
       ...open,
       withdrawCommand: 'archon start withdraw --start queued-1',
     });
+  });
+
+  test('the detail of a failed run says a resume fails again on its cancelled sub-run', async () => {
+    const run = { ...MOCK_FAILED_RUN, working_path: '/work/run' };
+    const child = { ...MOCK_FAILED_RUN, id: 'kid-1', status: 'cancelled' as const };
+    const start = startNodeExecution({
+      runId: run.id,
+      path: 'hand-off',
+      node: { id: 'hand-off', kind: 'workflow', workflow: 'kid' },
+      invocation: newNodeInvocation(),
+    });
+    const end = finishNodeExecution(
+      start,
+      { status: 'failed', error: 'was cancelled', failureKind: 'cancelled' },
+      { diagnostics: { childUsage: [{ childRunId: child.id }] } }
+    );
+    const failure = {
+      ...serializeNodeStateRecord(end),
+      id: 'evt-1',
+      created_at: '2026-11-25T00:00:00Z',
+      step_index: 0,
+    };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    mockListWorkflowEvents.mockImplementationOnce(async () => [failure]);
+    mockGetWorkflowRunsByIds.mockImplementationOnce(async () => [child]);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.resume_refusal).toBe('child_cancelled');
   });
 
   test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {

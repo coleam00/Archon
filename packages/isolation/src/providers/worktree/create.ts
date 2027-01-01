@@ -25,7 +25,7 @@ import {
   toWorktreePath,
 } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
-import { isInsideArchonWorkspaces } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { validateWorktreeConfig } from '../../worktree-config';
 import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
@@ -235,7 +235,8 @@ async function createWorktree(
   });
 
   // First: `workflow status` shows only a run's latest notice, and this one can wait.
-  if (!existingBranch) warnings.unshift(...(await localWorkWarnings(repoPath)));
+  if (!existingBranch && isManagedClone(request))
+    warnings.unshift(...(await localWorkWarnings(repoPath)));
   // Last, for the same reason: this one needs action.
   const lockWarning = await releaseSetupLock(repoPath, worktreePath);
   if (lockWarning) warnings.push(lockWarning);
@@ -619,7 +620,7 @@ async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
   remote: WorktreeStart,
-  request: Pick<IsolationRequest, 'remoteEnv'>,
+  request: IsolationRequest,
   /** The setting that named the base when the definitions were read with these inputs. */
   source: BaseBranchSource | undefined
 ): Promise<string> {
@@ -640,6 +641,11 @@ async function ensureStartCommit(
   );
 }
 
+/** Whether the worktree is cut from the clone Archon made for the project. */
+function isManagedClone({ project, canonicalRepoPath }: IsolationRequest): boolean {
+  return managedCheckoutPath({ ...project, default_cwd: canonicalRepoPath }) !== null;
+}
+
 /**
  * Fetch the base branch before creating a new worktree, so new work starts from the
  * latest code on the base branch. The worktree is cut from `<remote>/<branch>`.
@@ -657,18 +663,18 @@ async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   base: { branch: string; source: BaseBranchSource | undefined } | undefined,
   remote: string,
-  { remoteEnv }: Pick<IsolationRequest, 'remoteEnv'>
+  request: IsolationRequest
 ): Promise<string> {
   try {
     getLog().debug(
       { repoPath, branch: base?.branch ?? 'auto-detect', remote },
       'workspace_sync_starting'
     );
-    // A clone Archon manages follows its base while it holds no work of its own. A locally
-    // registered repository is the operator's checkout: it is only fetched, never moved.
+    // A clone Archon manages follows its base while it holds no work of its own. A repository
+    // registered by path is the operator's checkout: it is only fetched, never moved.
     const named = base ? toBranchName(base.branch) : undefined;
-    const options = { remote, env: remoteEnv };
-    const branch = isInsideArchonWorkspaces(repoPath)
+    const options = { remote, env: request.remoteEnv };
+    const branch = isManagedClone(request)
       ? (await syncWorkspace(repoPath, named, options)).branch
       : await fetchBaseBranch(repoPath, named, options);
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');

@@ -34,6 +34,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -142,7 +143,7 @@ describe('missing registered project directory', () => {
       const error = await provider
         .create({
           codebaseId: 'cb-missing',
-          project: { name: CODEBASE_NAME, storage_key: null },
+          project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'issue',
           identifier: '1778',
@@ -167,7 +168,7 @@ describe('missing registered project directory', () => {
     const error = await provider
       .create({
         codebaseId: 'cb-missing',
-        project: { name: CODEBASE_NAME, storage_key: null },
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(repoPath),
         workflowType: 'issue',
         identifier: '1778',
@@ -234,7 +235,7 @@ describe('WorktreeProvider against real git', () => {
 
   let templateRepo: string;
 
-  /** A clone under the Archon workspaces, and the remote it was made from. */
+  /** The clone Archon keeps of the project, and the remote it was made from. */
   const managedClone = async (): Promise<{ remote: string; clone: string }> => {
     const remote = join(root, 'remote');
     await cp(templateRepo, remote, { recursive: true });
@@ -278,7 +279,7 @@ describe('WorktreeProvider against real git', () => {
     provider = new WorktreeProvider();
     request = {
       codebaseId: 'cb-1',
-      project: { name: CODEBASE_NAME, storage_key: null },
+      project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repoPath),
       workflowType: 'task',
       identifier: 'login',
@@ -1094,7 +1095,7 @@ describe('WorktreeProvider against real git', () => {
       const cut = (identifier: string, token: string, base: object, branch?: string) =>
         provider.create({
           codebaseId: request.codebaseId,
-          project: { name: CODEBASE_NAME, storage_key: null },
+          project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'task',
           identifier,
@@ -1143,7 +1144,7 @@ describe('WorktreeProvider against real git', () => {
     const cut = (extra: Partial<TaskIsolationRequest> = {}) =>
       provider.create({
         codebaseId: request.codebaseId,
-        project: { name: CODEBASE_NAME, storage_key: null },
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(clone),
         workflowType: 'task',
         identifier: 'cut',
@@ -1233,8 +1234,35 @@ describe('WorktreeProvider against real git', () => {
     });
   });
 
+  test('a repository registered in place inside the workspaces is never moved or called a clone', async () => {
+    const { remote, clone } = await managedClone();
+    const inPlace = join(root, 'archon-home', 'workspaces', 'mine', 'repo');
+    await mkdir(join(inPlace, '..'), { recursive: true });
+    await rename(clone, inPlace);
+    const before = await git(inPlace, 'rev-parse', 'HEAD');
+    await git(remote, 'commit', '-q', '--allow-empty', '-m', 'remote advance');
+    const cut = (identifier: string) =>
+      provider.create({
+        codebaseId: request.codebaseId,
+        project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
+        canonicalRepoPath: toRepoPath(inPlace),
+        workflowType: 'task',
+        identifier,
+        baseBranch: toBranchName('main'),
+      });
+
+    const env = await cut('behind');
+    expect(await git(env.workingPath, 'rev-parse', 'HEAD')).toBe(
+      await git(remote, 'rev-parse', 'HEAD')
+    );
+    expect(await git(inPlace, 'rev-parse', 'HEAD')).toBe(before);
+
+    await git(inPlace, 'commit', '-q', '--allow-empty', '-m', 'unpushed');
+    expect((await cut('ahead')).warnings).toBeUndefined();
+  });
+
   test('two creates on one managed clone at the same moment both get a worktree', async () => {
-    // A clone under the Archon workspaces is fast-forwarded to its base before each cut, so
+    // A clone Archon manages is fast-forwarded to its base before each cut, so
     // the two creates take the clone's index lock together. Git checks ownership, as on
     // Windows, so each new worktree's grant is also written to the one global config.
     const { remote, clone } = await managedClone();
@@ -1249,7 +1277,7 @@ describe('WorktreeProvider against real git', () => {
           ['1', '2'].map(n =>
             provider.create({
               codebaseId: request.codebaseId,
-              project: { name: CODEBASE_NAME, storage_key: null },
+              project: { name: CODEBASE_NAME, storage_key: null, repository_url: null },
               canonicalRepoPath: toRepoPath(clone),
               workflowType: 'issue',
               identifier: `${String(round)}${n}`,

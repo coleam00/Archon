@@ -181,7 +181,7 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
     ];
     const request = {
       codebaseId: project.id,
-      project: { name: project.name, storage_key: null },
+      project: { name: project.name, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(currentPath),
       workflowType: 'task' as const,
       identifier: 'live',

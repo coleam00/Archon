@@ -237,8 +237,9 @@ archon isolation complete --branch fix/login  # one branch, with its local branc
 ```
 
 - **Both cleanups remove at once, without a preview.** They keep changed and new files, commits that exist nowhere else, and a checkout that a live or paused run needs. Files that git ignores go with the worktree.
-- **An open pull request keeps its worktree** from the server's schedule, `--merged` and `isolation complete`. They ask the [forge plugin](/reference/forge/) that serves the host, with the credential of the install. `--days` does not look at pull requests.
+- **An open pull request keeps its worktree** from the server's schedule, `--merged`, `--days` and `isolation complete`. They ask the [forge plugin](/reference/forge/) that serves the host, with the credential of the install.
 - When the lookup fails, they keep the worktree and say why; the schedule says it in the server's log. A GitHub project without the GitHub plugin is kept too. On another host that no plugin serves, only Git is asked, so an open pull request there keeps nothing.
+- **For `--days <n>`, unused means** that the worktree is at least `<n>` days old and had no commit and no conversation in the last `<n>` days.
 - A squash merge is recognised by its pull request, when the plugin can say which pull requests contain a commit. An older plugin cannot: then only Git proves a merge, and an open pull request is found only by the name of the branch. The reason names the update.
 - Cleanup can remove a failed run's worktree. That run can no longer be resumed; `archon workflow restart --run <run-id>` starts it again in a new one.
 - **`isolation complete --force` can delete the only copy of your commits**, because it skips the checks.

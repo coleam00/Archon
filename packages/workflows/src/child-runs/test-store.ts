@@ -10,7 +10,7 @@ import {
   CheckoutHeldError,
   cancellationApplies,
   cancellationMetadata,
-  FAN_OUT_CANCEL_REASONS,
+  isRecoverableFanOutCancel,
   runEndUsageWrite,
   runStopRequestWrite,
   sitsAtConsumableWait,
@@ -186,8 +186,7 @@ export class InMemoryStore {
 
   recoverCancelledFanOutRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
-    const reason = r?.metadata[CANCELLED_REASON_METADATA_KEY];
-    if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
+    if (!r || !isRecoverableFanOutCancel(r)) {
       throw new WorkflowRunStateError(id, `run ${id} is not recoverable`);
     }
     return resumeRun(r, event => this.events.push(event));
