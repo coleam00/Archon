@@ -105,6 +105,7 @@ export function detailRun(over: Partial<DetailRun> = {}): DetailRun {
     current_item: null,
     repair: null,
     refused_resume: null,
+    failure_closed: null,
     attention_items: [],
     nodes: [],
     known_paths: [],

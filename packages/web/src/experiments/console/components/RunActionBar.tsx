@@ -37,7 +37,9 @@ interface RunActionBarProps {
  *               there a Resume while something does the run's work again (`repair`): a run that
  *               supersedes it, or an open restart of it or of a run of the same failure. The bar
  *               names that run or restart, with the command to withdraw a restart that waits.
- *               Resume returns once that run fails or is cancelled, or the restart is withdrawn
+ *               Resume returns once that run fails or is cancelled, or the restart is withdrawn.
+ *               Once nothing is left to do for the failure (`failureClosed`), the bar says so in
+ *               the server's words and has no Resume
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  * A paused run with no action left keeps the bar while it has a message: a cancel's answer
@@ -53,12 +55,14 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.
   const canResume = offersResume(run) && resumeRefused?.closed !== true;
+  // The lines of a run that cannot be resumed already say when its failure is closed.
+  const said = run.refusedResume?.lines ?? (run.failureClosed ? [run.failureClosed] : []);
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-      {run.refusedResume ? (
+      {said.length > 0 ? (
         <div className="mb-2.75">
-          <TextLines lines={run.refusedResume.lines} />
+          <TextLines lines={said} />
         </div>
       ) : null}
       <RepairNote run={run} />
@@ -121,7 +125,7 @@ function PauseAction({
 
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' && run.resumeRefusal === null && !run.repair) ||
+    (run.status === 'failed' && run.resumeRefusal === null && !run.repair && !run.failureClosed) ||
     run.attention?.kind === 'usage_limit'
   );
 }

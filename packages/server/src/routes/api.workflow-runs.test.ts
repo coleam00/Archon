@@ -15,6 +15,7 @@ import {
   mockObserveRunOwner,
   mockOpenRestarts,
   mockRunsUnderRepair,
+  mockReadFailureCarrier,
   mockGetCodebase,
   mockArchonHome,
   type MockWorkflowRun,
@@ -32,6 +33,7 @@ import {
   RUN_GRAPH_METADATA_KEY,
   terminalRecordSchema,
 } from '@archon/workflows/schemas/terminal-record';
+import { FAILURE_CLOSED_TEXT } from '@archon/workflows/run-failed-text';
 import { buildTerminalRecord, observeRunArtifacts } from '@archon/workflows/terminal-record';
 import { fanOutOutcome as fanOutOutcomeOf } from '@archon/workflows/schemas/fan-out-outcome';
 import {
@@ -404,6 +406,32 @@ describe('workflow run API wait metadata', () => {
       of,
       restart: { ...restart, withdrawCommand: 'archon start withdraw --start s' },
     });
+  });
+
+  test('the detail says when nothing is left to do for a run that could be resumed, and not while a later run of its work failed', async () => {
+    const detailOf = async (metadata: Record<string, unknown>) => {
+      const run = { ...MOCK_FAILED_RUN, working_path: tmpdir(), metadata };
+      const later = { ...MOCK_FAILED_RUN, id: 'run-10' };
+      mockGetWorkflowRun.mockImplementation(
+        async id => [run, later].find(one => one.id === id) ?? null
+      );
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      return workflowRunDetailSchema.parse(await response.json()).run;
+    };
+    const resumable = { resume_refusal: null, refused_resume: null };
+    const ended = { run_failed: false };
+    try {
+      expect(await detailOf({})).toMatchObject({ ...resumable, failure_closed: null });
+      expect(await detailOf(ended)).toMatchObject({
+        ...resumable,
+        failure_closed: FAILURE_CLOSED_TEXT,
+      });
+      mockReadFailureCarrier.mockImplementationOnce(async () => 'run-10');
+      expect(await detailOf(ended)).toMatchObject({ ...resumable, failure_closed: null });
+    } finally {
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
   });
 
   test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {

@@ -191,8 +191,10 @@ export type FailedRunWay =
   | { way: 'sub_run'; parentRunId: string | null }
   /** Something does its work again now. */
   | { way: 'repaired'; repair: RunRepair }
-  /** Its failure ended, or its item is done. */
+  /** Nothing is left to do: its work was done later, a person closed it, or its item is done. */
   | { way: 'closed' }
+  /** Run `runId` did its work again and failed too, so what is left is that run's. */
+  | { way: 'carried_on'; runId: string }
   /** `separate` as `failedRunAdvice` takes it. */
   | { way: 'start_again'; restart: RestartFrom; separate: boolean };
 
@@ -203,6 +205,10 @@ export interface FailedRunWayOn {
   repair: RunRepair | null;
   on: FailedRunWay;
 }
+
+/** What a failed run says once nothing is left to do for it. */
+export const FAILURE_CLOSED_TEXT =
+  'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done';
 
 /** What does the work of failed run `runId` again. */
 function repairLine(runId: string, repair: RunRepair): string {
@@ -248,9 +254,14 @@ export function failedRunWayOnLines(
     case 'repaired':
       return page ? why : [...why, repairLine(runId, on.repair)];
     case 'closed':
+      return [...why, FAILURE_CLOSED_TEXT];
+    case 'carried_on':
       return [
         ...why,
-        'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
+        ...waysToClear([
+          `go on from run ${on.runId}, which did its work again and failed too: ${command(`get ${on.runId}`)}`,
+          ...(resume.resumeRefusal === null ? [resumeText(runId, resume, 'this run')] : []),
+        ]),
       ];
     case 'start_again':
       return failedRunAdvice(runId, resume, on.restart, page ? [] : [abandonFailedText(runId)], {

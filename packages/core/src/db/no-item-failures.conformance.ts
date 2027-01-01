@@ -19,11 +19,12 @@ import {
   readItemStopped,
   type ContinuationMode,
 } from '@archon/workflows/schemas/run-metadata';
+import { FAILURE_CLOSED_TEXT } from '@archon/workflows/run-failed-text';
 import { runFailedItems } from '@archon/workflows/queue-items-without-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { watchSource } from '../operations/attention-queue';
 import { deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
-import { listed as listedOnItem, prepareRestart } from './item-failures.conformance';
+import { listed as listedOnItem, prepareRestart, saidBy } from './item-failures.conformance';
 import { acceptRestart, refuseRestart } from './refused-restart-stops.conformance';
 
 type AttentionScope = Parameters<typeof runFailedItems>[1];
@@ -288,6 +289,49 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
     }
   );
 
+  withHarness(
+    'a failed run is closed once its work completed, and not when a later run of it failed or was cancelled',
+    async harness => {
+      const { store } = harness;
+      const supersede = (of: string) => continueRun(harness, of, CONTINUATION_MODES.supersede);
+      const expectClosed = async (runId: string): Promise<void> => {
+        const { way, closed } = await saidBy(harness, runId);
+        expect({ way, closed }).toEqual({ way: { way: 'closed' }, closed: FAILURE_CLOSED_TEXT });
+      };
+      const expectCarriedOn = async (runId: string, by: string): Promise<void> => {
+        const { way, closed } = await saidBy(harness, runId);
+        expect({ way, closed }).toEqual({ way: { way: 'carried_on', runId: by }, closed: null });
+      };
+      for (const again of [supersede, (of: string) => restart(harness, of)]) {
+        const failed = await fail(harness, await start(harness));
+        await store.cancelWorkflowRun(await again(failed));
+        const { way, closed } = await saidBy(harness, failed);
+        expect({ way: way?.way, closed }).toEqual({ way: 'start_again', closed: null });
+        const second = await fail(harness, await again(failed));
+        await expectCarriedOn(failed, second);
+        await complete(harness, await again(second));
+        await expectClosed(failed);
+      }
+
+      // An unknown outcome stays open after a later run did the work, so that run decides.
+      const unsure = await fail(harness, await start(harness));
+      const unknown = await supersede(unsure);
+      await store.claimPendingWorkflowRun(unknown);
+      await store.failWorkflowRun(unknown, 'timed out', { exitReason: 'outcome_unknown' });
+      await expectCarriedOn(unsure, unknown);
+      await complete(harness, await supersede(unknown));
+      expect(await ended(harness, unknown)).toBe(false);
+      await expectClosed(unsure);
+
+      // A person who abandons the later run closes the failure.
+      const left = await fail(harness, await start(harness));
+      const later = await fail(harness, await supersede(left));
+      await expectCarriedOn(left, later);
+      await store.cancelWorkflowRun(later);
+      await expectClosed(left);
+    }
+  );
+
   withHarness('runs on two items that supersede one failed run are two failures', async harness => {
     const { store } = harness;
     /** A failed run on no item, and a pending run on each of two items that supersedes it. */
@@ -310,6 +354,8 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
     expect(await ended(harness, completes.failed)).toBe(true);
     expect(await ended(harness, completes.b.id)).toBe(false);
     await expectListed(completes.b);
+    // Its work is done, though the run on the other item still failed.
+    expect((await saidBy(harness, completes.failed)).way).toEqual({ way: 'closed' });
     await complete(harness, await restart(harness, completes.b.id, completes.b.item));
     expect(await ended(harness, completes.b.id)).toBe(true);
     expect(await listedOnItem(harness, completes.b.item)).toEqual([]);

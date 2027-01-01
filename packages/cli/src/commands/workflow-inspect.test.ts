@@ -1630,6 +1630,22 @@ describe('workflow get', () => {
     ).toEqual(['  Next:', `    ${line}`]);
   });
 
+  it('names the later run under Next when that one did the work again and failed too', async () => {
+    const host = createTestWorkflowHost();
+    host.deps.store.readFailureCarrier = async () => 'run-later';
+    host.deps.store.getWorkflowRunForAttention = async () => ({
+      ...mockWorkflowRun,
+      id: 'run-later',
+      status: 'failed',
+    });
+    const metadata = { [RUN_FAILED_METADATA_KEY]: false };
+    expect(await next({ status: 'failed', metadata, working_path: tmpdir() }, host)).toEqual([
+      '  Next:',
+      '    to clear this, go on from run run-later, which did its work again and failed too: archon workflow get run-later',
+      expect.stringMatching(/^    or .*archon workflow resume --run run-next$/),
+    ]);
+  });
+
   const stops: [string, WorkflowRun['status'], Record<string, unknown>, string | null][] = [
     [
       'names an interrupt by the operator',

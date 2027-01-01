@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import {
+  FAILURE_CLOSED_TEXT,
   failedRunWayOnLines,
   type FailedResume,
   type FailedRunWay,
@@ -19,7 +20,8 @@ import { isSubrun, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { isOutcomeUnknownRun } from './unknown-outcome';
 
-export type FailedRunWayOnStore = RunFailureVisibilityStore & Pick<IWorkflowStore, 'readRunRepair'>;
+export type FailedRunWayOnStore = RunFailureVisibilityStore &
+  Pick<IWorkflowStore, 'readRunRepair' | 'readFailureCarrier'>;
 
 /** The way on for failed run `run`, whose `resume` is `readFailedResume`'s; null for any other run. */
 export async function readFailedRunWayOn(
@@ -41,8 +43,23 @@ async function wayOf(
   if (isOutcomeUnknownRun(run)) return { way: 'unknown_outcome' };
   if (isSubrun(run)) return { way: 'sub_run', parentRunId: run.parent_run_id };
   if (repair !== null) return { way: 'repaired', repair };
-  if (runFailureEnded(run) || (await isRunFailureHidden(store, run))) return { way: 'closed' };
-  return { way: 'start_again', restart: restartFrom(run), separate: run.item_id === null };
+  if (await isRunFailureHidden(store, run)) return { way: 'closed' };
+  if (!runFailureEnded(run))
+    return { way: 'start_again', restart: restartFrom(run), separate: run.item_id === null };
+  // A later run of the same work ends this failure also when it fails, and then work is left.
+  const carrier = await store.readFailureCarrier(run.id);
+  return carrier === null || (await hasNothingLeft(store, carrier))
+    ? { way: 'closed' }
+    : { way: 'carried_on', runId: carrier };
+}
+
+/** Whether failed run `runId` is gone, or its item needs nothing more, so attention lists it no more. */
+async function hasNothingLeft(store: FailedRunWayOnStore, runId: string): Promise<boolean> {
+  const run = await store.getWorkflowRunForAttention(runId);
+  if (run === null) return true;
+  // Attention lists a row it cannot read, and an unknown outcome, whatever the item says.
+  if ('type' in run || isOutcomeUnknownRun(run)) return false;
+  return isRunFailureHidden(store, run);
 }
 
 export const refusedResumeSchema = z.object({
@@ -66,3 +83,7 @@ export function refusedResume(
     restartable: on.way === 'start_again' && on.restart === 'record',
   };
 }
+
+/** That nothing is left to do for a failed run, resumable or not; null while something is. */
+export const failureClosed = (wayOn: FailedRunWayOn | null): string | null =>
+  wayOn?.on.way === 'closed' ? FAILURE_CLOSED_TEXT : null;

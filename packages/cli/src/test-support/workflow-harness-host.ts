@@ -136,6 +136,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.readCheckoutRefusal = async () => undefined;
   // Nothing does a failed run's work again.
   host.deps.store.readRunRepair = async () => null;
+  // Nor did a later run of the same work fail.
+  host.deps.store.readFailureCarrier = async () => null;
   // No run here is in a registered project, so what it needs names none.
   host.deps.store.getProjectIdentity = async () => null;
   // No start is queued, so an id with no run names nothing (`queueStart` queues one).

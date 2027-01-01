@@ -85,6 +85,7 @@ export type WorkflowStoreReadMethod =
   | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'
   | 'readCheckoutRefusal'
+  | 'readFailureCarrier'
   | 'readItemStartLimits'
   | 'readRunRepair'
   | 'readWorkflowEventsAfter'

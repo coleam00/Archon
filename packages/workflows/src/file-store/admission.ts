@@ -275,6 +275,8 @@ export function createFileAdmissionStore(
     refusedStartStanding: async () => null,
     // The lists of this store hold no failure back.
     readRunRepair: async () => null,
+    // Nor does this store end a failure for a later run of the same work.
+    readFailureCarrier: async () => null,
     countItemStartReceipts: async () => {
       throw new FileStoreUnsupportedError('items');
     },

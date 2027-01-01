@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  failureClosed,
   readFailedRunWayOn,
   refusedResume,
   type FailedRunWayOnStore,
   type RefusedResume,
 } from './failed-run-way-on';
-import { abandonFailedText, failedRunAdvice, failedRunWayOnLines } from './run-failed-text';
+import {
+  abandonFailedText,
+  FAILURE_CLOSED_TEXT,
+  failedRunAdvice,
+  failedRunWayOnLines,
+} from './run-failed-text';
 import type { FailedResume } from './run-failed-text';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import type { RunRepair } from './schemas/start-acceptance';
@@ -20,13 +26,19 @@ const merge = {
   via: 'engine' as const,
   fromRun: null,
 };
-const storeWith = (merged: boolean, repair: RunRepair | null): FailedRunWayOnStore => ({
+const storeWith = ({
+  merged = false,
+  repair = null,
+  carrier = null,
+}: Omit<Case, 'resume'>): FailedRunWayOnStore => ({
   readRunRepair: async () => repair,
-  getItemMerge: async () => (merged ? merge : null),
+  readFailureCarrier: async () => carrier?.id ?? null,
+  // The item that merged is `item-1`.
+  getItemMerge: async id => (merged && id === 'item-1' ? merge : null),
   getHoldingItemEnd: async () => null,
   listItemLinks: async () => [],
   listItemStarts: async () => [],
-  getWorkflowRunForAttention: async () => null,
+  getWorkflowRunForAttention: async id => (id === carrier?.id ? carrier : null),
 });
 
 const failedRun = (over: Partial<WorkflowRun> = {}): WorkflowRun => ({
@@ -63,12 +75,13 @@ interface Case {
   resume?: FailedResume;
   merged?: boolean;
   repair?: RunRepair | null;
+  /** The later run of the same failure that failed too. */
+  carrier?: WorkflowRun | null;
 }
 const wayOnOf = (
   run: WorkflowRun,
-  { resume = iterations, merged = false, repair = null }: Case = {}
-): ReturnType<typeof readFailedRunWayOn> =>
-  readFailedRunWayOn(storeWith(merged, repair), run, resume);
+  { resume = iterations, ...store }: Case = {}
+): ReturnType<typeof readFailedRunWayOn> => readFailedRunWayOn(storeWith(store), run, resume);
 /** What the console's page says. */
 const read = async (run: WorkflowRun, about?: Case): Promise<RefusedResume | null> =>
   refusedResume(run.id, await wayOnOf(run, about), { page: true });
@@ -264,6 +277,35 @@ describe('what a failed run says where the console shows nothing beside it', () 
     expect(await whole(failedRun(), { resume, merged: true })).toEqual([
       'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
     ]);
+  });
+
+  test('one whose later run failed too names that run, and its own resume when it has one', async () => {
+    const run = failedRun({ metadata: { [RUN_FAILED_METADATA_KEY]: false } });
+    const carrier = failedRun({ id: 'run-10' });
+    const later =
+      'to clear this, go on from run run-10, which did its work again and failed too: archon workflow get run-10';
+    expect(await whole(run, { carrier })).toEqual([WHY, later]);
+    expect(await read(run, { carrier })).toEqual({ lines: [WHY, later], restartable: false });
+    const lines = await whole(run, { carrier, resume: resumable });
+    expect(lines).toEqual([later, expect.stringMatching(/^or fix .*, then resume this run; /)]);
+    expect(lines[1]).toEndWith(RESUME);
+  });
+
+  test('a failure is closed only when nothing is left, also for a run that can be resumed', async () => {
+    const closed = async (run: WorkflowRun, about?: Case): Promise<string | null> =>
+      failureClosed(await wayOnOf(run, { resume: resumable, ...about }));
+    const metadata = { [RUN_FAILED_METADATA_KEY]: false };
+    const carrier = failedRun({ id: 'run-10' });
+    expect(await closed(failedRun())).toBeNull();
+    expect(await closed(failedRun({ metadata }))).toBe(FAILURE_CLOSED_TEXT);
+    expect(await closed(failedRun({ metadata }), { carrier })).toBeNull();
+    // The failed run is on no item, and the run that superseded it is on one that merged since.
+    const onNoItem = failedRun({ metadata, item_id: null });
+    expect(await closed(onNoItem, { carrier })).toBeNull();
+    expect(await closed(onNoItem, { carrier, merged: true })).toBe(FAILURE_CLOSED_TEXT);
+    const unknown = { ...carrier, metadata: { stop_reason: { reason: 'outcome_unknown' } } };
+    expect(await closed(onNoItem, { carrier: unknown, merged: true })).toBeNull();
+    expect(await closed(failedRun({ status: 'cancelled' }))).toBeNull();
   });
 
   test('an unknown outcome that can be resumed is checked first, and names no restart', async () => {

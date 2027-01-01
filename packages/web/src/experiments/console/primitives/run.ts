@@ -167,6 +167,12 @@ export interface Run {
    * whether that is a restart; undefined on a run not read from the run page.
    */
   refusedResume?: DetailRun['refused_resume'];
+  /**
+   * The server's sentence that nothing is left to do for a failed run, as of this read of the run
+   * detail; undefined on a run not read there. While it is set the console offers and sends no
+   * resume of the run.
+   */
+  failureClosed?: DetailRun['failure_closed'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -370,6 +376,7 @@ export function toDetailRun(raw: DetailRun): Run {
     openRestart: raw.open_restart,
     repair: raw.repair,
     refusedResume: raw.refused_resume,
+    failureClosed: raw.failure_closed,
     suppliedInputs: raw.supplied_inputs,
   };
 }

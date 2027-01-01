@@ -134,6 +134,7 @@ export type TransactionView = Omit<
   | 'listOpenItemWaits'
   | 'listRunFailures'
   | 'readRunRepair'
+  | 'readFailureCarrier'
   | 'withdrawItemWaits'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'

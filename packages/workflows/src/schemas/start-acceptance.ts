@@ -149,6 +149,12 @@ export interface IStartAcceptanceStore {
    */
   readRunRepair(runId: string): Promise<RunRepair | null>;
   /**
+   * The run that carries the ended failure of run `runId` on: another run of the same failure that
+   * failed in its turn and whose own failure has not ended. Null when there is none, when a run of
+   * the same failure completed, and in a store that ends no failure.
+   */
+  readFailureCarrier(runId: string): Promise<string | null>;
+  /**
    * How many receipts name item key `itemKey`, on the receipt or on one of its bindings. Every
    * start on an item is a receipt and none is deleted, so the number moves whenever one
    * arrives. The key goes without its project, so a start on the same key elsewhere costs a
