@@ -114,6 +114,7 @@ nodes:
         bindingId: 'check-after-build',
         workflow: 'check',
         reason: 'checkout_refused',
+        problem: expect.stringContaining(runs(fixture)[0]?.id ?? 'build run'),
         refusedAt: expect.any(String),
         // Refused at the hand-off after its start was recorded, so a retry can start it.
         retryable: true,

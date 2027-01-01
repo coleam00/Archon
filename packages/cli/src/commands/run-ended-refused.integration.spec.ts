@@ -17,6 +17,7 @@ import {
   RUN_ENDED,
   type RunRow,
   RUNS_SQL,
+  runOf,
   runOn,
   STAGE_A,
   STAGE_B,
@@ -24,6 +25,10 @@ import {
 import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
+
+const failing = [...runOf('breaks'), '--item', 'issue-1', '--input', 'issue=i1'];
+const REFUSED_SQL =
+  "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'";
 
 // Plans an item and asks one question in the same end.
 const PLAN_ASKS = `name: plan-asks
@@ -58,6 +63,17 @@ nodes:
         outcome: { type: string, enum: [planned] }
         plan: { type: string }
       required: [outcome, plan]
+`;
+
+// Fails on every run, so its `run_failed` rules fire.
+const BREAKS = `name: breaks
+description: Fail.
+mutates_checkout: false
+inputs:
+  issue: { required: true }
+nodes:
+  - id: work
+    bash: exit 1
 `;
 
 describe('a start refused before launch', () => {
@@ -213,6 +229,57 @@ describe('a start refused before launch', () => {
     ]);
   });
 
+  test('that a failure caused shows on the failed run, and in attention once, until a later step replaces it', async () => {
+    const fixture = await makeFixture(track, 'failed-unmapped');
+    writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'), BREAKS);
+    fixture.bind(
+      'repair-after-failure',
+      { runFailed: { workflowName: 'breaks', inputs: { issue: { input: 'isue' } } } },
+      { workflowName: 'repair' }
+    );
+    await fixture.cli(route.run, failing);
+    await fixture.settleOutputs();
+    const [failed] = fixture.rows<RunRow>(RUNS_SQL);
+    expect(failed?.status).toBe('failed');
+    const view = () => fixture.cli(route.get, ['workflow', 'get', failed?.id ?? '']);
+    const [refused] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
+    const before = await view();
+    for (const fact of ["'isue'", 'repair-after-failure.json', refused?.start_id ?? 'a start'])
+      expect(before).toContain(fact);
+    const attention = await fixture.cli(route.attention, [
+      ...['workflow', 'attention', '--all', '--json'],
+    ]);
+    expect(attention.match(/"reason":\s*"inputs_unmapped"/g)).toHaveLength(1);
+
+    await fixture.cli(route.run, runOn('stage-b', 'issue-1'));
+    await fixture.settle();
+    expect(await view()).not.toContain(refused?.start_id ?? 'a start');
+  });
+
+  test('at its limit after a failure shows on the failed run and in attention', async () => {
+    const fixture = await makeFixture(track, 'failed-limit');
+    writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'), BREAKS);
+    fixture.bind(
+      'repair-after-failure',
+      { runFailed: { workflowName: 'breaks' } },
+      { workflowName: 'repair' },
+      { limit: { name: 'repairs', starts: 1 } }
+    );
+    for (let failure = 0; failure < 2; failure++) {
+      await fixture.cli(route.run, failing);
+      await fixture.settleOutputs();
+    }
+    const failed = fixture.rows<RunRow>(RUNS_SQL).filter(run => run.status === 'failed');
+    expect(failed).toHaveLength(2);
+    const [refused] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
+    for (const text of [
+      await fixture.cli(route.get, ['workflow', 'get', failed[1]?.id ?? '']),
+      await fixture.cli(route.attention, ['workflow', 'attention', '--all']),
+    ])
+      for (const fact of ["'repairs'", refused?.start_id ?? 'a start', '--grant'])
+        expect(text).toContain(fact);
+  });
+
   test('is recorded on a run that also left an ask, and stops its item once the ask is answered', async () => {
     const { fixture, cli, settle, attention } = await noProviderFixture(track, 'no-provider-asks');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'plan-asks.yaml'), PLAN_ASKS);
@@ -224,9 +291,7 @@ describe('a start refused before launch', () => {
     await cli(route.run, runOn('plan-asks', 'issue-1'));
     await settle();
     const [planned] = fixture.rows<RunRow>(RUNS_SQL);
-    const [receipt] = fixture.rows<{ start_id: string }>(
-      "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
-    );
+    const [receipt] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
     // The stage's view says what it did not start; the item waits on its ask first.
     expect(await cli(route.get, ['workflow', 'get', planned?.id ?? ''])).toContain(
       receipt?.start_id ?? 'a start'

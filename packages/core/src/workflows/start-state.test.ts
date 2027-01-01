@@ -114,6 +114,25 @@ test.each<[string, Partial<StartBindingInspection>, StartState]>([
   expect(startStateOf(receipt({ bindings: [sibling, binding(over)] }), 'asked')).toEqual(state);
 });
 
+test.each([
+  ['records what failed', { reason: 'checkout_refused', problem: 'the branch is taken' }],
+  [
+    'names its binding',
+    {
+      reason: 'inputs_unmapped',
+      binding: { file: 'a.yaml', reason: 'the branch is taken', fix: 'edit it' },
+    },
+  ],
+  ['an older binary recorded without what failed', { reason: 'checkout_refused' }],
+])('a refusal that %s says it once', (_name, refusal) => {
+  const error = 'the branch is taken';
+  const { refused } = startStateOf(
+    receipt({ bindings: [binding({ status: 'rejected', error, refusal })] }),
+    'asked'
+  ) as Extract<StartState, { status: 'refused' }>;
+  expect(refused.reason.split(error)).toHaveLength(2);
+});
+
 test.each<[string, StartReceiptInspection | null, string]>([
   ['a receipt that is gone', null, 'the receipt is gone'],
   ['a binding it lacks', receipt({}), 'receipt receipt-1 has no binding asked'],

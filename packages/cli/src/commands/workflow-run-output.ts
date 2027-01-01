@@ -14,6 +14,7 @@ import type { NodeExecutionMetadata } from '@archon/workflows/schemas/node-execu
 import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { CliReaders } from '../utils/command-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { readRefusedStartsOf } from '@archon/core/workflows/run-facts';
 import type { WorkflowRunSubscription } from '@archon/workflows/engine-port';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -257,9 +258,10 @@ export async function presentRunResult(
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
       console.log('\nWorkflow completed successfully.');
     }
-    printRefusedStart(run);
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
   } else {
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
@@ -353,17 +355,28 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
 }
 
 /**
- * The run completed, but a start its end caused was refused at its start limit or before
- * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
- * and in `workflow get`, which `trigger fire` points to for a detached run.
+ * The run ended, but a start its end caused was refused, or a trigger file that may bind its end
+ * did not read: say so, from its stop and, for a failed run, from the refused starts its stop does
+ * not show. Here and in `workflow get`, which `trigger fire` points to for a detached run. It
+ * never throws: the run's own end is what the caller reports.
  */
-export function refusedStartLines(run: WorkflowRun): string[] {
+export async function refusedStartLines(host: CliReaders, run: WorkflowRun): Promise<string[]> {
+  const unread: string[] = [];
+  const refusedStarts = await readRefusedStartsOf(host.deps.store, run).catch((error: unknown) => {
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_refused_starts_failed');
+    unread.push(
+      'Whether a start this failure caused was refused could not be read; `archon workflow attention --all` lists it if so.'
+    );
+    return [];
+  });
   const stopped = readItemStopped(run.metadata);
-  return stopped === undefined ? [] : runStopRecordLines(run.id, stopped).map(line => `  ${line}`);
+  return [...runStopRecordLines(run.id, { ...stopped, refusedStarts }), ...unread].map(
+    line => `  ${line}`
+  );
 }
 
-export function printRefusedStart(run: WorkflowRun | null): void {
-  if (run !== null) for (const line of refusedStartLines(run)) console.log(line);
+export async function printRefusedStart(host: CliReaders, run: WorkflowRun | null): Promise<void> {
+  if (run !== null) for (const line of await refusedStartLines(host, run)) console.log(line);
 }
 
 async function presentDurableWait(

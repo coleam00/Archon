@@ -7,6 +7,8 @@
 import { existsSync } from 'node:fs';
 import { withObservedOwners } from '@archon/workflows/attention-queue';
 import type { RequestingRun } from '@archon/workflows/run-document';
+import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
+import type { RefusedStartQueueItem } from '@archon/workflows/attention-queue';
 import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
 import {
   readResourceStartReceiptId,
@@ -66,6 +68,22 @@ export async function readRequestingRun(
   const receiptId = readResourceStartReceiptId(run.metadata);
   if (receiptId === undefined) return null;
   return requestingRun((await store.getStartReceipt(receiptId))?.sourceActor ?? null);
+}
+
+/**
+ * The refused starts that the failure of `run` caused and attention lists by themselves: those its
+ * own stop does not show, and that nothing has answered. None for a run that did not fail or is on
+ * no item: a completed run's stop records every start its end caused that was refused.
+ */
+export async function readRefusedStartsOf(
+  store: Pick<IWorkflowStore, 'getItem' | 'listRefusedStarts' | 'getItemPriority'>,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'item_id'>
+): Promise<RefusedStartQueueItem['start'][]> {
+  if (run.status !== 'failed' || run.item_id === null) return [];
+  const item = await store.getItem(run.item_id);
+  if (item === null) return [];
+  const listed = await refusedStartItems(store, item.key);
+  return listed.map(({ start }) => start).filter(start => start.causedBy?.runId === run.id);
 }
 
 /**

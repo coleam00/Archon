@@ -371,6 +371,17 @@ function oneMoreStartLine(limit: StoppedLimit): string {
       );
 }
 
+/** A start its run's stop records as refused at its limit: what was refused, where to see it, the way past. */
+function limitLines(limit: StoppedLimit | undefined): string[] {
+  if (limit === undefined) return [];
+  const { receiptId } = limit;
+  return [
+    limitText(limit),
+    ...(receiptId === undefined ? [] : [inspectLine({ ...namedStop(limit), receiptId })]),
+    oneMoreStartLine(limit),
+  ];
+}
+
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
@@ -450,27 +461,26 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
  * item read print it under the run: a header, then its details indented; empty for none. Each
  * refusal reads as attention's, with the way past it. An accepted retry or grant takes it off; a
  * later step does not, so whether it still stops the item is attention's, checked again on retry.
+ * `refusedStarts` are the open refusals the run caused that its stop does not record.
  */
 export function runStopRecordLines(
   runId: string,
-  { limit, refused = [], handOffIncomplete = [] }: Pick<StoppedItem, StopRecordKey>
+  {
+    limit,
+    refused = [],
+    handOffIncomplete = [],
+    refusedStarts = [],
+  }: Pick<StoppedItem, StopRecordKey | 'refusedStarts'>
 ): string[] {
   const details = [
-    ...(limit === undefined
-      ? []
-      : [
-          limitText(limit),
-          ...(limit.receiptId === undefined
-            ? []
-            : [inspectLine({ ...namedStop(limit), receiptId: limit.receiptId })]),
-          oneMoreStartLine(limit),
-        ]),
+    ...limitLines(limit),
     ...refusedStartLines(refused),
+    ...refusedStarts.flatMap(refusedStartReportLines),
     ...handOffIncompleteLines(runId, handOffIncomplete),
   ];
   if (details.length === 0) return [];
   const header =
-    limit === undefined && refused.length === 0
+    limit === undefined && refused.length === 0 && refusedStarts.length === 0
       ? 'Its next stage may not have started:'
       : 'Its next stage was refused:';
   return [header, ...details.map(line => `  ${line}`)];
@@ -493,6 +503,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
   // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    ...limitLines(item.limit),
     ...refusedStartLines(item.refused ?? []),
     ...foldedStartLines(item),
   ];

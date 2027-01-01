@@ -264,13 +264,12 @@ export const stoppedLimitSchema = z.object({
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
 
 /**
- * Why a start was refused before launch. At the hand-off a run's end or settled asks make:
- * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
- * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
- * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
- * `no_provider_installed`, `file_setting_missing`, `workflow_unknown`, `inputs_missing`,
- * `item_missing`, `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
- * Never the exception text, which can hold secret values.
+ * Why a start was refused before launch. At the hand-off a run's end or settled asks make: no
+ * checkout to hand on, a mapped input that named nothing, linked items that could not be read or
+ * hold no such link, or declarations that could not be read (`launch_preparation_failed`, also a
+ * rebuilt start that no longer binds its cause). In preparation: the cause when the engine types
+ * it, else the stage that failed, as the binding's `error` stores it. Never the exception text,
+ * which can hold secret values: that goes, masked, in `problem`.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
@@ -323,6 +322,7 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  problem: z.string().optional(), // What failed (`storedProblem`), when no `binding` says it.
   /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
   route: recordedRouteSchema.optional(),
 });
