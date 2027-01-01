@@ -606,7 +606,8 @@ describe('thread context inheritance', () => {
       parentConversationId: 'channel-1',
     });
 
-  test("a thread without a project takes over its parent's project and folder", async () => {
+  test("a thread without a project takes over its parent's project and runs in its folder", async () => {
+    mockListCodebaseClaims.mockResolvedValueOnce([makeCodebase()]);
     mockGetOrCreateConversation
       .mockResolvedValueOnce(thread)
       .mockResolvedValueOnce({ ...thread, ...project });
@@ -615,6 +616,7 @@ describe('thread context inheritance', () => {
 
     expect(mockGetConversationByPlatformId).toHaveBeenCalledWith('web', 'channel-1');
     expect(mockUpdateConversation).toHaveBeenCalledWith('thread-db', project);
+    expect(mockSendQuery.mock.calls[0]?.[1]).toBe('/worktrees/feature');
   });
 
   test('a thread with a project keeps it', async () => {

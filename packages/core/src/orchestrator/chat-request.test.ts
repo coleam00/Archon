@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /** Covers chat-request.ts, directly and through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import type { Conversation } from '../types';
 import {
   DEFAULT_PROVIDER_CAPS,
   chatDispatchLogs,
+  makeCodebase,
   makeConfig,
   makeConversation,
   makePlatform,
@@ -19,6 +20,7 @@ import {
   mockDiscoverWorkflowsWithConfig,
   mockGenerateAndSetTitle,
   mockGetAgentProvider,
+  mockGetCodebase,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
@@ -1256,7 +1258,14 @@ describe('resolveTitleRequest', () => {
 // ─── What a message asks of the turn's provider and of the title's ──────────
 
 describe('settings, tiers and title of a chat turn', () => {
+  // The operator's own override would replace the title model these cases choose.
+  const titleModelOverride = process.env.TITLE_GENERATION_MODEL;
+  afterEach(() => {
+    if (titleModelOverride !== undefined) process.env.TITLE_GENERATION_MODEL = titleModelOverride;
+  });
+
   beforeEach(() => {
+    delete process.env.TITLE_GENERATION_MODEL;
     resetDispatchMocks();
     mockGetOrCreateConversation.mockResolvedValue(makeConversation({ title: null }));
     mockLoadConfig.mockReset();
@@ -1295,14 +1304,28 @@ describe('settings, tiers and title of a chat turn', () => {
     expect(mockSendQuery.mock.calls[0]?.[3]?.assistantConfig).toEqual(settings);
   });
 
-  test("the repository's tiers choose provider, model and effort of the turn and its title", async () => {
-    mockLoadConfig.mockResolvedValue(
-      makeConfig({
-        tiers: {
-          large: { provider: 'codex', model: 'gpt-5.5', effort: 'high' },
-          small: { provider: 'claude', model: 'haiku' },
-        },
-      })
+  test("the repository's tiers and settings reach the turn and its title", async () => {
+    const repository = makeCodebase();
+    mockGetOrCreateConversation.mockResolvedValue(
+      makeConversation({ title: null, codebase_id: repository.id })
+    );
+    mockGetCodebase.mockResolvedValue(repository);
+    mockListCodebaseClaims.mockResolvedValueOnce([repository]);
+    mockLoadConfig.mockImplementation(async cwd =>
+      makeConfig(
+        cwd === repository.default_cwd
+          ? {
+              assistants: {
+                claude: { settingSources: ['project', 'user'] },
+                codex: { model: 'inherit' },
+              },
+              tiers: {
+                large: { provider: 'codex', model: 'gpt-5.5', effort: 'high' },
+                small: { provider: 'claude', model: 'sonnet', effort: 'low' },
+              },
+            }
+          : {}
+      )
     );
 
     await send('hello');
@@ -1310,15 +1333,20 @@ describe('settings, tiers and title of a chat turn', () => {
     expect(mockGetAgentProvider).toHaveBeenCalledWith('codex');
     expect(mockSendQuery.mock.calls[0]?.[3]).toMatchObject({
       model: 'gpt-5.5',
+      assistantConfig: { model: 'inherit' },
       nodeConfig: { effort: 'high' },
     });
     expect(mockGenerateAndSetTitle).toHaveBeenCalledWith(
       'conv-1-db',
       'hello',
       'claude',
-      expect.any(String),
+      repository.default_cwd,
       undefined,
-      expect.objectContaining({ model: 'haiku' })
+      expect.objectContaining({
+        model: 'sonnet',
+        assistantConfig: { settingSources: ['project', 'user'] },
+        nodeConfig: { effort: 'low' },
+      })
     );
   });
 

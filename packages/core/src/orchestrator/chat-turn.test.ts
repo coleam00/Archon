@@ -1341,6 +1341,7 @@ describe('a chat reply and its session', () => {
     expect(sent).toContain('🔍 Findings');
     expect(sent).toContain('Final summary');
     expect(sent).not.toContain('Bash');
+    expect(sent).not.toContain('npm test');
   });
 
   test('batch mode sends nothing for an empty reply', async () => {
