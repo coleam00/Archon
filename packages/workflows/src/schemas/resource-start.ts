@@ -23,6 +23,7 @@ import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
+import { preparationRetrySchema } from './preparation-retry';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
@@ -517,6 +518,8 @@ export const startBindingInspectionSchema = z.object({
   status: startBindingPreparationStatusSchema,
   ownerId: z.string().nullable(),
   error: z.string().nullable(),
+  /** Set while the start waits for, or is in, another preparation after one that failed (`error`). */
+  retry: preparationRetrySchema.nullable().default(null),
   forgeRefusal: forgeRefusalSchema.nullable().default(null),
   intent: resourceStartBindingIntentSchema.nullable(),
 });

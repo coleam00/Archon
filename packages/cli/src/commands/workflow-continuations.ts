@@ -360,8 +360,9 @@ async function reportObserved(
  * closed when its receipt is recorded, so a later pass never observes it again: a host
  * whose drain fails stays owed and is drained again on this loop's next pass. One whose
  * drain only refused starts is not owed: another drain does nothing for them, so each is
- * reported with what starts it again, and the pass is not ok. Each run a drain started is
- * reported too, whatever else the drain did.
+ * reported with what starts it again, and the pass is not ok. One that is put back to be prepared
+ * again is reported too, and the pass is ok: a later pass drains its host by itself. Each run a
+ * drain started is reported too, whatever else the drain did.
  *
  * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
  * run end on this install drains it, also after a restart. Each pass also owes the hosts of the
@@ -379,16 +380,17 @@ async function drainOwed(
   for (const hostId of [...owed]) {
     const drained = await drainHosts(host, [hostId], observation.dispatch);
     const { startedRuns } = drained;
-    const { refusedStarts, failures } = queuedStartDrainOf(drained);
+    const report = queuedStartDrainOf(drained);
+    const { refusedStarts, retryingStarts, failures } = report;
     if (failures.length === 0) owed.delete(hostId);
     const drainOk = failures.length === 0 && refusedStarts.length === 0;
-    if (drainOk && startedRuns.length === 0) continue;
+    if (drainOk && startedRuns.length === 0 && retryingStarts.length === 0) continue;
     ok = drainOk && ok;
     errors.push(
       ...refusedStarts.map(({ lines }) => lines.join('; ')),
       ...failures.map(({ error }) => `${drainFailed(hostId)}: ${error}`)
     );
-    await reportOwedDrain(hostId, startedRuns, refusedStarts, failures[0], json);
+    await reportOwedDrain(hostId, startedRuns, report, json);
   }
   return ok;
 }
@@ -396,14 +398,13 @@ async function drainOwed(
 const drainFailed = (hostId: string): string => `host '${hostId}' drain failed`;
 
 /**
- * Each run an owed host's drain started, each start it refused, then its failure: only that
- * names another drain. A drain that only started runs is ok.
+ * Each run an owed host's drain started, each start it refused or put back to be prepared
+ * again, then its failure. A drain that refused nothing and did not fail is ok.
  */
 async function reportOwedDrain(
   hostId: string,
   startedRuns: readonly StartedRun[],
-  refusedStarts: QueuedStartDrain['refusedStarts'],
-  failure: QueuedStartDrain['failures'][number] | undefined,
+  { refusedStarts, retryingStarts, failures: [failure] }: QueuedStartDrain,
   json: boolean
 ): Promise<void> {
   const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
@@ -415,12 +416,14 @@ async function reportOwedDrain(
       drain: hostId,
       startedRuns,
       refusedStarts,
+      retryingStarts,
       ...failed,
     });
     return;
   }
   printStartedRuns('observe', startedRuns);
-  for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
+  for (const { lines } of [...refusedStarts, ...retryingStarts])
+    console.error(`observe: ${lines.join('\n  ')}`);
   if (failure)
     console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
 }

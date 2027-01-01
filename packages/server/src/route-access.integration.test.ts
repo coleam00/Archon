@@ -67,7 +67,12 @@ beforeAll(async () => {
     new MessagePersistence((id, event) => transport.emit(id, event)),
     new WorkflowEventBridge(transport)
   );
-  const drainQueuedStarts = async () => ({ hostIds: [], refusedStarts: [], failures: [] });
+  const drainQueuedStarts = async () => ({
+    hostIds: [],
+    refusedStarts: [],
+    retryingStarts: [],
+    failures: [],
+  });
   app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerServerRoutes(app, {
     webAdapter,
