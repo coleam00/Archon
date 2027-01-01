@@ -160,6 +160,32 @@ for (const form of ['approval', 'select'] as const) {
   });
 }
 
+test('Other opens the answer form and sends its text with the choice', async () => {
+  await notify({ ...wait('select', [{ id: 'eu' }]), other: { id: 'other', label: 'Other' } });
+  await click(button('Other'));
+  expect(slack.opened).toHaveLength(1);
+  expect(runAction).not.toHaveBeenCalled();
+  await submit('Use both regions');
+  expect(sent()).toMatchObject({
+    action: 'answer',
+    ref: 'run-1:p1',
+    choose: ['other'],
+    text: 'Use both regions',
+  });
+});
+
+test('an empty Other reaches the host, whose refusal is shown and leaves the notice open', async () => {
+  await notify({ ...wait('select', [{ id: 'eu' }]), other: { id: 'other', label: 'Other' } });
+  await click(button('Other'));
+  // Slack blocks an empty submit of an input that is not optional.
+  expect(slack.opened.at(-1)?.view.blocks).toMatchObject([{ type: 'input', optional: true }]);
+  runAction.mockResolvedValueOnce({ status: 'refused', message: 'the host says why' });
+  await submit('');
+  expect(sent()).toMatchObject({ choose: ['other'], text: '' });
+  expect(JSON.stringify(slack.posts.at(-1))).toContain('the host says why');
+  expect(slack.updates).toEqual([]);
+});
+
 test('a multi-select wait submits every picked option', async () => {
   await notify(wait('multi_select', [{ id: 'eu' }, { id: 'us' }, { id: 'ap' }]));
   const picked = {
