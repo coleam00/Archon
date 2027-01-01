@@ -54,7 +54,8 @@ export async function deactivateSession(id: string, reason: TransitionTrigger): 
 
 /**
  * Transition to a new session, linking to the previous one.
- * This creates audit trail by linking sessions via parent_session_id.
+ * This creates audit trail by linking sessions via parent_session_id, which lasts until
+ * deleteOldSessions deletes the previous one.
  *
  * @param conversationId - The conversation to transition
  * @param reason - Why we're transitioning (for audit trail)
@@ -118,21 +119,28 @@ export async function transitionSession(
 
 /**
  * Delete inactive sessions older than the specified number of days.
- * Only deletes sessions where active = false (never touches active sessions).
+ * Only deletes sessions where active = false. A kept session, active or not, whose parent is
+ * deleted loses its parent_session_id.
  *
  * @param retentionDays - Delete sessions ended more than this many days ago
  * @returns Number of deleted sessions
  */
 export async function deleteOldSessions(retentionDays: number): Promise<number> {
-  const dialect = getDialect();
-  const result = await pool.query(
-    `DELETE FROM remote_agent_sessions
-     WHERE active = false
+  const expired = `active = false
        AND ended_at IS NOT NULL
-       AND ended_at < ${dialect.nowMinusDays(1)}`,
-    [retentionDays]
-  );
-  const count = result.rowCount;
+       AND ended_at < ${getDialect().nowMinusDays(1)}`;
+  const count = await getDatabase().withTransaction(async query => {
+    // The foreign key has no delete action, so one remaining link would refuse the whole DELETE.
+    await query(
+      `UPDATE remote_agent_sessions SET parent_session_id = NULL
+       WHERE parent_session_id IN (SELECT id FROM remote_agent_sessions WHERE ${expired})`,
+      [retentionDays]
+    );
+    const deleted = await query(`DELETE FROM remote_agent_sessions WHERE ${expired}`, [
+      retentionDays,
+    ]);
+    return deleted.rowCount;
+  });
   if (count > 0) {
     getLog().info({ deletedCount: count, retentionDays }, 'sessions.cleanup_completed');
   }

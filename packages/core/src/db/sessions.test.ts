@@ -162,12 +162,13 @@ describe('sessions', () => {
   });
 
   describe('deleteOldSessions', () => {
+    const setEnd = (session: Session, active: 0 | 1, age: string) =>
+      getDatabase().query(
+        "UPDATE remote_agent_sessions SET active = $1, ended_at = datetime('now', $2) WHERE id = $3",
+        [active, age, session.id]
+      );
+
     test('deletes only ended sessions past the age', async () => {
-      const setEnd = (session: Session, active: 0 | 1, age: string) =>
-        getDatabase().query(
-          "UPDATE remote_agent_sessions SET active = $1, ended_at = datetime('now', $2) WHERE id = $3",
-          [active, age, session.id]
-        );
       const old = await startSession();
       await setEnd(old, 0, '-40 days');
       const recent = await startSession();
@@ -182,6 +183,36 @@ describe('sessions', () => {
       for (const kept of [recent, running, activeWithOldEnd]) {
         expect(await readSession(kept.id)).toBeDefined();
       }
+    });
+
+    test('deletes old sessions that other sessions name as their parent', async () => {
+      const replace = (session: Session) =>
+        transitionSession(session.conversation_id, 'plan-to-execute', {
+          ai_assistant_type: 'claude',
+        });
+      const grandparent = await startSession();
+      const parent = await replace(grandparent);
+      const running = await replace(parent);
+      await setEnd(grandparent, 0, '-50 days');
+      await setEnd(parent, 0, '-40 days');
+      const parentOfRecent = await startSession();
+      const recent = await replace(parentOfRecent);
+      await setEnd(parentOfRecent, 0, '-40 days');
+      await setEnd(recent, 0, '-5 days');
+      const unrelated = await startSession();
+      await setEnd(unrelated, 0, '-40 days');
+
+      expect(await deleteOldSessions(30)).toBe(4);
+
+      for (const old of [grandparent, parent, parentOfRecent, unrelated]) {
+        expect(await readSession(old.id)).toBeUndefined();
+      }
+      expect((await readSession(recent.id))?.parent_session_id).toBeNull();
+      expect(await getActiveSession(running.conversation_id)).toEqual({
+        ...running,
+        parent_session_id: null,
+      });
+      expect((await replace(running)).parent_session_id).toBe(running.id);
     });
   });
 });
