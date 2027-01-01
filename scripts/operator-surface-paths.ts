@@ -166,6 +166,7 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   },
   // Checks that a provider's credential works; writes nothing.
   { kind: 'web', method: 'post', path: '/api/providers/{id}/credential-check', reason: READS },
+  { kind: 'web', method: 'post', path: '/api/plugins', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'patch', path: '/api/config/assistants', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'patch', path: '/api/config/tiers', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'patch', path: '/api/config/aliases', reason: INSTALL_CONFIG },

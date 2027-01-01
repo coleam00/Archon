@@ -8,11 +8,7 @@ import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../../.
 import type { SendQueryOptions, ProviderCapabilities } from '@archon/provider-contract';
 import type { LoopNode, EffortLevel } from '../../../schemas';
 import { createAttemptEventSequence } from '../../../provider-events';
-import {
-  COMPILED_LOOP_COMMAND,
-  resolveIncludeOutputAliases,
-  type LoopWithCompiledCommand,
-} from '../../../compiled-command';
+import { readCompiledLoopCommand, resolveIncludeOutputAliases } from '../../../compiled-command';
 import { safeSendMessage } from '../../../platform-messages';
 import { type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
@@ -195,7 +191,7 @@ async function resolveCommandPromptTemplate(
   stepName: string,
   state: LoopState
 ): Promise<string | NodeExecutionResult> {
-  const compiled = (node.loop as LoopNode['loop'] & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
+  const compiled = readCompiledLoopCommand(node);
   const failConfig = (message: string): Promise<NodeExecutionResult> =>
     failLoopNode(ctx, node.id, state, message, {
       failureKind: 'config',

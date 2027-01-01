@@ -235,6 +235,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
+export const mockGetAgentProvider = mock((_provider: string) => ({
+  sendQuery: mockSendQuery,
+  getType: mock(() => 'claude'),
+  getCapabilities: mock(() => ({})),
+}));
+
 const { CODEX_CREDENTIAL_ENV, piRegistration, processScopedProviderSettings, writeFileSync } =
   await import('./orchestrator-real-modules');
 
@@ -258,11 +264,7 @@ mock.module('@archon/providers', () => ({
       },
     };
   },
-  getAgentProvider: mock(() => ({
-    sendQuery: mockSendQuery,
-    getType: mock(() => 'claude'),
-    getCapabilities: mock(() => ({})),
-  })),
+  getAgentProvider: mockGetAgentProvider,
   getProviderCapabilities: mockGetProviderCapabilities,
   isRegisteredProvider: (provider: string) => mockIsRegisteredProvider(provider),
   getRegisteredProviders: mock(() => []),

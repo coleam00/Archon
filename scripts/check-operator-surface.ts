@@ -111,6 +111,8 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
       'packages/cli/src/commands/workflow-run-execution.ts',
       'packages/cli/src/commands/workflow-run-admission.ts',
       'packages/cli/src/commands/workflow-run-owned.ts',
+      'packages/cli/src/commands/workflow-resume-owner.ts',
+      'packages/cli/src/commands/workflow-run-history.ts',
       'packages/cli/src/commands/workflow-detach.ts',
       'packages/cli/src/commands/workflow-control.ts',
       'packages/cli/src/commands/workflow-continuations.ts',

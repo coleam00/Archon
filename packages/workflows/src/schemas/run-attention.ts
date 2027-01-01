@@ -77,8 +77,9 @@ export function replaceStreamToolCallAttention(
  *
  * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
- * from `runAttention` itself, and so do `requirement_unmet` and `checkout_unlinked`, from the
- * refusal recorded on the run (`readContinuationRefusal`); `continuation_given_up` from the host that gave up on a run.
+ * from `runAttention` itself, and so do the reasons of `continuationRefusalReasonSchema`, from
+ * the refusal recorded on the run (`readContinuationRefusal`); `continuation_given_up` from the
+ * host that gave up on a run.
  * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
  * follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the
  * projection is pure and never does.
@@ -264,7 +265,7 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
  * build no longer interprets is reported, never read: see `removedPauseAttention`.
  */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
-  // Whatever it waited for is over: only an operator can clear why it did not continue.
+  // Whatever it waited for is over: what it needs now is what its continuation was refused for.
   const refused = readContinuationRefusal(run);
   if (refused) return unreadableAttention(run.id, refused.reason, refused.message);
   // A release is written only by the running -> paused transition and cleared on resume,

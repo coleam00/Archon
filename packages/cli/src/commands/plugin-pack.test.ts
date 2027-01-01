@@ -1,3 +1,4 @@
+import { changePlugin } from '@archon/core/plugins/change';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { createPluginRepo, pluginFolderEntries } from '../test-support/plugin-fixture';
@@ -21,7 +22,7 @@ import { dirname, join } from 'node:path';
 import * as telemetry from '@archon/paths/telemetry';
 import { isPackReceipt, packRevision } from '@archon/plugin-manifest';
 import { installedWorkflowName, listInstalledPacks } from '@archon/workflows/workflow-source';
-import { reportInstalled } from './plugin-telemetry';
+import { reportInstalled } from '@archon/core/plugins/telemetry';
 import { packTreePath, readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginCommand } from './plugin';
@@ -362,6 +363,12 @@ describe('archon plugin: workflow packs', () => {
     const removed = await run(env, 'remove', ID);
     expect(removed.code).toBe(0);
     expect(await snapshot(env.pluginsDir)).toEqual({});
+  });
+
+  test('a running server uses and drops a workflow pack without a restart', async () => {
+    const env = await environment();
+    expect((await changePlugin('add', ID, env)).needsRestart).toBe(false);
+    expect((await changePlugin('remove', ID, env)).needsRestart).toBe(false);
   });
 
   test('list --updates says what update would install, and list alone never asks', async () => {

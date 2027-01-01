@@ -1,14 +1,13 @@
 import { cliUserIdOf } from '../utils/cli-user';
 import type { ExecutionContext } from '@archon/isolation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { verifyRunWorktree } from '@archon/core/workflows/run-worktree';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import {
   assertRunCredentials,
   type PreparedRunAiConfiguration,
 } from '@archon/workflows/run-preflight';
-import { isContainerRun, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import {
   destinationCorrelationId,
@@ -17,7 +16,6 @@ import {
   type RunDestination,
 } from './workflow-shared';
 import {
-  assertInheritedWorkflowExecutionCwd,
   prepareFolderExecution,
   resolveResumeCodebase,
   type FolderExecution,
@@ -30,22 +28,19 @@ import {
 
 type RunConversation = Extract<RunDestination, { kind: 'conversation' }>['conversation'];
 
-/** Where the resumed run executes: its recorded checkout, or its folder backend's. */
+/** Where the resumed container run executes: its recorded folder, then its container's. */
 export interface RunWorkspace {
   workingCwd: string;
   isolationEnvId: string | undefined;
-  /**
-   * Repo/worktree and folder-in-place both run on the host; the folder-backend seam sets
-   * this, and a container run's restarted container flips it to a container context.
-   */
+  /** The host's until the restarted container sets it. */
   execContext: ExecutionContext;
   /**
-   * A folder-project container run's backend — held so the CLI tears it down after a
+   * The restarted container's backend — held so the CLI tears it down after a
    * TERMINAL run (a PAUSED run keeps its suspended container for the next resume). The
    * engine drives suspend + the write-back gate through the same backend; the CLI only
    * resumes and destroys.
    */
-  container: FolderExecution['container'];
+  container: FolderExecution['container'] | undefined;
 }
 
 /** A resumed run, settled up to provisioning its workspace. */
@@ -63,11 +58,6 @@ export interface ForegroundLaunch {
   readonly codebaseDefaultBranch: string | undefined;
   /** The run being resumed; the executor performs no implicit resume detection. */
   readonly resumable: WorkflowRun;
-  /**
-   * A folder project's container run, whose container is restarted only once the engine
-   * admits the resume (`prepareExecution`), from the run's stamped isolation.
-   */
-  readonly resumesInContainer: boolean;
   readonly preparedAiConfiguration: PreparedRunAiConfiguration;
   readonly workspace: RunWorkspace;
 }
@@ -92,14 +82,14 @@ export async function prepareForegroundLaunch(
     execContext: { kind: 'host' },
     container: undefined,
   };
-  await bindResumableRun(host, workflowName, resumable, codebase, workspace);
-  const isFolderCodebase = codebase.kind === 'folder';
-  if (!isFolderCodebase) await assertInheritedWorkflowExecutionCwd(host, workspace.workingCwd);
-  const resumesInContainer = isFolderCodebase && isContainerRun(resumable);
+  if (codebase.kind !== 'folder')
+    throw new Error(
+      `Cannot resume container run '${resumable.id}': its project ${codebase.name} is not a folder project, so its container cannot be restarted.`
+    );
+  bindResumableRun(workflowName, resumable, workspace);
   const preparedAiConfiguration = await prepareResumeAiConfiguration(request, admission, {
     cwd: workspace.workingCwd,
     codebaseId: codebase.id,
-    executesInContainer: resumesInContainer,
   });
 
   return {
@@ -111,7 +101,6 @@ export async function prepareForegroundLaunch(
     codebase,
     codebaseDefaultBranch: codebase.default_branch?.trim() || undefined,
     resumable,
-    resumesInContainer,
     preparedAiConfiguration,
     workspace,
   };
@@ -135,14 +124,12 @@ function createRunAdapter(
   });
 }
 
-/** Bind the resumed run's recorded checkout, and the isolation environment that owns it. */
-async function bindResumableRun(
-  host: WorkflowHost,
+/** Bind the resumed run's recorded working path. */
+function bindResumableRun(
   workflowName: string,
   resumable: WorkflowRun,
-  codebase: Codebase,
   workspace: RunWorkspace
-): Promise<void> {
+): void {
   getLog().info(
     { workflowRunId: resumable.id, workflowName, workingPath: resumable.working_path },
     'workflow.resume_found_resumable'
@@ -154,51 +141,29 @@ async function bindResumableRun(
   // Reuse the working path from the resumable run (checked to exist during selection).
   if (resumable.working_path) workspace.workingCwd = resumable.working_path;
 
-  const matchingEnv = await verifyRunWorktree(host.records.isolation, resumable, codebase);
-  if (matchingEnv) {
-    workspace.isolationEnvId = matchingEnv.id;
-    getLog().info(
-      { envId: workspace.isolationEnvId, workingPath: workspace.workingCwd },
-      'workflow.resume_env_found'
-    );
-  }
-
   console.log(`Resuming workflow run: ${resumable.id}`);
   console.log(`Working path: ${workspace.workingCwd}`);
   console.log('');
 }
 
 /**
- * Provision the workspace the resumed run executes in: a folder project goes through its
- * folder backend, restarting a container run's container; any other run executes in its
- * recorded checkout as it is.
+ * Restart the container the resumed run executes in, through its folder backend, and check its
+ * native login there. The container belongs to the run, so a refusal keeps it for the next resume.
  */
 export async function provisionWorkspace(
   launch: ForegroundLaunch,
-  resumable: WorkflowRun = launch.resumable
+  resumable: WorkflowRun
 ): Promise<void> {
   const { request, codebase, workspace } = launch;
-  if (codebase.kind !== 'folder') return;
-  const folder = await prepareFolderExecution({
-    host: request.host,
-    codebase,
-    resumable,
-    workingCwd: workspace.workingCwd,
-  });
+  const folder = await prepareFolderExecution({ host: request.host, codebase, resumable });
   workspace.workingCwd = folder.workingCwd;
   workspace.execContext = folder.execContext;
-  if (folder.container) {
-    workspace.container = folder.container;
-    workspace.isolationEnvId = folder.container.envId;
-  }
-  // Native authentication inside the restarted container. Host runs were checked before
-  // isolation. The container belongs to the run, so a refusal keeps it for the next resume.
-  if (workspace.execContext.kind === 'container') {
-    await assertRunCredentials(request.host.deps, launch.preparedAiConfiguration, {
-      cwd: workspace.workingCwd,
-      execContext: workspace.execContext,
-    });
-  }
+  workspace.container = folder.container;
+  workspace.isolationEnvId = folder.container.envId;
+  await assertRunCredentials(request.host.deps, launch.preparedAiConfiguration, {
+    cwd: workspace.workingCwd,
+    execContext: workspace.execContext,
+  });
 }
 
 /** A chat-origin run keeps its history: the conversation follows the run's workspace. */

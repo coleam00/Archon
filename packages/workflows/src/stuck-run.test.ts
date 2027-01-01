@@ -11,6 +11,7 @@ const row = (metadata: Record<string, unknown> = {}) =>
     status: 'paused',
     parent_run_id: null,
     user_id: 'ana',
+    working_path: '/runs/r1',
     metadata,
   }) as unknown as WorkflowRun;
 
@@ -34,6 +35,8 @@ const REASONS: Record<
   child_run_missing: { moves: [RESUME, ABANDON] },
   child_chain_too_deep: { moves: [RESUME, ABANDON] },
   checkout_unlinked: { moves: [RESUME, ABANDON] },
+  ai_not_ready: { moves: [RESUME, ABANDON] },
+  checkout_missing: { moves: [ABANDON], cause: expect.stringContaining('(/runs/r1)') },
   requirement_unmet: {
     moves: [RESUME, ABANDON],
     cause:
@@ -47,7 +50,8 @@ describe('an unreadable run', () => {
     const attention = { kind: 'unreadable', runId: 'r1', reason, detail: 'detail' } as const;
     const answer = unreadableAnswer(row(want.metadata), attention);
     expect(shown(answer)).toEqual(want.moves);
-    expect(answer.cause).toBe(want.cause ?? 'detail');
+    expect(answer.cause).toEqual(want.cause ?? 'detail');
+    expect(answer.cause).not.toContain('archon workflow');
   });
 
   test('in a container is resumed on its machine whatever stopped it', () => {

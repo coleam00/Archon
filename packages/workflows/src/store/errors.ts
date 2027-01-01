@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { hostname } from 'node:os';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
 import { restartFrom } from '../schemas/restart-from';
 import { START_AGAIN_WITH } from '../run-failed-text';
@@ -232,29 +233,39 @@ const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
     ? undefined
     : restartRunCommand(run.parent_run_id ?? run.id);
 
+/** What to do with `run` once its checkout is gone ({@link startAgainAdvice}). */
+export const checkoutGoneAdvice = (
+  run: GoneCheckoutRun,
+  options?: { commands?: boolean }
+): string => startAgainAdvice(run, 'If the checkout is gone', options);
+
 /**
- * What to do with `run` once its checkout is gone. A `workflow:` sub-run
- * restarted alone would run outside its parent, and a resumed parent does not move it: it
+ * How to start the work of `run`, which cannot resume, again when `condition` holds ("If ...").
+ * A `workflow:` sub-run restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
  * ended and restarted. A run on a pull request's head is started again by what started it.
  * Without `commands` its end and restart steps name no operation or command, and the parent is
  * named by its id.
  */
-export function checkoutGoneAdvice(run: GoneCheckoutRun, { commands = true } = {}): string {
+export function startAgainAdvice(
+  run: GoneCheckoutRun,
+  condition: string,
+  { commands = true }: { commands?: boolean } = {}
+): string {
   const { id: runId, status, parent_run_id: parentRunId } = run;
   const by = (step: string): string => (commands ? ` with ${step}` : '');
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. ${condition}, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
   const restart = restartFrom(run);
   if (restart !== 'record') {
     const again = `start its work again with ${START_AGAIN_WITH[restart]}`;
     return status === 'failed'
-      ? `If the checkout is gone, ${again}`
-      : `If the checkout is gone, end it${by(abandonStep(runId))}, then ${again}`;
+      ? `${condition}, ${again}`
+      : `${condition}, end it${by(abandonStep(runId))}, then ${again}`;
   }
   return status === 'failed'
-    ? `If the checkout is gone, start the run again from its record${by(restartStep(runId))}`
-    : `If the checkout is gone, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
+    ? `${condition}, start the run again from its record${by(restartStep(runId))}`
+    : `${condition}, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
 }
 
 /**
@@ -352,10 +363,15 @@ export class ResumeOutcomeUnknownError extends Error {
   }
 }
 
+/** Why a directory that was not found may still exist, and what continues the run then. */
+export const CHECKOUT_MAY_BE_ELSEWHERE =
+  'The directory may be on another host or on a disk that is not mounted: a resume, or the wake pass of a due wait, continues the run where the directory exists.';
+
 /**
- * A resume refused a run whose working path does not exist on this host. Unlike
- * `ResumeCheckoutReleasedError`, no record says it was removed: the directory is simply gone.
- * Nothing was written and the run keeps `status`.
+ * A resume refused a run whose working path is not a directory on this host. Unlike
+ * `ResumeCheckoutReleasedError`, no record says it was removed. Nothing was written and the run
+ * keeps `status`. A wake pass stores the message on the run, where another host may read it, so
+ * it names this one.
  */
 export class ResumeCheckoutMissingError extends Error {
   public readonly runId: string;
@@ -367,8 +383,8 @@ export class ResumeCheckoutMissingError extends Error {
     public readonly path: string
   ) {
     super(
-      `Run ${run.id} cannot resume: its working path no longer exists: ${path}. It stays ${run.status}. ` +
-        checkoutGoneAdvice(run)
+      `Run ${run.id} cannot resume: its working directory does not exist on host ${hostname()}: ${path}. It stays ${run.status}. ` +
+        `${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run)}`
     );
     this.name = 'ResumeCheckoutMissingError';
     this.runId = run.id;
@@ -380,21 +396,19 @@ export class ResumeCheckoutMissingError extends Error {
 type CheckoutRun = GoneCheckoutRun & Pick<WorkflowRun, 'working_path'>;
 
 /**
- * The refusal of a resume of `run` when its recorded working path is gone from this host, or
- * undefined. Only absence refuses; any other stat failure (a permission error, a symlink loop)
- * is the operator's to fix and is thrown as it is.
+ * The refusal of a resume of `run` when its recorded working path is not a directory on this
+ * host, or undefined. Any stat failure but absence (a permission error, a symlink loop) is the
+ * operator's to fix and is thrown as it is.
  */
 export function missingResumeCheckout(run: CheckoutRun): ResumeCheckoutMissingError | undefined {
-  if (!run.working_path || existsSync(run.working_path)) return undefined;
-  // `existsSync` is false for any failure; only a stat tells absence from a denied read.
+  if (!run.working_path) return undefined;
   try {
-    statSync(run.working_path);
-    return undefined;
+    if (statSync(run.working_path).isDirectory()) return undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    return new ResumeCheckoutMissingError(run, run.working_path);
   }
+  return new ResumeCheckoutMissingError(run, run.working_path);
 }
 
 /** Refuse to resume `run` when {@link missingResumeCheckout} does, before anything claims it. */

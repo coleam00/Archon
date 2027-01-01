@@ -52,9 +52,6 @@
       "src/commands/plugin-chat.test.ts"
     ],
     [
-      "src/commands/publish-plugin.test.ts"
-    ],
-    [
       "src/commands/plugin-mutation-lock.test.ts"
     ],
     [
@@ -87,10 +84,9 @@
     ],
     [
       "src/commands/workflow-run-inputs.test.ts",
-      "src/commands/workflow-run-resume.test.ts",
+      "src/commands/workflow-resume-owner.test.ts",
       "src/commands/workflow-run-capture.test.ts",
-      "src/commands/workflow-run-signals.test.ts",
-      "src/commands/workflow-run-credentials.test.ts"
+      "src/commands/workflow-run-signals.test.ts"
     ],
     [
       "src/commands/workflow-control.test.ts"

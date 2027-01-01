@@ -382,7 +382,7 @@ export interface PluginInstalledProperties {
   /**
    * `owner/repo[/path]` on GitHub. The one identifier telemetry sends, and only because it
    * is already public: the caller reports only a plugin whose manifest was read without
-   * credentials (see `packages/cli/src/commands/plugin-telemetry.ts`).
+   * credentials (see `packages/core/src/plugins/telemetry.ts`).
    */
   pluginId: string;
   /** The manifest's `kind`. */

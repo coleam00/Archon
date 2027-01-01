@@ -11,17 +11,13 @@ import {
   type PreparedEnv,
 } from '@archon/isolation';
 import type { OverlayMode } from '@archon/workflows/container-context';
-import { isContainerRun, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   folderCodebase,
   resolveContainerBackendConfig,
 } from '@archon/core/workflows/run-container';
-import {
-  assertInheritedWorkflowCodebase,
-  inheritedWorkflowCodebase,
-  getLog,
-} from './workflow-shared';
+import { assertInheritedWorkflowCodebase, getLog } from './workflow-shared';
 
 /**
  * The project a resumed run belongs to: the one its row records, else the project of its
@@ -57,21 +53,12 @@ export async function resolveResumeCodebase(
   return codebase;
 }
 
-export async function assertInheritedWorkflowExecutionCwd(
-  host: WorkflowHost,
-  cwd: string
-): Promise<void> {
-  if (!(await inheritedWorkflowCodebase(host))) return;
-  const { codebase } = await resolveCodebaseForPath(cwd, host.records.codebases);
-  await assertInheritedWorkflowCodebase(host, codebase?.id);
-}
-
-/** The folder-backend seam's result: where the run executes, and its container if any. */
+/** The folder-backend seam's result: where the run executes, and its container. */
 export interface FolderExecution {
   workingCwd: string;
   execContext: ExecutionContext;
   /** Handed to the engine, which tears the container down when the run ends. */
-  container?: {
+  container: {
     backend: ContainerBackend;
     envId: string | undefined;
     overlayMode: OverlayMode | undefined;
@@ -79,48 +66,34 @@ export interface FolderExecution {
 }
 
 /**
- * Prepare a resumed folder project's execution. Folder projects run through the
- * folder-backend seam, with no worktree isolation. The run's stamped isolation decides
- * the backend, never the current flag or config, so a resume cannot switch a container run
- * to in-place on the live root: a container run restarts its container over the overlay
- * it kept; any other run keeps the agent's cwd at the folder root, where per-service git
- * (branch/commit/PR) is the agent's job via bash/gh.
+ * Prepare a resumed container run's execution: restart its container over the overlay it kept,
+ * through the folder-backend seam.
  */
 export async function prepareFolderExecution(input: {
   host: WorkflowHost;
   codebase: Codebase;
   resumable: WorkflowRun;
-  workingCwd: string;
 }): Promise<FolderExecution> {
   const { host, codebase, resumable } = input;
-  const folder = folderCodebase(codebase);
-
-  if (isContainerRun(resumable)) {
-    // Do NOT swallow loadConfig errors: the container policy (its image) comes from this
-    // config. loadConfig returns defaults when no config file exists (not an error).
-    const folderConfig = await host.deps.loadConfig(codebase.default_cwd);
-    const containerConfig = resolveContainerBackendConfig(folderConfig?.container);
-    const backend = resolveFolderBackend(folder, {
-      container: true,
-      store: host.records.isolation,
-      containerConfig,
-    });
-    const prepared = await resumeFolderContainer(backend, resumable, containerConfig.image);
-    // The container mounts the overlay at the SAME absolute path (same-absolute-
-    // path invariant), so prepared.cwd is the folder root. Consume it explicitly
-    // rather than assuming workingCwd — the container backend returns a
-    // container-side cwd, unlike in-place.
-    return {
-      workingCwd: prepared.cwd,
-      execContext: prepared.execContext,
-      container: { backend, envId: prepared.envId, overlayMode: prepared.overlayMode },
-    };
-  }
-  console.log('Folder project — running in place (no worktree isolation).');
-  getLog().info({ cwd: input.workingCwd }, 'workflow.running_without_isolation');
-  const backend = resolveFolderBackend(folder, { container: false });
-  const prepared = await backend.prepare({ codebase: folder });
-  return { workingCwd: input.workingCwd, execContext: prepared.execContext };
+  // Do NOT swallow loadConfig errors: the container policy (its image) comes from this
+  // config. loadConfig returns defaults when no config file exists (not an error).
+  const folderConfig = await host.deps.loadConfig(codebase.default_cwd);
+  const containerConfig = resolveContainerBackendConfig(folderConfig?.container);
+  const backend = resolveFolderBackend(folderCodebase(codebase), {
+    container: true,
+    store: host.records.isolation,
+    containerConfig,
+  });
+  const prepared = await resumeFolderContainer(backend, resumable, containerConfig.image);
+  // The container mounts the overlay at the SAME absolute path (same-absolute-
+  // path invariant), so prepared.cwd is the folder root. Consume it explicitly
+  // rather than assuming the run's working path: the container backend returns a
+  // container-side cwd.
+  return {
+    workingCwd: prepared.cwd,
+    execContext: prepared.execContext,
+    container: { backend, envId: prepared.envId, overlayMode: prepared.overlayMode },
+  };
 }
 
 /**

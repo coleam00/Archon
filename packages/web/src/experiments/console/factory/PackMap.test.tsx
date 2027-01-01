@@ -25,7 +25,7 @@ afterEach(async () => {
   await unmount?.();
   unmount = undefined;
   dom.happyDOM.settings.device.prefersReducedMotion = 'no-preference';
-  for (const prefix of ['pack-graph', 'board']) invalidate(prefix);
+  for (const prefix of ['packs', 'board']) invalidate(prefix);
 });
 
 /**

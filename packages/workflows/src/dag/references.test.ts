@@ -7,7 +7,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { execFileAsync, resolveBashPath } from '@archon/git';
 import type { DagNode, NodeOutput } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { COMPOSED_NODE, type NodeWithComposedMeta } from '../compiled-command';
+import { attachComposedMeta } from '../compiled-command';
 import { executeDagWorkflow } from '../dag-executor';
 import { OutputRefError } from '../output-ref';
 import {
@@ -64,13 +64,13 @@ describe('output reference errors name the reference as written', () => {
         script: 'console.log(1)',
         runtime: 'bun',
         with: { x: 'local' },
-      }) as DagNode & NodeWithComposedMeta;
-      node[COMPOSED_NODE] = {
+      }) as DagNode;
+      attachComposedMeta(node, {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
         inputs: { x: { from: '$a.output' } },
-      };
+      });
       const outputs = new Map([['a', makeOutput(state)]]);
       expect(inputEnvVars(node, ctx(outputs)).env.INPUTS_X).toBe('local');
     }
@@ -79,14 +79,13 @@ describe('output reference errors name the reference as written', () => {
   // The inputs of an included block follow the rule of every other `with:` value (#8609).
   it('a composed input that reads a whole output follows its producer', () => {
     const inputOf = (output: NodeOutput): string | undefined => {
-      const node = dagNodeSchema.parse({ id: 'use__run', bash: 'true' }) as DagNode &
-        NodeWithComposedMeta;
-      node[COMPOSED_NODE] = {
+      const node = dagNodeSchema.parse({ id: 'use__run', bash: 'true' }) as DagNode;
+      attachComposedMeta(node, {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
         inputs: { x: '$a.output' },
-      };
+      });
       return inputEnvVars(node, ctx(new Map([['a', output]]))).env.INPUTS_X;
     };
     expect(() => inputOf(makeOutput('skipped'))).toThrow(

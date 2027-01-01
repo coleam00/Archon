@@ -12,6 +12,7 @@ import {
   workflowLoadErrorName,
   workflowSourceSchema,
   type WorkflowLoadError,
+  type WorkflowLoadResult,
   type WorkflowSource,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
@@ -198,8 +199,11 @@ export async function validateWorkflowsCommand(
 /** What discovery found, split by what the call reports (`reportedSources`). */
 interface ValidationDiscovery {
   config: ValidationConfig;
-  /** Every workflow, of every scope: what a `workflow:` target can resolve to. */
-  catalog: readonly WorkflowWithSource[];
+  /**
+   * All that discovery found, of every scope, whatever the call reports: what a `workflow:`
+   * target can resolve to, and why one did not load.
+   */
+  catalog: WorkflowLoadResult;
   /** What the checks of a whole pack read: every scope, or only an explicit source's own. */
   workflowEntries: readonly WorkflowWithSource[];
   reported: readonly WorkflowWithSource[];
@@ -258,7 +262,8 @@ async function discoverForValidation(
     workflowSourceConfigFrom(source === undefined ? projectConfig : await loadConfig(source))
   );
   const config = workflowValidationConfig(projectConfig, sourceRoots, userAiPrefs);
-  const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
+  const catalog = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
+  const { workflows, errors } = catalog;
   const sources = reportedSources(request);
   const isReported = (scope: WorkflowSource | undefined): boolean =>
     scope === undefined || sources.includes(scope);
@@ -266,7 +271,7 @@ async function discoverForValidation(
   const loadErrors = errors.filter(error => isReported(error.source));
   return {
     config,
-    catalog: workflows,
+    catalog,
     workflowEntries: source === undefined ? workflows : reported,
     reported,
     loadErrors,
@@ -303,8 +308,8 @@ async function collectWorkflowResults(
 
   const stops = stopIssues(workflowEntries);
   const bindingInputs = bindingInputIssues(packGroups(workflowEntries).values());
-  const workflows = catalog.map(entry => entry.workflow);
-  const targets = workflowTargetIssues(workflows);
+  const workflows = catalog.workflows.map(entry => entry.workflow);
+  const targets = workflowTargetIssues(workflows, catalog.errors);
   for (const entry of reported) {
     const { workflow, source, parseWarnings } = entry;
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {

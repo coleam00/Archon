@@ -1,17 +1,13 @@
 /**
  * Tests for the control commands: a resumed run's detached owner (`continueResumedRun`).
  */
-import {
-  mockLogger,
-  mockDiscoverWorkflowsWithConfig,
-  createTestWorkflowHost,
-} from '../test-support/workflow-command-harness';
-import { describe, it, expect, beforeEach, afterAll, afterEach, spyOn, mock } from 'bun:test';
+import { mockLogger, createTestWorkflowHost } from '../test-support/workflow-command-harness';
+import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as fs from 'node:fs';
 import { continueResumedRun } from './workflow-control';
 import {
@@ -26,11 +22,6 @@ function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: bo
     admitted: (call[3] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
   }));
 }
-
-// A resume refuses a run whose checkout is gone, so the runs these suites resume point at a
-// directory that exists.
-const CHECKOUT = mkdtempSync(join(tmpdir(), 'archon-control-checkout-'));
-afterAll(() => removeTempTree(CHECKOUT));
 
 describe('control commands on an unknown run', () => {
   it('resume throws when the run is not found', async () => {
@@ -54,6 +45,14 @@ describe('continueResumedRun', () => {
   afterEach(() => {
     consoleSpy.mockRestore();
   });
+
+  /** The row the operator's check reads, and then the resume itself. */
+  function storedRun(row: Partial<WorkflowRun>): void {
+    const { getWorkflowRun } = require('@archon/core/db/workflows');
+    (getWorkflowRun as ReturnType<typeof mock>)
+      .mockResolvedValueOnce(row)
+      .mockResolvedValueOnce(row);
+  }
 
   it('should throw when run is not resumable', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
@@ -131,94 +130,14 @@ describe('continueResumedRun', () => {
     }
   });
 
-  it('forwards the codebase recorded on the run to the resumed run', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const runOwned = await import('./workflow-run-owned');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'implement',
-      status: 'failed',
-      user_message: 'add auth',
-      working_path: CHECKOUT,
-      codebase_id: 'cb-existing',
-    });
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-existing',
-      name: 'owner/repo',
-      default_cwd: '/path/to/main-checkout',
-    });
-    const runSpy = spyOn(runOwned, 'executeResumedRun').mockResolvedValueOnce(undefined);
-    try {
-      await continueResumedRun(createTestWorkflowHost(), 'run-1');
-      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ codebaseId: 'cb-existing' });
-    } finally {
-      runSpy.mockRestore();
-    }
-  });
-
-  it('fails loudly when getCodebase throws during resume', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-err',
-      workflow_name: 'implement',
-      status: 'failed',
-      user_message: 'add auth',
-      working_path: CHECKOUT,
-      codebase_id: 'cb-bad',
-    });
-
-    // getCodebase throws — simulates DB hiccup
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('connection refused')
-    );
-
-    const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-
-    await expect(continueResumedRun(createTestWorkflowHost(), 'run-err')).rejects.toThrow(
-      "Failed to load codebase 'cb-bad' for workflow run 'run-err'"
-    );
-
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
-  });
-
-  it('fails loudly when codebase row is missing during resume', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-missing-codebase',
-      workflow_name: 'implement',
-      status: 'failed',
-      user_message: 'add auth',
-      working_path: CHECKOUT,
-      codebase_id: 'cb-missing',
-    });
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-
-    await expect(
-      continueResumedRun(createTestWorkflowHost(), 'run-missing-codebase')
-    ).rejects.toThrow("references codebase 'cb-missing', but that codebase no longer exists");
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
-  });
-
   it('should discover workflows from codebase.default_cwd, not working_path', async () => {
     // Regression test for #1663: when working_path is a worktree or workspace
     // clone that lacks the user's local workflow YAML, discovery must fall back
     // to codebase.default_cwd so the file is still found.
-    const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');
     const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
 
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+    storedRun({
       id: 'run-1663',
       workflow_name: 'my-approval-workflow',
       status: 'failed',
@@ -243,8 +162,6 @@ describe('continueResumedRun', () => {
       // downstream failure is acceptable — we only need to assert the discovery cwd
     }
 
-    // A continuation takes no new capture, so discovery still reads the codebase source
-    // path directly — #1663's guarantee, unchanged.
     expect(discoveries(discoverSpy)).toContainEqual({
       cwd: '/users/me/source-repo-with-yaml',
       admitted: true,
@@ -252,11 +169,10 @@ describe('continueResumedRun', () => {
   });
 
   it('should fall back to working_path for discovery when codebase_id is missing', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
     const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
 
     const worktree = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-old-worktree-')));
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+    storedRun({
       id: 'run-no-codebase',
       workflow_name: 'legacy',
       status: 'failed',
@@ -275,56 +191,13 @@ describe('continueResumedRun', () => {
       // downstream failure is acceptable
     }
 
-    // No codebase → falls back to working_path (preserves existing behavior)
     expect(discoveries(discoverSpy)).toContainEqual({ cwd: worktree, admitted: true });
   });
 
-  it('resolves a resumed worktree through its Git-proven source checkout (#2127)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const git = await import('@archon/git');
-    const { registerRepository } = await import('@archon/core');
-    const worktree = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-resume-2127-')));
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-2127',
-      workflow_name: 'implement',
-      status: 'failed',
-      user_message: 'go',
-      working_path: worktree,
-      codebase_id: null,
-    });
-    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'implement' })],
-      errors: [],
-    });
-    (git.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce(worktree);
-    (git.getCanonicalRepoPath as ReturnType<typeof mock>).mockResolvedValueOnce('/registered/root');
-    const exact = codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>;
-    exact.mockImplementation(async (path: string) =>
-      path === '/registered/root'
-        ? { id: 'cb-registered', name: 'coleam00/Archon', default_cwd: path, kind: 'repo' }
-        : null
-    );
-    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockClear();
-    (registerRepository as ReturnType<typeof mock>).mockClear();
-    try {
-      await continueResumedRun(createTestWorkflowHost(), 'run-2127').catch(() => {
-        // Only the codebase resolution is under test; what runs after it is not.
-      });
-      expect(exact).toHaveBeenCalledWith('/registered/root');
-      expect(codebaseDb.findCodebaseByPathPrefix).toHaveBeenCalledWith(worktree);
-      expect(registerRepository).not.toHaveBeenCalled();
-    } finally {
-      exact.mockReset().mockResolvedValue(null);
-    }
-  });
-
-  // Cleanup removes a failed run's worktree once its outcome is settled (#4090). Codebase
-  // resolution on the missing path used to fail first, as "Database lookup failed".
-  it('refuses a run whose worktree is gone before resolving its codebase (#4090)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const git = await import('@archon/git');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+  // Cleanup removes a failed run's worktree once its outcome is settled (#4090). Looking for
+  // its workflow in the missing directory must not fail first, as "not found".
+  it('refuses a run whose worktree is gone before looking for its workflow (#4090)', async () => {
+    storedRun({
       id: 'run-4090',
       workflow_name: 'implement',
       status: 'failed',
@@ -332,12 +205,8 @@ describe('continueResumedRun', () => {
       working_path: join(tmpdir(), 'archon-removed-worktree-4090'),
       codebase_id: null,
     });
-    const findRepoRoot = git.findRepoRoot as ReturnType<typeof mock>;
-    findRepoRoot.mockClear();
-
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
-      'its working path no longer exists'
+      'its working directory does not exist on host'
     );
-    expect(findRepoRoot).not.toHaveBeenCalled();
   });
 });

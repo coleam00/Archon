@@ -11,7 +11,7 @@ import { basename, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import type { HandleRetryClock } from '@archon/paths/windows-handles';
-import { pathExists, stagingName } from '@archon/core/plugins/common';
+import { pathExists, stagingName } from './common';
 import { removeUnlocked, renameUnlocked } from './unlocked-file';
 
 /** On the plugins folder's own filesystem, so that files move in and out by rename. */

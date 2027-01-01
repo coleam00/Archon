@@ -33,25 +33,28 @@ async function leftRestart(runId: string): Promise<string> {
 
 /**
  * Throws when something already does the failed run's work again, or nothing of it is left to do,
- * since a resume would do, and pay for, the work twice. Read at the click for the reason
- * `leftRestart` gives. A failed read refuses as well: unlike an abandon, a resume can wait until
- * the console knows.
+ * since a resume or a restart would do, and pay for, the work twice. Read at the click for the
+ * reason `leftRestart` gives. A failed read refuses as well: unlike an abandon, both can wait until
+ * the console knows. A restart of a run whose own restart is open passes: the server answers it
+ * with that restart and starts nothing.
  */
-async function refuseNeedlessResume(runId: string): Promise<void> {
+async function refuseNeedlessRepeat(action: 'resume' | 'restart', runId: string): Promise<void> {
+  const refused = action === 'resume' ? 'Not resumed' : 'Not restarted';
   let run: Run;
   try {
     run = (await skill.getRun(runId)).run;
   } catch (e: unknown) {
     throw new Error(
-      `Not resumed: the console could not check whether its work is already done or being done again. (${errorDetail(e)})`,
+      `${refused}: the console could not check whether its work is already done or being done again. (${errorDetail(e)})`,
       { cause: e }
     );
   }
-  if (run.repair) throw new Error(`Not resumed. ${besideRepair(run.id, run.repair)}`);
-  if (run.failureClosed) throw new Error(`Not resumed: ${run.failureClosed}`);
+  if (action === 'restart' && run.repair?.by === 'restart' && run.repair.of === run.id) return;
+  if (run.repair) throw new Error(`${refused}. ${besideRepair(run.id, run.repair)}`);
+  if (run.failureClosed) throw new Error(`${refused}: ${run.failureClosed}`);
 }
 
-/** Why a resume of run `runId` would do its work twice. */
+/** Why a resume or a restart of run `runId` would do its work twice. */
 function besideRepair(runId: string, repair: RunRepair): string {
   if (repair.by === 'run')
     return `Run ${repair.runId} is already doing this run's work again, and both would have done it.`;
@@ -120,8 +123,9 @@ const NO_RESULT: ActionResult = {
 };
 
 /**
- * Sends `action` to the server and returns what there is to show for it. A resume first
- * checks whether the run's work is done or being done again, and sends nothing when it is.
+ * Sends `action` to the server and returns what there is to show for it. A resume or a
+ * restart first checks whether the run's work is done or being done again, and sends nothing when
+ * it is.
  */
 async function perform(action: RunAction, runId: string): Promise<Partial<ActionResult>> {
   switch (action) {
@@ -134,9 +138,10 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
           : 'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.',
       };
     case 'resume':
-      await refuseNeedlessResume(runId);
+      await refuseNeedlessRepeat(action, runId);
       return { notice: await skill.resumeRun(runId) };
     case 'restart':
+      await refuseNeedlessRepeat(action, runId);
       return { restarted: await skill.restartRun(runId) };
     case 'abandon':
       return { notice: await skill.abandonRun(runId) };
@@ -171,9 +176,9 @@ export function offeredEndings(
 /**
  * Cancel, pause, resume, restart and abandon for one run, with the state a surface shows around them.
  * Every surface that offers one of these goes through here, so each asks before ending a run,
- * checks that a run's work is neither done nor being done again before resuming it, and reports a
- * refusal the same way. The result also goes to the card's keeper (`CardResults`), if there is
- * one: the action may close the card that shows it.
+ * checks that a run's work is neither done nor being done again before resuming or restarting it,
+ * and reports a refusal the same way. The result also goes to the card's keeper (`CardResults`), if
+ * there is one: the action may close the card that shows it.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);

@@ -13,10 +13,10 @@ import {
 import { isOlderRelease } from '@archon/plugin-manifest/release';
 import { receiptPath, scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
-import { installBinaryPlugin } from './plugin-binary';
+import { installBinaryPlugin } from '@archon/core/plugins/binary';
 import { parsePluginRef } from '@archon/core/plugins/source';
-import { withPluginMutationLock } from './plugin-mutation-lock';
-import { hasInterruptedChange, PluginRecoveryError } from './publish-plugin';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
+import { hasInterruptedChange, PluginRecoveryError } from '@archon/core/plugins/publish';
 
 export const IMAGE_SLACK_PLUGIN = SLACK_PLUGIN.installSource;
 
@@ -125,7 +125,7 @@ async function installFromBundle(
   if (bundle.files.length !== 1 || file?.path !== executable) {
     throw new Error('Image Slack receipt must own exactly its executable');
   }
-  await installBinaryPlugin(
+  const report = await installBinaryPlugin(
     parsePluginRef(`${bundle.id}@${bundle.tag}`),
     { kind: 'chat', manifest: bundle.manifest, tag: bundle.tag, commit: bundle.commit },
     receipts,
@@ -143,6 +143,7 @@ async function installFromBundle(
     ],
     bundle.descriptor
   );
+  for (const line of report) console.log(line);
 }
 
 async function verifyInstalledSlack(

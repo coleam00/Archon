@@ -18,10 +18,10 @@ import { access, constants, mkdir, readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { isSqliteBusy } from '@archon/core/db/adapters/sqlite-busy';
-import { pathExists } from '@archon/core/plugins/common';
+import { isSqliteBusy } from '../db/adapters/sqlite-busy';
+import { pathExists } from './common';
 import { publishOnce } from '@archon/paths/publish-once';
-import { clearMutationWork, mutationWorkPath, settleInterruptedChange } from './publish-plugin';
+import { clearMutationWork, mutationWorkPath, settleInterruptedChange } from './publish';
 import { removeUnlocked } from './unlocked-file';
 
 const ownerSchema = z.object({

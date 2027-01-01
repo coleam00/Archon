@@ -8,8 +8,8 @@ name remains in place to avoid a mechanical move.
 - `/console` → all runs
 - `/console/metrics` → overview cards declared by packs, over `?window=7d|30d|90d`
 - `/console/metrics/details` → one row per metric, with calibration boxes
-- `/console/plugins` → installed plugins with their updates, and the marketplace; it changes
-  nothing and offers the CLI commands to copy
+- `/console/plugins` → installed plugins with their updates, and the marketplace; an
+  admin installs, updates and removes plugins here
 - `/console/settings` → assistant, provider, system, and identity settings
 - `/console/r/:runId` → run detail without requiring a project URL
 - `/console/p/:projectId` → project runs

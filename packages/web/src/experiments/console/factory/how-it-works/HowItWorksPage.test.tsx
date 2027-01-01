@@ -35,7 +35,7 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  for (const prefix of ['projects', 'pack-graph']) invalidate(prefix);
+  for (const prefix of ['projects', 'packs']) invalidate(prefix);
 });
 
 /** Mounts the sidebar's Factory routes at `at`, both packs staged by the second project. */

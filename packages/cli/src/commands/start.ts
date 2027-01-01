@@ -24,10 +24,7 @@ import type {
 import { requestingRun } from '@archon/workflows/schemas/resource-start';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { unservedCommand } from '../routes/context';
-import {
-  claimDetachedRunProcessOwner,
-  DETACHED_RUN_OWNER_ENV,
-} from '../utils/detached-run-control';
+import { takeDetachedRunOwnership } from '../utils/detached-run-control';
 import type { PlainExit } from '../utils/exit-codes';
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { refused } from '../utils/print-refusal';
@@ -45,14 +42,7 @@ type Store = WorkflowHost['deps']['store'];
  * not the id it was recorded with.
  */
 export async function executeStart(host: WorkflowHost, id: string, hostId: string): Promise<void> {
-  // Read the marker `spawnAdmitted` sets, then clear it before any node subprocess
-  // can inherit it. Only a marked process that holds what `archon workflow cancel`
-  // terminates (its own process group, or on Windows its job object) registers its PID.
-  const detachedProcessOwner = process.env[DETACHED_RUN_OWNER_ENV] === '1';
-  if (detachedProcessOwner) {
-    Reflect.deleteProperty(process.env, DETACHED_RUN_OWNER_ENV);
-    await claimDetachedRunProcessOwner();
-  }
+  const detachedProcessOwner = await takeDetachedRunOwnership();
   const { deps } = host;
   let delivered: Delivered | undefined;
   const settled = startAdmittedResourceStart({

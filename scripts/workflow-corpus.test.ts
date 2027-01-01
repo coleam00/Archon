@@ -83,7 +83,10 @@ async function validateCorpus(
   const checkedFiles = new Set(findings.map(finding => finding.file));
   // Workflows validate independently; most of each one's cost is resource lookups
   // on disk, so they run concurrently rather than one after another.
-  const targets = workflowTargetIssues(discovered.workflows.map(entry => entry.workflow));
+  const targets = workflowTargetIssues(
+    discovered.workflows.map(entry => entry.workflow),
+    discovered.errors
+  );
   const validated = await Promise.all(
     discovered.workflows.map(async ({ workflow, source }) => {
       const file = fileByName.get(workflow.name);

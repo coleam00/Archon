@@ -31,6 +31,7 @@ import {
   withCheckoutRemoval,
 } from '@archon/core/db/isolation-environments';
 import { getDatabase } from '@archon/core/db/connection';
+import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
@@ -144,9 +145,14 @@ function makeDue(f: Fixture): void {
 
 /**
  * `first` is the body of the paused first node; `second` an optional node between it and finish;
- * `head` optional workflow-level lines.
+ * `head` optional workflow-level lines; `beforeStart` runs on the install before the run starts.
  */
-async function seed(first: string, second = '', head = ''): Promise<Fixture> {
+async function seed(
+  first: string,
+  second = '',
+  head = '',
+  beforeStart: () => Promise<void> = async () => undefined
+): Promise<Fixture> {
   // Canonical, so the CLI's project lookup from the project directory finds the codebase.
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-cold-wake-')));
   roots.push(root);
@@ -163,6 +169,7 @@ async function seed(first: string, second = '', head = ''): Promise<Fixture> {
   );
   const fixture = { root, project, home };
   await command(fixture, async () => {
+    await beforeStart();
     const codebase = await createCodebase({ name: 'cold', default_cwd: project, kind: 'folder' });
     const user = await findOrCreateUserByPlatformIdentity('cli', 'cold-operator');
     const conversation = await getOrCreateConversation(
@@ -264,6 +271,14 @@ function moveToCheckout(f: Fixture, path: string): ReturnType<typeof registerChe
 /** Put a deferred continuation's retry time in the past, instead of sleeping until it. */
 function pastRetry(f: Fixture): void {
   setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
+}
+
+/** What `workflow attention` lists for the fixture's run. */
+async function attention(f: Fixture): Promise<unknown[]> {
+  const env = { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home };
+  const { stdout } = await captureCli(['workflow', 'attention', '--all', '--json'], env);
+  const { items } = JSON.parse(stdout) as { items: { run?: { id: string } }[] };
+  return items.filter(item => item.run?.id === row(f).id);
 }
 
 /** The structured output node `nodeId` of the fixture's run completed with. */
@@ -388,7 +403,9 @@ describe('cold CLI continuation host', () => {
     makeDue(f);
     const checkout = await moveToCheckout(f, join(f.root, 'removed-worktree'));
 
-    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'unavailable' }]);
+    const first = await wake(f);
+    expect(first.exitCode).toBe(0);
+    expect(first.doc.outcomes).toMatchObject([{ kind: 'checkout_missing' }]);
     expect(metadata(f).continuation_given_up).toBeUndefined();
 
     await inStore(f, () =>
@@ -441,19 +458,12 @@ describe('cold CLI continuation host', () => {
     const worktree = linkedWorktree(f);
     await moveToCheckout(f, worktree);
     rmSync(join(worktree, '.git'));
-    const attention = async (): Promise<unknown[]> => {
-      const env = { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home };
-      const { stdout } = await captureCli(['workflow', 'attention', '--all', '--json'], env);
-      const { items } = JSON.parse(stdout) as { items: { run?: { id: string } }[] };
-      return items.filter(item => item.run?.id === row(f).id);
-    };
-
     const repair = expect.stringContaining(`git worktree repair ${worktree}`);
     expect((await wake(f)).doc.outcomes).toMatchObject([
       { kind: 'checkout_unlinked', message: repair },
     ]);
     expect(row(f).status).toBe('paused');
-    expect(await attention()).toMatchObject([
+    expect(await attention(f)).toMatchObject([
       {
         kind: 'unreadable',
         reason: 'checkout_unlinked',
@@ -467,7 +477,33 @@ describe('cold CLI continuation host', () => {
     pastRetry(f);
     expect((await wake(f)).doc.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
-    expect(await attention()).toEqual([]);
+    expect(await attention(f)).toEqual([]);
+  }, 30_000);
+
+  test('a run whose directory is missing is listed in attention, and a later pass continues it once the directory is back', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const worktree = linkedWorktree(f);
+    await moveToCheckout(f, worktree);
+    renameSync(worktree, `${worktree}-away`);
+
+    await wake(f);
+    expect(row(f).status).toBe('paused');
+    expect(await attention(f)).toMatchObject([
+      {
+        kind: 'unreadable',
+        reason: 'checkout_missing',
+        detail: expect.stringContaining(worktree),
+        cause: expect.stringContaining(worktree),
+        moves: [{ action: 'abandon' }],
+      },
+    ]);
+
+    renameSync(`${worktree}-away`, worktree);
+    pastRetry(f);
+    expect((await wake(f)).doc.accepted).toBe(1);
+    expect(row(f).status).toBe('completed');
+    expect(await attention(f)).toEqual([]);
   }, 30_000);
 
   test.each(['paused', 'failed'] as const)(
@@ -760,6 +796,81 @@ const perUserEnv = {
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
   }).privateKey,
 };
+
+describe('a run whose login cannot be used', () => {
+  /** The stored login as written, or one that cannot be read, which a check calls unusable. */
+  const storedLogin = (f: Fixture): string =>
+    readArchonDb(
+      f.home,
+      db =>
+        db
+          .query<{ key: string }, []>(
+            'SELECT api_key_encrypted AS key FROM remote_agent_credentials'
+          )
+          .get()?.key ?? ''
+    );
+  const storeLogin = (f: Fixture, key: string): void => {
+    writeArchonDb(f.home, db =>
+      db.run('UPDATE remote_agent_credentials SET api_key_encrypted = ?', [key])
+    );
+  };
+  const runs = (f: Fixture): unknown[] =>
+    readArchonDb(f.home, db => db.query('SELECT * FROM remote_agent_workflow_runs').all());
+  /** A due run with an AI node it never reaches: the login is checked for the whole workflow. */
+  async function dueRun(): Promise<Fixture> {
+    const f = await seed(
+      '    wait:\n      duration_ms: 1000',
+      '  - id: second\n    depends_on: [first]\n    when: "$first.output == \'never\'"\n    prompt: hi\n',
+      '',
+      async () => {
+        await saveCredential({ vendor: 'anthropic', name: 'work', kind: 'api_key', apiKey: 'key' });
+        await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: 'op' });
+      }
+    );
+    makeDue(f);
+    return f;
+  }
+  const spawnCli = (f: Fixture, ...args: string[]) =>
+    spawnSync(process.execPath, [cli, 'workflow', ...args, '--json'], {
+      encoding: 'utf8',
+      cwd: f.project,
+      env: { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home },
+    });
+
+  test('is left as it is by a resume and by a wake pass, shown with the reason, and goes on once it works', async () => {
+    const f = await dueRun();
+    const before = runs(f);
+    const login = storedLogin(f);
+    storeLogin(f, 'unreadable');
+
+    const resumed = spawnCli(f, 'resume', '--run', row(f).id);
+    expect(resumed.status, resumed.stderr).toBe(2);
+    const { ok, refusal } = JSON.parse(resumed.stdout) as {
+      ok: boolean;
+      refusal: { code: string; final: boolean; message: string };
+    };
+    expect(ok).toBe(false);
+    expect(refusal).toMatchObject({ code: 'ai_not_ready', final: false });
+    expect(refusal.message).toContain("vendor 'anthropic'");
+    expect(runs(f)).toEqual(before);
+
+    const reason = refusal.message;
+    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'ai_not_ready', message: reason }]);
+    expect(row(f).status).toBe('paused');
+    expect(events(f, 'workflow_unpaused')).toBe(0);
+    const attention = (): { items: unknown[] } =>
+      JSON.parse(spawnCli(f, 'attention', '--all').stdout) as { items: unknown[] };
+    expect(attention().items).toMatchObject([
+      { kind: 'unreadable', reason: 'ai_not_ready', cause: reason },
+    ]);
+
+    storeLogin(f, login);
+    pastRetry(f);
+    expect((await wake(f)).doc.accepted).toBe(1);
+    expect(row(f).status).toBe('completed');
+    expect(attention().items).toEqual([]);
+  }, 60_000);
+});
 
 describe('a run whose workflow requires a GitHub connection', () => {
   /** A due run of `cold-operator` (A). */

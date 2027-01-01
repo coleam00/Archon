@@ -138,6 +138,7 @@ const WRITING_ROUTES: Record<string, RouteAccess> = {
   'POST /api/auth/providers/:provider/oauth/poll': 'admin',
   'PUT /api/codebases/:id/env': 'admin',
   'DELETE /api/codebases/:id/env/:key': 'admin',
+  'POST /api/plugins': 'admin',
   'PATCH /api/config/assistants': 'admin',
   'PATCH /api/config/tiers': 'admin',
   'PATCH /api/config/aliases': 'admin',

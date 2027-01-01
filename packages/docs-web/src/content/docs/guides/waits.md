@@ -220,6 +220,8 @@ Answering or signalling only records the fact. Something must then continue the 
 - Without a server, `archon workflow wake schedule install` installs a job that does. `archon workflow wake --watch` does it in a terminal, for as long as that is open.
 - By hand: `archon workflow resume --run <run-id>`.
 
+If the run's AI login no longer works when the wait is over, the run stays paused and `archon workflow attention` says why. Once the login works, the next wake continues it.
+
 An `archon workflow signal` also tries to continue the run at once, and an `archon workflow run` that is still following the run continues it when a time is reached.
 
 If an answered run stays paused, nothing is waking. `archon workflow attention` says so.

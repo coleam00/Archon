@@ -6,7 +6,11 @@ import {
   type PluginManifest,
 } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
-import { brokenReceiptNote, type InstalledPluginsEnvironment } from './common';
+import {
+  brokenReceiptRepair,
+  type InstalledPluginsEnvironment,
+  type ReceiptRepair,
+} from './common';
 import { configuredChatPlugins, configuredForgePlugins, type ConfiguredPlugin } from './configured';
 import { pluginUpdates, type PluginUpdate } from './updates';
 
@@ -58,6 +62,8 @@ export interface BrokenPlugin {
   state: 'unavailable' | 'unreadable';
   /** Why it cannot be used, and the command that repairs or removes it. */
   message: string;
+  /** The `archon plugin` changes offered as a repair; the message may name another way. */
+  repairs: ReceiptRepair[];
 }
 
 export interface InstalledPlugins {
@@ -95,7 +101,7 @@ export async function installedPlugins(
     broken: scan.broken.map(entry => ({
       id: entry.id,
       state: entry.unavailableReason ? 'unavailable' : 'unreadable',
-      message: brokenReceiptNote(entry),
+      ...brokenReceiptRepair(entry),
     })),
     configured: [...forges, ...chats],
   };

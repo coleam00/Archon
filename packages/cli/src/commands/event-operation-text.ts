@@ -81,7 +81,7 @@ const attentionLines = ({
 }: ListedAttentionRule) => [
   `  ${bindingId} starts ${workflow} when something new needs someone, at most once every ${String(minIntervalSeconds)}s:`,
   `    ${last === null ? 'not started yet' : `last start recorded ${last.recordedAt} (${inspectStartCommand(last)})`}`,
-  `    ${String(waiting)} open ${waiting === 1 ? 'entry' : 'entries'} no start was told of yet`,
+  `    ${String(waiting)} open ${waiting === 1 ? 'entry waits' : 'entries wait'}, not counting any the last start was told of`,
   `    file: ${file}`,
 ];
 

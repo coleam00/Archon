@@ -49,6 +49,7 @@ import {
 } from '../test/orchestrator-agent-harness';
 import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
 import type { RunStarted } from '../operations/run-start-operation';
+import { CHAT_COMMANDS } from '../handlers/command-handler';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import type { OperatorDeps } from '../operations/operator-operations';
@@ -1309,5 +1310,77 @@ describe("a member's turn credential", () => {
       expect(turnEnv()?.ARCHON_TURN_CREDENTIAL).toBeUndefined();
     }
     expect(mockMintTurnCredential).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Command routing, and failures before the turn ──────────────────────────
+
+describe('command routing and failures before the turn', () => {
+  beforeEach(() => {
+    resetDispatchMocks();
+    mockSendQuery.mockClear();
+  });
+
+  test('every in-conversation command is answered by the command handler, without a model', async () => {
+    const commands = CHAT_COMMANDS.filter(c => c.phase === 'conversation');
+    expect(commands.map(c => c.name)).toContain('status');
+    const conversation = makeConversation();
+    mockGetOrCreateConversation.mockResolvedValue(conversation);
+
+    for (const { name } of commands) {
+      const platform = makePlatform();
+      const reply = `answer to ${name}`;
+      mockHandleCommand.mockResolvedValueOnce({ success: true, message: reply });
+      await handleMessage(platform, 'conv-1', `/${name}`, {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      expect(mockHandleCommand).toHaveBeenLastCalledWith(
+        conversation,
+        `/${name}`,
+        operator,
+        unusedOperatorDeps,
+        platform
+      );
+      expect(platform.sendMessage.mock.calls).toEqual([['conv-1', reply]]);
+    }
+    expect(mockSendQuery).not.toHaveBeenCalled();
+  });
+
+  test('an unknown command goes to the model', async () => {
+    await handleMessage(makePlatform(), 'conv-1', '/unknown-command', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(mockHandleCommand).not.toHaveBeenCalled();
+    expect(mockSendQuery).toHaveBeenCalled();
+  });
+
+  test('a failure before the turn is shown and reported as failed', async () => {
+    mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
+    const platform = makePlatform();
+
+    const outcome = await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(outcome).toBe('failed');
+    expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', '⚠️ Database error');
+  });
+
+  test('a failure that cannot be shown is still reported as failed, without throwing', async () => {
+    mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
+    const platform = makePlatform();
+    platform.sendMessage.mockRejectedValueOnce(new Error('Send failed'));
+
+    const outcome = await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(outcome).toBe('failed');
+    expect(platform.sendMessage).toHaveBeenCalled();
   });
 });

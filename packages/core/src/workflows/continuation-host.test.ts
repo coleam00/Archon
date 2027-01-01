@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
+const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
 const mockWarn = mock((_fields: unknown, _message: string) => undefined);
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -49,6 +51,7 @@ async function scanDueWorkflowContinuations(
       ? {
           kind: 'accepted',
           run,
+          workflow,
           settled: Promise.resolve({ success: true, workflowRunId: run.id }),
         }
       : { kind: 'unavailable', reason: 'test unavailable' }
@@ -303,6 +306,7 @@ test('reports deferral failure while admitting other rows', async () => {
       return {
         kind: 'accepted',
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true, workflowRunId: candidate.id }),
       };
     }
@@ -468,25 +472,43 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
   });
 
+  const scheduled_resume = {
+    reason: 'quota',
+    resumeAt: '2026-08-24T11:00:00.000Z',
+    deadlineAt: '2026-08-25T11:00:00.000Z',
+    attempt: 1,
+    maxAttempts: 2,
+    error: 'usage limit reached',
+  };
   // No record says which host's disk holds a checkout: another host may still own the run.
-  test('a run whose working path is missing on this host is left as it is and retried', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([
-      run('elsewhere', 'paused', { wait: timeWait }),
-    ]);
-    const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
-      kind: 'refused',
-      refusal: {
+  test.each([
+    ['paused', { wait: timeWait }],
+    ['failed', { scheduled_resume }],
+  ] as const)(
+    'a %s run whose directory is missing on this host is retried, and says why',
+    async (status, metadata) => {
+      mockListDueWorkflowContinuations.mockResolvedValue([run('elsewhere', status, metadata)]);
+      const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
+        kind: 'refused',
+        refusal: {
+          kind: 'checkout_missing',
+          path: '/tmp/worktree',
+          message: 'gone',
+          restartCommand: 'archon workflow restart --run elsewhere',
+        },
+      }));
+      expect(outcome).toMatchObject({
+        runId: 'elsewhere',
         kind: 'checkout_missing',
-        path: '/tmp/worktree',
         message: 'gone',
-        restartCommand: 'archon workflow restart --run elsewhere',
-      },
-    }));
-    expect(outcome).toMatchObject({ runId: 'elsewhere', kind: 'unavailable', reason: 'gone' });
-    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
-    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
-  });
+      });
+      expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+      expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+      expect(mockDeferWorkflowContinuation.mock.calls).toMatchObject([
+        ['elsewhere', expect.any(String), {}, { reason: 'checkout_missing', message: 'gone' }],
+      ]);
+    }
+  );
 });
 
 test('a row waiting for capacity is deferred and keeps its outcome', async () => {
@@ -575,6 +597,7 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
       return {
         kind: 'accepted' as const,
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
       };
     });
@@ -645,6 +668,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };
@@ -789,6 +813,7 @@ test('blocked rows do not starve later continuations in the same database', asyn
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : {
@@ -855,6 +880,7 @@ test('a manually recovered run can wake at its next occurrence and warns only on
     return {
       kind: 'accepted' as const,
       run: resumed,
+      workflow,
       settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
     };
   });
@@ -925,6 +951,7 @@ async function discoveryRecoveryFixture(
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };

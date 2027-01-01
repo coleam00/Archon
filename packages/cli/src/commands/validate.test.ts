@@ -901,6 +901,34 @@ describe('validateWorkflowsCommand', () => {
     expect((await settingErrors([parent()], 'parent')).errors).toEqual([]);
   });
 
+  test('a named workflow warns on the node whose child does not load, and still exits 0', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [projectWorkflow({ name: 'parent', nodes: [{ id: 'call', workflow: 'child' }] })],
+      errors: [
+        {
+          filename: 'child.yaml',
+          workflowName: 'child',
+          error: "Node 'a' depends_on unknown node 'nope'",
+          errorType: 'validation_error',
+          source: 'project',
+        },
+      ],
+    });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'parent', true)).toBe(0);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0]));
+      expect(output.results).toEqual([
+        expect.objectContaining({
+          workflowName: 'parent',
+          issues: [expect.objectContaining({ level: 'warning', nodeId: 'call' })],
+        }),
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('passes effective Claude config dir and user setting source into resource validation', async () => {
     const configDir = join(validationCwd, 'custom-claude');
     const skillDir = join(configDir, 'skills', 'custom-skill');

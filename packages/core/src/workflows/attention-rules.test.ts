@@ -13,6 +13,7 @@ import {
   handed,
   type LookFacts,
   type OpenItem,
+  owedAfter,
   rememberedAfter,
 } from './attention-rules';
 import type { AttentionBinding } from './trigger-files';
@@ -88,6 +89,17 @@ test('a start settles what the one before was told of', () => {
   const next = started(look(told, [open('q', at(1)), open('r', at(2))]));
   expect(withStanding(next, 'handed')).toEqual(['r']);
   expect(withStanding(next, 'known')).toEqual(['q']);
+});
+
+test('a start settles what the one before was told of only when that one ran', () => {
+  const told = started(look(look(null, []), [open('q', at(1)), open('r', at(1))]));
+  const next = (latest: 'never_ran' | 'over') => ({
+    ...told,
+    entries: handed(owedAfter(told.entries, latest), [{ ref: 'r', kind: 'ask' }]),
+  });
+  expect(waiting(next('never_ran'))).toEqual(['q']);
+  expect(withStanding(next('over'), 'known')).toEqual(['q']);
+  expect(withStanding(next('never_ran'), 'handed')).toEqual(['r']);
 });
 
 test("the rule's own work never waits, not when it opens again either", () => {

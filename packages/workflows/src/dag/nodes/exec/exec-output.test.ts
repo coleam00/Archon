@@ -117,8 +117,9 @@ describe('executeDagWorkflow -- exec timeout outcomes', () => {
         cause: { kind: 'timeout' },
         type: kind,
       });
+      // First, and whole, so a failure here says why the consumer did not complete.
+      expect(events.filter(event => event.event_type === 'node_failed')).toEqual([]);
       expect(completed?.data?.node_output).toBe('fallback');
-      expect(events.some(event => event.event_type === 'node_failed')).toBe(false);
       expect(emitted).toContainEqual(
         expect.objectContaining({
           type: 'node_skipped',

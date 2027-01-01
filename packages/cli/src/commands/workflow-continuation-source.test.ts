@@ -73,9 +73,7 @@ function expectUnavailableOutputs(source: string, runId: string) {
           reason: expect.stringContaining(
             source.endsWith('foreign-origin')
               ? 'CLI cannot deliver results'
-              : source.endsWith('missing-origin')
-                ? 'origin conversation no longer exists'
-                : 'recorded working path is unavailable:'
+              : 'origin conversation no longer exists'
           ),
         },
       ],
@@ -86,7 +84,6 @@ function expectUnavailableOutputs(source: string, runId: string) {
 for (const source of [
   'missing',
   'missing-unrecorded-path',
-  'valid',
   'scheduled',
   'missing-origin',
   'foreign-origin',

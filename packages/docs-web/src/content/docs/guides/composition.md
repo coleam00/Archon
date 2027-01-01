@@ -78,6 +78,7 @@ When the node behind a value may be skipped, pass `{ from: $fix.output.summary, 
 - **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again, from the child's workflow file as it is now, so you can fix that file first. If your run has its own worktree, fix it there: a resume does not read the project's copy. A child from an installed pack keeps the version your run started with. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
 - **You cancel or abandon your run:** its children end too.
 - Children can start children, five levels deep. A workflow cannot start itself, directly or through another one: `archon validate workflows` reports it with the path, and a run refuses that start.
+- The child is looked up when the node runs, so your run can write or fix its file first. `archon validate workflows` warns when that file does not load as it is now.
 
 ### Which checkout the child works in
 

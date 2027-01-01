@@ -7,14 +7,15 @@
  *
  * `final` ({@link FINAL}) is `false` when the refusal clears on its own, as a busy resource, a
  * held item, a full run limit, a lost claim or a live owner does once that work ends, or, as for a
- * hold, a missing connection or an unlinked worktree, once something outside the run changes.
+ * hold, a missing connection or login or an unlinked worktree, once something outside the run changes.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
 import { workflowRequirementSchema } from '@archon/workflows/schemas/workflow';
-import { resumeRefusedStateSchema } from '@archon/workflows/store';
+import { resumeRefusedStateSchema, startAgainAdvice } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { DeclaredRefusal } from './operation';
+import type { ContinuationAdmission } from '../workflows/continuation-resume';
 import type { ResumeRefusal } from './workflow/resume-refusal';
 
 const FINAL =
@@ -56,6 +57,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   }),
   z.object(refused('checkout_unlinked', false)),
   z.object(refused('checkout_unverified', false)),
+  z.object(refused('ai_not_ready', false)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({
     ...refused('requirement_unmet', false),
@@ -140,6 +142,11 @@ export const runResumeStateRefusals = {
     meaning:
       "Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.",
   },
+  ai_not_ready: {
+    kind: 'conflict',
+    meaning:
+      "The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.",
+  },
   source_unavailable: {
     kind: 'conflict',
     meaning:
@@ -153,7 +160,7 @@ export const runResumeStateRefusals = {
   not_continuable_here: {
     kind: 'conflict',
     meaning:
-      'This surface cannot continue the run; reason says why. Resume it on the host that runs it.',
+      'This surface cannot continue the run; reason says why. The run is unchanged. message says what to do: when the server answers this, resume the run on the host that runs it; when the CLI does, fix the cause and resume again, or start the run again.',
   },
 } as const satisfies Record<RunResumeStateRefusal['code'], DeclaredRefusal>;
 
@@ -188,6 +195,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
     case 'run_limit_full':
     case 'checkout_unlinked':
     case 'checkout_unverified':
+    case 'ai_not_ready':
       return { code: refusal.kind, message, final: false };
     case 'outcome_unknown':
       // Refuses only an automatic claim; an operator's resume is a claim by hand (`isAutomaticClaim`).
@@ -236,14 +244,41 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
   }
 }
 
-/** The refusal of a surface that cannot continue run `runId`, for `reason`. */
-export function notContinuableHere(runId: string, reason: string): RunResumeStateRefusal {
-  return {
-    code: 'not_continuable_here',
-    message:
-      `The server cannot resume run ${runId}: ${reason}. Resume it on the host that runs it ` +
-      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`,
-    final: true,
+/** The server's refusal of run `runId`, which it cannot continue, for `reason`. */
+export const notContinuableOnServer = (runId: string, reason: string): RunResumeStateRefusal =>
+  notContinuableHere(
     reason,
-  };
-}
+    cause =>
+      `The server cannot resume run ${runId}: ${cause}. Resume it on the host that runs it ` +
+      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`
+  );
+
+/**
+ * The CLI's refusal of `run`, which it cannot continue. No other surface is left to send the
+ * operator to, so it names the repair and the fresh start. A run's stored source is shared by every
+ * run of the same definitions, so a restart can open the same unusable files.
+ */
+export const notContinuableOnCli = (
+  run: Parameters<typeof startAgainAdvice>[0],
+  { reason, sourceError }: Omit<Extract<ContinuationAdmission, { kind: 'unavailable' }>, 'kind'>
+): RunResumeStateRefusal =>
+  notContinuableHere(
+    reason,
+    cause =>
+      `Run ${run.id} cannot resume: ${cause}. It stays ${run.status}. ` +
+      `Once that is fixed, resume it again. ${startAgainAdvice(run, 'If it cannot be fixed')}.` +
+      (sourceError === undefined
+        ? ''
+        : " A restart can be refused for the same cause while the project's definitions are unchanged.")
+  );
+
+/** `message` gets the reason without its full stop, which some reasons carry. */
+const notContinuableHere = (
+  reason: string,
+  message: (cause: string) => string
+): RunResumeStateRefusal => ({
+  code: 'not_continuable_here',
+  message: message(reason.replace(/\.$/, '')),
+  final: true,
+  reason,
+});
