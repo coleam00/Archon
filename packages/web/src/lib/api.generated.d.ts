@@ -10518,7 +10518,7 @@ export interface paths {
     };
     /**
      * Get a project's merged configuration (safe subset)
-     * @description Defaults, ~/.archon/config.yaml and the project's .archon/config.yaml, merged and with secrets removed. `envKeys` names the keys of the `env:` block; values are never returned.
+     * @description Defaults, ~/.archon/config.yaml and the project's .archon/config.yaml, merged and with secrets removed. `envKeys` names the keys of the `env:` block; values are never returned. `baseBranch` is the base branch in effect for new worktrees and the setting that names it; absent when none is set.
      */
     get: {
       parameters: {
@@ -15570,6 +15570,11 @@ export interface components {
         baseBranch: string | null;
       };
       registered: boolean;
+      baseBranchUnchecked?: {
+        /** @enum {string} */
+        kind: 'ambiguous_remote' | 'remote_unavailable';
+        message: string;
+      };
     };
     ProjectAddInput:
       | {
@@ -15615,6 +15620,11 @@ export interface components {
         name: string;
       };
       baseBranch: string | null;
+      baseBranchUnchecked?: {
+        /** @enum {string} */
+        kind: 'ambiguous_remote' | 'remote_unavailable';
+        message: string;
+      };
     };
     ProjectSetInput:
       | {
@@ -30784,6 +30794,11 @@ export interface components {
     ProjectConfigResponse: {
       config: components['schemas']['SafeConfig'];
       envKeys: string[];
+      baseBranch?: {
+        branch: string;
+        /** @enum {string} */
+        source: 'worktree_config' | 'project';
+      };
     };
     UpdateAssistantConfigBody: {
       assistant?: string;

@@ -137,7 +137,7 @@ A chat whose folder is gone refuses each message. Send `/setproject <name>` to c
 
 ### Runs start from an old base branch
 
-The project may have a stored base branch. Remove it to follow the default branch of the remote:
+The project may have a stored base branch. Remove it to follow the default branch of the remote, in the console under **Base branch** in the project's menu, or with:
 
 ```bash
 archon project set --project <id|name|key> --clear-base-branch
