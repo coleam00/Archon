@@ -72,6 +72,7 @@ async function sourceRun(withFile = false, shared = false) {
     },
   });
   const store = makeStore({
+    canBeShared: () => false,
     getWorkflowRun: mock(async () => run),
     getWorkflowRunStatus: mock(async () => run.status),
     failWorkflowRun: mock<IWorkflowStore['failWorkflowRun']>(async (_id, error) => {
@@ -323,6 +324,17 @@ describe('a resumed run reads the capture it recorded', () => {
     });
     expect(store.releaseRunForUnreadableSource).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  // A sub-run its parent resumed: no resume of its own asked whose the files are.
+  it('pauses instead when another home may hold the missing files', async () => {
+    const { root, run, store } = await sourceRun(true, true);
+    store.canBeShared = () => true;
+    store.releaseRunForUnreadableSource = mock(async () => ({ released: true }));
+    await rm(root, { recursive: true, force: true });
+    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({ paused: true });
+    expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('fails closed when the shared store entry it links to was altered', async () => {

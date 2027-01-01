@@ -54,7 +54,7 @@ import {
 import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { registeredGitHubAppAuth } from '@archon/core/workflows/store-adapter';
+import { registeredGitHubAppAuth } from '@archon/core/github-auth/process-app';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';

@@ -1,7 +1,7 @@
 import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
-import { dispatchForge, neededCapabilities } from '@archon/forge/dispatch';
+import { dispatchForge, type GitHubAppForHost, neededCapabilities } from '@archon/forge/dispatch';
 import { type HostForgeOptions, keptForgeConfig } from '@archon/forge/host-plugins';
 import { getArchonHome, getForgeReadCachePath } from '@archon/paths/archon-paths';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
@@ -23,8 +23,9 @@ type ForgeCall = (request: ForgeRequest) => Promise<ForgeResponse & { ok: true }
 /**
  * The forge reads a source plugin makes while it observes, through the forge as
  * `archon forge` reaches it: the `forge:` block of the Archon config, the installed plugins
- * and, from a source checkout, the bundled GitHub plugin. The plugin holds no credential;
- * the operator's forge plugin does. The config is kept (`keptForgeConfig`): a remote or
+ * and, from a source checkout, the bundled GitHub plugin. The source plugin holds no
+ * credential: each read takes the host's, `credentialEnv`, then the machine's `gh` login, then
+ * `githubApp`, the install's GitHub App. The config is kept (`keptForgeConfig`): a remote or
  * repository host whose read failed, including a remote no plugin claims, reads it again
  * next time, so a fixed config is picked up without a restart. A freshly read config is
  * kept only once a whole read with it works, the resolve and the credentialed read together.
@@ -33,10 +34,11 @@ type ForgeCall = (request: ForgeRequest) => Promise<ForgeResponse & { ok: true }
  * `readCacheDir`: a pass that finds nothing changed then need not spend the forge's quota.
  */
 export function hostSourceForgeReader(
+  githubApp: GitHubAppForHost | undefined,
   env: NodeJS.ProcessEnv = process.env,
   credentialEnv: NodeJS.ProcessEnv = env
 ): SourceForgeReader {
-  const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv });
+  const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv, githubApp });
   const readCacheDir = getForgeReadCachePath(getArchonHome(env));
   const call = async (
     options: HostForgeOptions,
