@@ -105,7 +105,7 @@ For a workflow that a rule of its pack starts, validation warns that an outcome 
 
 The outcome and the run's status are separate. A run that worked through all its nodes is `completed`, also when its outcome is `decline` or `failed`. A run that failed, was cancelled or is paused has no outcome. To make a bad result fail the run, end a script with an error.
 
-`archon workflow get <run-id> --json` has both: `completed_outcome`, and the result under `terminal_record.returns`. How a workflow that calls another reads its result is in [composition](/guides/composition/). The other keys of `returns` are for [items and stages](/guides/items-and-stages/).
+`archon workflow get <run-id> --json` has both: `outcome`, and the result under `result.value`. How a workflow that calls another reads its result is in [composition](/guides/composition/). The other keys of `returns` are for [items and stages](/guides/items-and-stages/).
 
 ## Return a large file
 

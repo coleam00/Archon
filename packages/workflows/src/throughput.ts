@@ -1,5 +1,6 @@
+import { z } from 'zod';
 import { readNodeRecordEvent, type NodeRecordEventEnvelope } from './node-record-reader';
-import type { NodeExecutionMetadata } from './schemas/node-execution';
+import { nodeExecutionMetadataSchema, type NodeExecutionMetadata } from './schemas/node-execution';
 import { nodeCostScope, NODE_EXECUTION_EVENT_TYPES } from './node-record-serialization';
 
 export const THROUGHPUT_EVENT_TYPES = [
@@ -8,33 +9,49 @@ export const THROUGHPUT_EVENT_TYPES = [
   NODE_EXECUTION_EVENT_TYPES.suspended,
 ] as const;
 
-export interface ThroughputSummary {
-  outputTokens: number;
-  durationMs: number;
-  measuredExecutions: number;
-  nodesWithoutTokenData: number;
-  nodesWithoutDuration: number;
-  loopNodesNotMeasured: number;
-  effectiveTokensPerSecond: number | null;
-}
+export const throughputSummarySchema = z.object({
+  outputTokens: z.number(),
+  durationMs: z.number(),
+  measuredExecutions: z.number().int(),
+  nodesWithoutTokenData: z.number().int(),
+  nodesWithoutDuration: z.number().int(),
+  loopNodesNotMeasured: z.number().int(),
+  effectiveTokensPerSecond: z.number().nullable(),
+});
+export type ThroughputSummary = z.infer<typeof throughputSummarySchema>;
 
-type Sample =
-  | { exclusion: null; outputTokens: number; durationMs: number; effectiveTokensPerSecond: number }
-  | { exclusion: 'tokens' | 'duration' | 'loop'; effectiveTokensPerSecond: null };
+const measuredSchema = z.object({
+  exclusion: z.null(),
+  outputTokens: z.number(),
+  durationMs: z.number(),
+  effectiveTokensPerSecond: z.number(),
+});
+const notMeasuredSchema = z.object({
+  /** Why the execution has no figure. */
+  exclusion: z.enum(['tokens', 'duration', 'loop']),
+  effectiveTokensPerSecond: z.null(),
+});
+type Sample = z.infer<typeof measuredSchema> | z.infer<typeof notMeasuredSchema>;
 
-export type NodeThroughput = {
-  path: string;
-  invocation: NodeExecutionMetadata['invocation'] | null;
-  attempt: NodeExecutionMetadata['attempt'] | null;
-  provider: string | null;
-  requestedModel: string | null;
-} & Sample;
+const executionFields = {
+  path: z.string(),
+  invocation: nodeExecutionMetadataSchema.shape.invocation.nullable(),
+  attempt: nodeExecutionMetadataSchema.shape.attempt.nullable(),
+  provider: z.string().nullable(),
+  requestedModel: z.string().nullable(),
+};
+export const nodeThroughputSchema = z.union([
+  measuredSchema.extend(executionFields),
+  notMeasuredSchema.extend(executionFields),
+]);
+export type NodeThroughput = z.infer<typeof nodeThroughputSchema>;
 
-export interface RunThroughput {
-  runId: string;
-  nodes: NodeThroughput[];
-  summary: ThroughputSummary;
-}
+export const runThroughputSchema = z.object({
+  runId: z.string(),
+  nodes: z.array(nodeThroughputSchema),
+  summary: throughputSummarySchema,
+});
+export type RunThroughput = z.infer<typeof runThroughputSchema>;
 
 export interface ModelThroughput extends ThroughputSummary {
   provider: NodeThroughput['provider'];

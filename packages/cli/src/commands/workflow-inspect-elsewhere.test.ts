@@ -6,7 +6,8 @@ import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-meta
 import type { StallMessageEventData } from '@archon/workflows/schemas/workflow-event';
 import { TOOL_CALL_ATTENTION_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
-import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
+import { getRun } from '../test-support/get-run';
+import { workflowStatusCommand } from './workflow-query';
 
 const trackStoreRoot = trackTempRoots();
 
@@ -160,7 +161,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
 
       // workflow get <sub-run>
       consoleSpy.mockClear();
-      expect(await workflowGetCommand(host, childId)).toBe(0);
+      expect(await getRun(host, childId)).toBe(0);
       const getOut = printed();
       expect(getOut).toContain('host other-host (pid 7)');
       expect(getOut).toContain(`run ${parentId} waits for it`);
@@ -200,7 +201,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     const childId = childIds[0];
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, childId)).toBe(0);
+    expect(await getRun(host, childId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain('Tool calls need attention');
     expect(getOut).toContain('end-turn');
@@ -228,7 +229,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     });
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    expect(await getRun(host, parentId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain('continues by itself');
     expect(getOut).not.toContain('owner is gone');
@@ -253,7 +254,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     const childId = childIds[0];
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, childId)).toBe(0);
+    expect(await getRun(host, childId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain('Tool calls need attention');
     expect(getOut).toContain('end-turn');
@@ -273,7 +274,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     });
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    expect(await getRun(host, parentId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain("Paused at 'next', but its owner is gone.");
     expect(getOut).not.toContain('continues by itself');
@@ -304,7 +305,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     const abandon = `archon workflow abandon --run ${parentId}`;
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    expect(await getRun(host, parentId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain(`Status: paused, stopping since ${at}`);
     expect(getOut).toContain('Paused, but its owner is gone.');
@@ -330,7 +331,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     });
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    expect(await getRun(host, parentId)).toBe(0);
     const getOut = printed();
     expect(getOut).toContain("Paused at 'next', but its owner is gone.");
     expect(getOut).not.toContain('continues by itself');
@@ -352,7 +353,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     });
 
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    expect(await getRun(host, parentId)).toBe(0);
     const getOut = printed();
     expect(getOut).not.toContain('owner is gone');
     expect(getOut).not.toContain(`archon workflow resume --run ${parentId}`);
@@ -373,7 +374,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
 
     await withRunLiveOwner(parentId, {}, async () => {
       consoleSpy.mockClear();
-      expect(await workflowGetCommand(host, parentId)).toBe(0);
+      expect(await getRun(host, parentId)).toBe(0);
       const getOut = printed();
       expect(getOut).not.toContain('owner is gone');
       expect(getOut).not.toContain(`archon workflow resume --run ${parentId}`);
@@ -397,7 +398,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
       new Error('store unreadable')
     );
     try {
-      await expect(workflowGetCommand(host, parentId)).rejects.toThrow('store unreadable');
+      await expect(getRun(host, parentId)).rejects.toThrow('store unreadable');
 
       consoleSpy.mockClear();
       await workflowStatusCommand(host, '/tmp/wt', { all: true });

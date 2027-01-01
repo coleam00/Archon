@@ -4880,6 +4880,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/get': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunGetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunGetResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunGetRefusalError'];
+          };
+        };
+        /** @description - `unknown_run`: No run has this id. When a start had it, start and the message say how that start ended. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunGetRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/list': {
     parameters: {
       query?: never;
@@ -18703,6 +18779,1850 @@ export interface components {
       run: string;
       /** @description Only these processes, by the ids attention lists; all of them when left out */
       processes?: string[];
+    };
+    RunGetResult: components['schemas']['RunDocument'] | components['schemas']['WaitingStart'];
+    RunDocument: {
+      id: string;
+      workflow: string;
+      pack: {
+        key: string;
+        workflow: string;
+      } | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: string | null;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      completedAt: string | null;
+      cancelledByNode: {
+        nodeId: string;
+        reason: string;
+      } | null;
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      item: {
+        project: string;
+        key: string;
+        title: string | null;
+      } | null;
+      parentRunId: string | null;
+      /** Format: date-time */
+      lastActivityAt: string | null;
+      activeNodes: string[];
+      queuedNodes: {
+        nodeId: string;
+        provider: string;
+      }[];
+      origin: {
+        bindingId: string;
+        cause:
+          | {
+              /** @enum {string} */
+              kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'asks_settled';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_fired';
+              runId: string;
+              node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'receipt';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | null;
+        text: string;
+      } | null;
+      subject: string | null;
+      /** @enum {string|null} */
+      owner: 'reachable' | 'unreachable' | 'unknown' | null;
+      /** @description What the run spent, with what each figure covers. Until the run ends it adds up what its nodes recorded so far, where runList gives the total stored on the run */
+      spend: {
+        usd: number | null;
+        inputTokens: number | null;
+        outputTokens: number | null;
+        coverage: {
+          usd: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          inputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          outputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+        };
+      };
+      operatorPause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      stopRequested: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+        /** @enum {boolean} */
+        inherited?: true;
+      } | null;
+      /** @enum {string} */
+      kind: 'run';
+      message: string;
+      inputs: {
+        [key: string]: string;
+      };
+      requestedBy: {
+        runId: string;
+        nodePath: string | null;
+      } | null;
+      reason: string[];
+      error: string | null;
+      firstFailedNode: string | null;
+      result:
+        | {
+            /** @enum {string} */
+            kind: 'result';
+            value: unknown;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'none';
+            reason: string;
+          };
+      resultCommit: string | null;
+      nodes: {
+        nodeId: string;
+        /** @enum {string} */
+        state: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+        error?: string;
+        /** @enum {string} */
+        failureKind?:
+          | 'fatal'
+          | 'transient'
+          | 'unknown'
+          | 'rate_limited'
+          | 'overloaded'
+          | 'timeout'
+          | 'exec_failed'
+          | 'output_contract'
+          | 'schema_unmet'
+          | 'max_iterations'
+          | 'child_failed'
+          | 'cancelled'
+          | 'config'
+          | 'outcome_unknown';
+        /** @enum {string} */
+        reason?:
+          | 'prior_success'
+          | 'when_condition'
+          | 'when_condition_parse_error'
+          | 'trigger_rule'
+          | 'timeout';
+        cause?:
+          | {
+              /** @enum {string} */
+              kind: 'condition';
+              expr: string;
+              boundary?: {
+                includeId: string;
+                workflow: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'condition_parse_error';
+              expr: string;
+              boundary?: {
+                includeId: string;
+                workflow: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timeout';
+              boundary?: {
+                includeId: string;
+                workflow: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'upstream_failed';
+              origin: string;
+              boundary?: {
+                includeId: string;
+                workflow: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'upstream_skipped';
+              origin: string;
+              boundary?: {
+                includeId: string;
+                workflow: string;
+              };
+            };
+        fanOutOutcome?: {
+          tally: {
+            total: number;
+            completed: number;
+            failed: number;
+            not_started: number;
+            cancelled_by_engine: number;
+            cancelled_by_workflow: number;
+            cancelled_out_of_band: number;
+            cancelled_unattributed: number;
+          };
+          slots: (
+            | {
+                index: number;
+                /** @enum {string} */
+                outcome: 'completed';
+                child_run_id: string;
+              }
+            | {
+                index: number;
+                /** @enum {string} */
+                outcome: 'failed';
+                child_run_id: string;
+                error?: string;
+              }
+            | {
+                index: number;
+                /** @enum {string} */
+                outcome: 'not_started';
+                error: string;
+              }
+            | {
+                index: number;
+                /** @enum {string} */
+                outcome:
+                  | 'cancelled_by_engine'
+                  | 'cancelled_by_workflow'
+                  | 'cancelled_out_of_band'
+                  | 'cancelled_unattributed';
+                child_run_id: string;
+                /** @enum {string} */
+                cancel_reason?:
+                  | 'approval_rejected'
+                  | 'operator'
+                  | 'halt_node'
+                  | 'precondition_failed'
+                  | 'conversation_reset'
+                  | 'fan_out';
+                error?: string;
+              }
+          )[];
+        };
+        startedAt?: string;
+        durationMs?: number;
+        output?: string;
+        outputTruncated?: boolean;
+        exitCode?: number;
+        blockedOnChildRunId?: string;
+        execution?: {
+          runId: string;
+          path: string;
+          node:
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'agent';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+                source:
+                  | {
+                      /** @enum {string} */
+                      kind: 'inline';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'command';
+                      name: string;
+                    };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'exec';
+                /** @enum {string} */
+                runtime: 'sh' | 'bun' | 'uv';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'loop';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+                command?: string;
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'loop_group';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'gate';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'halt';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'wait';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'workflow';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+                /** @enum {boolean} */
+                fanOut?: true;
+              }
+            | {
+                id: string;
+                /** @enum {string} */
+                kind: 'compose_fan_out';
+                composed?: {
+                  nodeId: string;
+                  workflow: string;
+                  includes: string[];
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'compose_fan_out_instance';
+                id: string;
+              };
+          invocation: {
+            id: string;
+            /** Format: date-time */
+            startedAt: string;
+            loopPath: {
+              groupId: string;
+              iteration: number;
+            }[];
+            fanOutPath?: {
+              scope: string;
+              identity: string;
+            }[];
+            checkoutStart?:
+              | {
+                  /** @enum {string} */
+                  kind: 'git';
+                  /** Format: date-time */
+                  sampledAt: string;
+                  commit: string | null;
+                  tree: string | null;
+                  worktree:
+                    | {
+                        /** @enum {string} */
+                        status: 'clean';
+                      }
+                    | {
+                        /** @enum {string} */
+                        status: 'dirty';
+                        /** @enum {string} */
+                        content: 'complete' | 'incomplete';
+                        staged: number;
+                        unstaged: number;
+                        untracked: number;
+                        manifest: {
+                          pointer: {
+                            /** @enum {string} */
+                            type: 'archon_artifact';
+                            run_id: string;
+                            path: string;
+                          };
+                          sha256: string;
+                          entries: number;
+                        };
+                      };
+                  cutFromCommit?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'not_git';
+                  /** Format: date-time */
+                  sampledAt: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unavailable';
+                  /** Format: date-time */
+                  sampledAt: string;
+                  /** @enum {string} */
+                  reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                };
+          };
+          attempt: {
+            id: string;
+            /** Format: date-time */
+            startedAt: string;
+            checkoutStart?:
+              | {
+                  /** @enum {string} */
+                  kind: 'git';
+                  /** Format: date-time */
+                  sampledAt: string;
+                  commit: string | null;
+                  tree: string | null;
+                  worktree:
+                    | {
+                        /** @enum {string} */
+                        status: 'clean';
+                      }
+                    | {
+                        /** @enum {string} */
+                        status: 'dirty';
+                        /** @enum {string} */
+                        content: 'complete' | 'incomplete';
+                        staged: number;
+                        unstaged: number;
+                        untracked: number;
+                        manifest: {
+                          pointer: {
+                            /** @enum {string} */
+                            type: 'archon_artifact';
+                            run_id: string;
+                            path: string;
+                          };
+                          sha256: string;
+                          entries: number;
+                        };
+                      };
+                  cutFromCommit?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'not_git';
+                  /** Format: date-time */
+                  sampledAt: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unavailable';
+                  /** Format: date-time */
+                  sampledAt: string;
+                  /** @enum {string} */
+                  reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                };
+          };
+          binding: {
+            provider?: string;
+            credential?:
+              | {
+                  vendor: string;
+                  /** @enum {string} */
+                  source: 'archon';
+                  name: string;
+                }
+              | {
+                  vendor: string;
+                  /** @enum {string} */
+                  source: 'native';
+                };
+            model?: {
+              requested?: string;
+              resolved:
+                | {
+                    /** @enum {string} */
+                    source: 'provider';
+                    value: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    source: 'unavailable';
+                    /** @enum {string} */
+                    reason:
+                      | 'unsupported'
+                      | 'not_reported'
+                      | 'unknown'
+                      | 'not_applicable'
+                      | 'invalid'
+                      | 'incomplete';
+                  };
+            };
+            /** @enum {string} */
+            tier?: 'small' | 'medium' | 'large';
+            /** @enum {string} */
+            effort?:
+              | 'minimal'
+              | 'low'
+              | 'medium'
+              | 'high'
+              | 'xhigh'
+              | 'max'
+              | 'ultra'
+              | 'persistent';
+            sessionPreview?: string;
+            /** @enum {string} */
+            sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
+          };
+          timing: {
+            /** Format: date-time */
+            startedAt: string;
+            durationMs?: number;
+          };
+          spend: {
+            tokens:
+              | {
+                  /** @enum {string} */
+                  source: 'provider';
+                  value: {
+                    input: number;
+                    output: number;
+                    cacheRead?: number;
+                    cacheWrite?: number;
+                    /** @enum {boolean} */
+                    cachePartial?: true;
+                    total?: number;
+                    cost?: number;
+                    calls?: {
+                      responseId?: string;
+                      provider?: string;
+                      model?: string;
+                      input: number;
+                      output: number;
+                      cacheRead?: number;
+                      cacheWrite?: number;
+                    }[];
+                    /** @enum {boolean} */
+                    callsPartial?: true;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  source: 'unavailable';
+                  /** @enum {string} */
+                  reason:
+                    | 'unsupported'
+                    | 'not_reported'
+                    | 'unknown'
+                    | 'not_applicable'
+                    | 'invalid'
+                    | 'incomplete';
+                };
+            costUsd:
+              | {
+                  /** @enum {string} */
+                  source: 'provider';
+                  value: number;
+                  /** @enum {boolean} */
+                  partial?: true;
+                }
+              | {
+                  /** @enum {string} */
+                  source: 'unavailable';
+                  /** @enum {string} */
+                  reason:
+                    | 'unsupported'
+                    | 'not_reported'
+                    | 'unknown'
+                    | 'not_applicable'
+                    | 'invalid'
+                    | 'incomplete';
+                };
+            stopReason:
+              | {
+                  /** @enum {string} */
+                  source: 'provider';
+                  value: string;
+                }
+              | {
+                  /** @enum {string} */
+                  source: 'unavailable';
+                  /** @enum {string} */
+                  reason:
+                    | 'unsupported'
+                    | 'not_reported'
+                    | 'unknown'
+                    | 'not_applicable'
+                    | 'invalid'
+                    | 'incomplete';
+                };
+            numTurns:
+              | {
+                  /** @enum {string} */
+                  source: 'provider';
+                  value: number;
+                }
+              | {
+                  /** @enum {string} */
+                  source: 'unavailable';
+                  /** @enum {string} */
+                  reason:
+                    | 'unsupported'
+                    | 'not_reported'
+                    | 'unknown'
+                    | 'not_applicable'
+                    | 'invalid'
+                    | 'incomplete';
+                };
+          };
+          /** @enum {string} */
+          accounting: 'node' | 'aggregate' | 'instance' | 'amendment';
+          lifecycle:
+            | {
+                /** @enum {string} */
+                status: 'started';
+              }
+            | {
+                /** @enum {string} */
+                status: 'completed';
+              }
+            | {
+                /** @enum {string} */
+                status: 'failed';
+                error: string;
+                /** @enum {boolean} */
+                retryable?: false;
+                /** @enum {string} */
+                failureKind?:
+                  | 'fatal'
+                  | 'transient'
+                  | 'unknown'
+                  | 'rate_limited'
+                  | 'overloaded'
+                  | 'timeout'
+                  | 'exec_failed'
+                  | 'output_contract'
+                  | 'schema_unmet'
+                  | 'max_iterations'
+                  | 'child_failed'
+                  | 'cancelled'
+                  | 'config'
+                  | 'outcome_unknown';
+                providerFailure?: {
+                  /** @enum {string} */
+                  class:
+                    | 'auth'
+                    | 'quota_exhausted'
+                    | 'budget_exceeded'
+                    | 'misconfigured'
+                    | 'rate_limited'
+                    | 'overloaded'
+                    | 'transient'
+                    | 'schema_unmet'
+                    | 'unknown';
+                  retryAfterMs?: number;
+                  /** Format: date-time */
+                  resetAt?: string;
+                  evidence: string;
+                };
+                failureProvider?: string;
+                failureCredential?:
+                  | {
+                      vendor: string;
+                      /** @enum {string} */
+                      source: 'archon';
+                      name: string;
+                    }
+                  | {
+                      vendor: string;
+                      /** @enum {string} */
+                      source: 'native';
+                    };
+                exitCode?: number;
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** @enum {string} */
+                reason:
+                  | 'prior_success'
+                  | 'when_condition'
+                  | 'when_condition_parse_error'
+                  | 'trigger_rule'
+                  | 'timeout';
+                cause:
+                  | {
+                      /** @enum {string} */
+                      kind: 'condition';
+                      expr: string;
+                      boundary?: {
+                        includeId: string;
+                        workflow: string;
+                      };
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'condition_parse_error';
+                      expr: string;
+                      boundary?: {
+                        includeId: string;
+                        workflow: string;
+                      };
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'timeout';
+                      boundary?: {
+                        includeId: string;
+                        workflow: string;
+                      };
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'upstream_failed';
+                      origin: string;
+                      boundary?: {
+                        includeId: string;
+                        workflow: string;
+                      };
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'upstream_skipped';
+                      origin: string;
+                      boundary?: {
+                        includeId: string;
+                        workflow: string;
+                      };
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'suspended';
+                point:
+                  | 'approval'
+                  | 'interactive_loop'
+                  | 'writeback'
+                  | 'child_workflow'
+                  | 'fan_out'
+                  | 'iteration'
+                  | 'wait';
+                itemsLeft?: number[];
+              };
+        };
+        sessionIds?: string[];
+      }[];
+      loopRounds: {
+        path: {
+          groupId: string;
+          iteration: number;
+        }[];
+        nodes: {
+          nodeId: string;
+          /** @enum {string} */
+          state: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+          error?: string;
+          /** @enum {string} */
+          failureKind?:
+            | 'fatal'
+            | 'transient'
+            | 'unknown'
+            | 'rate_limited'
+            | 'overloaded'
+            | 'timeout'
+            | 'exec_failed'
+            | 'output_contract'
+            | 'schema_unmet'
+            | 'max_iterations'
+            | 'child_failed'
+            | 'cancelled'
+            | 'config'
+            | 'outcome_unknown';
+          /** @enum {string} */
+          reason?:
+            | 'prior_success'
+            | 'when_condition'
+            | 'when_condition_parse_error'
+            | 'trigger_rule'
+            | 'timeout';
+          cause?:
+            | {
+                /** @enum {string} */
+                kind: 'condition';
+                expr: string;
+                boundary?: {
+                  includeId: string;
+                  workflow: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'condition_parse_error';
+                expr: string;
+                boundary?: {
+                  includeId: string;
+                  workflow: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'timeout';
+                boundary?: {
+                  includeId: string;
+                  workflow: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'upstream_failed';
+                origin: string;
+                boundary?: {
+                  includeId: string;
+                  workflow: string;
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'upstream_skipped';
+                origin: string;
+                boundary?: {
+                  includeId: string;
+                  workflow: string;
+                };
+              };
+          fanOutOutcome?: {
+            tally: {
+              total: number;
+              completed: number;
+              failed: number;
+              not_started: number;
+              cancelled_by_engine: number;
+              cancelled_by_workflow: number;
+              cancelled_out_of_band: number;
+              cancelled_unattributed: number;
+            };
+            slots: (
+              | {
+                  index: number;
+                  /** @enum {string} */
+                  outcome: 'completed';
+                  child_run_id: string;
+                }
+              | {
+                  index: number;
+                  /** @enum {string} */
+                  outcome: 'failed';
+                  child_run_id: string;
+                  error?: string;
+                }
+              | {
+                  index: number;
+                  /** @enum {string} */
+                  outcome: 'not_started';
+                  error: string;
+                }
+              | {
+                  index: number;
+                  /** @enum {string} */
+                  outcome:
+                    | 'cancelled_by_engine'
+                    | 'cancelled_by_workflow'
+                    | 'cancelled_out_of_band'
+                    | 'cancelled_unattributed';
+                  child_run_id: string;
+                  /** @enum {string} */
+                  cancel_reason?:
+                    | 'approval_rejected'
+                    | 'operator'
+                    | 'halt_node'
+                    | 'precondition_failed'
+                    | 'conversation_reset'
+                    | 'fan_out';
+                  error?: string;
+                }
+            )[];
+          };
+          startedAt?: string;
+          durationMs?: number;
+          output?: string;
+          outputTruncated?: boolean;
+          structuredOutput?: unknown;
+        }[];
+      }[];
+      /** @description What the run itself needs, as attention lists it. Empty for a run that has ended: what its failure still needs is an entry of its own in attentionFeed */
+      attentionItems: components['schemas']['AttentionQueueItem'][] | null;
+      waits: {
+        on:
+          | {
+              /** @enum {string} */
+              kind: 'question';
+              node: string;
+              /** Format: date-time */
+              since: string;
+              /** Format: date-time */
+              deadline: string | null;
+              /** Format: date-time */
+              answeredAt: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'usage_limit';
+              node: string;
+              /** Format: date-time */
+              since: string;
+              /** Format: date-time */
+              until: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'event';
+              node: string;
+              /** Format: date-time */
+              since: string;
+              event: string;
+              /** Format: date-time */
+              until: string;
+              /** Format: date-time */
+              signaledAt: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'time';
+              node: string;
+              /** Format: date-time */
+              since: string;
+              /** Format: date-time */
+              until: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'sub_runs';
+              node: string;
+              /** Format: date-time */
+              since: string;
+              runIds: string[];
+              unspawnedItems: number;
+            }
+          | null;
+        ref: string | null;
+        capacity: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | null;
+          }[];
+        } | null;
+        resume: {
+          /** Format: date-time */
+          resumeAt: string;
+          /** Format: date-time */
+          deadlineAt: string;
+          attempt: number;
+          maxAttempts: number;
+        } | null;
+      };
+      links: {
+        continues: string | null;
+        continuedBy: string[] | null;
+        unfinishedSubRuns:
+          | {
+              id: string;
+              workflow: string;
+              /** @enum {string} */
+              status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+              parentRunId: string;
+            }[]
+          | null;
+      };
+      checkout: {
+        path: string | null;
+        exists: boolean;
+        branch: string | null;
+        baseline:
+          | {
+              /** @enum {string} */
+              kind: 'git';
+              /** Format: date-time */
+              sampledAt: string;
+              commit: string | null;
+              tree: string | null;
+              worktree:
+                | {
+                    /** @enum {string} */
+                    status: 'clean';
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'dirty';
+                    /** @enum {string} */
+                    content: 'complete' | 'incomplete';
+                    staged: number;
+                    unstaged: number;
+                    untracked: number;
+                    manifest: {
+                      pointer: {
+                        /** @enum {string} */
+                        type: 'archon_artifact';
+                        run_id: string;
+                        path: string;
+                      };
+                      sha256: string;
+                      entries: number;
+                    };
+                  };
+              cutFromCommit?: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'not_git';
+              /** Format: date-time */
+              sampledAt: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unavailable';
+              /** Format: date-time */
+              sampledAt: string;
+              /** @enum {string} */
+              reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+            }
+          | null;
+        from: string | null;
+        copy: boolean;
+        left:
+          | {
+              runId: string;
+              branch: string;
+              commit: string;
+            }
+          | {
+              refused: string;
+            }
+          | null;
+      };
+      notices: {
+        text: string;
+        labels: {
+          [key: string]: string;
+        };
+        node: string | null;
+        at: string;
+      }[];
+      ignoredKeys: string[];
+      /** @description Only when throughput was asked for */
+      throughput?: {
+        runId: string;
+        nodes: (
+          | {
+              exclusion: unknown;
+              outputTokens: number;
+              durationMs: number;
+              effectiveTokensPerSecond: number;
+              path: string;
+              invocation: {
+                id: string;
+                /** Format: date-time */
+                startedAt: string;
+                loopPath: {
+                  groupId: string;
+                  iteration: number;
+                }[];
+                fanOutPath?: {
+                  scope: string;
+                  identity: string;
+                }[];
+                checkoutStart?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      commit: string | null;
+                      tree: string | null;
+                      worktree:
+                        | {
+                            /** @enum {string} */
+                            status: 'clean';
+                          }
+                        | {
+                            /** @enum {string} */
+                            status: 'dirty';
+                            /** @enum {string} */
+                            content: 'complete' | 'incomplete';
+                            staged: number;
+                            unstaged: number;
+                            untracked: number;
+                            manifest: {
+                              pointer: {
+                                /** @enum {string} */
+                                type: 'archon_artifact';
+                                run_id: string;
+                                path: string;
+                              };
+                              sha256: string;
+                              entries: number;
+                            };
+                          };
+                      cutFromCommit?: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'not_git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unavailable';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      /** @enum {string} */
+                      reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                    };
+              } | null;
+              attempt: {
+                id: string;
+                /** Format: date-time */
+                startedAt: string;
+                checkoutStart?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      commit: string | null;
+                      tree: string | null;
+                      worktree:
+                        | {
+                            /** @enum {string} */
+                            status: 'clean';
+                          }
+                        | {
+                            /** @enum {string} */
+                            status: 'dirty';
+                            /** @enum {string} */
+                            content: 'complete' | 'incomplete';
+                            staged: number;
+                            unstaged: number;
+                            untracked: number;
+                            manifest: {
+                              pointer: {
+                                /** @enum {string} */
+                                type: 'archon_artifact';
+                                run_id: string;
+                                path: string;
+                              };
+                              sha256: string;
+                              entries: number;
+                            };
+                          };
+                      cutFromCommit?: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'not_git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unavailable';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      /** @enum {string} */
+                      reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                    };
+              } | null;
+              provider: string | null;
+              requestedModel: string | null;
+            }
+          | {
+              /** @enum {string} */
+              exclusion: 'tokens' | 'duration' | 'loop';
+              effectiveTokensPerSecond: unknown;
+              path: string;
+              invocation: {
+                id: string;
+                /** Format: date-time */
+                startedAt: string;
+                loopPath: {
+                  groupId: string;
+                  iteration: number;
+                }[];
+                fanOutPath?: {
+                  scope: string;
+                  identity: string;
+                }[];
+                checkoutStart?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      commit: string | null;
+                      tree: string | null;
+                      worktree:
+                        | {
+                            /** @enum {string} */
+                            status: 'clean';
+                          }
+                        | {
+                            /** @enum {string} */
+                            status: 'dirty';
+                            /** @enum {string} */
+                            content: 'complete' | 'incomplete';
+                            staged: number;
+                            unstaged: number;
+                            untracked: number;
+                            manifest: {
+                              pointer: {
+                                /** @enum {string} */
+                                type: 'archon_artifact';
+                                run_id: string;
+                                path: string;
+                              };
+                              sha256: string;
+                              entries: number;
+                            };
+                          };
+                      cutFromCommit?: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'not_git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unavailable';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      /** @enum {string} */
+                      reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                    };
+              } | null;
+              attempt: {
+                id: string;
+                /** Format: date-time */
+                startedAt: string;
+                checkoutStart?:
+                  | {
+                      /** @enum {string} */
+                      kind: 'git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      commit: string | null;
+                      tree: string | null;
+                      worktree:
+                        | {
+                            /** @enum {string} */
+                            status: 'clean';
+                          }
+                        | {
+                            /** @enum {string} */
+                            status: 'dirty';
+                            /** @enum {string} */
+                            content: 'complete' | 'incomplete';
+                            staged: number;
+                            unstaged: number;
+                            untracked: number;
+                            manifest: {
+                              pointer: {
+                                /** @enum {string} */
+                                type: 'archon_artifact';
+                                run_id: string;
+                                path: string;
+                              };
+                              sha256: string;
+                              entries: number;
+                            };
+                          };
+                      cutFromCommit?: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'not_git';
+                      /** Format: date-time */
+                      sampledAt: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'unavailable';
+                      /** Format: date-time */
+                      sampledAt: string;
+                      /** @enum {string} */
+                      reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+                    };
+              } | null;
+              provider: string | null;
+              requestedModel: string | null;
+            }
+        )[];
+        summary: {
+          outputTokens: number;
+          durationMs: number;
+          measuredExecutions: number;
+          nodesWithoutTokenData: number;
+          nodesWithoutDuration: number;
+          loopNodesNotMeasured: number;
+          effectiveTokensPerSecond: number | null;
+        };
+      };
+      /** @description The fields that could not be read: each is null here, whatever it would say */
+      unread: (
+        | 'attentionItems'
+        | 'requestedBy'
+        | 'links.continuedBy'
+        | 'links.unfinishedSubRuns'
+        | 'checkout.branch'
+        | 'waits.capacity'
+      )[];
+    };
+    WaitingStart:
+      | {
+          /** @enum {string} */
+          kind: 'start';
+          id: string;
+          workflow: string | null;
+          project: {
+            id: string;
+            name: string;
+            key: string | null;
+          } | null;
+          hostId: string | null;
+          /** @enum {string} */
+          status: 'queued';
+          resource: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          } | null;
+          blocker: {
+            /** @enum {string} */
+            kind: 'run' | 'request';
+            id: string;
+            /** @enum {string|null} */
+            runStatus:
+              | 'pending'
+              | 'running'
+              | 'completed'
+              | 'failed'
+              | 'cancelled'
+              | 'paused'
+              | null;
+          } | null;
+          holds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | null;
+          }[];
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | null;
+          }[];
+          usageLimit: {
+            provider: string;
+            resetAt: string;
+            runId: string;
+          } | null;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'start';
+          id: string;
+          workflow: string | null;
+          project: {
+            id: string;
+            name: string;
+            key: string | null;
+          } | null;
+          hostId: string | null;
+          /** @enum {string} */
+          status: 'pending';
+          receiptId: string;
+          bindingId: string;
+          preparing: boolean;
+          problem: string | null;
+        };
+    RunGetRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunGetRefusal'];
+    };
+    RunGetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+          start?: {
+            status: string;
+            receiptId: string | null;
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunGetInput: {
+      /** @description The full id of the run, or of a start that has no run yet; never a prefix */
+      run: string;
+      /** @description Add each node's output, timing, execution and provider sessions */
+      verbose?: boolean;
+      /** @description Add the effective output tokens per second of each agent attempt */
+      throughput?: boolean;
     };
     RunListResult: {
       project: {

@@ -5,7 +5,7 @@
  */
 import type { CapacityWait } from '@archon/workflows/capacity-wait';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { fullSlotLines, namedId, runHoldLines, slotJson, waiterJson } from './queued-start-text';
+import { fullSlotLines, namedId, runHoldLines } from './queued-start-text';
 
 /** The earlier waiting run that keeps a run out of a slot its holders do not fill. */
 const aheadLines = (
@@ -22,15 +22,4 @@ export function capacityWaitLines({ slot, ahead, runHolds }: CapacityWait): stri
     ...runHoldLines(runHolds),
     'The run is ready to continue and needs no answer. A wake pass continues it once the resource has room for it.',
   ];
-}
-
-/** The capacity wait as `workflow get --json` prints it. */
-export function capacityWaitJson({ since, slot, ahead, runHolds }: CapacityWait) {
-  return {
-    resource: slot.resource,
-    since,
-    slot: slotJson(slot),
-    ahead: ahead && waiterJson(ahead),
-    run_holds: runHolds,
-  };
 }

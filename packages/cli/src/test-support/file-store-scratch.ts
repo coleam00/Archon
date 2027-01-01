@@ -20,12 +20,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { operatorOperationCommand } from '../commands/operator-operations';
 import { startCommand } from '../commands/start';
 import * as workflowCommands from '../commands/workflow';
-import {
-  runWorkflowGet,
-  runWorkflowRuns,
-  type WorkflowCommandRoute,
-  type WorkflowRoute,
-} from '../routes/workflow';
+import { runWorkflowRuns, type WorkflowCommandRoute, type WorkflowRoute } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { modeOf } from '../accepted-flags';
 import { runResumeOwner } from '../routes/workflow-run';
@@ -163,7 +158,7 @@ export const routes = {
           route.cwd
         )
       : runWorkflowRuns(asQuery(route)),
-  get: (route: HostRoute) => runWorkflowGet(asQuery(route)),
+  get: (route: HostRoute) => runOperation(asQuery(route), operatorCliOperations, 'runGet'),
   abandon: (route: WorkflowCommandRoute) =>
     runOperation(route, operatorCliOperations, 'runAbandon'),
   // `workflow cleanup` serves the run cleanup operations, its flags choosing the mode.

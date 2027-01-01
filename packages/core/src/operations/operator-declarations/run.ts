@@ -279,6 +279,41 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runGet: {
+    resource: 'run',
+    action: 'get',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'get'],
+      word: 'run',
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: "The run's id, or that of a start that has no run yet",
+          required: true,
+        },
+        verbose: {
+          kind: 'boolean',
+          description:
+            "Also each node's output, timing and provider sessions, in every loop round too",
+        },
+        throughput: {
+          kind: 'boolean',
+          description: 'Also the effective output tok/s per recorded agent attempt and run',
+        },
+      },
+      noProjectScope: 'this command: it reads the run its id names, in any project.',
+    },
+    // A read despite the POST: a query string carries no boolean.
+    http: {
+      method: 'post',
+      summary:
+        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is',
+      failure: 'Failed to read the run',
+    },
+  },
   runList: {
     resource: 'run',
     action: 'list',

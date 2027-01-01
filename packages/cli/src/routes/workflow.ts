@@ -5,8 +5,9 @@
 import { wholeNumber } from '../utils/command-flags';
 import type { CliCommandHost } from '../utils/command-host';
 import { type CliRouteContext, fail } from './context';
+import { operatorCliOperations, runOperation } from './operator-operations';
 import { loadRoute, usesDatabaseStore } from './route-loader';
-import type { CommandExit, PlainExit } from '../utils/exit-codes';
+import type { CliExit, CommandExit, PlainExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
@@ -90,21 +91,16 @@ export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit
   return 0;
 }
 
-export async function runWorkflowGet(route: WorkflowRoute): Promise<PlainExit> {
+/** `workflow get --events`; every other `workflow get` is an operator operation. */
+export async function runWorkflowGetEvents(route: WorkflowRoute): Promise<CliExit> {
   const { positionals, values, json, effectiveCwd } = route;
-  const getRunId = positionals[2];
-  if (!getRunId || positionals[3] !== undefined) throw new WrongUse();
-  // Propagate the command's exit code so `get <id> && ...` and CI
-  // pipelines see a non-zero status when the run is missing.
-  return await route.commands.workflowGetCommand(
-    route.host,
-    getRunId,
-    json,
-    values.verbose as boolean | undefined,
-    effectiveCwd,
-    values.events as boolean | undefined,
-    values.throughput as boolean | undefined
-  );
+  const runId = positionals[2];
+  if (!runId || positionals[3] !== undefined) throw new WrongUse();
+  if (json && values.throughput === true)
+    throw new WrongUse('--events --json prints the event rows alone: leave out --throughput.');
+  // The rows are JSON; as text the flag adds nothing, and an id of no run is the operation's.
+  if (json && (await route.commands.writeRunEvents(route.host, runId, effectiveCwd))) return 0;
+  return await runOperation(route, operatorCliOperations, 'runGet');
 }
 
 export async function runWorkflowArtifacts(route: WorkflowRoute): Promise<PlainExit> {

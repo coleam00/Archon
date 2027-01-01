@@ -2272,7 +2272,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         expect({ cwd, status, answer }).toMatchObject({
           cwd,
           status: 0,
-          answer: { id: runId, codebase_id: 'codebase' },
+          answer: { ok: true, kind: 'run', id: runId, project: { id: 'codebase' } },
         });
       }
     });
@@ -2336,7 +2336,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     it('resolves a short prefix in the selected chat project, even from a bare repository', () => {
       const result = spawnSync(
         process.execPath,
-        [CLI_ENTRY, 'workflow', 'get', prefix, '--chat-project-id', 'codebase', '--json'],
+        [CLI_ENTRY, 'workflow', 'artifacts', prefix, '--chat-project-id', 'codebase', '--json'],
         {
           cwd: dirs.bare,
           encoding: 'utf8',
@@ -2345,7 +2345,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       );
       expect({ status: result.status, answer: JSON.parse(result.stdout) }).toMatchObject({
         status: 0,
-        answer: { id: runId },
+        answer: { runId },
       });
     });
 
@@ -2456,7 +2456,6 @@ const WRONG_USES: readonly (readonly [command: string, args: string[], says?: st
   ['workflow attention', ['a', 'b']],
   ['workflow dry-run', [], '--input-file'],
   ['workflow event emit', ['--run-id', 'x'], '--type is required'],
-  ['workflow get', []],
   ['workflow items', ['x'], '--after'],
   ['workflow list', ['a', 'b']],
   ['workflow logs', []],

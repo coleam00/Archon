@@ -49,7 +49,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
 
   const runs = await itemRuns(fixture);
   const value = async (index: number): Promise<unknown> =>
-    (await detail(fixture, runs[index]?.id)).terminal_record.returns.value;
+    (await detail(fixture, runs[index]?.id)).result.value;
   expect(await value(3)).toEqual({ read: { tag: 'pack', pad: '' } });
   expect(await value(4)).toEqual({ read: { done: true } });
   expect(await value(5)).toEqual({ round: 1 });
@@ -57,7 +57,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
   // A bare history_of reads the pack's own runs too, not the project's `stage-a`.
   await fixture.start(run('acme/stages:history'));
   const historyRun = (await itemRuns(fixture)).at(-1);
-  const history = (await detail(fixture, historyRun?.id)).terminal_record.returns.value as {
+  const history = (await detail(fixture, historyRun?.id)).result.value as {
     rounds: { run_id: string }[];
   };
   expect(history.rounds.map(round => round.run_id)).toEqual([String(packA?.id)]);
@@ -81,7 +81,7 @@ test('a reader with no item is refused before it starts, unless the value is sup
   ]);
   const supplied = fixture.rows()[0];
   expect(supplied?.status).toBe('completed');
-  expect((await detail(fixture, supplied?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, supplied?.id)).result.value).toEqual({
     read: 'supplied',
   });
 });
@@ -100,7 +100,7 @@ test('a reader with no item starts when its project pack settings supply the val
   );
   await fixture.start(['workflow', 'run', '--workflow', 'kit-reader', '--no-worktree']);
   const [started] = fixture.rows();
-  expect((await detail(fixture, started?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, started?.id)).result.value).toEqual({
     read: 'from-project',
   });
 });

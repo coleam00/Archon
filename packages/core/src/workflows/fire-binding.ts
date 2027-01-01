@@ -139,11 +139,11 @@ function whereRead(source: BindingInputSource, run: string): string {
   if ('answers' in source) return `the answers ${onItem} of kind 'ask' whose runId is ${run}`;
   if (readsItemAnswers(source))
     return `the answers ${onItem}, leaving out those of kind 'asks_settled' and each ruling whose withdrawn is not null`;
-  if (readsRunInput(source)) return `metadata.inputs.${source.input} ${inRun}`;
+  if (readsRunInput(source)) return `inputs.${source.input} ${inRun}`;
   if ('item' in source) return "the item's key";
   // Unreachable: only a linked start reads `{entry}`, and it takes no checkout.
   if (readsLinkedEntry(source)) throw new Error('A start that takes a checkout reads no entry');
-  const result = `terminal_record.returns.value ${inRun}`;
+  const result = `result.value ${inRun}`;
   return source.result === '' ? result : `JSON Pointer '${source.result}' in ${result}`;
 }
 
@@ -176,17 +176,17 @@ function assertOwnCheckout(file: string, config: TriggerConfig): void {
     case 'runEnded':
       throw new FireRefusedError(
         'fire_refused',
-        `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.${inputsToPass(source, '<ended-run-id>')}`
+        `${file} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's checkout.from (archon workflow get <check-run-id> --json), not the check.${inputsToPass(source, '<ended-run-id>')}`
       );
     case 'asksSettled':
       throw new FireRefusedError(
         'fire_refused',
-        `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item.${inputsToPass(source, '<asking-run-id>')}`
+        `${file} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: checkout.left.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When checkout.left has refused, or is null, no checkout is left: run the asking workflow again on the item.${inputsToPass(source, '<asking-run-id>')}`
       );
     case 'runFailed':
       throw new FireRefusedError(
         'fire_refused',
-        `${file} takes its checkout from the run that failed (on.runFailed.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the checkout: the failed run, or, when metadata.checkout_handoff.lane in archon workflow get <failed-run-id> --json is 'copy', the run in metadata.checkout_handoff.runId.${inputsToPass(source, '<failed-run-id>')}`
+        `${file} takes its checkout from the run that failed (on.runFailed.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the checkout: the failed run, or, when checkout.copy in archon workflow get <failed-run-id> --json is true, the run in checkout.from.${inputsToPass(source, '<failed-run-id>')}`
       );
     default:
       source satisfies never;

@@ -26,12 +26,12 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
 import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
+import { missingStartField } from '@archon/core/workflows/start-state';
 import { describeWaitingStart } from './queued-start-text';
 import {
   awaitAdmission,
   missingRunLines,
   missingRunRefusal,
-  missingStartField,
   readRunTarget,
   waitingId,
 } from './run-target';
@@ -336,8 +336,6 @@ export async function workflowLogsCommand(
     return 1;
   }
 }
-
-export { workflowGetCommand } from './workflow-get';
 
 /**
  * `workflow runs --item <key>` and `--item-of <run-id>`: the item reads beside the list, which is

@@ -249,14 +249,14 @@ for (const hop of hops) {
       'workflow get'
     );
     writeFileSync(join(workDir, `${hop.id}-run.json`), JSON.stringify(got, null, 2));
-    const record = got.terminal_record as Record<string, unknown> | null;
-    const nodes = (record?.nodes ?? []) as { error?: string }[];
+    const nodes = got.nodes as { error?: string }[];
+    const checkout = got.checkout as { baseline: unknown };
     summary = {
       id: found.id,
       status: found.status,
-      error: nodes.find(n => n.error)?.error ?? record?.error ?? null,
-      firstFailedNode: record?.first_failed_node ?? null,
-      checkoutBaseline: got.checkout_baseline ?? null,
+      error: nodes.find(n => n.error)?.error ?? got.error,
+      firstFailedNode: got.firstFailedNode,
+      checkoutBaseline: checkout.baseline,
     };
   }
   results.push({ id: hop.id, what: hop.what, command, ...(summary ? { run: summary } : {}) });

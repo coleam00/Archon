@@ -286,9 +286,22 @@ nodes:
           new Response(detail.stderr).text(),
         ]);
         if (detailCode !== 0) throw new Error(`CLI get failed: ${detailErr || detailOut}`);
-        return JSON.parse(detailOut.trim()) as { terminal_record: unknown };
+        return JSON.parse(detailOut.trim()) as Record<string, unknown>;
       });
-      expect(result.terminal_record).toEqual(record);
+      // The read tells the recorded terminal facts under its own names.
+      expect(result).toMatchObject({
+        status: record.status,
+        error: record.error,
+        firstFailedNode: record.first_failed_node,
+      });
+      expect(result.nodes).toEqual(
+        expect.arrayContaining(
+          record.nodes.map(({ node_id, state }) =>
+            expect.objectContaining({ nodeId: node_id, state })
+          )
+        )
+      );
+      expect(result.result).toMatchObject({ kind: 'none' });
     }
   }, 40_000);
 });

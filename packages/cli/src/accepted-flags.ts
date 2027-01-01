@@ -194,7 +194,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'json',
   ],
   'workflow event emit': [CHAT, 'run-id', 'type', 'data'],
-  'workflow get': [CHAT, 'events', 'throughput', 'json'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after', 'json'],
   'workflow list': ['full', 'json'],
   'workflow logs': [CHAT, 'follow', 'format'],
@@ -232,6 +231,7 @@ export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-s
  * reads the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
+ * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
  * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
  * one item, where `workflow runs` lists runs (`runList`).
  */
@@ -243,6 +243,7 @@ const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags:
     },
   ],
   'state get': [{ selectedBy: 'raw', flags: STATE_FLAGS }],
+  'workflow get': [{ selectedBy: 'events', flags: ['events', 'throughput', 'json'] }],
   'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] }],
   'workflow runs': [
     { selectedBy: 'item', flags: ['item', 'json'] },
@@ -293,7 +294,7 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow artifacts',
   'workflow attention',
   'workflow attention --watch',
-  'workflow get',
+  'workflow get --events',
   'workflow items',
   'workflow list',
   'workflow logs',

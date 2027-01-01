@@ -255,9 +255,9 @@ test('names an ignored key on stderr however it starts, and the run keeps it', a
     await runStatus(s, runId, status => status === 'completed');
     const shown = await cli(s, ['workflow', 'get', runId, '--verbose']);
     expect(shown.stdout).toMatch(/Ignored keys \(1\):\n.*unknown key 'env'/);
-    const read = await cli(s, ['workflow', 'get', runId, '--verbose', '--json']);
+    const read = await cli(s, ['workflow', 'get', runId, '--json']);
     expect(JSON.parse(read.stdout)).toMatchObject({
-      parseWarnings: [expect.stringContaining(named)],
+      ignoredKeys: [expect.stringContaining(named)],
     });
   }
 }, 90_000);

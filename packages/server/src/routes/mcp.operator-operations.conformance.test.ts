@@ -9,6 +9,12 @@
  */
 import { expect, spyOn, test } from 'bun:test';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import {
   runOperatorConformance,
@@ -237,6 +243,44 @@ function mcpCatalog(host: ConformanceHost): void {
       structuredContent: {
         ok: true,
         runs: expect.arrayContaining([expect.objectContaining({ id })]),
+      },
+    });
+  });
+
+  test('operate_read runs runGet, which names the step a run failed at and why', async () => {
+    const { id } = await host.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: host.codebaseId,
+    });
+    await host.store.claimPendingWorkflowRun(id);
+    const started = startNodeExecution({
+      runId: id,
+      path: 'checks',
+      node: { id: 'checks', kind: 'exec', runtime: 'sh', script: 'false' },
+      invocation: newNodeInvocation(),
+    });
+    await host.store.persistWorkflowEvent(
+      serializeNodeStateRecord(
+        finishNodeExecution(started, { status: 'failed', error: 'The suite does not pass' }, {})
+      )
+    );
+    await host.store.failWorkflowRun(id, 'DAG failed at checks');
+    // As above, the tool is named here: a run read must stay one that `operate_read` runs.
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        operatorApp(host.deps),
+        'tools/call',
+        { name: 'operate_read', arguments: { name: 'runGet', input: { run: id } } },
+        await bearer()
+      )
+    );
+    expect(answer.result).toMatchObject({
+      isError: false,
+      structuredContent: {
+        ok: true,
+        firstFailedNode: 'checks',
+        reason: [expect.stringContaining('The suite does not pass')],
       },
     });
   });

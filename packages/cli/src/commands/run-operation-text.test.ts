@@ -5,7 +5,8 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
-import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
+import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { queuedStartJson, queuedStartLines } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 
@@ -259,7 +260,13 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
   const request = { ...QUEUED_START.request, blockerRunStatus: 'completed' as const };
   const free = { ...QUEUED_START.slot, holders: [] };
   for (const slot of [free, QUEUED_START.slot])
-    for (const text of await queuedTexts({ request, slot, holds: [hold], runHolds: [] })) {
+    for (const text of await queuedTexts({
+      request,
+      slot,
+      holds: [hold],
+      runHolds: [],
+      usageLimit: null,
+    })) {
       expect(text).toContain(
         'Held by the hold on the install (set by cli at 2026-12-22T10:00:00.000Z: maintenance). ' +
           'Withdraw only this hold with: archon hold withdraw --install --set-id set-1'
@@ -277,6 +284,7 @@ test('a queued start says what it queued behind only while no holder of its slot
       slot,
       holds: [],
       runHolds: [],
+      usageLimit: null,
     }).join('\n');
   // A checkout, item or run-limit blocker holds no slot here, so it is not called a holder.
   expect(text({})).toContain('It queued behind run holder, which is running.');
@@ -287,6 +295,14 @@ test('a queued start says what it queued behind only while no holder of its slot
     'It queued behind queued start ahead.'
   );
   expect(text({}, QUEUED_START.slot)).not.toContain('It queued behind');
+});
+
+test('a queued start names the usage limit that holds it', () => {
+  const resetAt = '2026-12-22T12:00:00.000Z';
+  const usageLimit = { provider: 'claude', resetAt, runId: 'limited' };
+  expect(queuedStartLines({ ...QUEUED_START, usageLimit })).toContain(
+    `Held by the usage limit of claude, which resets ${resetAt}. Run limited waits for it too.`
+  );
 });
 
 test('a start queued behind an ended run names the run hold that keeps what the run occupied', async () => {
@@ -305,6 +321,7 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     slot: { ...QUEUED_START.slot, holders: [] },
     holds: [],
     runHolds: [runHold, other],
+    usageLimit: null,
   };
   for (const text of await queuedTexts(queued)) {
     expect(text).toContain('It queued behind run holder, which is failed.');

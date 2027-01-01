@@ -189,7 +189,7 @@ archon workflow resume --run <run-id>
 archon workflow get <run-id> --json
 ```
 
-A running `archon serve` or `archon workflow wake` makes the `resume` unnecessary. The result has the text and an `outcome`: `agreed`, `decided` or `dropped`.
+A running `archon serve` or `archon workflow wake` makes the `resume` unnecessary. `result.value` has the text, and `outcome` is `agreed`, `decided` or `dropped`.
 
 ## What it does not guarantee
 

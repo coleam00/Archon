@@ -30,7 +30,8 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
-import { workflowGetCommand, workflowRunsCommand } from './workflow';
+import { getRun } from '../test-support/get-run';
+import { workflowRunsCommand } from './workflow';
 import { workflowAttentionCommand } from './workflow-attention';
 
 registerTriggerScratch();
@@ -114,7 +115,7 @@ describe('trigger durable execution', () => {
     const metadata = JSON.parse(failed.metadata);
     expect(metadata.error).toContain('exit code 3');
     const shown = await inProcess(fixture.archonHome, host =>
-      workflowGetCommand(host, failed.id, false, false, fixture.projectRoot)
+      getRun(host, failed.id, { cwd: fixture.projectRoot })
     );
     expect(shown.stdout).toContain(metadata.error);
   }, 30_000);

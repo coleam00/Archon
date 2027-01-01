@@ -179,6 +179,11 @@ type InputValue<I, K extends string> = I extends unknown
     : never
   : never;
 
+/** The keys of input `I` that take any text: those one word can give. */
+type TextKey<I> = {
+  [K in InputKey<I>]: string extends InputValue<I, K> ? K : never;
+}[InputKey<I>];
+
 /** Whether every variant of input `I` requires key `K`, so a call must give its flag. */
 type Requires<I, K extends string> = [
   I extends unknown
@@ -209,6 +214,11 @@ export interface CliAddress<Input = FlaggedInput> {
   input: {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
   };
+  /**
+   * The input the word after the command gives (`workflow get <run-id>`), so it has no flag. Its
+   * entry in `input` still says its placeholder and help.
+   */
+  word?: TextKey<Input>;
   /**
    * When the command has another mode, the input flag that selects this operation. `--data-file`
    * does too, unless the command has a default operation, one without this field, whose it is.

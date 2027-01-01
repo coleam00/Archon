@@ -26,7 +26,10 @@ const givenUp: WorkflowRun = {
 const running: WorkflowRun = { ...mockWorkflowRun('run-2'), codebase_id: null, status: 'running' };
 
 const source = (over: Partial<RunNeedsSource>): RunNeedsSource => ({
-  store: workflowStoreDouble({ getWorkflowRun: async () => null }),
+  store: workflowStoreDouble({
+    getWorkflowRun: async () => null,
+    listAttentionClaims: async () => new Map(),
+  }),
   branchOf: async () => null,
   ...over,
 });

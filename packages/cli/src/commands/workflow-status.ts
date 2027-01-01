@@ -21,7 +21,8 @@ import type {
 } from '@archon/workflows/schemas/workflow-run-listing';
 import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
-import { buildNodeSummaries, fetchVerboseEvents } from './workflow-node-summaries';
+import { buildNodeSummaries } from '@archon/workflows/run-nodes';
+import { fetchVerboseEvents } from './workflow-node-summaries';
 import { printStatusRun } from './workflow-inspect';
 import type { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';

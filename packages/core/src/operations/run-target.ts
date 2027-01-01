@@ -29,7 +29,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { startNamed } from '../workflows/start-state';
+import { readNamedRun } from '../workflows/start-state';
 import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
@@ -344,6 +344,12 @@ async function selectTargetRuns(
   return { ok: true, runs: matching };
 }
 
+/** Why `id` names no run, and which read lists the ids. */
+export const unknownRunMessage = (id: string): string =>
+  `No run has id '${id}'. Give the run's full id, not a prefix: ` +
+  `${operatorDeclarations.runList.name} lists each run with it ` +
+  '(on the CLI: `archon workflow runs --json`).';
+
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what
  * withdraws it. That refusal comes before any permission check, so it says only where the start
@@ -357,25 +363,20 @@ async function resolveRunById(
     ok: false,
     refusal: { code: 'unknown_run', message },
   });
-  const run = await store.getWorkflowRun(id);
-  if (run) return { ok: true, runs: [run] };
-  const start = (await startNamed(store, id))?.start;
-  if (start?.status === 'queued' || start?.status === 'pending')
-    return unknown(
-      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
-        'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
-        `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
-    );
-  if (start?.status === 'admitted') {
-    // Admitted since the first read, or by an older binary, which ran it under an id of its own.
-    const admitted = await store.getWorkflowRun(start.runId);
-    if (admitted) return { ok: true, runs: [admitted] };
+  const named = await readNamedRun(store, id);
+  switch (named.kind) {
+    case 'run':
+      return { ok: true, runs: [named.run] };
+    case 'queued':
+    case 'pending':
+      return unknown(
+        `Start '${id}' ${named.kind === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
+          'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
+          `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
+      );
+    case 'missing':
+      return unknown(unknownRunMessage(id));
   }
-  return unknown(
-    `No run has id '${id}'. Give the run's full id, not a prefix: ` +
-      `${operatorDeclarations.runList.name} lists each run with it ` +
-      '(on the CLI: `archon workflow runs --json`).'
-  );
 }
 
 /**
