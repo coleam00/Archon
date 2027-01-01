@@ -141,10 +141,21 @@ export function structuredOutputCorrectionBlock(errors: readonly string[]): stri
   );
 }
 
+/** The session an attempt's turn starts from. */
+export interface TurnSession {
+  resumeSessionId: string | undefined;
+  /** The node names its source with `context: { resume }`. */
+  namedSource: boolean;
+  /** The attempt took the session and continues it in place on its first pass. */
+  continuesSource: boolean;
+}
+
 export interface StructuredOutputPass {
   resumeSessionId: string | undefined;
   /** Whether the session this pass ends in becomes the node's thread. */
   threadsSession: boolean;
+  /** The pass adds its turn to the session it resumes instead of forking it. */
+  inPlace: boolean;
   /**
    * A same-session correction: the pass continues the thread an earlier pass of this
    * attempt ended in. It never forks and never falls back to a fresh session, and it is
@@ -161,29 +172,34 @@ export interface StructuredOutputPass {
  * session so an invalid turn is never carried forward. That session holds one repaired
  * turn and none of the node's work, so it never becomes the thread: attempt 0's session
  * stays the one the next iteration, the next node, and the node record continue (#2563,
- * #3584). A named `context: resume` is the exception: every pass forks the declared
- * source itself and must prove that fork on its own, so each pass ends in a real fork of
- * the source.
+ * #3584). A named `context: resume` is the exception: every pass starts from the node's
+ * fixed starting point and must prove that on its own. Each pass forks it, except the first
+ * of an attempt that took the session (`continuesSource`), which continues it in place.
  *
  * A 'same-session' correction (`correctionThreadId` set) continues the thread the failed
  * answer ended in, so the agent's work is kept and the thread stays the node's. A named
- * fork never sets it: a later resumer continues the node's session, so every pass forks
- * the fixed starting point instead of keeping a rejected answer (#6470).
+ * resume never sets it: a later resumer continues the node's session, so every correction
+ * forks the fixed starting point instead of keeping a rejected answer (#6470).
  */
 export function structuredOutputPass(
   reaskAttempt: number,
-  resumeSessionId: string | undefined,
-  forksNamedSource: boolean,
+  { resumeSessionId, namedSource, continuesSource }: TurnSession,
   correctionThreadId?: string
 ): StructuredOutputPass {
   if (reaskAttempt > 0 && correctionThreadId !== undefined) {
-    return { resumeSessionId: correctionThreadId, threadsSession: true, continuesThread: true };
+    return {
+      resumeSessionId: correctionThreadId,
+      threadsSession: true,
+      continuesThread: true,
+      inPlace: true,
+    };
   }
-  const threadsSession = forksNamedSource || reaskAttempt === 0;
+  const threadsSession = namedSource || reaskAttempt === 0;
   return {
     resumeSessionId: threadsSession ? resumeSessionId : undefined,
     threadsSession,
     continuesThread: false,
+    inPlace: continuesSource && reaskAttempt === 0,
   };
 }
 
@@ -194,14 +210,18 @@ export function structuredOutputPass(
  * attempt's work or correction. An owner continuation (`context: same` in its own earlier
  * round) is the exception: it continues its session in place by contract, so a retry there
  * continues after the failed attempt. A provider that cannot fork (`sessionFork` absent)
- * may also resume in place; the contract leaves that to the provider.
+ * may also resume in place; the contract leaves that to the provider. A `source-continuation`
+ * asks for a fork too: its first pass alone continues in place (`StructuredOutputPass`).
+ * `forkAtTurnId` is the turn the session ended on for this node, when it is known.
  */
 export function attemptSessionRequest(
   resumeSessionId: string | undefined,
-  intent: SessionResumeIntent
-): Pick<SendQueryOptions, 'forkSession'> {
+  intent: SessionResumeIntent,
+  forkAtTurnId?: string
+): Pick<SendQueryOptions, 'forkSession' | 'forkAtTurnId'> {
   if (intent === 'owner-continuation') return { forkSession: false };
-  return resumeSessionId !== undefined ? { forkSession: true } : {};
+  if (resumeSessionId === undefined) return {};
+  return { forkSession: true, ...(forkAtTurnId !== undefined ? { forkAtTurnId } : {}) };
 }
 
 export type TurnCutOff =

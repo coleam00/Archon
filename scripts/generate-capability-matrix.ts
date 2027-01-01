@@ -56,6 +56,11 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
     label:
       'Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`)',
   },
+  {
+    key: 'forkLosesPromptCache',
+    label:
+      'Named resume continues the session in place when no other node can use it ([why](/guides/sessions/#what-a-resume-costs-on-codex))',
+  },
   { key: 'turnMessages', label: 'Engine message to a stalled session' },
   { key: 'mcp', label: 'MCP servers (`mcp:`)' },
   { key: 'hooks', label: 'Hooks (`hooks:`)' },
@@ -123,6 +128,13 @@ interface ResolvedCaveat {
   note: string;
 }
 
+/** Optional flags whose omission the contract defines as "no", not as "not reported". */
+const OMISSION_MEANS_NO = new Set<keyof ProviderCapabilities>([
+  'sessionFork',
+  'forkLosesPromptCache',
+  'turnMessages',
+]);
+
 /** Render a single provider's value for an axis. */
 export function renderCell(caps: ProviderCapabilities, key: keyof ProviderCapabilities): string {
   if (key === 'backgroundWork') return caps.backgroundWork;
@@ -139,8 +151,7 @@ export function renderCell(caps: ProviderCapabilities, key: keyof ProviderCapabi
     if (mode === 'fresh-session') return 'fresh session';
     return '-';
   }
-  // sessionFork and turnMessages explicitly define omission as unsupported.
-  if (caps[key] === undefined && key !== 'sessionFork' && key !== 'turnMessages') return 'Unknown';
+  if (caps[key] === undefined && !OMISSION_MEANS_NO.has(key)) return 'Unknown';
   return caps[key] ? '✅' : '❌';
 }
 

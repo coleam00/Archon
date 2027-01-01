@@ -2,7 +2,7 @@
  * Which session a `context: { resume: S }` node continues (#6470).
  *
  * The answer comes from the dependency graph, never from timing, so a run, its retries
- * and its run resume all fork the same point. A node continues the newest completed
+ * and its run resume all start from the same point. A node continues the newest completed
  * upstream node that itself resumed S, or S when there is none. Resumers on parallel
  * branches stay unresolved until a later resumer of S joins them: it continues their last
  * shared point and names the branches it gave up. A completed loop_group counts as a
@@ -10,7 +10,9 @@
  * owners (nested groups included) continued, chosen by {@link resolveGroupExport} from
  * the lineage each owner's session recorded.
  *
- * S and every fork stay immutable: the provider always forks the chosen session.
+ * A node forks the chosen session, so others can start from the same point. The exception is
+ * a provider whose forks lose the prompt cache: there a node may continue the session in
+ * place when nothing else can start from it ({@link isOnlyConsumer}).
  */
 import type {
   DagNode,
@@ -20,7 +22,15 @@ import type {
   SessionCursor,
   SessionLineageEntry,
 } from '../schemas';
-import { isLoopGroupNode, isNodeContextResume, isNodeContextSame } from '../schemas';
+import {
+  isAgentNode,
+  isLoopGroupNode,
+  isNodeContextResume,
+  isNodeContextSame,
+  nodeUsesPersistedScope,
+} from '../schemas';
+import { readComposedMeta } from '../compiled-command';
+import { transitiveDepsLookup } from '../depends-on';
 
 /**
  * The resumers of a source a point in the graph has seen. Each tip is a chain of session
@@ -37,11 +47,11 @@ export interface ResumeLineage {
   resolved: readonly string[];
 }
 
-/** A node's starting point for its source: the key it forks, and the branches it gave up. */
+/** A node's starting point for its source: its key, and the branches the node gave up. */
 export interface ResumeFork {
-  /** The handle key to fork: the shared chain's last key, or the source itself. */
+  /** The handle key to start from: the shared chain's last key, or the source itself. */
   forkKey: string;
-  /** The chain the fork point ends, after the source. */
+  /** The chain the starting point ends, after the source. */
   chain: readonly string[];
   dropped: readonly string[];
 }
@@ -218,7 +228,7 @@ function cursorAt(
   };
 }
 
-/** The lineage a session forked under `key` from `forked` descends from. */
+/** The lineage of a session that started under `key` from `forked`. */
 function forkedLineage(key: string, forked: SessionCursor): SessionLineageEntry[] {
   return [...(forked.lineage ?? []), lineageEntry(key, forked)];
 }
@@ -283,7 +293,7 @@ export function lineageAt(
   return scopeLineage(nodes, sourceId, leftSession, entry).at(nodeId);
 }
 
-/** The point `nodeId`, which resumes `sourceId`, forks. See {@link lineageAt}. */
+/** The point `nodeId`, which resumes `sourceId`, starts from. See {@link lineageAt}. */
 export function resolveResumeLineage(
   nodes: readonly DagNode[],
   nodeId: string,
@@ -355,6 +365,87 @@ export function namedStart(
       ...(resolves.length > 0 ? { resolves } : {}),
     },
   };
+}
+
+/**
+ * Whether an agent node that names no session of its own continues the one of the agent node
+ * before it. Parallel layers always start fresh, and so does `context: fresh`.
+ *
+ * The first AI node of a composed workflow starts fresh too (#1764, #5740). Standalone, no
+ * session exists before that node; composed, it would silently pick up the session of
+ * whatever the parent ran before it, so the same file would behave differently depending on
+ * who composed it. `context: 'shared'` opts out, for an author who wants the parent's thread
+ * to continue into the block.
+ */
+export function inheritsSequentialSession(node: DagNode, isParallelLayer: boolean): boolean {
+  if (!isAgentNode(node) || isParallelLayer) return false;
+  const { context } = node;
+  if (context === 'fresh' || isNodeContextSame(context) || isNodeContextResume(context)) {
+    return false;
+  }
+  return context === 'shared' || readComposedMeta(node)?.blockSessionStart !== true;
+}
+
+/**
+ * Whether the loaded workflow shows that no node but `nodeId` can start from the session
+ * `fork` names, so adding a turn to it changes what nobody else reads. Nodes that resume the
+ * same source one after the other take turns on it, which is what keeps a chain on one
+ * session; any other way to reach the session, now or in a later run, answers false.
+ */
+export function isOnlyConsumer(
+  layers: readonly (readonly DagNode[])[],
+  nodeId: string,
+  sourceId: string,
+  fork: ResumeFork,
+  workflowPersistSessions: boolean
+): boolean {
+  if (fork.dropped.length > 0) return false;
+  const nodes = layers.flat();
+  const start = nodes.find(node => node.id === fork.forkKey);
+  if (start === undefined || !isAgentNode(start)) return false;
+  if (isNodeContextSame(start.context) || nodeUsesPersistedScope(start, workflowPersistSessions)) {
+    return false;
+  }
+
+  // A later node reaches the session by naming its node, or the source that node resumed.
+  const names = new Set([start.id]);
+  if (isNodeContextResume(start.context)) names.add(start.context.resume);
+  const upstreamOf = transitiveDepsLookup(nodes);
+  const upstream = upstreamOf(nodeId);
+  const mayStartThere = (other: DagNode): boolean => {
+    if (other.id === nodeId) return false;
+    const otherUpstream = upstreamOf(other.id);
+    if (!otherUpstream.has(start.id)) return false;
+    const takesTurns = otherUpstream.has(nodeId) || (isAgentNode(other) && upstream.has(other.id));
+    return resumedSources(other).some(
+      source => names.has(source) && !(source === sourceId && takesTurns)
+    );
+  };
+  return !nodes.some(mayStartThere) && !sequentiallyInherited(layers, start.id, nodeId);
+}
+
+function resumedSources(node: DagNode): readonly string[] {
+  if (isLoopGroupNode(node)) return [...sourcesResumedWithin(node)];
+  return isNodeContextResume(node.context) ? [node.context.resume] : [];
+}
+
+/**
+ * Whether a node between `startId` and `nodeId` could continue `startId`'s session as the one
+ * before it. A parallel layer ends the sequence.
+ */
+function sequentiallyInherited(
+  layers: readonly (readonly DagNode[])[],
+  startId: string,
+  nodeId: string
+): boolean {
+  const layerOf = (id: string): number => layers.findIndex(l => l.some(node => node.id === id));
+  const first = layerOf(startId);
+  if ((layers[first]?.length ?? 0) > 1) return false;
+  for (const layer of layers.slice(first + 1, layerOf(nodeId))) {
+    if (layer.length > 1) return false;
+    if (layer.some(node => inheritsSequentialSession(node, false))) return true;
+  }
+  return false;
 }
 
 /** Where a lineage meets: its tips' longest common prefix; every tip beyond it is dropped. */

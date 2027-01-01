@@ -36,7 +36,7 @@ nodes:
 |---|---|---|
 | not set | the session of the agent node before it. In a parallel layer, a new one | short chains of steps |
 | `fresh` | a new session | a reviewer, or any judgment that must not lean on earlier reasoning |
-| `{ resume: <node> }` | a copy of that node's session | going back to an earlier conversation |
+| `{ resume: <node> }` | the conversation that node ended with | going back to an earlier conversation |
 | `same` | this node's own last session | a node that works in rounds, or again on the same item |
 | `shared` | as when not set, also at the start of an included workflow. An error in a parallel layer | continuing the caller's conversation in an included workflow |
 
@@ -48,12 +48,26 @@ Details of the default: the node must run on the same provider as the one before
 
 ## Go back to a named node
 
-`context: { resume: build }` copies the session `build` ended with. The original stays as it is, so several nodes can resume the same one.
+`context: { resume: build }` starts the node with exactly the conversation `build` ended with. Several nodes can resume the same one, and none of them sees what another added in parallel.
 
 - The named node must be an agent node or a `loop` that runs before this one. It may also be an `include`, which stands for the node that it returns.
 - Both nodes must run on the same provider.
 - **It never falls back to a new session.** If the session is gone, the node fails.
 - When two nodes in a row resume `build`, the second continues what the first left. When they run in parallel, each gets its own copy, and a later node that resumes `build` sees neither of them.
+
+### What a resume costs on Codex
+
+The node reads the whole earlier conversation again. Most of it is cheap when it comes from the provider's prompt cache, but on Codex a copy of a session starts without that cache. So on Codex a node adds to the session itself when no other node can use it. In the example above, `fix` continues the session of `build`.
+
+Codex still makes a copy, and reads the conversation at full price, when:
+
+- another node could start from the same session: a parallel one, or one in between that continues it by default
+- the session belongs to a loop, or is also saved with `same` or `persist_session`
+- the node is inside a `loop_group`
+- it is a retry, or a second try after an answer that did not fit `output_format`
+- it is the first step to resume that session after a pause or `archon workflow resume`
+
+The node starts with the same conversation either way. Claude and Pi always make a copy.
 
 ## Continue the node's own session
 

@@ -209,6 +209,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_run_node_session_turn_column_failed',
+    apply: addRunNodeSessionTurnColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_item_wait_subject_columns_failed',
     apply: addItemWaitSubjectColumns,
   },
@@ -942,6 +948,13 @@ function addStateRevisionColumns(db: Database): void {
 function addNodeSessionModelColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_node_sessions').has('model')) {
     db.run('ALTER TABLE remote_agent_workflow_node_sessions ADD COLUMN model TEXT');
+  }
+}
+
+// The turn a run's node session ended on (#6471); see migrations/000_combined.sql.
+function addRunNodeSessionTurnColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_workflow_run_node_sessions').has('provider_turn_id')) {
+    db.run('ALTER TABLE remote_agent_workflow_run_node_sessions ADD COLUMN provider_turn_id TEXT');
   }
 }
 

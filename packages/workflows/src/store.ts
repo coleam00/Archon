@@ -168,12 +168,10 @@ export interface IMetricRecordStore {
 
 export interface IWorkflowRunNodeSessionStore {
   listWorkflowRunNodeSessions(workflowRunId: string): Promise<readonly WorkflowRunNodeSession[]>;
-  upsertWorkflowRunNodeSession(params: {
-    workflow_run_id: string;
-    node_id: string;
-    provider: string;
-    provider_session_id: string;
-  }): Promise<void>;
+  /** Replaces the node's row whole: an omitted turn clears the one recorded before. */
+  upsertWorkflowRunNodeSession(
+    params: Omit<WorkflowRunNodeSession, 'created_at' | 'updated_at'>
+  ): Promise<void>;
 }
 
 /**

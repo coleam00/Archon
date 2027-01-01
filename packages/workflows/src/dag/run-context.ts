@@ -65,10 +65,18 @@ export interface WorkflowLevelOptions {
 }
 
 export type SequentialSessionCursor = SessionCursor;
-export type SessionResumeIntent = 'ordinary' | 'source-fork' | 'owner-continuation';
+/**
+ * How an attempt starts from the session it resumes. A named resume forks its starting point
+ * (`source-fork`), or continues it in place on the one attempt that took it
+ * (`source-continuation`, see {@link takeLatestTurn}).
+ */
+export type SessionResumeIntent =
+  'ordinary' | 'source-fork' | 'source-continuation' | 'owner-continuation';
 
 /** Makes a provider session durable before its node becomes authoritatively complete. */
-export type SessionCheckpoint = (sessionId: string) => Promise<void>;
+export type SessionCheckpoint = (
+  session: Pick<SessionCursor, 'sessionId' | 'turnId'>
+) => Promise<void>;
 
 /** Per-node result surfaced by a runLayers layer closure. `sessionProvider` tags which
  *  resolved provider created `output.sessionId` (session-producing paths only). */
@@ -297,6 +305,13 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /** Sequential-session threading cursor (mutated by runLayers). Provider-tagged so the
    *  session is only threaded into nodes that resolve to the SAME provider (#1992). */
   lastSequentialSession: SequentialSessionCursor | undefined;
+  /**
+   * Session id to the turn this pass saw the session end on, for sessions no attempt has
+   * continued in place since. Set for the top-level walk only, so a loop_group body and a
+   * composed fan-out instance always fork, and never filled from a checkpoint, so a resumed
+   * run forks at the recorded turn. Read through {@link takeLatestTurn}.
+   */
+  latestTurns?: Map<string, string>;
   getReportedBoundaryErrors: () => Promise<Set<string>>;
   /**
    * Provider/model conflicts already reported to the user this run, keyed
@@ -432,14 +447,29 @@ export function sessionCheckpoint(
   if (ctx.nodeSessionHandles === undefined || ctx.forkableSessionNodeIds?.has(node.id) !== true) {
     return undefined;
   }
-  return async (sessionId: string): Promise<void> => {
+  return async ({ sessionId, turnId }): Promise<void> => {
     await ctx.deps.store.upsertWorkflowRunNodeSession({
       workflow_run_id: ctx.workflowRun.id,
       node_id: ctx.stepNamePrefix + node.id,
       provider,
       provider_session_id: sessionId,
+      ...(turnId !== undefined ? { provider_turn_id: turnId } : {}),
     });
   };
+}
+
+/**
+ * Claims a session for one attempt to continue in place: true only while the session is
+ * known to still end at `turnId`, and then for one caller. Whatever that attempt does, a
+ * retry or a later node finds no entry and forks at the turn; only its completion records
+ * the session's new last turn.
+ */
+export function takeLatestTurn(
+  ctx: RunLayersContext,
+  { sessionId, turnId }: Pick<SessionCursor, 'sessionId' | 'turnId'>
+): boolean {
+  if (turnId === undefined || ctx.latestTurns?.get(sessionId) !== turnId) return false;
+  return ctx.latestTurns.delete(sessionId);
 }
 
 /**

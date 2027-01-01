@@ -690,6 +690,7 @@ async function createRunContext(
     nodeSessionHandles,
     forkableSessionNodeIds,
     lastSequentialSession: undefined,
+    latestTurns: new Map(),
     warnedProviderConflicts: warnedAtWorkflowLevel(workflow, aiProfile),
     totalCostUsd: priorUsage?.costUsd,
     totalTokens: priorUsage?.tokens,

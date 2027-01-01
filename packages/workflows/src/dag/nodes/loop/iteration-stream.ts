@@ -195,7 +195,8 @@ async function runIterationAttempt(
     const pc = iterationTurn(run, i, iterationStart, resumeSessionId, checkout);
     verdict = await runAgentTurn(pc, turn, prompt, {
       resumeSessionId,
-      forksNamedSource: false,
+      namedSource: false,
+      continuesSource: false,
     });
   } catch (error) {
     verdict = {

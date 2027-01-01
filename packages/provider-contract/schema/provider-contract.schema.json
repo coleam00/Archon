@@ -132,6 +132,10 @@
         "sessionId": {
           "type": "string"
         },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
         "text": {
           "type": "string"
         },
@@ -223,6 +227,9 @@
           "type": "boolean"
         },
         "sessionFork": {
+          "type": "boolean"
+        },
+        "forkLosesPromptCache": {
           "type": "boolean"
         },
         "turnMessages": {
@@ -709,6 +716,10 @@
           "properties": {
             "sessionId": {
               "type": "string"
+            },
+            "turnId": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1353,6 +1364,10 @@
         },
         "forkSession": {
           "type": "boolean"
+        },
+        "forkAtTurnId": {
+          "type": "string",
+          "minLength": 1
         },
         "purpose": {
           "type": "string",

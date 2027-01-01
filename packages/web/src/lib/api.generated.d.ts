@@ -13111,6 +13111,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13126,6 +13127,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -13157,6 +13159,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13172,6 +13175,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -13207,6 +13211,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13222,6 +13227,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -31090,6 +31096,7 @@ export interface components {
       backgroundWork: 'reported' | 'none' | 'unobserved';
       sessionResume: boolean;
       sessionFork?: boolean;
+      forkLosesPromptCache?: boolean;
       turnMessages?: boolean;
       mcp: boolean;
       hooks: boolean;

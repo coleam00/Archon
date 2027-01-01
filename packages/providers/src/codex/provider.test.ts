@@ -885,6 +885,7 @@ describe('CodexProvider', () => {
         {
           type: 'result',
           sessionId: THREAD_ID,
+          turnId: TURN_ID,
           tokens: { input: 120, output: 7, cacheRead: 100, cacheWrite: 3 },
         },
       ]);
@@ -1380,6 +1381,21 @@ describe('CodexProvider', () => {
       });
     });
 
+    test('a fork stops at the named turn, which a resumed or new thread never sends', async () => {
+      for (const [resumeId, forkSession, method, lastTurnId] of [
+        ['existing-thread', true, 'thread/fork', 'turn-3'],
+        ['existing-thread', false, 'thread/resume', undefined],
+        [undefined, true, 'thread/start', undefined],
+      ] as const) {
+        const { provider, server } = providerWith();
+        const result = resultOf(
+          await run(provider, { forkSession, forkAtTurnId: 'turn-3' }, resumeId)
+        );
+        expect(paramsOf(server, method)?.lastTurnId).toBe(lastTurnId);
+        expect(result.turnId).toBe(TURN_ID);
+      }
+    });
+
     test('two runs continuing one thread at once each get their own fork', async () => {
       const { provider } = providerWith();
       const runs = await Promise.all(
@@ -1793,7 +1809,7 @@ describe('CodexProvider', () => {
       });
       expect(chunks).toEqual([
         { type: 'agent_thought_chunk', text: 'first\n\nsecond' },
-        { type: 'result', sessionId: THREAD_ID },
+        { type: 'result', sessionId: THREAD_ID, turnId: TURN_ID },
       ]);
     });
   });
@@ -2442,7 +2458,7 @@ describe('CodexProvider', () => {
       const chunks = await streamOf({
         notifications: [errorNotification('Reconnecting... 1/5', true), agentMessage('done')],
       });
-      expect(resultOf(chunks)).toEqual({ type: 'result', sessionId: THREAD_ID });
+      expect(resultOf(chunks)).toEqual({ type: 'result', sessionId: THREAD_ID, turnId: TURN_ID });
     });
 
     test('each retry Codex announces is a warning with its cause and no vendor text', async () => {
@@ -2471,7 +2487,7 @@ describe('CodexProvider', () => {
       });
       expect(chunks).toEqual([
         { type: 'agent_message_chunk', text: 'done' },
-        { type: 'result', sessionId: THREAD_ID },
+        { type: 'result', sessionId: THREAD_ID, turnId: TURN_ID },
       ]);
     });
 

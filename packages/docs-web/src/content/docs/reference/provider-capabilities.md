@@ -28,6 +28,7 @@ Archon checks the provider that the node resolves to, also through a tier or an 
 | Background work observation | reported | reported | none |
 | Session resume | ✅ | ✅ | ✅ |
 | Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`) | ✅ | ✅ | ✅ |
+| Named resume continues the session in place when no other node can use it ([why](/guides/sessions/#what-a-resume-costs-on-codex)) | ❌ | ✅ | ❌ |
 | Engine message to a stalled session | ✅ | ✅ | ❌ |
 | MCP servers (`mcp:`) | ✅ | ✅ | ❌ |
 | Hooks (`hooks:`) | ✅ | ❌ | ❌ |

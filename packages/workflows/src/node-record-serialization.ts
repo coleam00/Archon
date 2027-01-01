@@ -500,11 +500,16 @@ export type NodeExecutionResult = NodeOutput & {
   tokens?: TokenUsage;
   tokensUnknown?: boolean;
   loopIterations?: number;
+  /** The turn `sessionId` ended on. In memory only: a run resume reads it from the checkpoint. */
+  turnId?: string;
 };
+
+/** What a completed agent turn says about its session beyond the durable record. */
+export type SessionContinuation = Pick<NodeExecutionResult, 'turnId'> & { resumed?: boolean };
 
 export function serializeNodeOutput(
   record: NodeExecutionRecord,
-  continuation: { resumed?: boolean } = {}
+  continuation: SessionContinuation = {}
 ): NodeExecutionResult {
   const common = nodeOutputFields(record);
   const session = record.sessionId !== undefined ? { sessionId: record.sessionId } : {};

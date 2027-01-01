@@ -220,6 +220,12 @@ export interface AgentRequestOptions {
    */
   forkSession?: boolean;
   /**
+   * With `forkSession: true`, fork `resumeSessionId` through this turn, inclusive: turns
+   * after it are not in the fork. A turn id comes from an earlier result's `turnId`. A
+   * provider that cannot find the turn fails; it never forks the whole session instead.
+   */
+  forkAtTurnId?: string;
+  /**
    * In-process tools the model may call this turn. Defined once by the caller
    * (e.g. core's chat operation tools) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.

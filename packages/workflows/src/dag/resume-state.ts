@@ -222,5 +222,9 @@ function restorableExports(
 }
 
 function handleOf(row: WorkflowRunNodeSession): SequentialSessionCursor {
-  return { sessionId: row.provider_session_id, provider: row.provider };
+  return {
+    sessionId: row.provider_session_id,
+    provider: row.provider,
+    ...(row.provider_turn_id ? { turnId: row.provider_turn_id } : {}),
+  };
 }

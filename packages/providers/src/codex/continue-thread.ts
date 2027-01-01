@@ -84,10 +84,11 @@ export async function continueThread(
 ): Promise<unknown> {
   const { connection } = request;
   try {
-    return await connection.request(request.forkSession ? 'thread/fork' : 'thread/resume', {
+    return await connection.request(request.fork ? 'thread/fork' : 'thread/resume', {
       threadId,
       cwd: request.cwd,
       ...threadParams,
+      ...(request.fork?.atTurnId ? { lastTurnId: request.fork.atTurnId } : {}),
       excludeTurns: true,
     });
   } catch (error) {

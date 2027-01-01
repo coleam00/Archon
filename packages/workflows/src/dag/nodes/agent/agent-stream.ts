@@ -107,6 +107,10 @@ export interface AgentAttemptState {
   numTurns: number | undefined;
   resolvedModel: ResolvedModel | undefined;
   sessionId: string | undefined;
+  /** The turn `sessionId` ended on; written only together with it. */
+  turnId: string | undefined;
+  /** Whether the current pass continues the session it resumes instead of forking it. */
+  inPlace: boolean;
   resumed: boolean | undefined;
   /** Always accumulated, whatever the streaming mode. */
   outputText: string;
@@ -160,6 +164,8 @@ export function createAttemptState(): AgentAttemptState {
     numTurns: undefined,
     resolvedModel: undefined,
     sessionId: undefined,
+    turnId: undefined,
+    inPlace: false,
     resumed: undefined,
     outputText: '',
     structuredOutput: undefined,
@@ -184,12 +190,13 @@ function passChunks(
     onAdmission,
     ...(stallMessages.turnMessages ? { turnMessages: stallMessages.turnMessages } : {}),
   };
-  // A same-session correction continues the thread this attempt wrote seconds ago, never a
-  // fork of it. A stale-resume fallback would start a fresh session holding only the
-  // correction text, so a failed resume here surfaces as the error it is.
-  if (pass.continuesThread) {
+  // A same-session correction continues the thread this attempt wrote seconds ago, and a named
+  // resume may continue its source; neither is a fork. A stale-resume fallback would start a
+  // fresh session without the conversation, so a failed resume here surfaces as the error it is.
+  if (pass.inPlace) {
+    const { forkAtTurnId: _forkOnly, ...inPlaceOptions } = queryOptions;
     return pc.aiClient.sendQuery(prompt, pc.ctx.cwd, pass.resumeSessionId, {
-      ...queryOptions,
+      ...inPlaceOptions,
       forkSession: false,
     });
   }
@@ -300,8 +307,10 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   // A same-session correction stays in the thread: its id and the node's resumed origin carry over.
   if (pass.threadsSession && !pass.continuesThread) {
     state.sessionId = undefined;
+    state.turnId = undefined;
     state.resumed = undefined;
   }
+  state.inPlace = pass.inPlace;
   state.batchMessages.length = 0; // else a failed attempt's prose flushes during reask
   state.costUsd = undefined;
   state.numTurns = undefined;
@@ -476,6 +485,7 @@ function recordResult(
 ): void {
   if (pass.threadsSession) {
     state.sessionId = msg.sessionId;
+    state.turnId = msg.turnId;
     // A correction's resume is Archon's, not the node's: it must not record a fresh node as resumed.
     if (msg.resumed !== undefined && !pass.continuesThread) state.resumed = msg.resumed;
   }

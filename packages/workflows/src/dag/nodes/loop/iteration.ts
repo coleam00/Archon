@@ -219,7 +219,7 @@ export async function completeLoop(
 ): Promise<NodeExecutionResult> {
   const { ctx, node } = run;
   if (state.sessionId !== undefined) {
-    await run.checkpointSession?.(state.sessionId);
+    await run.checkpointSession?.({ sessionId: state.sessionId });
   }
   await safeSendMessage(
     ctx.platform,
