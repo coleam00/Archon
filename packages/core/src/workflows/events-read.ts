@@ -88,10 +88,13 @@ export const listedEventBindingSchema = z.object({
   delivered: z.boolean().nullable(),
   /**
    * Which of its events reach it through a watcher's webhook address, which only makes a read
-   * happen at once: `some` when a read covers part of them and the rest are `delivered`. Null
-   * when no running watcher has such an address, or the binding is not described.
+   * happen at once: `some` when a read covers part of them and the rest are `delivered`, `none`
+   * when no read covers any, and `refused` when a read does but its source takes no deliveries
+   * there. Null when no running watcher has such an address, or the binding is not described.
    */
-  addressTakes: z.enum(['all', 'some', 'none']).nullable(),
+  addressTakes: z.enum(['all', 'some', 'none', 'refused']).nullable(),
+  /** What the address does not take of it, and why, as a sentence; null when nothing is to say. */
+  addressNote: z.string().nullable(),
   /** The running watchers that still run the version they loaded, when its files do not load. */
   keptBy: z.array(z.string()),
   /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
@@ -349,12 +352,23 @@ function reasonOf(
 }
 
 /** Which of a binding's events a webhook address takes: those one of its reads covers. */
-function addressTakes(
+function addressPart(
   source: LoadedSource | undefined,
   { reads, delivered }: DescribedBinding
-): ListedEventBinding['addressTakes'] {
-  if (source?.bells === undefined || reads.length === 0) return 'none';
-  return delivered ? 'some' : 'all';
+): Pick<ListedEventBinding, 'addressTakes' | 'addressNote'> {
+  if (reads.length === 0)
+    return { addressTakes: 'none', addressNote: 'the webhook address does not take its events' };
+  if (source?.bells === undefined)
+    return {
+      addressTakes: 'refused',
+      addressNote: `the webhook address refuses its deliveries: ${source?.noBells ?? "its source's plugin does not ring for them"}`,
+    };
+  return delivered
+    ? {
+        addressTakes: 'some',
+        addressNote: 'the webhook address takes only its events that a read covers',
+      }
+    : { addressTakes: 'all', addressNote: null };
 }
 
 /** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
@@ -403,7 +417,9 @@ function listedBinding(
     bindingId,
     file: file.file,
     ...describedPart(source, description),
-    addressTakes: hasAddress && description ? addressTakes(source, description) : null,
+    ...(hasAddress && description
+      ? addressPart(source, description)
+      : { addressTakes: null, addressNote: null }),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     keptBy,

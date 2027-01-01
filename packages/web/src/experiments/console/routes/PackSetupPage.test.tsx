@@ -128,7 +128,7 @@ test('event bindings show their labels, and one that does not load is never read
       { label: 'closed', labellers: [] },
     ],
     ...{ settings: {}, pack: null, observed: true, everySeconds: 60, delivered: false, keptBy: [] },
-    addressTakes: null,
+    ...{ addressTakes: null, addressNote: null },
     ...{ reason: null, lastRead: null, lastFailure: null, fault: null },
   };
   const project = { id: 'p', name: 'web' };

@@ -20,13 +20,6 @@ function servedText({ described, observed, everySeconds, delivered, reason }: Li
   return `${ways.join(' and ') || 'nothing starts it'}${reason === null ? '' : ` (${reason})`}`;
 }
 
-/** What a binding cannot expect of a watcher's webhook address, so that nobody waits for it. */
-const ADDRESS_LINES = {
-  all: [],
-  some: ['    the webhook address takes only its events that a read covers'],
-  none: ['    the webhook address does not take its events'],
-} satisfies Record<NonNullable<ListedEventBinding['addressTakes']>, string[]>;
-
 /** Where a watcher takes signed deliveries, or why it does not. */
 const addressLines = ({ webhookAddress }: EventsRead['watchers'][number]): string[] => [
   ...(webhookAddress?.url === undefined
@@ -60,7 +53,7 @@ function bindingLines(binding: ListedEventBinding): string[] {
       ({ label, labellers }) => `    label ${label}, added by ${labellersText(labellers)}`
     ),
     `    ${servedText(binding)}`,
-    ...(binding.addressTakes === null ? [] : ADDRESS_LINES[binding.addressTakes]),
+    ...(binding.addressNote === null ? [] : [`    ${binding.addressNote}`]),
     ...(binding.described && !binding.observed
       ? []
       : [`    ${lastRead === null ? 'not read yet' : `last read ${lastRead}`}`]),

@@ -13,7 +13,12 @@ import {
 import { remoteIdentity } from '../services/project-registration-identity';
 import { installRemoteAliases } from '../services/remote-aliases';
 import type { WorkflowHostRecordsReader } from './host-store';
-import { bindingFix, getTriggersPath, type OrderBinding, readOrderBindings } from './trigger-files';
+import {
+  getTriggersPath,
+  type OrderBinding,
+  readOrderBindings,
+  removeRuleFix,
+} from './trigger-files';
 
 /** Why a repository's orders have no one binding to go through. */
 export interface NoOrderBinding {
@@ -25,9 +30,9 @@ export type FoundOrderBinding =
   | { ok: true; binding: OrderBinding; project: Pick<Codebase, 'id' | 'name'>; projectKey: string }
   | { ok: false; refusal: NoOrderBinding };
 
-/** The command that fixes or removes a registered order file. */
+/** The command that removes a registered order file, or brings its pack in step. */
 export function orderBindingFix({ file, config }: OrderBinding): string {
-  return bindingFix({ file, ...config });
+  return removeRuleFix({ file, ...config });
 }
 
 /**

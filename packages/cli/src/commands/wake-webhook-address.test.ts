@@ -64,11 +64,6 @@ test('takes a signed delivery, and gives every other request one and the same an
   expect((await post(PATH)).status).toBe(200);
 
   const tooLarge = new Uint8Array(2 * 1024 * 1024 + 1);
-  const chunked = new ReadableStream({
-    pull(controller) {
-      controller.enqueue(new Uint8Array(1024 * 1024));
-    },
-  });
   const refused = {
     'the root': post('/'),
     'the API': post('/api/health'),
@@ -83,7 +78,6 @@ test('takes a signed delivery, and gives every other request one and the same an
     'no signature': post(PATH, { headers: {} }),
     'bytes that are not UTF-8': post(PATH, { body: new Uint8Array([0xff]) }),
     'a declared size over the limit': post(PATH, { body: tooLarge }),
-    'a body that grows over the limit': post(PATH, { body: chunked }),
   };
   const answers = await Promise.all(
     Object.entries(refused).map(async ([what, response]) => {
@@ -95,10 +89,39 @@ test('takes a signed delivery, and gives every other request one and the same an
   expect(rung).toEqual(['{}']);
 });
 
-test('a request without the key is refused before its body arrives', async () => {
-  const { url } = listen();
-  expect(await raw(url, stalled('/webhooks/sources/github')).answer).toStartWith('HTTP/1.1 404');
+test('a delivery as large as GitHub makes one for a label is taken', async () => {
+  const { url, rung } = listen();
+  // GitHub's longest issue text, each character as many bytes as UTF-8 has.
+  const body = JSON.stringify({
+    action: 'labeled',
+    issue: { number: 5, state: 'open', body: '\u{1F4E6}'.repeat(65_535) },
+    label: { id: 1, name: 'archon' },
+  });
+  const response = await fetch(`${url}${PATH}`, { method: 'POST', headers: SIGNED, body });
+  expect(response.status).toBe(200);
+  expect(rung).toEqual([body]);
 });
+
+// Past a test's own deadline, so an answer before it cannot come from the body's time limit.
+const NEVER_MS = 60_000;
+
+test('a request without the key is refused before any of its body arrives', async () => {
+  const { url } = listen({ timeoutMs: NEVER_MS });
+  const headers = stalled('/webhooks/guess/github').slice(0, -1);
+  expect(await raw(url, headers).answer).toStartWith('HTTP/1.1 404');
+}, 2_500);
+
+test('a body of unknown size is refused at the byte over the limit, while it still arrives', async () => {
+  const { url, rung } = listen({ timeoutMs: NEVER_MS });
+  const size = 2 * 1024 * 1024 + 1;
+  // One chunk and no last one, so the request never ends by itself.
+  const { answer } = raw(
+    url,
+    `POST ${PATH} HTTP/1.1\r\nhost: a\r\nx-signature: good\r\ntransfer-encoding: chunked\r\n\r\n${size.toString(16)}\r\n${'a'.repeat(size)}\r\n`
+  );
+  expect(await answer).toStartWith('HTTP/1.1 404');
+  expect(rung).toEqual([]);
+}, 2_500);
 
 test('a host no URL can hold gets the same refusal, before its body arrives', async () => {
   const { url } = listen();
@@ -116,8 +139,8 @@ test('a body that stalls is refused once its time is up', async () => {
 });
 
 test('a flood from the same address as GitHub does not keep a signed delivery out', async () => {
-  // Far longer than the test, so only the flood itself can free a place.
-  const { url, rung } = listen({ timeoutMs: 60_000 });
+  // Only the flood itself can free a place.
+  const { url, rung } = listen({ timeoutMs: NEVER_MS });
   const first = raw(url, stalled(PATH));
   await first.sent;
   // In groups, since the system refuses more new connections at once than its queue holds.

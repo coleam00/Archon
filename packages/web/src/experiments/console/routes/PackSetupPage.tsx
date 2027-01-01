@@ -175,11 +175,7 @@ export function servedText(binding: EventBinding): string {
     ...(binding.delivered ? ['started by a delivery to archon serve'] : []),
   ];
   const served = `${ways.join(' and ') || 'nothing starts it'}${binding.reason === null ? '' : ` (${binding.reason})`}`;
-  if (binding.addressTakes === 'none')
-    return `${served}; the webhook address does not take its events`;
-  if (binding.addressTakes === 'some')
-    return `${served}; the webhook address takes only its events that a read covers`;
-  return served;
+  return binding.addressNote === null ? served : `${served}; ${binding.addressNote}`;
 }
 
 /** The label that starts a binding, and who may add it. */

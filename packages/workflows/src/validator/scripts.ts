@@ -8,6 +8,7 @@ import {
 } from '../script-runtime';
 import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
 import { isInlineScript } from '../executor-shared';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
 import type { ResourceValidation } from './context';
 import type { ScriptValidationResult, ValidationIssue } from './types';
 
@@ -26,7 +27,7 @@ export async function validateScriptNode(
   // disagrees with is an error, and a duplicate name the node does not use is not.
   if (!isInlineScript(script)) {
     const resolved = resolveNamedScript(
-      await discoverScriptsForCwd(validation.sourceRoot, undefined, new Set([script])),
+      await discoverScriptsForCwd(validation.cwd, validation.sourceRoots, new Set([script])),
       script,
       node
     );
@@ -80,19 +81,19 @@ export async function discoverAvailableScripts(
 }
 
 /**
- * Validate a single named script, read from `cwd`: the file exists and its runtime is found
+ * Validate a single named script, read from `roots`: the file exists and its runtime is found
  * for a run on `host` (its working directory and the project's `env:`).
  */
 export async function validateScript(
   scriptName: string,
-  cwd: string,
+  roots: LiveWorkflowSourceRoots,
   host: ScriptRuntimeHost
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 
   // Look up across repo + home scopes (repo wins), asking only for this name as the run
   // does. discoverScriptsForCwd handles both 1-depth subfolders and the precedence.
-  const scripts = await discoverScriptsForCwd(cwd, undefined, new Set([scriptName]));
+  const scripts = await discoverScriptsForCwd(host.cwd, roots, new Set([scriptName]));
   const entry = scripts.get(scriptName);
 
   const foundPath = entry?.path ?? null;
@@ -130,7 +131,7 @@ async function validateToolScripts(validation: ResourceValidation, node: DagNode
   for (const [name, tool] of Object.entries(node.tools ?? {})) {
     const { issues } = await validateScript(
       tool.script,
-      validation.sourceRoot,
+      validation.sourceRoots,
       runtimeHost(validation)
     );
     validation.issues.push(

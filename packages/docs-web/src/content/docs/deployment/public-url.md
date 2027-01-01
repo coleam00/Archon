@@ -72,6 +72,7 @@ To check it, add the label on GitHub. The webhook's recent deliveries show 200, 
 Every refusal is the same 404. In GitHub's recent deliveries it means one of these:
 
 - The key, the source id or the secret is wrong.
+- The source names no webhook secret. `archon event list` says so under its rules, with the fix.
 - No rule of the source starts from something in the table, so there is nothing to read.
 - The body is over 2 MiB, or took longer than 5 seconds.
 

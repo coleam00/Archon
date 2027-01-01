@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
+    "./archon-build": "./src/archon-build.ts",
     "./archon-commit": "./src/archon-commit.ts",
     "./checkout-state": "./src/checkout-state.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
@@ -102,6 +103,12 @@
     ],
     [
       "src/archon-commit.binary.test.ts"
+    ],
+    [
+      "src/archon-build.test.ts"
+    ],
+    [
+      "src/archon-build.binary.test.ts"
     ]
   ]
 }

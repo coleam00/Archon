@@ -194,10 +194,10 @@ test("says which of a binding's events a running watcher's webhook address takes
   const label = `[{ kind: 'label', repo: { host: 'forge.test', path: 'acme/app' }, label: 'go' }]`;
   await writeFile(
     module,
-    `export default ({ bindings }) => ({
+    `export default ({ config, bindings }) => ({
       receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
       observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
-      bells: { remoteAliases: {} },
+      ...(config.why ? { noBells: config.why } : { bells: { remoteAliases: {} } }),
       bindings: bindings.map(({ binding: { bindingId, read, delivered } }) => ({
         bindingId, event: 'e', workflow: 'w', cwd: '/p', delivered, reads: read ? ${label} : [],
       })),
@@ -212,6 +212,11 @@ test("says which of a binding's events a running watcher's webhook address takes
         { binding: { bindingId: 'comment', read: false, delivered: true } },
       ],
     },
+    {
+      ...{ sourceInstanceId: 'silent', module, observe: { everySeconds: 60 } },
+      config: { why: 'it lacks a secret' },
+      bindings: [{ binding: { bindingId: 'unheard', read: true, delivered: false } }],
+    },
   ]);
   const taken = async () => {
     const { projects, watchers } = await readEvents({
@@ -223,6 +228,7 @@ test("says which of a binding's events a running watcher's webhook address takes
     return {
       address: watchers.map(watcher => watcher.webhookAddress),
       takes: Object.fromEntries(events.map(event => [event.bindingId, event.addressTakes])),
+      unheard: events.find(event => event.bindingId === 'unheard')?.addressNote,
     };
   };
   const address = { url: 'http://127.0.0.1:3091' };
@@ -230,10 +236,12 @@ test("says which of a binding's events a running watcher's webhook address takes
   await watcher.pass({ sources: [], files: [], faults: [] }, []);
   expect(await taken()).toEqual({
     address: [address],
-    takes: { added: 'all', 'added-and-removed': 'some', comment: 'none' },
+    takes: { added: 'all', 'added-and-removed': 'some', comment: 'none', unheard: 'refused' },
+    // What its plugin says is missing reaches the operator.
+    unheard: expect.stringContaining('it lacks a secret'),
   });
   await watcher.stop();
   expect((await taken()).takes).toEqual({
-    ...{ added: null, 'added-and-removed': null, comment: null },
+    ...{ added: null, 'added-and-removed': null, comment: null, unheard: null },
   });
 });

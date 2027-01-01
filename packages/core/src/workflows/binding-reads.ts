@@ -10,7 +10,7 @@ export interface ObserveFailure {
 
 /** The bindings of `source` that wake this wait. */
 export function bindingsWaking(
-  { descriptions }: LoadedSource,
+  { descriptions }: Pick<LoadedSource, 'descriptions'>,
   wait: { workflowName: string; event: string }
 ): string[] {
   return descriptions.flatMap(({ bindingId, wake }) =>

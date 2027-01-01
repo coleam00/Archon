@@ -241,6 +241,12 @@ export interface StoredItemWait {
   openedAt: string;
   /** `openedAt` plus the wait's `within_minutes`: past it, an open wait is overdue. */
   deadlineAt: string;
+  /**
+   * Why the wait cannot end at the moment, as the event sources last read it; null when it can,
+   * when none has read it yet, and once it closed. An observation, not a status: the wait stays
+   * open, and the next read that succeeds clears it.
+   */
+  cannotEndReason: string | null;
   closed:
     | null
     /** An accepted event met this set; the receipt and binding it started. */

@@ -1,4 +1,5 @@
 import { listedRun, type ListedRun } from '../primitives/run.test-fixtures';
+import { NO_STARTS, type ListedStart, type ListedStarts } from '../primitives/start';
 
 const NO_RUNS = {
   running: 0,
@@ -40,12 +41,29 @@ function answer(rows: readonly ListedRun[], query: URLSearchParams): Response {
   });
 }
 
+/** A start as the server lists it, with `over` in place of the neutral values. */
+export const listedStart = (over: Partial<ListedStart>): ListedStart => ({
+  id: 'start-1',
+  receiptId: 'receipt-1',
+  bindingId: 'operator-start',
+  status: 'pending',
+  workflow: 'build',
+  project: null,
+  itemKey: null,
+  refusedAt: null,
+  lines: [],
+  ...over,
+});
+
 /**
  * Answers `GET /api/dashboard/runs` from its query, as the server does, over the runs `rows`
- * returns at that moment. Every other request goes to the fetch installed before. `asked` lists
- * the queries it answered.
+ * returns at that moment, and `GET /api/dashboard/starts` with `starts`. Every other request goes
+ * to the fetch installed before. `asked` lists the run queries it answered.
  */
-export function serveRuns(rows: () => readonly ListedRun[]): {
+export function serveRuns(
+  rows: () => readonly ListedRun[],
+  starts: (query: URLSearchParams) => ListedStarts = () => NO_STARTS
+): {
   asked: URLSearchParams[];
   restore: () => void;
 } {
@@ -54,6 +72,7 @@ export function serveRuns(rows: () => readonly ListedRun[]): {
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/dashboard/starts') return Response.json(starts(url.searchParams));
       if (url.pathname !== '/api/dashboard/runs') return before(input, init);
       asked.push(url.searchParams);
       return answer(rows(), url.searchParams);

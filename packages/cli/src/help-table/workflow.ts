@@ -180,6 +180,7 @@ total counts them, next is not null, and the rest, with the same project or --al
           description:
             'Stream what needs someone until stopped: open items first, then items that\n' +
             'open, change or close, and runs that fail or lose their owner\n' +
+            'Prints one line per change; --ref <ref> reads the entry it names in full\n' +
             'It says when it cannot read, and when it reads again. Any other degraded\n' +
             'warning means coverage may have gaps:\n' +
             'https://archon.diy/getting-started/operate/#stream-the-queue',
