@@ -38,15 +38,21 @@ import { getLog } from './log';
  */
 export type ParsedField<T> = { readonly value: T | undefined } | { readonly error: string };
 
+/** Why a field was dropped: the schema's own words, or what it held and, where known, what it takes. */
+type DropReason =
+  | { readonly error: string; readonly name: string }
+  | { readonly value: unknown; readonly valid?: readonly string[]; readonly expected?: string };
+
+function dropReasonText(reason: DropReason): string {
+  if ('error' in reason) return reason.error;
+  const takes = reason.valid === undefined ? reason.expected : `one of ${reason.valid.join(', ')}`;
+  return `${JSON.stringify(reason.value)} is not ${takes ?? 'valid'}`;
+}
+
 /** Report a field the workflow runs without, because what it holds is not valid. */
-function warnDropped(
-  filename: string,
-  field: string,
-  event: string,
-  details: Record<string, unknown>
-): void {
-  getLog().warn({ filename, ...details }, event);
-  tellOperator(`${filename}: '${field}' is not valid, so the workflow runs without it.`);
+function warnDropped(filename: string, field: string, event: string, reason: DropReason): void {
+  getLog().warn({ filename, ...reason }, event);
+  tellOperator(`${filename}: '${field}': ${dropReasonText(reason)}. The workflow runs without it.`);
 }
 
 /**
@@ -54,8 +60,7 @@ function warnDropped(
  * semantics: a present-but-invalid value is logged and dropped (returns
  * undefined) rather than rejecting the whole workflow, so a typo in one field
  * doesn't abort the discovery pass. Mirrors the policy used for `tags` /
- * `interactive`. `extra` merges into the warning payload (e.g. the list of
- * valid enum options).
+ * `interactive`. `valid` lists what the field takes, for the warning.
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
@@ -67,12 +72,12 @@ export function parseOptionalField<S extends z.ZodType>(
   filename: string,
   field: string,
   event: string,
-  extra?: Record<string, unknown>
+  valid?: readonly string[]
 ): z.output<S> | undefined {
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
   if (raw !== undefined) {
-    warnDropped(filename, field, event, { value: raw, ...extra });
+    warnDropped(filename, field, event, { value: raw, ...(valid && { valid }) });
   }
   return undefined;
 }
@@ -240,12 +245,9 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
     const parsed = workflowRequirementSchema.safeParse(entry);
     if (parsed.success) valid.push(parsed.data);
     else
-      warnDropped(
-        filename,
-        `requires: ${JSON.stringify(entry)}`,
-        'invalid_workflow_requires_entry_ignored',
-        { value: entry }
-      );
+      warnDropped(filename, 'requires', 'invalid_workflow_requires_entry_ignored', {
+        value: entry,
+      });
   }
   const deduped = [...new Set(valid)];
   return deduped.length > 0 ? deduped : undefined;
@@ -593,7 +595,7 @@ export function parseWorkflowEffort(raw: unknown, filename: string): EffortLevel
     filename,
     'effort',
     'invalid_workflow_effort_value_ignored',
-    { valid: effortLevelSchema.options }
+    effortLevelSchema.options
   );
 }
 
@@ -626,7 +628,7 @@ export function parseFallbackModel(raw: unknown, filename: string): string | und
   if (raw !== undefined && fallbackModel === undefined) {
     warnDropped(filename, 'fallbackModel', 'invalid_workflow_fallback_model_value_ignored', {
       value: raw,
-      expected: 'non-empty string',
+      expected: 'a non-empty string',
     });
   }
   return fallbackModel;

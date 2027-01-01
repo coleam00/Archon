@@ -43,7 +43,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
-import { commandLogLevel, shouldShowUpdateNotice } from './run-cli';
+import { modeOf } from './accepted-flags';
+import { commandLogLevel } from './output-policy';
+import { shouldShowUpdateNotice } from './run-cli';
 import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
 import { flagsIn } from './help-table/options';
@@ -2560,41 +2562,42 @@ describe('number flag refusals', () => {
 });
 
 describe('log level of an invocation', () => {
-  type Case = Partial<Parameters<typeof commandLogLevel>[0]>;
-  const level = (input: Case) =>
-    commandLogLevel({
-      path: 'workflow list',
-      values: {},
-      explicit: undefined,
-      scheduled: false,
-      ...input,
-    });
+  type Given = Partial<Pick<Parameters<typeof commandLogLevel>[0], 'explicit' | 'unattended'>>;
+  /** The level `line` logs at, its mode named by `modeOf` as for a real invocation. */
+  const level = (line: string, given: Given) => {
+    const words = line.split(' ');
+    const values = Object.fromEntries(
+      words.filter(word => word.startsWith('--')).map(word => [word.slice(2), true])
+    );
+    const path = modeOf(
+      words.filter(word => !word.startsWith('--')),
+      values
+    )?.path;
+    return commandLogLevel({ path, values, explicit: undefined, unattended: false, ...given });
+  };
 
-  it.each<[Case, string]>([
-    [{}, 'silent'],
-    [{ path: undefined }, 'silent'],
-    [{ path: 'workflow attention' }, 'silent'],
-    [{ path: 'workflow wake schedule status' }, 'silent'],
-    [{ path: 'serve' }, 'info'],
-    [{ path: 'serve', values: { 'download-only': true } }, 'silent'],
-    [{ path: 'workflow attention --watch' }, 'warn'],
-    [{ path: 'workflow wake' }, 'warn'],
-    [{ path: 'workflow signal' }, 'warn'],
-    [{ path: 'start execute' }, 'warn'],
-    [{ path: 'workflow run --internal-resume-run' }, 'warn'],
-    [{ path: 'trigger fire', scheduled: true }, 'warn'],
-    [{ values: { json: true }, explicit: 'debug' }, 'silent'],
-    [{ path: 'workflow wake', values: { json: true, watch: true } }, 'silent'],
-    [{ path: 'workflow logs', explicit: 'debug' }, 'silent'],
-    [{ values: { verbose: true } }, 'debug'],
-    [{ explicit: 'info' }, 'info'],
-    [{ path: 'start execute', explicit: 'error' }, 'error'],
-    [{ values: { quiet: true } }, 'silent'],
-    [{ values: { quiet: true }, explicit: 'info' }, 'warn'],
-    [{ values: { quiet: true }, explicit: 'error' }, 'error'],
-    [{ path: 'serve', values: { quiet: true } }, 'warn'],
-  ])('%j logs at %s', (input, expected) => {
-    expect(level(input)).toBe(expected as ReturnType<typeof commandLogLevel>);
+  it.each<[string, Given, ReturnType<typeof commandLogLevel>]>([
+    ['workflow list', {}, 'silent'],
+    ['workflow attention', {}, 'silent'],
+    ['workflow wake', {}, 'silent'],
+    ['workflow signal', {}, 'silent'],
+    ['serve', {}, 'info'],
+    ['serve --download-only', {}, 'silent'],
+    ['workflow attention --watch', {}, 'warn'],
+    ['workflow wake --watch', {}, 'warn'],
+    ['trigger fire', { unattended: true }, 'warn'],
+    ['workflow list --json', { explicit: 'debug' }, 'silent'],
+    ['workflow wake --watch --json', {}, 'silent'],
+    ['workflow logs', { explicit: 'debug' }, 'silent'],
+    ['workflow list --verbose', {}, 'debug'],
+    ['workflow list', { explicit: 'info' }, 'info'],
+    ['start execute', { explicit: 'error', unattended: true }, 'error'],
+    ['workflow list --quiet', {}, 'silent'],
+    ['workflow list --quiet', { explicit: 'info' }, 'warn'],
+    ['workflow list --quiet', { explicit: 'error' }, 'error'],
+    ['serve --quiet', {}, 'warn'],
+  ])('%s %j logs at %s', (line, given, expected) => {
+    expect(level(line, given)).toBe(expected);
   });
 
   it('a failed command prints its error alone, and its records with LOG_LEVEL', async () => {
@@ -2609,6 +2612,7 @@ describe('log level of an invocation', () => {
       writeFileSync(join(home, 'config.yaml'), 'assistants:\n  claude: 5\n');
       const failed = await fail('');
       expect(failed.status).toBe(1);
+      expect(failed.stderr.trim()).not.toBe('');
       expect(failed.stderr.trim().split('\n')).toHaveLength(1);
       expect(failed.stderr).not.toContain('"level"');
       expect((await fail('info')).stderr).toContain('"level":50');

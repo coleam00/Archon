@@ -144,8 +144,8 @@ export async function startWrittenStarts(
  * starts are after the close. Their receipts are durable either way: a preparation that refused
  * or that a fault stopped is recorded on its binding, which the operation reports, so the failure
  * is logged with the receipts rather than thrown over that report. It is logged at info: the
- * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
- * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
+ * operation's translated refusal is what the operator reads. One whose outcome the store did not
+ * take is thrown, since the binding says nothing of it.
  */
 export function startedHere(
   host: WorkflowHost,
@@ -297,16 +297,7 @@ async function handOffToInstalledEngine(
       tellOperator(
         `The starts waiting for run ${runId} to end were not started on host ${hostId}: ${(error as Error).message}`
       );
-      // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
-      await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
-        log.error(
-          { err: recordError as Error, workflowRunId: runId, hostId },
-          'resource_start.drain_record_failed'
-        );
-        tellOperator(
-          `That failure on host ${hostId} could not be recorded: ${(recordError as Error).message}`
-        );
-      });
+      await recordHostDrain(host.deps.store, hostId, { error });
     }
   }
 }

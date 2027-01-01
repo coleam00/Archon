@@ -157,7 +157,8 @@ export async function validateBaseBranch(
       'registration.base_branch_remote_unavailable'
     );
     tellOperator(`Git could not read remote '${remote}': ${result.evidence}`);
-    // Git's evidence can hold a URL with credentials, so it stays in the log.
+    // Git's evidence can hold a URL with credentials, so it is only logged and told, which mask
+    // it. The message reaches every surface as it is.
     return {
       kind: 'remote_unavailable',
       message: `Base branch "${branch}" was saved without checking that it exists: the remote "${remote}" could not be read. Set the base branch again once the remote can be read.`,

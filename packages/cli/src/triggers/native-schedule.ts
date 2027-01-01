@@ -15,7 +15,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
-import { LABEL_PREFIX, scheduleLogPath } from './schedule-log';
+import { LABEL_PREFIX, scheduleLogPath } from '../utils/background-log';
 
 /**
  * The environment variable a keyed job's definition sets to its launch key, so a process can

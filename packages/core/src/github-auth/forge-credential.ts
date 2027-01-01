@@ -31,7 +31,7 @@ function throwUnauthorized(response: ForgeResponse): void {
   throw new UnauthorizedCall(response, response.error);
 }
 
-/** Why no token could be had. An unexpected cause stays in the log. */
+/** Why no token could be had. An unexpected cause is only logged and told, which mask it. */
 function tokenFailure(error: unknown, path: string): ForgeError {
   // Not `no_credential`: its next step is a `gh` login, which is not what is missing.
   if (error instanceof AppNotInstalledError)
@@ -43,7 +43,8 @@ function tokenFailure(error: unknown, path: string): ForgeError {
   );
   return {
     kind: 'process_failed',
-    message: "could not get an installation token; Archon's log has the cause",
+    message:
+      'could not get an installation token; a server logs the cause, a command prints it as a warning',
   };
 }
 

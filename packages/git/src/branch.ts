@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { lstat } from 'fs/promises';
 import { join } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
@@ -249,6 +250,9 @@ export async function hasUncommittedChanges(
     getLog().error(
       { workingPath, err, code: err.code },
       'uncommitted_changes_check_failed_assuming_dirty'
+    );
+    tellOperator(
+      `Git could not say whether ${workingPath} has uncommitted changes, so it is taken to have some: ${err.message}`
     );
     return true;
   }

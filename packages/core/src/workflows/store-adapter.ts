@@ -241,7 +241,7 @@ async function bindingProject(cwd: string): Promise<Codebase | null> {
   try {
     return await projectAtPath(cwd);
   } catch (error) {
-    // The start is still listed, with no project; the failure is in the log.
+    // The start is still listed, with no project.
     getLog().warn({ err: error as Error, cwd }, 'binding_start.project_unresolved');
     tellOperator(
       `The project at ${cwd} could not be resolved, so its start is listed without one: ${(error as Error).message}`

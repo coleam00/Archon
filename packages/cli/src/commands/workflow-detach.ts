@@ -4,6 +4,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { backgroundLogEnv } from '../utils/background-log';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
 import { keepDesktopForDetachedChild } from '../utils/windows-desktop-handoff';
@@ -176,6 +177,7 @@ async function spawnDetachedOwner<T>(
       cwd,
       env: {
         ...detachedChildEnv(true),
+        ...(logPath === null ? {} : backgroundLogEnv(logPath)),
         ...env,
       },
       stdio: [

@@ -226,8 +226,7 @@ describe('serveCommand in a source checkout', () => {
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
-        // The level is an argument: in the environment, every process the server starts has it.
-        env: { ...process.env },
+        env: { ...process.env, LOG_LEVEL: '' },
       }
     );
     expect(fetchSpy).not.toHaveBeenCalled();

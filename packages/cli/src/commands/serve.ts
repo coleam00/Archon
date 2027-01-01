@@ -138,7 +138,8 @@ async function launchServer(
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
-        env: { ...process.env },
+        // The level is an argument. Here every `archon` the server's runs call would inherit it.
+        env: { ...process.env, LOG_LEVEL: '' },
       }
     );
     forwardTerminate = (): void => {

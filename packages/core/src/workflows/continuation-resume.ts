@@ -297,6 +297,7 @@ async function resumeWithLiveOwner(
         releaseGuard?.();
         releasing = owner.close().catch((error: unknown) => {
           log.error({ err: error, runId: run.id }, 'workflow_continuation_owner_close_failed');
+          tellOperator(`Run ${run.id}'s owner did not close cleanly: ${(error as Error).message}`);
         });
       }
       return releasing;
@@ -679,6 +680,9 @@ async function stopOnUnknownOutcome(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_outcome_unknown_stop_failed');
+    tellOperator(
+      `That run ${run.id} ended with an unknown outcome could not be recorded, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -698,6 +702,9 @@ async function dropRefusedSchedule(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_schedule_drop_failed');
+    tellOperator(
+      `Run ${run.id}'s scheduled resume could not be dropped, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }

@@ -315,7 +315,7 @@ function parseWorkflowFields(
     filename,
     'webSearchMode',
     'invalid_web_search_mode',
-    { valid: webSearchModeSchema.options }
+    webSearchModeSchema.options
   );
 
   const worktree = parseWorktreePolicy(raw.worktree, filename);
