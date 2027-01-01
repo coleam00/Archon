@@ -672,6 +672,61 @@ describe('foldNodeRuns', () => {
   });
 });
 
+describe('foldNodeRuns — what a step ran on and did not report', () => {
+  const row = (event_type: string, data: Record<string, unknown>) =>
+    toRunEvent(raw({ event_type, step_name: 'plan', data }));
+  const run = (events: RunEvent[], state: RunNodeState['state']) =>
+    foldNodeRuns(events, [{ node_id: 'plan', state }])[0];
+
+  test("the binding is that of the attempt behind the node's state", () => {
+    const sonnet = { provider: 'claude', model: 'sonnet', tier: 'medium', effort: 'high' };
+    const codex = { provider: 'codex', model: 'gpt-6' };
+    const first = [
+      row('node_started', sonnet),
+      row('node_completed', { ...sonnet, model_usage: { resolved: 'claude-haiku-5-5' } }),
+    ];
+    expect(run(first, 'completed')?.binding).toEqual({
+      ...sonnet,
+      resolvedModel: 'claude-haiku-5-5',
+    });
+    expect(run(first, 'pending')?.binding).toBeNull();
+
+    const retried = [...first, row('node_started', codex)];
+    expect(run(retried, 'running')?.binding).toMatchObject(codex);
+    const failed = [...retried, row('node_failed', { ...codex, error: 'x' })];
+    expect(run(failed, 'failed')?.binding).toMatchObject(codex);
+  });
+
+  const missing = (reason: string) => {
+    const measurement = { source: 'unavailable', reason };
+    return {
+      provider: 'codex',
+      binding: { model: { resolved: measurement } },
+      spend: { costUsd: measurement, numTurns: measurement, tokens: measurement },
+    };
+  };
+  const figures = (resolvedModel: string | null) => ({
+    binding: { resolvedModel },
+    costUsd: resolvedModel,
+    numTurns: resolvedModel,
+    tokens: resolvedModel,
+  });
+
+  test.each([
+    ['a figure the provider gave none for', missing('unsupported'), 'not_reported'],
+    ['a figure that does not apply', missing('not_applicable'), null],
+    ['an old row without measurements', { provider: 'codex' }, null],
+  ] as const)('a completed step with %s', (_name, data, expected) => {
+    expect(run([row('node_completed', data)], 'completed')).toMatchObject(figures(expected));
+  });
+
+  test('a running step does not say a figure is missing, though its start records none', () => {
+    expect(run([row('node_started', missing('unsupported'))], 'running')).toMatchObject(
+      figures(null)
+    );
+  });
+});
+
 describe('foldNodeRuns — cost scope', () => {
   const completed = (stepName: string, costUsd: number, scope: CostScope) =>
     toRunEvent(
@@ -726,7 +781,7 @@ describe('foldNodeRuns — cost scope', () => {
     });
     const ownSum = runs
       .filter(r => r.costScope === 'own')
-      .reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+      .reduce((sum, r) => sum + Number(r.costUsd), 0);
     expect(ownSum).toBeCloseTo(runTotal, 10);
   });
 

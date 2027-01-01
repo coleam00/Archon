@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { InvocationListings } from '../invocation-listings';
 import {
   type WorkflowRun,
@@ -50,6 +50,7 @@ import {
   attentionRecommendationSchema,
   type WaitCondition,
 } from '../schemas/wait-node';
+import { artifactPointerSchema, type ArtifactPointer } from '../schemas/artifact-pointer';
 import { getLog } from './log';
 import type { RunLayersContext } from './run-context';
 import { type LoopBodyScope, loopScopeTokens, substituteLoopBodyText } from './loop-scope';
@@ -688,15 +689,47 @@ export function resolveAttentionOptions(
 }
 
 /**
- * Resolve everything an attention wait asks with when it pauses: its options and its
- * recommendation, references read and held to the literal rules, and the two checked
- * against each other as the load check checks literal ones.
+ * Resolve the files an attention wait names, from its literal pointers, whose text `render`
+ * fills, or from one whole reference. Whether each file is there is the pause's to find out.
+ */
+function resolveAttentionArtifacts(
+  nodeId: string,
+  artifacts: ArtifactPointer[] | string | undefined,
+  nodeOutputs: ReadonlyMap<string, NodeOutput>,
+  render: (text: string) => string
+): ArtifactPointer[] | undefined {
+  if (typeof artifacts !== 'string')
+    return artifacts?.map(file => ({
+      ...file,
+      run_id: render(file.run_id),
+      path: render(file.path),
+    }));
+  return resolveAttentionField(
+    nodeId,
+    'artifacts',
+    artifacts,
+    z.array(artifactPointerSchema),
+    'are not a valid list of artifact pointers (an array of { type, run_id, path })',
+    nodeOutputs
+  );
+}
+
+/**
+ * Resolve everything an attention wait asks with besides its text when it pauses: its
+ * options, its recommendation and the files it names, references read and held to the
+ * literal rules, and a recommendation checked against the options as the load check checks
+ * literal ones.
  */
 export function resolveAttentionDeclaration(
   nodeId: string,
   condition: Extract<WaitCondition, { kind: 'attention' }>,
-  nodeOutputs: ReadonlyMap<string, NodeOutput>
-): { options?: AttentionOption[]; recommendation?: AttentionRecommendation } {
+  nodeOutputs: ReadonlyMap<string, NodeOutput>,
+  render: (text: string) => string
+): {
+  options?: AttentionOption[];
+  recommendation?: AttentionRecommendation;
+  artifacts?: ArtifactPointer[];
+} {
   const declared = resolveAttentionOptions(nodeId, condition.options, nodeOutputs);
   const recommendation =
     typeof condition.recommendation === 'string'
@@ -719,9 +752,11 @@ export function resolveAttentionDeclaration(
   if (problem !== undefined) throw new Error(`Wait node '${nodeId}': ${problem}`);
   const options =
     condition.other === true ? [...(declared ?? []), OTHER_ATTENTION_OPTION] : declared;
+  const artifacts = resolveAttentionArtifacts(nodeId, condition.artifacts, nodeOutputs, render);
   return {
     ...(options !== undefined ? { options } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
+    ...(artifacts !== undefined ? { artifacts } : {}),
   };
 }
 
