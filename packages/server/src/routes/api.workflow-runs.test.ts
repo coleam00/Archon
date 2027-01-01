@@ -406,6 +406,13 @@ describe('workflow run API wait metadata', () => {
       of,
       restart: { ...restart, withdrawCommand: 'archon start withdraw --start s' },
     });
+
+    const start = { startId: 's-2', receiptId: 'r-2', status: 'queued', runId: 's-2' } as const;
+    mockRunsUnderRepair.mockImplementationOnce(async () => new Map([[of, { by: 'start', start }]]));
+    expect((await runOf(resumable)).repair).toEqual({
+      by: 'start',
+      start: { ...start, withdrawCommand: 'archon start withdraw --start s-2' },
+    });
   });
 
   test('the detail says when nothing is left to do for a run that could be resumed, and not while a later run of its work failed', async () => {
