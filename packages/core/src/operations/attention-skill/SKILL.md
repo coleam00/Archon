@@ -103,8 +103,8 @@ the version and each check with its status and what to do. `not_checked` is not 
 looked.
 
 One thing it cannot see: that Claude Code's own login, or a Claude setup token, has expired. Only a
-model request shows that, so its row is a `skip` and `healthy` can be true. When runs fail as `auth` on Claude, treat
-the login as expired and tell whoever can log in again or set a new token.
+model request shows that, so its row is a `skip` and `healthy` can be true. When runs fail as
+`auth` on Claude, treat the login as expired and tell whoever can log in again or set a new token.
 
 ## Naming a project
 
