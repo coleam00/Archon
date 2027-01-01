@@ -16,12 +16,22 @@ import { listInstalledPacks } from './workflow-source';
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 
 /**
- * One pack's declaration file, or why it could not be read. `pack` is the folder name, or
- * `owner/name` for an installed pack; a scope that could not be listed names its root
- * instead. `path` is the file's absolute path, or `bundled:<pack>/<file>` inside a binary.
+ * `pack` is the name shown: the folder name, or `owner/name` for an installed pack. `key` is
+ * what the pack's runs record (`WorkflowPack.key`): the folder name, or `owner.name`.
+ */
+interface DeclaringPack {
+  pack: string;
+  key: string;
+  source: WorkflowSource;
+}
+
+/**
+ * One pack's declaration file, or why it could not be read. A scope that could not be
+ * listed names its root as `pack`. `path` is the file's absolute path, or
+ * `bundled:<pack>/<file>` inside a binary.
  */
 type PackDeclarationRead =
-  | { pack: string; source: WorkflowSource; path: string; content: string }
+  | (DeclaringPack & { path: string; content: string })
   | { pack: string; source: WorkflowSource; path: string; error: string };
 
 const SOURCE_ORDER: readonly WorkflowSource[] = ['bundled', 'global', 'project', 'installed'];
@@ -55,8 +65,7 @@ export async function readPackDeclarations(
   const all: PackDeclarationRead[] = [...byFolder.values()];
   for (const pack of installed.packs) {
     const read = await readDeclaration(
-      `${pack.owner}/${pack.name}`,
-      'installed',
+      { pack: `${pack.owner}/${pack.name}`, key: pack.key, source: 'installed' },
       pack.dir,
       relativePath
     );
@@ -86,7 +95,13 @@ async function bundledDeclarations(
     for (const [pack, bundled] of Object.entries(BUNDLED_SCRIPT_PACKS)) {
       const content = bundled.files[relativePath];
       if (content !== undefined)
-        listed.push({ pack, source: 'bundled', path: `bundled:${pack}/${relativePath}`, content });
+        listed.push({
+          pack,
+          key: pack,
+          source: 'bundled',
+          path: `bundled:${pack}/${relativePath}`,
+          content,
+        });
     }
     return listed;
   }
@@ -99,8 +114,7 @@ async function bundledDeclarations(
   }
   for (const pack of packs) {
     const read = await readDeclaration(
-      pack,
-      'bundled',
+      { pack, key: pack, source: 'bundled' },
       join(roots.bundledWorkflows, pack),
       relativePath
     );
@@ -124,7 +138,7 @@ async function folderDeclarations(
   }
   const listed: PackDeclarationRead[] = [];
   for (const pack of folders.sort()) {
-    const read = await readDeclaration(pack, source, join(root, pack), relativePath);
+    const read = await readDeclaration({ pack, key: pack, source }, join(root, pack), relativePath);
     if (read !== undefined) listed.push(read);
   }
   return listed;
@@ -132,17 +146,17 @@ async function folderDeclarations(
 
 /** A missing file, or a scope entry that is not a folder, declares nothing. */
 async function readDeclaration(
-  pack: string,
-  source: WorkflowSource,
+  declaring: DeclaringPack,
   packDir: string,
   relativePath: string
 ): Promise<PackDeclarationRead | undefined> {
   const path = join(packDir, ...relativePath.split('/'));
   try {
-    return { pack, source, path, content: await readFile(path, 'utf8') };
+    return { ...declaring, path, content: await readFile(path, 'utf8') };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    const { pack, source } = declaring;
     return { pack, source, path, error: (error as Error).message };
   }
 }

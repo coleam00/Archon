@@ -3,9 +3,9 @@
  *
  * The role is one recorded fact: `observes_item` in the run metadata preparation writes
  * (`observesItemMetadata`). A run reads it from its row (`stepRun`). A queued request reads it
- * from its prepared launch (`launchRunsStep`, through `queuedItemStarts`). An unprepared
- * binding has no record yet, so its role is `unprepared` (`ItemStart`); nothing reads its
- * target's definition to guess it. The consumers decide from the role:
+ * from its prepared launch (`launchRunsStep`). An unprepared binding has no record yet, so its
+ * role is `unprepared` (`ItemStart`); nothing reads its target's definition to guess it. The
+ * consumers decide from the role:
  * - End: only a step opens an end or refuses `item end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
  * - Stop: a queued start on the item holds the stop back while it is a step, whoever caused
@@ -49,6 +49,11 @@ export function liveStepOn(itemIdSql: string): string {
   return `EXISTS (SELECT 1 FROM remote_agent_workflow_runs p
                    WHERE p.item_id = ${itemIdSql} AND ${stepRun('p')}
                      AND ${liveRunCondition('p')})`;
+}
+
+/** SQL true when start request `alias` is queued on the item `itemIdSql` names, whatever its role. */
+export function queuedOnItem(alias: string, itemIdSql: string): string {
+  return `${alias}.item_id = ${itemIdSql} AND ${alias}.status = 'queued'`;
 }
 
 /** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
@@ -123,7 +128,7 @@ export async function queuedItemStarts(
             r.received_at, r.source_instance_id, r.source_actor
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_start_receipts r ON r.id = q.receipt_id
-      WHERE q.item_id = $1 AND q.status = 'queued'
+      WHERE ${queuedOnItem('q', '$1')}
       ORDER BY q.created_at`,
     [itemId]
   );

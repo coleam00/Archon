@@ -12131,6 +12131,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadline?: string;
         }
@@ -12555,6 +12563,7 @@ export interface components {
     WorkflowListEntry: {
       workflow: components['schemas']['WorkflowListDefinition'];
       source: components['schemas']['WorkflowSource'];
+      includeOnly: boolean;
       parseWarnings?: string[];
     };
     WorkflowListDefinition: {
@@ -13039,6 +13048,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadlineAt?: string;
           answer?:
@@ -13259,6 +13276,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadlineAt?: string;
           answer?:
@@ -13454,6 +13479,8 @@ export interface components {
         type: 'archon_artifact';
         run_id: string;
         path: string;
+        /** @enum {string} */
+        unavailable?: 'missing' | 'empty' | 'unreadable';
       }[];
       askedIn?: {
         runId: string;

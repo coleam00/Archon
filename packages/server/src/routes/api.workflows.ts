@@ -7,6 +7,7 @@ import { registeredProjectForPath } from '@archon/core/services/codebase-checkou
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
+import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
@@ -147,6 +148,7 @@ function workflowListEntry(ws: WorkflowWithSource): Record<string, unknown> {
       nodes: ws.workflow.nodes.map(listNode),
     },
     source: ws.source,
+    includeOnly: isIncludeOnly(ws.workflow.inputs),
     // Keys the engine dropped from this YAML (#2213) — the console is the
     // surface most authors edit workflows on, so it has to carry them.
     ...(ws.parseWarnings && ws.parseWarnings.length > 0

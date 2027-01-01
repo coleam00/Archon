@@ -117,7 +117,7 @@ archon workflow get "$id" --json | jq -e '.status == "completed" and .outcome !=
 - Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` fails.
 - `workflow wait` returns when the run ends or needs someone, and says what it needs as `workflow get` does. Without `--timeout <seconds>` it waits as long as that takes. If your shell gives up first, call it again. The run does not notice.
 - `outcome` is `succeeded`, `failed`, the name when the workflow ends in one of several named outcomes, or null when it declares no verdict.
-- To wait for many runs, use one stream in place of many waits: `archon workflow attention --watch --all --json`. [Watch runs](/getting-started/operate/#stream-the-queue) explains its lines, and [the attention stream](/reference/attention-stream/) is the contract for a program that must not miss one.
+- To wait for many runs, use one stream in place of many waits: `archon workflow attention --watch --all`. [Watch runs](/getting-started/operate/#stream-the-queue) explains its lines, and [the attention stream](/reference/attention-stream/) is the contract for a program that must not miss one.
 - A CI machine that is new each time first needs the project: `archon project add --path . --name my-app`. If the workflow has an agent node, it also needs that agent with a login, and its provider. The machine must live until the run ends.
 
 ## Say who acts

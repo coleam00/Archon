@@ -72,6 +72,7 @@ import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
+import { tellOfFiles } from './start-files';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
@@ -95,7 +96,8 @@ import {
 } from './returned-queued-starts';
 import { frozenAiConfiguration, frozenWorkflow, launchableHere } from './launch-load';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
-import { bindingSource, type StartFiles } from './trigger-files';
+import type { StartFiles } from './trigger-files';
+import { bindingSource } from './trigger-fixes';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import {
@@ -222,7 +224,14 @@ async function prepareBinding(
     const selected = selectBindingWorkflow(intent.launch, captured.discovered);
     const { workflow } = selected;
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
-    const bindingInputs = resolveBindingInputs(intent, workflow);
+    const { message, inputs: bindingInputs } = await tellOfFiles(
+      host.deps,
+      codebase,
+      source.runId,
+      intent.startOverrides?.files,
+      workflow,
+      { message: started.run.user_message, inputs: resolveBindingInputs(intent, workflow) }
+    );
     const restarted = replay?.aiConfigurationRun.metadata;
     const given = givenInputNames(restarted) ?? Object.keys(bindingInputs);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
@@ -274,6 +283,7 @@ async function prepareBinding(
         origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
         ...started.run,
+        user_message: message,
         metadata: {
           ...bindingRunMetadata(
             selected,

@@ -50,7 +50,7 @@ archon event list          # which watcher runs, and when each label was last re
 
 ## Write a rule
 
-This rule runs a workflow every 30 minutes. Save it anywhere, for example as `refresh.json`:
+This rule runs a workflow every 30 minutes. Save it as `refresh.json`, anywhere:
 
 ```json
 {
@@ -88,7 +88,7 @@ archon trigger fire --binding refresh.json
 archon trigger schedule install --config refresh.json
 ```
 
-`trigger schedule status` and `trigger schedule remove` take the same `--config`. Use `--binding` for a fire by hand: `trigger fire --config refresh.json` is how the timer's own job fires, so Archon counts it as [a run of the timer](#what-a-timer-needs).
+`trigger schedule status` and `trigger schedule remove` take the same `--config`. Fire by hand with `--binding`: Archon counts `trigger fire --config` as [a run of the timer](#what-a-timer-needs).
 
 ### At a time of day
 
@@ -114,9 +114,9 @@ archon event list                         # the next and the last time of every 
 - `days` is `"daily"`, `"weekdays"`, a list such as `["monday", "thursday"]`, or a day of the month: `{ "monthDay": 1 }` to `28`, or `{ "monthDay": "last" }`.
 - `timeZone` is an IANA name such as `UTC` or `Europe/Stockholm`, not an offset.
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
-- **A missed time starts once, late.** If nothing ran at 8, the work starts when a waker does. Of several missed times only the last one starts, however late. A workflow for which that matters reads `input` and decides.
+- **A missed time starts once, late.** The work starts when a waker does. Of several missed times only the last one starts. A workflow for which that matters reads `input` and decides.
 - **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
-- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you remove it. `archon trigger check` fails while one does, and its `fix` says how to remove that timer.
+- **Moving a rule from `schedule` to `clock` does not remove its timer.** It keeps firing the file until you remove it, as the `fix` of `archon trigger check` says.
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
@@ -209,7 +209,8 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` refuses a file that does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a missing workflow, an undeclared input, and an unknown `runAsUserId`. It also lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- `trigger add` refuses a file that does not read, and says why. `trigger check` finds what keeps a rule from starting, and lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- The `fix` of each entry repairs what its problem names: the base branch, the checkout, the config, or the rule. It offers `archon trigger remove` only for a file that does not read, for two rules that do the same work, or, beside the repair, when a workflow or directory is gone.
 - A clean check does not prove that a start is accepted. It tests neither the forge access that a pack requires nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
@@ -248,7 +249,7 @@ archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --in
 - A rule that starts from an event cannot be fired.
 - `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.
 
-Fire a rule file that you [wrote yourself](#write-a-rule) by its path, with `--binding <file>` or `trigger.fire('<file>')`.
+Fire a rule file that you [wrote yourself](#write-a-rule) by path, with `--binding <file>` or `trigger.fire('<file>')`.
 
 ## Fire a rule from a script
 
@@ -271,7 +272,7 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | The start | The fire | What starts the work |
 |---|---|---|
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
-| Could not be prepared | Waits while Archon [prepares it again](/guides/starts/#a-start-whose-preparation-failed). If that keeps failing, the start is refused | Archon, unless it was refused (below) |
+| Could not be prepared | Waits while Archon [prepares it again](/guides/starts/#a-start-whose-preparation-failed). If that keeps failing, it is refused | Archon, unless it was refused (below) |
 | Still waits after such a fault when the fire ends | Fails with the fault | The `archon trigger drain` it prints, from any time it names; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
 | Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. When the run's record [refuses a restart](/guides/stop-and-resume/#the-run-failed), what it names instead |

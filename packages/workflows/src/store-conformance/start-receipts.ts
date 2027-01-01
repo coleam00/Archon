@@ -578,6 +578,15 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
           ).not.toBeNull(),
       };
     };
+    test('a start gets the id its acceptance gives', async () => {
+      const id = crypto.randomUUID();
+      const input = { ...acceptance(), startIds: { [binding.bindingId]: id } };
+      await store.acceptStartReceipt(input);
+      expect(await store.findStart(id)).toEqual({
+        receiptId: input.receipt.id,
+        bindingId: binding.bindingId,
+      });
+    });
     test('a start keeps its id each time it is sent back and prepared again, and the id always finds it', async () => {
       const { origin, read, named, prepare, sendBack } = await behindHolder();
       const id = (await read())?.startId ?? '';

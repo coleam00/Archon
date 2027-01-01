@@ -5,6 +5,7 @@ import {
   type GitFailureKind,
   type RemovalWork,
 } from '@archon/git';
+import type { BaseBranchSource } from './providers/worktree/create';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -84,6 +85,22 @@ export class IsolationFailure extends Error {
   ) {
     super(message, { cause });
     this.name = 'IsolationFailure';
+  }
+}
+
+/**
+ * The configured base does not exist in a repository with no remote. `fact` is the message
+ * without the fix, and `source` the setting that named the base, for a caller that words the
+ * fix itself.
+ */
+export class MissingLocalBaseError extends IsolationFailure {
+  constructor(
+    readonly fact: string,
+    readonly source: BaseBranchSource,
+    fix: string
+  ) {
+    super('configured_branch_missing', `${fact}. ${fix}`);
+    this.name = 'MissingLocalBaseError';
   }
 }
 

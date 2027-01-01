@@ -2,7 +2,6 @@
  * An item's parts, the items an active `part_of` link joins to it, each with whether it is
  * done, for where the item stands (`itemStanding`).
  */
-import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemLink, ItemLinkRead } from './schemas/item-link';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
@@ -42,7 +41,7 @@ export interface PlacedDone {
  * the item, while a cut one depends on the items above it.
  */
 export async function readParts(
-  store: ItemEndStore & Pick<IWorkflowStore, 'getItemMerge'>,
+  store: Pick<IWorkflowStore, 'getItemMerge' | 'getHoldingItemEnd'>,
   item: WorkflowItem,
   links: readonly ItemLinkRead[],
   visiting: ReadonlySet<string>,
@@ -53,7 +52,7 @@ export async function readParts(
   let cut = false;
   // An end row that does not read does not hold.
   const holdsEnd = async (id: string): Promise<boolean> => {
-    const end = await readHoldingItemEnd(store, id);
+    const end = await store.getHoldingItemEnd(id);
     return end !== null && !('type' in end);
   };
   const done = async (other: WorkflowItem): Promise<boolean> => {

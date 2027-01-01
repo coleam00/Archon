@@ -79,7 +79,7 @@ function thrownBy(call: () => unknown): unknown {
 }
 
 const unreadBase = (cause: Error): Error =>
-  new DefinitionSourceError('Cannot read the base branch', { cause });
+  new DefinitionSourceError({ problem: 'Cannot read the base', fix: 'retry' }, { cause });
 
 test.each<[string, unknown, boolean]>([
   ['a git command that failed', unreadBase(new GitFailure('unclassified', 'fetch failed')), true],
@@ -90,7 +90,11 @@ test.each<[string, unknown, boolean]>([
     unreadBase(new ConfiguredBaseBranchNotFoundError(toBranchName('dev'), 'origin')),
     false,
   ],
-  ['definitions refused without a failed read', new DefinitionSourceError('conflict'), false],
+  [
+    'definitions refused without a failed read',
+    new DefinitionSourceError({ problem: 'conflict', fix: 'settle it' }),
+    false,
+  ],
   [
     'a project config that is not YAML',
     unreadBase(thrownBy(() => parseConfigMapping('a: [', 'config.yaml', 'repo')) as Error),

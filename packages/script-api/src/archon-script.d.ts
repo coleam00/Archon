@@ -3294,6 +3294,7 @@ declare module 'archon:script' {
         readonly type: 'archon_artifact';
         readonly run_id: string;
         readonly path: string;
+        readonly unavailable?: 'missing' | 'empty' | 'unreadable';
       }>;
       readonly askedIn?: {
         readonly runId: string;
@@ -5187,6 +5188,7 @@ declare module 'archon:script' {
           readonly type: 'archon_artifact';
           readonly run_id: string;
           readonly path: string;
+          readonly unavailable?: 'missing' | 'empty' | 'unreadable';
         }>;
         readonly askedIn?: {
           readonly runId: string;

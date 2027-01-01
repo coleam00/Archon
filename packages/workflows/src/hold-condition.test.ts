@@ -77,7 +77,6 @@ function storeOf(facts: Facts): WorkOrderStore {
         : has(facts.ended, id)
           ? { kind: 'ended', id: 'end', reason: 'dropped', ...act }
           : null,
-    listItemStarts: async () => [],
   };
 }
 
