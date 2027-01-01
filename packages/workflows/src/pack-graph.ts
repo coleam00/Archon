@@ -19,7 +19,7 @@ import { packGraphSettingSchema, packGraphSettingsFileSchema } from './schemas/p
 import type { PackBinding } from './schemas/pack-bindings';
 import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
-import { resolvedStageRoleSchema, stageRoleSchema, stageRoles } from './stage-roles';
+import { stageRoleSchema, stageRoles, stageRuleSchema } from './stage-roles';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
@@ -175,21 +175,6 @@ export const packCopySchema = z.object({
 });
 export type PackCopy = z.infer<typeof packCopySchema>;
 
-const packGraphRuleSchema = z.object({
-  /** The name the pack gives the rule, or the binding id of one no pack wrote. */
-  rule: z.string(),
-  file: z.string(),
-  /** The stage it starts, by `name`. */
-  starts: z.string(),
-  /** The run config its starts launch with (`launch.configSource`), or null for none. */
-  configSource: z.string().nullable(),
-  /** The user its starts run as, whose own AI settings are the `user` layer. */
-  runAsUserId: z.string(),
-  roles: z.array(resolvedStageRoleSchema),
-  /** Why the rule's roles cannot be resolved; `roles` is then empty. */
-  problems: z.array(z.string()),
-});
-
 export const packGraphSchema = z.object({
   pack: z.string(),
   /**
@@ -272,7 +257,7 @@ export const packGraphSchema = z.object({
    * hold another project config. An event rule whose plugin gives its binding another shape, or
    * whose file has a fault, is left out; `archon event list` shows both.
    */
-  rules: z.array(packGraphRuleSchema),
+  rules: z.array(stageRuleSchema),
   /**
    * Whether `rules` holds the rules that installed timers fire from outside the triggers
    * directory. Only the CLI reads the scheduler, so the HTTP read leaves those out.
@@ -297,7 +282,6 @@ export const packGraphSchema = z.object({
 
 export type PackGraph = z.infer<typeof packGraphSchema>;
 export type PackGraphArrow = z.infer<typeof packGraphArrowSchema>;
-export type PackGraphRule = z.infer<typeof packGraphRuleSchema>;
 
 /** Nearest scope first. A `Record` so a new workflow source cannot be left unranked. */
 const SCOPE_RANK: Readonly<Record<WorkflowSource, number>> = {

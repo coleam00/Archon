@@ -247,6 +247,11 @@ async function packSettings(
   return 'value' in read ? read.value : settingsView(pack, null, [read.refused]);
 }
 
+/** A path no project is registered at yet is a project of its own, as `trigger check` counts it. */
+async function projectKey(cwd: string, deps: GraphDeps): Promise<string> {
+  return (await deps.projectKeyOf(cwd)) ?? cwd;
+}
+
 export async function readPackGraph(
   cwd: string,
   packKey: string,
@@ -269,9 +274,7 @@ export async function readPackGraph(
   );
   const touches = (name: string): boolean => own.has(name);
   const copies = await packCopies(discovered, roots, packKey);
-  // A path no project is registered at yet is a project of its own, as `trigger check`
-  // counts it.
-  const project = (await deps.projectKeyOf(cwd)) ?? cwd;
+  const project = await projectKey(cwd, deps);
   const { arrows: installed, unread } = await installedArrows(project, touches, deps);
   const graph = buildPackGraph({
     packKey,

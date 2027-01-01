@@ -11,9 +11,9 @@
  */
 import type { ProviderRegistry } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
-import type { PackGraph, PackGraphRule } from '@archon/workflows/pack-graph';
+import type { PackGraph } from '@archon/workflows/pack-graph';
 import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
-import { resolveStageRoles } from '@archon/workflows/stage-roles';
+import { resolveStageRoles, type StageRule } from '@archon/workflows/stage-roles';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { loadWorkflowRunConfigFile } from '../config/run-config';
 import { type BindingCheck, missingCheckout } from './binding-acceptance';
@@ -62,7 +62,7 @@ export async function readPackRules(
     (await deps.timerFiles?.()) ?? []
   );
   const files = [...registered.bindings, ...(await readEventStarts(deps.eventsDirectory?.()))];
-  const rules: PackGraphRule[] = [];
+  const rules: StageRule[] = [];
   for (const file of files) {
     const { bindingId, runAsUserId, launch } = file.binding;
     if (!touches(launch.workflowName)) continue;
@@ -84,7 +84,7 @@ export async function readPackRules(
 async function ruleRoles(
   file: StartFile,
   deps: PackRulesDeps
-): Promise<Pick<PackGraphRule, 'roles' | 'problems'>> {
+): Promise<Pick<StageRule, 'roles' | 'problems'>> {
   const { launch, runAsUserId } = file.binding;
   const refused = (problems: string[]) => ({ roles: [], problems });
   let read: Awaited<ReturnType<typeof discoverBindingWorkflows>>;

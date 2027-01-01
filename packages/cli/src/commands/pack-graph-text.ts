@@ -2,8 +2,9 @@
  * Lines of `archon pack graph`'s text form: an arrow, the model each role runs on, and the
  * pack's document with its groups.
  */
-import type { PackGraph, PackGraphLink, PackGraphRule } from '@archon/workflows/pack-graph';
+import type { PackGraph, PackGraphLink } from '@archon/workflows/pack-graph';
 import type { ModelBindingLayer } from '@archon/workflows/schemas/model-binding';
+import type { StageRule } from '@archon/workflows/stage-roles';
 
 export function arrowText(arrow: PackGraph['arrows'][number]): string {
   const problems = arrow.active ? arrow.installed.problems : [];
@@ -44,7 +45,7 @@ export function groupLines(graph: PackGraph): string[] {
 }
 
 /** What set a role's model, for a start by `rule`. */
-const SET_BY: Record<ModelBindingLayer, (rule: PackGraphRule) => string> = {
+const SET_BY: Record<ModelBindingLayer, (rule: StageRule) => string> = {
   'built-in': () => "Archon's default tiers",
   install: () => "the install's config",
   project: () => "the project's config",
@@ -54,8 +55,8 @@ const SET_BY: Record<ModelBindingLayer, (rule: PackGraphRule) => string> = {
 
 /** One role's answer for a start by `rule`: what it runs on, and what set that. */
 function roleText(
-  { names, fallback, resolution }: PackGraphRule['roles'][number],
-  rule: PackGraphRule
+  { names, fallback, resolution }: StageRule['roles'][number],
+  rule: StageRule
 ): string {
   const role = names.join(' or ');
   if ('problem' in resolution) return `${role}: ${resolution.problem}`;

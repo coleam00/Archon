@@ -60,6 +60,23 @@ export const resolvedStageRoleSchema = stageRoleSchema.extend({
 });
 export type ResolvedStageRole = z.infer<typeof resolvedStageRoleSchema>;
 
+/** One registered rule that starts a stage, with what the stage's roles resolve to for it. */
+export const stageRuleSchema = z.object({
+  /** The name the pack gives the rule, or the binding id of one no pack wrote. */
+  rule: z.string(),
+  file: z.string(),
+  /** The stage it starts, by `name`. */
+  starts: z.string(),
+  /** The run config its starts launch with (`launch.configSource`), or null for none. */
+  configSource: z.string().nullable(),
+  /** The user its starts run as, whose own AI settings are the `user` layer. */
+  runAsUserId: z.string(),
+  roles: z.array(resolvedStageRoleSchema),
+  /** Why the rule's roles cannot be resolved; `roles` is then empty. */
+  problems: z.array(z.string()),
+});
+export type StageRule = z.infer<typeof stageRuleSchema>;
+
 /** The role a `model:` value names, or undefined for a plain tier or model id. */
 function roleOf(model: WorkflowModelRef | undefined): StageRole | undefined {
   if (Array.isArray(model)) return { names: model.slice(0, -1), fallback: selectModelRef(model) };

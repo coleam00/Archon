@@ -637,20 +637,15 @@ type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
   };
 };
 
-/** What a binding's start reads: its workflows, and the project config it runs with. */
-interface BindingDefinitions {
-  discovered: WorkflowLoadResult;
-  /** Read when called, except from a base, whose directory is gone by then. */
-  config: () => Promise<WorkflowConfig>;
-}
+type BindingDefinitions = { discovered: WorkflowLoadResult; config: () => Promise<WorkflowConfig> };
 
 /**
  * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
  * the binding's base, else the registered project's default branch, as fetched now by the
  * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
  * is read as it is, and its run's pack settings are composed as the start composes them.
- * `config` is the project config that start reads (`preparedSourceConfigRoot`): the base's
- * with those changes, else the launch checkout's, also beside an explicit source.
+ * `config` is the project config that start reads (`preparedSourceConfigRoot`): a base's, else
+ * the launch checkout's, also beside an explicit source. It is read when called, but for a base.
  *
  * A binding its starts refuse (`bindingRefusal`) comes back refused before anything is read, so
  * no one is told to give an unknown run-as user access to the remote.
@@ -682,8 +677,8 @@ export async function discoverBindingWorkflows(
   if (!project && !(await readOnce(deps, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
     return await asItIsIn(launch.discoveryCwd ?? launch.cwd);
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
-  const asItIs = plan.kind === 'directory' ? plan.root : launch.cwd;
-  const fromCheckout = (): Promise<BindingDefinitions> => asItIsIn(asItIs);
+  const fromCheckout = (): Promise<BindingDefinitions> =>
+    asItIsIn(plan.kind === 'directory' ? plan.root : launch.cwd);
   const layers = plan.kind === 'directory' ? plan.settings : plan.input;
   if (layers === undefined) return await fromCheckout();
   // Resolved before the read, as the start does, so a failure never reaches the fallback to
@@ -709,9 +704,8 @@ export async function discoverBindingWorkflows(
     if (plan.kind === 'base')
       return await readOnce(deps, `base:${layersKey}`, () =>
         withLayeredDefinitions(input, async ({ root }) => {
-          const discovered = await discover(root);
           const config = await deps.loadConfig(root);
-          return { discovered, config: async () => config };
+          return { discovered: await discover(root), config: async () => config };
         })
       );
     // The start freezes the project's settings beside this source, so it is refused when they
