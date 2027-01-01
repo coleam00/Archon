@@ -470,12 +470,18 @@ describe('RunStream turns and rows', () => {
     expect(live).not.toContain('Show 2 more');
   });
 
-  test('shows the node header: status, duration, cost, turns, tokens, calls and result chips', () => {
+  test('shows the node header: status, duration, cost, model, turns, tokens, calls and result chips', () => {
     const html = renderLog({
       events: [
         nodeStarted,
         completed({
           durationMs: 11370,
+          binding: {
+            provider: 'claude',
+            model: 'sonnet',
+            effort: 'high',
+            resolvedModel: 'claude-haiku-5-5',
+          },
           costUsd: 0.04,
           numTurns: 3,
           tokens: { input: 12000, output: 300 },
@@ -488,6 +494,9 @@ describe('RunStream turns and rows', () => {
     expect(html).toContain('completed');
     expect(html).toContain('· 00:11');
     expect(html).toContain('· $0.04');
+    expect(html).toContain('claude/sonnet');
+    expect(html).toContain('high effort');
+    expect(html).toContain('ran claude-haiku-5-5');
     expect(html).toContain('· 3t');
     expect(html).toContain('tokens 12K in / 300 out');
     expect(html).toContain('· 2 tool calls');

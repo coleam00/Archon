@@ -275,25 +275,32 @@ describe('a run read from the server — cost', () => {
 describe('a run read from the server — tokens', () => {
   const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
   const counts = { input: 1_200_000, output: 30_000 };
+  const notEnded = [{ reason: 'run_not_ended' }] as const;
 
   test.each([
     {
       name: 'an ended run that knows its tokens and no cost',
+      status: 'completed',
       usage: withTokens(noCost, counts, 'complete'),
+      cost: 'not_reported',
       tokens: { ...counts, certainty: 'complete' },
     },
     {
       name: 'an ended run without a token total',
+      status: 'completed',
       usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      cost: 'not_reported',
       tokens: 'not_reported',
     },
     {
-      name: 'a run that has not ended and has no token total',
-      usage: withTokens(noCost, null, 'unknown', [{ reason: 'run_not_ended' }]),
+      name: 'a run that still runs and has no figures yet',
+      status: 'running',
+      usage: withTokens(costReport(null, 'unknown', notEnded), null, 'unknown', notEnded),
+      cost: null,
       tokens: null,
     },
-  ])('$name', ({ usage, tokens }) => {
-    expect(toDetailRun(detailRun({ usage }))).toMatchObject({ cost: 'not_reported', tokens });
+  ] as const)('$name', ({ status, usage, cost, tokens }) => {
+    expect(toDetailRun(detailRun({ status, usage }))).toMatchObject({ cost, tokens });
   });
 
   test('a list row has none, and says nothing of a cost it does not store', () => {
