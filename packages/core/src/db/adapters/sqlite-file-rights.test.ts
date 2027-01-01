@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -16,14 +16,16 @@ test.skipIf(process.platform === 'win32')(
   'only its owner can read the database, a new one and one an older Archon left open',
   async () => {
     const path = databasePath();
-    const umask = process.umask(0o022);
+    const link = `${path}.link`;
+    symlinkSync(path, link);
+    const umask = process.umask(0o222);
     try {
       const first = new SqliteAdapter(path);
       const files = [path, `${path}-wal`, `${path}-shm`];
       expect(files.map(rights)).toEqual([0o600, 0o600, 0o600]);
 
       for (const file of files) chmodSync(file, 0o644);
-      const second = new SqliteAdapter(path);
+      const second = new SqliteAdapter(link);
       expect(files.map(rights)).toEqual([0o600, 0o600, 0o600]);
       await second.close();
       await first.close();

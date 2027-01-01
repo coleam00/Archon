@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, openSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, fchmodSync, openSync, realpathSync, statSync } from 'node:fs';
 import { createLogger } from '@archon/paths';
 
 /** Every right of the group and of others. */
@@ -14,7 +14,9 @@ const NOT_OWNER = 0o077;
 export function restrictToOwner(dbPath: string): void {
   if (process.platform === 'win32' || dbPath === ':memory:') return;
   createClosed(dbPath);
-  for (const path of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+  // SQLite keeps its files beside the file a symlink leads to.
+  const file = statSync(dbPath, { throwIfNoEntry: false }) ? realpathSync(dbPath) : dbPath;
+  for (const path of [file, `${file}-wal`, `${file}-shm`]) {
     const mode = statSync(path, { throwIfNoEntry: false })?.mode;
     if (mode === undefined || (mode & NOT_OWNER) === 0) continue;
     try {
@@ -28,7 +30,9 @@ export function restrictToOwner(dbPath: string): void {
 /** Creates an absent database file with its rights already closed, so it is never open in between. */
 function createClosed(dbPath: string): void {
   try {
-    closeSync(openSync(dbPath, 'ax', 0o600));
+    const fd = openSync(dbPath, 'ax', 0o600);
+    fchmodSync(fd, 0o600); // the umask may have taken the owner's own rights
+    closeSync(fd);
   } catch (err) {
     // It exists, or another process was first. Anything else is SQLite's to report when it opens.
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST')

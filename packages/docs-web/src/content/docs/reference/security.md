@@ -92,7 +92,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 ## Secrets
 
 - **Archon's own secrets** belong in `~/.archon/.env`. Keep a repository's `.archon/.env` out of Git.
-- **A project's secrets for its runs** belong in its Environment variables in the console. They are stored as plain text in the database, which only its owner can read when it is SQLite. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
+- **A project's secrets for its runs** belong in its Environment variables in the console. They are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
 - **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
