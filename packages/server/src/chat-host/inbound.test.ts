@@ -368,6 +368,23 @@ test('an attention wait answered by ref is authorized, records the surface and r
   });
 });
 
+test("a select wait's Other choice is recorded with its text, and refused without", async () => {
+  const runId = await waiting({
+    ...select,
+    options: [...select.options, { id: 'other' }],
+    other: true,
+  });
+  const ref = `${runId}:w1`;
+  expect(await answer(ref, ['other'], 'starter', '')).toMatchObject({ status: 'refused' });
+  expect(await waitOf(runId)).not.toHaveProperty('answer');
+  expect(await answer(ref, ['other'], 'starter', 'Rebase first.')).toMatchObject({
+    status: 'done',
+  });
+  expect(await waitOf(runId)).toMatchObject({
+    answer: { decision: 'other', text: 'Rebase first.' },
+  });
+});
+
 test('resume is authorized, and refuses an unanswered form', async () => {
   const unanswered = await waiting(select);
   expect(

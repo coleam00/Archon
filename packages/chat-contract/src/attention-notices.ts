@@ -46,6 +46,12 @@ export const chatAttentionNoticeSchema = z.discriminatedUnion('type', [
     message: z.string(),
     form: z.enum(['message', 'approval', 'select', 'multi_select']),
     options: z.array(chatAttentionOptionSchema),
+    /**
+     * The choice answered in the person's own words. It is not in `options`, because an
+     * answer choosing it is refused without `text`: a control for it must collect text.
+     * Absent when the wait does not offer it, and from a host before this field.
+     */
+    other: chatAttentionOptionSchema.optional(),
     /** The option the workflow recommends and why; display only. */
     recommendation: z
       .object({

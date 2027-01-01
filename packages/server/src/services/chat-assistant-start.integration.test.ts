@@ -81,8 +81,12 @@ test('a failed run is resumed under its own id when the assistant is asked to go
   expect(await runsOf('fails-once')).toHaveLength(1);
 }, 60_000);
 
-test('on the web, a workflow with a worktree of its own starts at once and its result reaches the chat', async () => {
+test('on the web, a chat without a project starts a run in the project it names and stays without one', async () => {
   const chat = await openChat();
+  await getDatabase().query(
+    'UPDATE remote_agent_conversations SET codebase_id = NULL WHERE platform_conversation_id = $1',
+    [WEB]
+  );
   const started = await chat.start('clean-wt', 'web');
   expect(started).toMatchObject({ ok: true, status: 'admitted' });
   await chat.settled();
@@ -91,6 +95,12 @@ test('on the web, a workflow with a worktree of its own starts at once and its r
     text: expect.stringContaining('clean-done'),
   });
   expect(sentTo(chat, WEB, 'Done as asked.')).toBeDefined();
+  expect((await conversationRow(WEB)).codebase_id).toBeNull();
+  const { rows } = await getDatabase().query(
+    'SELECT codebase_id FROM remote_agent_workflow_runs WHERE id = $1',
+    [String(started.runId)]
+  );
+  expect(rows).toEqual([{ codebase_id: chat.codebaseId }]);
 }, 60_000);
 
 test('after a start that is refused or fails in another project, the thread keeps its project and worktree', async () => {
