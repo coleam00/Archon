@@ -647,7 +647,7 @@ test('a restart failure allows failed nodes to execute on ordinary resume', asyn
 });
 
 // One signal per stage, alternating: both signals install the same handler, so each
-// stage needs one interruption and each signal still runs in two stages.
+// stage needs one interruption and each signal runs at least once.
 const alternatingSignal = (index: number): 'SIGINT' | 'SIGTERM' =>
   index % 2 === 0 ? 'SIGINT' : 'SIGTERM';
 
