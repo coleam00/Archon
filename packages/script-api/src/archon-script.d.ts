@@ -3757,6 +3757,7 @@ declare module 'archon:script' {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
           readonly limit: 'budget_refused' | 'max_iterations';
@@ -3792,6 +3793,7 @@ declare module 'archon:script' {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
           readonly limit: 'budget_refused' | 'max_iterations';
@@ -5638,6 +5640,7 @@ declare module 'archon:script' {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
             readonly limit: 'budget_refused' | 'max_iterations';
@@ -5673,6 +5676,7 @@ declare module 'archon:script' {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
             readonly limit: 'budget_refused' | 'max_iterations';

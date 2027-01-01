@@ -91,7 +91,7 @@ async function twoHomes(makeHarness: () => Promise<Harness>) {
     return run;
   };
   return {
-    store,
+    dialect: harness.db.dialect,
     read,
     resume: async (home: Home, id: string) => {
       use(home);
@@ -230,10 +230,12 @@ export function describeSqlOtherHomeRunConformance(makeHarness: () => Promise<Ha
 
   test('missing files of a run that names no home fail it only where no other home can have them', async () => {
     const homes = await twoHomes(makeHarness);
+    // From the database, not from the store's own answer, which is under test.
+    const shared = homes.dialect === 'postgres';
     const { id } = await homes.pausedOnA({ homeless: true });
     const now = new Date();
     await homes.withoutHomeA(async () => {
-      if (!homes.store.canBeShared()) {
+      if (!shared) {
         expect(await homes.pass('b', now)).toEqual({ [id]: 'failed' });
         expect((await homes.read(id)).status).toBe('failed');
         return;
@@ -247,6 +249,6 @@ export function describeSqlOtherHomeRunConformance(makeHarness: () => Promise<Ha
       expect(await homes.pass('b', now)).toEqual({});
       expect(refusalOf(await homes.resume('b', id)).code).toBe('source_home_unknown');
     });
-    if (homes.store.canBeShared()) expect(await homes.pass('a', now)).toEqual({ [id]: 'accepted' });
+    if (shared) expect(await homes.pass('a', now)).toEqual({ [id]: 'accepted' });
   });
 }

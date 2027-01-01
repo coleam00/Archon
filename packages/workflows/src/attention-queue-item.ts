@@ -100,11 +100,10 @@ const itemBase = {
 const failedRunSchema = z.object({
   error: z.string().nullable(),
   outcomeUnknown: z.array(z.string()).optional(),
-  /**
-   * Null when the run can be resumed (`runResume`), which is then the first advice; otherwise
-   * why it cannot (`readFailedResume`).
-   */
+  /** Null when the run can be resumed (`runResume`); otherwise why not (`readFailedResume`). */
   resumeRefusal: failedResumeRefusalSchema.nullable(),
+  /** With `other_home`, the host to resume it on, when the run records it. */
+  resumeHost: z.string().optional(),
   /** The limits its `workflow:` children used up, to raise before a resume or a restart. */
   childLimits: z.array(childLimitSchema).optional(),
 });

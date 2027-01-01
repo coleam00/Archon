@@ -14,6 +14,7 @@ import {
   capturedSourceFailureMessage,
   type WorkflowSourceGoneError,
 } from '@archon/workflows/run-source';
+import { otherHomeName } from '@archon/workflows/run-failed-text';
 import { locateRunSource } from '@archon/workflows/workflow-source';
 import {
   WorkflowNotResumableError,
@@ -144,18 +145,11 @@ export function otherHome(
   runId: string,
   host: string | undefined
 ): { host?: string; message: string } {
-  const here = hostname();
-  const owner =
-    host === undefined
-      ? 'the Archon home on another machine'
-      : host === here
-        ? `another Archon home on this machine (${host})`
-        : `the Archon home on host ${host}`;
   return {
     ...(host === undefined ? {} : { host }),
     message:
-      `Run ${runId} was not continued from this Archon home (on host ${here}): it belongs to ` +
-      `${owner}, which has its workflow files. A wake pass there continues it once it is due, or ` +
+      `Run ${runId} was not continued from this Archon home (on host ${hostname()}): it belongs to ` +
+      `${otherHomeName(host)}, which has its workflow files. A wake pass there continues it once it is due, or ` +
       `resume it there with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`. If ` +
       `that home is gone for good, abandon it with ` +
       `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`.`,

@@ -24,7 +24,7 @@ const shown = ({ moves }: ReturnType<typeof unreadableAnswer>): string[] =>
 /** A give-up's cause needs its record: `attention-queue.test.ts` covers both of its forms. */
 const REASONS: Record<
   Exclude<RunAttentionUnreadableReason, 'continuation_given_up'>,
-  { moves: string[]; cause?: string; metadata?: Record<string, unknown> }
+  { moves: string[]; cause?: string; detail?: string; metadata?: Record<string, unknown> }
 > = {
   malformed_tool_call_attention: { moves: [ABANDON] },
   removed_approval_gate: { moves: [ABANDON], cause: 'detail; this version cannot continue it' },
@@ -37,7 +37,13 @@ const REASONS: Record<
   checkout_unlinked: { moves: [RESUME, ABANDON] },
   ai_not_ready: { moves: [RESUME, ABANDON] },
   checkout_missing: { moves: [ABANDON], cause: expect.stringContaining('(/runs/r1)') },
-  source_home_unknown: { moves: [ABANDON] },
+  source_home_unknown: {
+    moves: [ABANDON],
+    // The refusal the run records names commands, which a cause must not.
+    detail:
+      'Resume it with `archon workflow resume --run r1`, or `archon workflow abandon --run r1`.',
+    cause: expect.any(String),
+  },
   requirement_unmet: {
     moves: [RESUME, ABANDON],
     cause:
@@ -48,7 +54,8 @@ const REASONS: Record<
 describe('an unreadable run', () => {
   test.each(Object.entries(REASONS))('%s: its cause and its moves', (key, want) => {
     const reason = key as keyof typeof REASONS;
-    const attention = { kind: 'unreadable', runId: 'r1', reason, detail: 'detail' } as const;
+    const detail = want.detail ?? 'detail';
+    const attention = { kind: 'unreadable', runId: 'r1', reason, detail } as const;
     const answer = unreadableAnswer(row(want.metadata), attention);
     expect(shown(answer)).toEqual(want.moves);
     expect(answer.cause).toEqual(want.cause ?? 'detail');

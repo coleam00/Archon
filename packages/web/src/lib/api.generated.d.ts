@@ -13866,6 +13866,7 @@ export interface components {
           | 'child_limit'
           | 'child_cancelled'
           | null;
+        resumeHost?: string;
         childLimits?: {
           workflow: string;
           /** @enum {string} */
@@ -14026,6 +14027,7 @@ export interface components {
           | 'child_limit'
           | 'child_cancelled'
           | null;
+        resumeHost?: string;
         childLimits?: {
           workflow: string;
           /** @enum {string} */

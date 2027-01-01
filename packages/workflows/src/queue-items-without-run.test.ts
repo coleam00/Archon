@@ -547,6 +547,24 @@ describe('whether a failed run can be resumed', () => {
     );
   });
 
+  test('one another home started says which host to resume it on, and how', async () => {
+    const workflow_source = {
+      version: 1,
+      root: '/elsewhere/workflow-source/runs/run-9',
+      origin: '/elsewhere',
+      captured_at: '2026-01-01T00:00:00.000Z',
+      digest: 'digest',
+      home_id: 'another-home',
+      file_count: 0,
+      byte_count: 0,
+    };
+    const execution_owner = { host: 'machine-a', pid: 1 };
+    const item = await itemOf(failedRun({ metadata: { workflow_source, execution_owner } }));
+    expect(item.failed).toMatchObject({ resumeRefusal: 'other_home', resumeHost: 'machine-a' });
+    const way = attentionItemWithoutRunLines(item).find(line => line.includes('machine-a'));
+    expect(way).toContain('archon workflow resume --run run-9');
+  });
+
   test.skipIf(process.platform === 'win32')(
     'a checkout this host cannot read is left to the resume to report, and the list still reads',
     async () => {
