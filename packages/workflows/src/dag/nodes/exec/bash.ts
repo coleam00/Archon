@@ -26,7 +26,7 @@ export async function executeBashNode(
   // Fresh per call: executeBashNode runs once per retry attempt, so each attempt
   // observes the artifacts and node outcomes recorded before IT. A materialization failure propagates
   // to the retry/dispatch boundary as an explicit node provisioning error.
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const finalScript = substituteWorkflowVariables(
     node.script,
     workflowRun.id,

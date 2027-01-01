@@ -38,7 +38,7 @@ export async function dispatchNode(
       // Materialized before provider resolution so AI-configuration text can
       // reference the listing. executeLoopNode materializes its own fresh
       // observation for each iteration's prompt and until_bash.
-      const listings = await writeInvocationListings(ctx);
+      const listings = await writeInvocationListings(ctx, node);
       // Loop node dispatch — manages its own AI sessions and iteration
       const {
         provider: loopProvider,
@@ -70,7 +70,7 @@ export async function dispatchNode(
     case 'loop_group': {
       // Materialized before provider resolution for the group's AI-configuration
       // text. Body nodes re-enter runLayers and establish their own observation.
-      const listings = await writeInvocationListings(ctx);
+      const listings = await writeInvocationListings(ctx, node);
       // Loop-group node dispatch — manages its own subgraph iteration
       // (body is a sealed sub-DAG re-executed per iteration; the loop is
       // encapsulated inside this one node, keeping the outer DAG acyclic).

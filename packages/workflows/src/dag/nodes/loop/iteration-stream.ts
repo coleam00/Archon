@@ -170,7 +170,7 @@ async function runIterationAttempt(
   }: { i: number; iterationStart: number; resumeSessionId: string | undefined }
 ): Promise<IterationAttempt> {
   const turn = createAttemptState();
-  const listings = await writeInvocationListings(run.ctx);
+  const listings = await writeInvocationListings(run.ctx, run.node);
   let verdict: TurnVerdict;
   try {
     // Substitution throws on a referenced but empty variable such as $BASE_BRANCH; that

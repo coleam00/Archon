@@ -189,7 +189,7 @@ A last node with `trigger_rule: all_done` runs after a failure too. It reads `$N
       if (node.state === 'failed') console.log(node.node_id, node.error);
 ```
 
-Each entry has `node_id`, `state` (`pending`, `running`, `completed`, `failed` or `skipped`), and the error, the reason for a skip, or the JSON output. A node in a loop has one entry for each round. The run still ends as failed. A dry run has this file [for the code it executes](/guides/testing-workflows/#dry-run).
+Each entry has `node_id`, `state` (`pending`, `running`, `completed`, `failed` or `skipped`), and the error, the reason for a skip, or the JSON output. The node that reads the file is `running`, also when it failed before a resume. A node in a loop has one entry for each round. The run still ends as failed. A dry run has this file [for the code it executes](/guides/testing-workflows/#dry-run).
 
 ## Large values
 
