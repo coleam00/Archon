@@ -114,7 +114,7 @@ archon project env list --project my-app        # names, never values
 archon project env unset API_TOKEN --project my-app
 ```
 
-One final line break is removed. To keep a value exactly, pass the whole input as JSON with `--data-file`. An agent cannot set a variable through chat or MCP tools, because the value would stay in its transcript. It can list and remove them.
+One final line break is removed. A binary or UTF-16 file is refused, because no environment variable can hold its NUL bytes. To keep a value exactly, pass the whole input as JSON with `--data-file`. An agent cannot set a variable through chat or MCP tools, because the value would stay in its transcript. It can list and remove them.
 
 Project variables are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide.
 

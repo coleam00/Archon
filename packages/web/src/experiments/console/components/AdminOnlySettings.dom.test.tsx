@@ -13,6 +13,7 @@ const { dom, mount, settle } = await installDom();
 /** What the server answers about the caller; the console decides from nothing else. */
 let mayAdmin: boolean;
 let patches: string[];
+let posts: { path: string; body: unknown }[];
 let unmount: (() => Promise<void>) | undefined;
 
 const opus = { provider: 'claude', model: 'opus-x' };
@@ -44,6 +45,10 @@ globalThis.fetch = Object.assign(
       patches.push(path);
       return Response.json(prefs);
     }
+    if (init?.method === 'POST') {
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return Response.json({ project: { id: 'p', name: 'P' }, name: 'ANSWERED' });
+    }
     if (/^\/api\/providers\/claude\/models\?/.test(path)) {
       return Response.json({ state: 'unsupported' });
     }
@@ -63,6 +68,7 @@ function clearCache(): void {
 beforeEach(() => {
   clearCache();
   patches = [];
+  posts = [];
 });
 afterEach(async () => {
   await unmount?.();
@@ -134,6 +140,43 @@ test.each([
     expect(member.textContent).toContain('Only the operator or an admin may');
   }
 );
+
+test('the operator sets a project variable, and removes one once they confirm', async () => {
+  mayAdmin = true;
+  const container = await open(dialog);
+  await click(container, '+Add variable');
+  const field = (placeholder: string): HTMLInputElement => {
+    const found = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`);
+    if (!found) throw new Error(`No ${placeholder} field`);
+    return found;
+  };
+  await type(field('NAME'), 'NEW_TOKEN');
+  await type(field('value'), 'synthetic');
+  await click(container, 'Save');
+  expect(posts).toEqual([
+    {
+      path: '/api/project-env/set',
+      body: { project: 'p', name: 'NEW_TOKEN', value: 'synthetic' },
+    },
+  ]);
+
+  posts = [];
+  let confirmed = false;
+  // The test window has no confirm of its own.
+  window.confirm = () => confirmed;
+  const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove API_URL"]');
+  if (!remove) throw new Error('No remove button');
+  await act(async () => remove.click());
+  await settle();
+  expect(posts).toEqual([]);
+
+  confirmed = true;
+  await act(async () => remove.click());
+  await settle();
+  expect(posts).toEqual([
+    { path: '/api/project-env/unset', body: { project: 'p', name: 'API_URL' } },
+  ]);
+});
 
 test('a member still saves their own settings', async () => {
   mayAdmin = false;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'child_process';
+import { randomUUID } from 'crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -479,18 +480,20 @@ describe('archon project add, rename, set and remove through the CLI', () => {
 
   it('reads a variable from standard input only, once the call is complete, and never prints it', async () => {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
-    const secret = 'line-one-secret\nline-two-secret\n';
+    const [first, second, typed] = [randomUUID(), randomUUID(), randomUUID()];
+    const secret = `${first}\n${second}\n`;
     const wasTty = process.stdin.isTTY;
     process.stdin.isTTY = false;
     const stdin = spyOn(dataFile, 'readStdin').mockResolvedValue(`${secret}\n`);
     const env = async (...args: string[]) => {
-      const { status, output } = await captureCli(['project', 'env', ...args, '--cwd', home], {
+      const ran = await captureCli(['project', 'env', ...args, '--cwd', home], {
         ARCHON_HOME: home,
         DATABASE_URL: '',
         LOG_LEVEL: 'trace',
       });
-      expect(output).not.toContain('-secret');
-      return { status, output };
+      // Line by line: a log line would hold the whole value with its line breaks escaped.
+      for (const text of [first, second, typed]) expect(ran.output).not.toContain(text);
+      return { status: ran.status, stdout: ran.stdout };
     };
     const stored = (): unknown => {
       const db = new Database(join(home, 'archon.db'), { readonly: true });
@@ -508,9 +511,9 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       for (const args of [
         ['set', 'KEY'],
         ['set', '--project', 'p'],
-        ['set', 'KEY', 'typed-secret', '--project', 'p'],
-        ['set', 'KEY', '--project', 'p', '--value', 'typed-secret'],
-        ['set', 'KEY', '--project', 'p', '--value=typed-secret'],
+        ['set', 'KEY', typed, '--project', 'p'],
+        ['set', 'KEY', '--project', 'p', '--value', typed],
+        ['set', 'KEY', '--project', 'p', `--value=${typed}`],
       ])
         expect((await env(...args)).status, args.join(' ')).toBe(1);
       expect(stdin).not.toHaveBeenCalled();
@@ -518,7 +521,7 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       // Only the last line break goes: a key file keeps its own.
       expect((await env('set', 'KEY', '--project', 'p')).status).toBe(0);
       expect(stored()).toEqual([{ key: 'KEY', value: secret }]);
-      expect((await env('list', '--project', 'p')).output).toContain('KEY');
+      expect(await env('list', '--project', 'p')).toEqual({ status: 0, stdout: 'KEY\n' });
 
       // A command that failed before the pipe gives nothing, and replaces nothing.
       stdin.mockResolvedValue('');

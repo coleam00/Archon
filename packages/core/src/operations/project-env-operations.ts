@@ -67,7 +67,15 @@ const projectEnvSet = operation(operatorDeclarations.projectEnvSet, {
         'use letters, digits and underscores, and do not start with a digit'
       ),
     // An empty value is most often a failed command's output, which must not replace a secret.
-    value: z.string().min(1, 'the value is empty'),
+    // No process starts with a NUL byte in its environment, and the error it fails with in a run
+    // prints the value in an escaped form that masking misses.
+    value: z
+      .string()
+      .min(1, 'the value is empty')
+      .refine(
+        value => !value.includes('\0'),
+        'the value contains a NUL byte, which no environment variable can hold; is the file binary or UTF-16?'
+      ),
   }),
   result: changedSchema,
   refusals: { set: projectEnvRefusals, codes: ['unknown_project', 'project_ambiguous'] },

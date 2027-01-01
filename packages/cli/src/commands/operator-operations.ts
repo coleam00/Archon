@@ -66,16 +66,10 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
-import { readSecretInput } from '../utils/read-secret';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
-import {
-  inputFlagSpec,
-  missingFlags,
-  operationUsage,
-  secretInput,
-} from '../routes/operator-operations';
+import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
 import { printRefusal, type RefusalPrint } from '../utils/print-refusal';
 import {
@@ -107,6 +101,7 @@ import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
+import { withSecret } from './operation-secret';
 import { refusalInFlagWords } from './refusal-in-flag-words';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
@@ -232,9 +227,6 @@ function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string
   return input.kind === 'integer' ? wholeNumber(inputFlagSpec(key, input), value) : value;
 }
 
-/** An operation's input as it is gathered, before the operation parses it. */
-type GivenInput = Record<string, unknown>;
-
 /** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
 async function documentValue(flag: string, path: string, cwd: string): Promise<unknown> {
   const text = await fileText(path, cwd, `--${flag}`);
@@ -267,24 +259,11 @@ async function inputValue(
  * malformed value. Any other input the schema refuses goes on to the operation, which answers
  * `input_invalid`.
  */
-function flagInput(operation: AnyOperation, raw: GivenInput): GivenInput {
+function flagInput(operation: AnyOperation, raw: Record<string, unknown>): Record<string, unknown> {
   const parsed = parseOperationInput(operation, raw);
   const missing = parsed.ok ? undefined : missingFlags(operation.cli, parsed.missing);
   if (missing === undefined) return raw;
   throw new UsageError(`${missing}\n${operationUsage(operation.cli)}`);
-}
-
-/**
- * `given`, the input a call's flags gave, with the secret the operation takes, if any. Read only
- * once the flags are complete, so a call that leaves one out is not left waiting on input.
- */
-async function withSecret({ cli }: AnyOperation, given: GivenInput): Promise<GivenInput> {
-  const secret = secretInput(cli);
-  if (secret === undefined) return given;
-  const value = await readSecretInput(`${secret.input.description}:`);
-  if (value === null)
-    throw new UsageError(`No ${secret.key} on standard input.\n${operationUsage(cli)}`);
-  return { ...given, [secret.key]: value };
 }
 
 /**
@@ -305,7 +284,7 @@ async function readInput(
   }
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined)
-    return withSecret(operation, flagInput(operation, Object.fromEntries(given)));
+    return withSecret(operation.cli, flagInput(operation, Object.fromEntries(given)));
   if (given.length > 0)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
   const source = await readDataFile(dataFile, cwd);

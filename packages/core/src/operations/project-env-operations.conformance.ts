@@ -37,10 +37,11 @@ export function projectEnvConformance(host: ConformanceHost): void {
         expect((await store.getCodebaseEnvVars(project.id)).SET).toBe(value);
       });
 
-      test('set refuses an empty value and a name no environment takes, and stores neither', async () => {
+      test('set refuses a value or a name no environment takes, and an empty value, and stores none', async () => {
         await store.setCodebaseEnvVar(project.id, 'KEPT', 'kept');
         for (const given of [
           { name: 'KEPT', value: '' },
+          { name: 'KEPT', value: 's\0e\0c\0r\0e\0t\0' },
           { name: 'NOT-A-NAME', value },
           { name: '1ST', value },
         ])
