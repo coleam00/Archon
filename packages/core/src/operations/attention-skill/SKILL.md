@@ -100,8 +100,7 @@ paused continue; to stop one, `runPause`, `runCancel` or `runAbandon` it through
 `item` for one item in it). `install: true` holds the whole install, every new run on it: set
 it only when your task says to stop new runs everywhere. Keep the `setId` inside the `hold`
 that `holdSet` returns (`hold.setId`), and withdraw with `holdWithdraw` and that `setId`, so you
-remove only your own hold.
-When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
+remove only your own hold. When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
 belong to whoever set it, so do not withdraw it; tell whoever you work for that the hold you
 needed was someone else's. A withdrawal without a `setId` removes the scope's hold whoever set
 it; its result then says so with `setByOther: true`, and you tell whoever you work for.
@@ -118,10 +117,10 @@ Two tools run the other operations by name, and each one's description lists the
 it runs. `operate_read` runs those that change nothing, such as `holdList`; `operate_write` runs
 those that change the install, such as `attentionWithdraw` or `runCancel`. Each of their
 operations has its own reference in this skill, named after it (such as `references/operations/runCancel.md`)
-and listed in `resources/list`, with who may use it, which tool runs it, its
-input schema and what it returns; read the one you need before you call it. When a result is long,
-the reference outlines it and names a second file with its full schema. An operation whose answer is a secret, such as creating
-an operator token, is not among them: it would stay in your transcript, so a person runs it on
+and listed in `resources/list`, with who may use it, which tool runs it, its input schema and
+what it returns; read the one you need before you call it. When a result is long, the reference
+outlines it and names a second file with its full schema. An operation whose answer is a secret,
+such as creating an operator token, is not among them: it would stay in your transcript, so a person runs it on
 the CLI or over HTTP. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`; when a caller lookup fails partway through an
 item-wide batch it is `{"ok":false,"error","outcomes":[...]}` instead. A refusal says what to change.

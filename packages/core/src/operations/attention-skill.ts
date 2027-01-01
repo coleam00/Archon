@@ -5,9 +5,9 @@
  * descriptions and the answer rule. Each operation `operate_read` or `operate_write` runs has
  * its own reference, generated from the operator table, so what one operation takes and returns
  * is a small read that names the tool that runs it, and none drifts. A result schema too long for
- * that is a second file beside the reference, which then outlines the result. An operation with a tool of its own
- * has no reference: that tool's `inputSchema` in `tools/list` is its input, and a reference would
- * be a second, disagreeing copy (the wait's bound is the tool's, not core's).
+ * that is a second file beside the reference, which then outlines the result. An operation with a
+ * tool of its own has no reference: that tool's `inputSchema` in `tools/list` is its input, and a
+ * reference would be a second, disagreeing copy (the wait's bound is the tool's, not core's).
  *
  * This module also owns which MCP tool runs each operation a model may call, because the skill
  * and `/mcp` must agree on it: the server's tools read it, and so do the skill's references.

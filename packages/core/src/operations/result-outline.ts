@@ -26,7 +26,7 @@ export interface ResultField {
 
 /**
  * A result in a few rows: its top-level fields and, where one holds objects, their field names.
- * Nothing deeper, so that a long result stays short here; its schema or the result itself has the rest.
+ * Nothing deeper, so that a long result stays short here; the result's schema has the rest.
  */
 export function resultOutline(result: z.ZodType): ResultField[] {
   // An empty registry inlines the named schemas, so nothing here is a reference.

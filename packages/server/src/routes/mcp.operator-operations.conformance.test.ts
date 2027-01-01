@@ -8,6 +8,7 @@
  * one ask.
  */
 import { expect, spyOn, test } from 'bun:test';
+import { z } from 'zod';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import {
   finishNodeExecution,
@@ -39,7 +40,6 @@ import {
 } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 import { asProxyUser } from '../test-support/proxy-identity';
-import { z } from 'zod';
 
 /** The parts of a reference's result schema the skill test looks into. */
 interface ResultSchema {
