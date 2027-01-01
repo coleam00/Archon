@@ -89,7 +89,7 @@ With `write_back: auto`, resuming the run applies them again.
 
 This keeps a well-behaved agent's changes out of the live folder. **It is not always a sandbox against a hostile one.** On a standard Docker install, Archon usually has to give the container a privilege (`CAP_SYS_ADMIN`) that lets root inside it write to the live folder. Only rootless Docker, or one that remaps user ids, avoids that.
 
-On a Mac, a container can reach the services on your machine under `host.docker.internal`, also those that listen only on `127.0.0.1`. An Archon server without web login takes such a request for the operator's. Turn on web login, or stop the server while the run works. With `network: none` the container reaches nothing, but then Claude cannot work in it either.
+On a Mac, a container can reach the services on your machine under `host.docker.internal`, also those that listen only on `127.0.0.1`. An Archon server without web login takes such a request for the operator's. Stop the server while the run works, or turn on web login. The login helps only if it guards the API (`ARCHON_WEB_AUTH_REQUIRED` is not `false`) and `ARCHON_WEB_AUTH_HEADER` is not set, because the container can send that header itself. With `network: none` the container reaches nothing, but then Claude cannot work in it either.
 
 Credentials are also visible for a moment in the host's process list. Read [`SECURITY.md`](https://github.com/coleam00/Archon/blob/dev/packages/isolation/docker/SECURITY.md) before you run work you do not trust.
 
