@@ -256,14 +256,7 @@ export abstract class UpdateSteps<Report extends UpdateReport> {
     const { hold } = this.report;
     const { writes, setId } = this;
     if (!hold.setByThisUpdate || !writes || setId === undefined) {
-      const held = hold.before;
-      this.steps.record(
-        'withdraw',
-        'skipped',
-        held
-          ? `this update did not set the hold of ${held.setBy} at ${held.setAt}; it stays set`
-          : 'no hold of this update is set'
-      );
+      this.steps.record('withdraw', 'skipped', 'the hold was set before this update; it stays set');
       return this.finish(`${updated}.`);
     }
     if (!(await writes.withdrawIfSet(setId))) {

@@ -3310,6 +3310,30 @@ it('validate workflows --workflow-source reports the source and only its workflo
   }
 });
 
+// `archon update` in Docker runs it there: the image's own folder is no project.
+it("validate --all checks the home's workflows outside a project", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-validate-home-'));
+  const home = join(root, 'home');
+  const folder = join(root, 'folder');
+  mkdirSync(join(home, 'workflows'), { recursive: true });
+  mkdirSync(folder);
+  writeFileSync(
+    join(home, 'workflows', 'broke.yaml'),
+    'name: broke\ndescription: Broken\nnodes:\n  - id: a\n    command: no-such-command\n'
+  );
+  try {
+    const args = ['validate', 'workflows', '--all', '--json', '--cwd', folder];
+    const result = await captureCli(args, { ARCHON_HOME: home });
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    const report = JSON.parse(result.stdout) as {
+      results: { workflowName: string; valid: boolean }[];
+    };
+    expect(report.results.find(r => r.workflowName === 'broke')?.valid).toBe(false);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
 // A personal default does not reach a node that names no provider: the install's default
 // decides. A dry run refuses the model bindings the run refuses; validate warns about a
 // provider that is not installed. The combinations are tested at the rule (run-preflight).

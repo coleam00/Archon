@@ -602,6 +602,9 @@ async function resolveRegisteredCwd(
       if (isByIdRead(ctx)) return await refuseShortRunId(ctx);
       // Its document says what it listed (`project: null`); the text stays refused here.
       if (ctx.command === 'workflow' && ctx.subcommand === 'status' && ctx.json) return realCwd;
+      // Outside a project `--all` still has the home's, the bundled and the installed workflows.
+      if (ctx.command === 'validate' && ctx.subcommand === 'workflows' && ctx.values.all === true)
+        return realCwd;
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +

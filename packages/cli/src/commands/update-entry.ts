@@ -48,15 +48,23 @@ export function parseUpdateFlags(
   if (!Number.isFinite(waitMinutes) || waitMinutes < 0)
     throw new Error(`--wait-minutes takes a number of minutes, got '${text('wait-minutes')}'`);
   const source = pathFrom(cwd, values['workflow-source']);
+  const backupDir = pathFrom(cwd, values['backup-dir']);
+  const databaseBackedUp = values['database-backed-up'] === true;
   return {
     dryRun: values['dry-run'] === true,
     ref: text('ref'),
-    backupDir: pathFrom(cwd, values['backup-dir']) ?? defaultBackupDir(archonHome, installKind),
+    backupDir: backupDir ?? defaultBackupDir(archonHome, installKind),
     waitMinutes,
     pollSeconds: 30,
     restartSeconds: 120,
-    databaseBackedUp: values['database-backed-up'] === true,
+    databaseBackedUp,
     workflowSources: source === undefined ? [] : [source],
+    given: [
+      ...(backupDir === undefined ? [] : ['--backup-dir', backupDir]),
+      ...(text('wait-minutes') === undefined ? [] : ['--wait-minutes', String(waitMinutes)]),
+      ...(databaseBackedUp ? ['--database-backed-up'] : []),
+      ...(source === undefined ? [] : ['--workflow-source', source]),
+    ],
   };
 }
 

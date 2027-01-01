@@ -351,6 +351,7 @@ function flags(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
     restartSeconds: 60,
     databaseBackedUp: false,
     workflowSources: [],
+    given: [],
     ...overrides,
   };
 }

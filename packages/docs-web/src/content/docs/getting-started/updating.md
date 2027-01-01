@@ -67,9 +67,9 @@ docker compose exec -u appuser app bun run cli update    # checks it, lifts the 
 An image from the repository or a `Dockerfile.user` has [its own commands](/deployment/docker/#update) for the middle step.
 
 - **The first call** does steps 1 to 3 above and prints what to run next. The backup goes to `/home/appuser/.archon-backups`. It refuses, before it holds anything, when the home or the backup folder is not on a volume. If the published image is already the latest release, it says so and holds nothing.
-- **The second call** checks the new image, then lifts the hold, if the update set it. If the image is still the old one, it says so and changes nothing. A plain restart keeps the old image.
+- **The second call** runs `doctor`, `trigger check` and `validate workflows --all` on the new image, then lifts the hold, if the update set it. If the image is still the old one, it says so and changes nothing. A plain restart keeps the old image.
 - **If either call stops,** a hold that is set stays. Fix what it names and run the same command again.
-- **To give up** before you replace the image, run the `hold withdraw` command that the first call printed.
+- **To give up,** run the `hold withdraw` command that the first call printed. Lifting the hold ends that update, also after you replaced the image: the next `archon update` is a first call again, and the checks of the old one do not run.
 
 ## By hand
 

@@ -23,7 +23,8 @@ export const metaHelp: HelpGroup = {
       scopedFlags: [
         {
           spec: '--all',
-          description: 'Also validate the bundled and installed workflows',
+          description:
+            "Also validate the bundled and installed workflows; outside a project, those and the home's",
         },
         {
           spec: '--workflow-source <dir>',

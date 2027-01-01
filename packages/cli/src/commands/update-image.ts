@@ -3,7 +3,8 @@
  * Archon takes no access to Docker, so the update is the same command twice: the first call
  * holds, waits and backs up (`prepare`), the operator replaces the image, and the second checks
  * the new image and lifts its hold (`complete`). Which of the two a call is, is decided once, from
- * the record of a prepared update in the home and the build of the image (`readImageBuild`).
+ * the record of a prepared update in the home, whether its hold is still set (`recordInForce`),
+ * and the build of the image (`readImageBuild`).
  *
  * No wake job here: the image has no scheduler, and the server does the waking. Nothing to
  * restart either: the new container starts every process again.
@@ -18,7 +19,7 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import { shellWord } from '@archon/paths/shell-word';
 import type { UpdateDeps, UpdateFlags } from './update';
-import { errorText, StepFailure } from './update-move';
+import { errorText, StepFailure, type Check } from './update-move';
 import { crossedPages } from './update-pages';
 import { upgradingLines, type DockerReport, type InstallHold } from './update-report';
 import { baseReport, UpdateSteps } from './update-steps';
@@ -123,18 +124,50 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
         );
       const hold = await this.deps.currentHold();
       report.hold.before = hold;
-      const record = await this.readRecord();
-      const sameHold = hold !== null && hold.setId === record?.hold.setId;
-      if (sameHold && record?.hold.own) this.takeUp(hold);
+      const record = await this.recordInForce(hold, build);
+      if (hold !== null && record?.hold.own) this.takeUp(hold);
       if (record && record.from.build !== build) {
         this.imageChanged = true;
         return await this.complete(record);
       }
-      if (sameHold && record?.preparedAt) return this.unchanged(record, record.preparedAt);
+      if (record?.preparedAt) return this.unchanged(record, record.preparedAt);
       return await this.prepare({ version: install.version, build });
     } catch (error) {
       return this.stopped(error);
     }
+  }
+
+  /**
+   * The record of a prepared update, while the hold it was prepared under is the one still set.
+   * Once that hold is gone, work may have started since, so neither the wait nor the backup says
+   * anything about a later image change: the record is dropped and this call prepares anew. Giving
+   * up and lifting the hold by hand after the image change look the same here, and get the same.
+   */
+  private async recordInForce(
+    hold: InstallHold | null,
+    build: string
+  ): Promise<PreparedUpdate | undefined> {
+    const record = await this.readRecord();
+    if (record === undefined || (hold !== null && hold.setId === record.hold.setId)) return record;
+    this.steps.record(
+      'earlier-update',
+      'skipped',
+      `the hold of an update started on ${record.from.version} is no longer set, so that update has ended${record.from.build === build ? '' : ' without its checks on this image'}`
+    );
+    if (!this.flags.dryRun) await rm(this.recordPath(), { force: true });
+    return undefined;
+  }
+
+  /** The install's own workflows, which need no project to be read. */
+  protected override ownChecks(): Check[] {
+    return [
+      {
+        name: 'validate',
+        summary: 'archon validate workflows --all',
+        args: ['validate', 'workflows', '--all', '--json'],
+        cwd: this.cwd,
+      },
+    ];
   }
 
   /** The hold set now is the one an earlier call of this update set: this call may lift it. */
@@ -179,7 +212,7 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
     const preparedAt = deps.now().toISOString();
     await this.writeRecord({ from, hold, backup: report.backup, preparedAt });
     report.stage = 'prepared';
-    report.next = [...imageCommands(install.release), this.nextCall(false)];
+    report.next = [...imageCommands(install.release), this.nextCall()];
     return this.finish(
       [
         'Ready for the new image: new starts are held and no run is live.',
@@ -199,7 +232,7 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
     const { report, install } = this;
     report.stage = 'unchanged';
     report.backup = record.backup;
-    report.next = [...imageCommands(install.release), this.nextCall(false)];
+    report.next = [...imageCommands(install.release), this.nextCall()];
     report.message = [
       `The image has not changed since this update was prepared at ${preparedAt}, so nothing was done and the hold stays. Replace the image first. A restart keeps the old one, and so does a version pinned in your Compose file.`,
       ...this.givingUp(),
@@ -251,7 +284,7 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
     const mine = setByThisUpdate !== null && !withdrawnByThisUpdate;
     report.ok = false;
     report.stage = 'stopped';
-    report.next = [this.nextCall(!this.imageChanged)];
+    report.next = [this.nextCall()];
     report.message = [
       `Update stopped: ${errorText(error)}.`,
       this.imageChanged ? `The new image runs ${install.version}.` : 'The image was not changed.',
@@ -296,13 +329,18 @@ class ImageUpdate extends UpdateSteps<DockerReport> {
       );
   }
 
-  /** The next call, as run from the host, with the flags it needs: PostgreSQL's only to prepare. */
-  private nextCall(prepares: boolean): string {
-    const args = [
-      'update',
-      ...(prepares && this.deps.store.kind === 'postgresql' ? ['--database-backed-up'] : []),
-      ...this.flags.workflowSources.flatMap(source => ['--workflow-source', source]),
-    ];
+  /**
+   * The same command again, as run from the host. PostgreSQL's confirmation is added when this
+   * call stopped for want of it.
+   */
+  private nextCall(): string {
+    const { given, databaseBackedUp } = this.flags;
+    const unconfirmed =
+      this.report.stage === 'stopped' &&
+      !this.imageChanged &&
+      this.deps.store.kind === 'postgresql' &&
+      !databaseBackedUp;
+    const args = ['update', ...given, ...(unconfirmed ? ['--database-backed-up'] : [])];
     return `${hostCommand(...args)}   # docker run: docker exec -u appuser <container> bun run cli ...`;
   }
 

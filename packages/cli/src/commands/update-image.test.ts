@@ -1,9 +1,10 @@
 import { expect, it } from 'bun:test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { UpdateDeps, UpdateFlags } from './update';
+import type { Store, UpdateDeps, UpdateFlags } from './update';
+import { parseUpdateFlags } from './update-entry';
 import { mountPointOf, updateImage } from './update-image';
 import type { InstallHold } from './update-report';
 
@@ -15,7 +16,7 @@ const THEIRS: InstallHold = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z', s
  * `state` is what changes between two calls: the image's build, the hold, the live runs, the
  * checks that fail. `calls` is every write and every check, in order.
  */
-function dockerInstall() {
+function dockerInstall(store: Store = { kind: 'sqlite', path: '/home/archon.db', exists: true }) {
   const home = track(mkdtempSync(join(tmpdir(), 'archon-update-image-')));
   const state = {
     build: 'image-a',
@@ -32,12 +33,12 @@ function dockerInstall() {
   };
   const deps: UpdateDeps = {
     exec: async argv => {
-      const name = argv.join(' ').split(' --')[0] ?? '';
+      const name = argv.filter(arg => arg !== '--json').join(' ');
       calls.push(name);
       return { code: state.failing.has(name) ? 1 : 0, stdout: '', stderr: '' };
     },
     archon: (...args) => args,
-    store: { kind: 'sqlite', path: join(home, 'archon.db'), exists: true },
+    store,
     currentHold: async () => state.hold,
     runs: async () => ({ live: state.live, paused: 0 }),
     revision: () => state.build,
@@ -95,6 +96,7 @@ function dockerInstall() {
     restartSeconds: 60,
     databaseBackedUp: false,
     workflowSources: [],
+    given: [],
   };
   /** One `archon update`; what it did is in `calls`, which starts empty. */
   const update = (overrides: Partial<UpdateFlags> = {}, release: string | null = null) => {
@@ -112,10 +114,22 @@ function dockerInstall() {
       }
     );
   };
-  return { home, state, calls, update, record: () => existsSync(recordPath(home)) };
+  /** The record as the next container reads it; undefined when there is none. */
+  const record = (): string | undefined => {
+    try {
+      return readFileSync(join(home, 'prepared-update.json'), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  return { home, state, calls, update, record };
 }
-const recordPath = (home: string): string => join(home, 'prepared-update.json');
-const CHECKS = ['doctor', 'trigger check', 'validate workflows'];
+const CHECKS = [
+  'doctor',
+  'trigger check',
+  'validate workflows --all',
+  'validate workflows --workflow-source /packs/factory',
+];
 
 it('holds and backs up, and on the new image checks and lifts its own hold', async () => {
   const { state, calls, update, record } = dockerInstall();
@@ -129,16 +143,18 @@ it('holds and backs up, and on the new image checks and lifts its own hold', asy
     backup: join('/backups', 'archon-backup-fake'),
   });
   expect(calls).toEqual([...CHECKS, 'withdraw set-1']);
-  expect(record()).toBe(false);
+  expect(record()).toBeUndefined();
 });
 
 it('changes nothing and checks nothing while the image is the same', async () => {
   const { state, calls, update, record } = dockerInstall();
   await update();
+  const prepared = record();
   expect(await update()).toMatchObject({ ok: false, stage: 'unchanged' });
   expect(calls).toEqual([]);
   expect(state.hold?.setId).toBe('set-1');
-  expect(record()).toBe(true);
+  expect(prepared).toBeDefined();
+  expect(record()).toBe(prepared);
 });
 
 it('keeps its hold while a check fails, and lifts it on the call that passes', async () => {
@@ -155,18 +171,59 @@ it('keeps its hold while a check fails, and lifts it on the call that passes', a
   expect(state.hold).toBeNull();
 });
 
-it.each(['before the first call', 'again between the calls'])(
-  'never withdraws a hold someone else set %s',
-  async when => {
-    const { state, update } = dockerInstall();
-    if (when === 'before the first call') state.hold = THEIRS;
-    await update();
-    state.hold = THEIRS;
-    state.build = 'image-b';
-    expect(await update()).toMatchObject({ ok: true, stage: 'finished' });
-    expect(state.hold).toEqual(THEIRS);
-  }
-);
+it('completes a first call made under a hold someone else set, and leaves that hold', async () => {
+  const { state, calls, update } = dockerInstall();
+  state.hold = THEIRS;
+  await update();
+  state.build = 'image-b';
+  expect(await update()).toMatchObject({ ok: true, stage: 'finished' });
+  expect(calls).toEqual(CHECKS);
+  expect(state.hold).toEqual(THEIRS);
+});
+
+it('starts a new update, with hold and backup, once the earlier one was given up', async () => {
+  const { state, calls, update } = dockerInstall();
+  await update();
+  state.hold = null;
+  state.build = 'image-b';
+  expect(await update()).toMatchObject({ ok: true, stage: 'prepared' });
+  expect(calls).toEqual(['hold', 'backup']);
+});
+
+it('never lifts a hold someone else set between the calls, and backs up under it', async () => {
+  const { state, calls, update } = dockerInstall();
+  await update();
+  state.hold = THEIRS;
+  state.build = 'image-b';
+  expect(await update()).toMatchObject({ ok: true, stage: 'prepared' });
+  expect(calls).toEqual(['backup']);
+  state.build = 'image-c';
+  expect(await update()).toMatchObject({ ok: true, stage: 'finished' });
+  expect(state.hold).toEqual(THEIRS);
+});
+
+it('asks for the PostgreSQL backup before the hold, and prepares once it is confirmed', async () => {
+  const { calls, update, record } = dockerInstall({ kind: 'postgresql' });
+  expect(await update()).toMatchObject({ ok: false, stage: 'stopped' });
+  expect(calls).toEqual([]);
+  expect(record()).toBeUndefined();
+
+  expect(await update({ databaseBackedUp: true })).toMatchObject({
+    ok: true,
+    stage: 'prepared',
+    backup: null,
+  });
+  expect(calls).toEqual(['hold']);
+});
+
+it('names the backup folder and the wait again in the command that goes on', async () => {
+  const { home, state, update } = dockerInstall();
+  state.live = ['run-1'];
+  const named = { 'backup-dir': '/mnt/backups', 'wait-minutes': '2' };
+  const report = await update(parseUpdateFlags(named, home, '/', 'docker'));
+  expect(report.stage).toBe('stopped');
+  expect(report.next.join()).toMatch(/--backup-dir \S*backups\S* --wait-minutes 2/);
+});
 
 it('goes on under its own hold after a first call that stopped in the wait', async () => {
   const { state, calls, update } = dockerInstall();
