@@ -182,7 +182,8 @@ export function decisionReason(
     question.kind === 'unreadable' &&
     (question.reason === 'continuation_given_up' ||
       question.reason === 'requirement_unmet' ||
-      question.reason === 'checkout_unlinked')
+      question.reason === 'checkout_unlinked' ||
+      question.reason === 'ai_not_ready')
       ? [question]
       : []
   );

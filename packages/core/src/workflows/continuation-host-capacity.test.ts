@@ -21,7 +21,7 @@ const run: WorkflowRun = {
   started_at: new Date(),
   completed_at: null,
   last_activity_at: null,
-  working_path: '/worktree',
+  working_path: import.meta.dir,
   user_id: null,
   parent_run_id: null,
   adopted_from_run_id: null,
@@ -40,6 +40,8 @@ mock.module('../services/run-live-owner', () => ({
 mock.module('./resolve-run-workflow', () => ({
   resolveRunWorkflow: async () => ({ ok: true, workflow: { name: 'deliver', nodes: [] } }),
 }));
+const realResumeAi = { ...(await import('./resume-ai')) };
+mock.module('./resume-ai', () => ({ ...realResumeAi, assertResumeAiReady: async () => {} }));
 const { resumeWorkflowContinuation } = await import('./continuation-host');
 
 test('a continuation refused for capacity waits for capacity instead of failing', async () => {

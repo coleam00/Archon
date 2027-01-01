@@ -153,7 +153,7 @@ async function wake(
       cursor,
     });
     settled.push(admission.settled);
-    return { kind: 'accepted', run, settled: admission.settled };
+    return { kind: 'accepted', run, workflow: continued, settled: admission.settled };
   });
   await Promise.all(settled);
   return outcomes.filter(outcome => outcome.kind === 'accepted').map(outcome => outcome.runId);

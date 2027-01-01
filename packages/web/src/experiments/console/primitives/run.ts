@@ -477,6 +477,7 @@ export function stuckLabel(
   if (entry.kind === 'owner_lost') return entry.start === undefined ? 'Owner gone' : 'Not started';
   if (entry.reason === 'requirement_unmet') return 'GitHub not connected';
   if (entry.reason === 'checkout_unlinked') return 'Worktree not linked';
+  if (entry.reason === 'ai_not_ready') return 'AI not ready';
   return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
 }
 

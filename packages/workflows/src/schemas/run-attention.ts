@@ -77,7 +77,7 @@ export function replaceStreamToolCallAttention(
  *
  * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
- * from `runAttention` itself, and so do `requirement_unmet` and `checkout_unlinked`, from the
+ * from `runAttention` itself, and so do the reasons of `continuationRefusalReasonSchema`, from the
  * refusal recorded on the run (`readContinuationRefusal`); `continuation_given_up` from the host that gave up on a run.
  * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
  * follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the

@@ -15,9 +15,14 @@ export const CONTINUATION_REFUSED_METADATA_KEY = 'continuation_refused';
 
 /**
  * The refusals only an operator can clear: the run's user lacks a connection its workflow
- * requires, or git does not link the run's worktree to its project's repository.
+ * requires, git does not link the run's worktree to its project's repository, or the run's AI
+ * configuration or login cannot be used.
  */
-export const continuationRefusalReasonSchema = z.enum(['requirement_unmet', 'checkout_unlinked']);
+export const continuationRefusalReasonSchema = z.enum([
+  'requirement_unmet',
+  'checkout_unlinked',
+  'ai_not_ready',
+]);
 export type ContinuationRefusalReason = z.infer<typeof continuationRefusalReasonSchema>;
 
 export const isContinuationRefusalReason = (

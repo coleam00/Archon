@@ -50,6 +50,7 @@ function unreadableMoves(
     case 'source_release_not_continued':
     case 'requirement_unmet':
     case 'checkout_unlinked':
+    case 'ai_not_ready':
     case 'child_run_missing':
     case 'child_chain_too_deep':
       return ['resume', 'abandon'];

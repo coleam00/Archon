@@ -94,6 +94,11 @@ const mockWorkflowDeps = {
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
   resolveRunWorkflow: mockResolveRunWorkflow,
 }));
+const realResumeAi = { ...(await import('@archon/core/workflows/resume-ai')) };
+mock.module('@archon/core/workflows/resume-ai', () => ({
+  ...realResumeAi,
+  assertResumeAiReady: async () => {},
+}));
 const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
   ...realRunLiveOwner,
@@ -197,6 +202,7 @@ function resolvable(row: WorkflowRun): void {
   mockResolveRunWorkflow.mockResolvedValueOnce({
     ok: true,
     workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    source: undefined,
   });
 }
 
@@ -792,6 +798,7 @@ describe('workflow continuation scanner', () => {
     mockResolveRunWorkflow.mockResolvedValueOnce({
       ok: true,
       workflow: makeTestResolvedWorkflow({ name: 'deliver', requires: ['github'] }),
+      source: undefined,
     });
     const deps = {
       ...mockWorkflowDeps,
@@ -1057,6 +1064,7 @@ describe('workflow continuation scanner', () => {
     mockResolveRunWorkflow.mockResolvedValueOnce({
       ok: true,
       workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      source: undefined,
     });
     mockHydrateResumableRun.mockResolvedValueOnce({
       preCreatedRun: { ...paused, status: 'running' },

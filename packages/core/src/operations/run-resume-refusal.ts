@@ -7,7 +7,7 @@
  *
  * `final` ({@link FINAL}) is `false` when the refusal clears on its own, as a busy resource, a
  * held item, a full run limit, a lost claim or a live owner does once that work ends, or, as for a
- * hold, a missing connection or an unlinked worktree, once something outside the run changes.
+ * hold, a missing connection or login or an unlinked worktree, once something outside the run changes.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
@@ -56,6 +56,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   }),
   z.object(refused('checkout_unlinked', false)),
   z.object(refused('checkout_unverified', false)),
+  z.object(refused('ai_not_ready', false)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({
     ...refused('requirement_unmet', false),
@@ -140,6 +141,11 @@ export const runResumeStateRefusals = {
     meaning:
       "Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.",
   },
+  ai_not_ready: {
+    kind: 'conflict',
+    meaning:
+      "The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.",
+  },
   source_unavailable: {
     kind: 'conflict',
     meaning:
@@ -188,6 +194,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
     case 'run_limit_full':
     case 'checkout_unlinked':
     case 'checkout_unverified':
+    case 'ai_not_ready':
       return { code: refusal.kind, message, final: false };
     case 'outcome_unknown':
       // Refuses only an automatic claim; an operator's resume is a claim by hand (`isAutomaticClaim`).

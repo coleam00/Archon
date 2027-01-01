@@ -176,6 +176,7 @@ export function cliResumeRefusalError(
     case 'checkout_missing':
     case 'checkout_unlinked':
     case 'checkout_unverified':
+    case 'ai_not_ready':
     case 'outcome_unknown':
     case 'source_unavailable':
     case 'requirement_unmet':

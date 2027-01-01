@@ -20,6 +20,7 @@ import {
   ResumeCheckoutUnlinkedError,
   ResumeCheckoutUnverifiedError,
 } from '../../workflows/run-worktree';
+import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
 
 /**
  * Why a resume did not continue the run, as the engine decides it. An operator reads it through
@@ -56,6 +57,8 @@ import {
  *   once an operator repairs that.
  * `checkout_unverified`: whether it is linked could not be checked, as when git timed out. A
  *   later resume asks again.
+ * `ai_not_ready`: the AI configuration the run recorded cannot be restored, or a login it needs is
+ *   missing. It clears once an operator repairs that.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
  *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
@@ -70,7 +73,7 @@ export type ResumeRefusal =
       kind: 'not_resumable';
       message: string;
       restartCommand?: string;
-      /** Set when the store's claim found the run already ended: which run, in what status. */
+      /** Set when the run had already ended, or moved on, before the claim: which run, in what status. */
       lostClaim?: { runId: string; status: string };
     }
   | { kind: 'awaiting_answer'; message: string }
@@ -92,6 +95,7 @@ export type ResumeRefusal =
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand?: string }
   | { kind: 'checkout_unlinked'; message: string }
   | { kind: 'checkout_unverified'; message: string }
+  | { kind: 'ai_not_ready'; message: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
   | { kind: 'source_unavailable'; message: string; restartCommand?: string }
   | {
@@ -128,6 +132,7 @@ const MESSAGE_ONLY_REFUSALS = [
   [RunFilesRetiredError, 'run_files_retired'],
   [ResumeCheckoutUnlinkedError, 'checkout_unlinked'],
   [ResumeCheckoutUnverifiedError, 'checkout_unverified'],
+  [ResumeAiNotReadyError, 'ai_not_ready'],
 ] as const;
 
 /**
