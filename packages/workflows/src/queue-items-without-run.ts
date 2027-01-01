@@ -56,7 +56,6 @@ import {
 } from './attention-queue';
 import { projectRefForIdentity, projectRefForRun } from './project-ref';
 import { isPartLink } from './item-parts';
-import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
@@ -98,12 +97,14 @@ export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemR
  * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
  * listing. What it hides (asks, waits, refused starts) shows again once a newer step opens it.
  */
-function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd | null> {
+function holdingEndOn(
+  store: Pick<IWorkflowStore, 'getHoldingItemEnd'>
+): (itemId: string) => Promise<ItemEnd | null> {
   const read = new Map<string, Promise<ItemEnd | null>>();
   return itemId => {
     const end =
       read.get(itemId) ??
-      readHoldingItemEnd(store, itemId).then(held => (held && 'type' in held ? null : held));
+      store.getHoldingItemEnd(itemId).then(held => (held && 'type' in held ? null : held));
     read.set(itemId, end);
     return end;
   };
@@ -163,10 +164,10 @@ export async function askQueueItem(
 
 /**
  * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`, but for those on
- * an item whose end holds (`readHoldingItemEnd`); with `itemId`, those on that item.
+ * an item whose end holds (`getHoldingItemEnd`); with `itemId`, those on that item.
  */
 export async function openAskItems(
-  store: AskItemStore & ItemEndStore,
+  store: AskItemStore & Pick<IWorkflowStore, 'getHoldingItemEnd'>,
   itemId?: string
 ): Promise<AttentionRead<AskQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
@@ -218,7 +219,7 @@ export async function waitQueueItem(
  * meets it. With `itemId`, those on that item.
  */
 export async function overdueWaitItems(
-  store: WaitItemStore & ItemEndStore,
+  store: WaitItemStore & Pick<IWorkflowStore, 'getHoldingItemEnd'>,
   itemId?: string
 ): Promise<AttentionQueueItemWithoutRun[]> {
   const codebases: CodebaseCache = new Map();
@@ -246,9 +247,9 @@ export type StoppedItemStore = Pick<
   | 'getItemMerge'
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
+  | 'getHoldingItemEnd'
 > &
-  FailedResumeStore &
-  ItemEndStore;
+  FailedResumeStore;
 
 /**
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
@@ -332,7 +333,7 @@ async function failedStop(
 
 /**
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
- * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
+ * end holds (`getHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
  * a run that failed after the merge leaves the item done. A step that failed at launch is
  * listed by `runFailedItems` instead. With `scope`, only the stops it covers (`stoppedRunsScope`).

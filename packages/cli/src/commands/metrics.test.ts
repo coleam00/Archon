@@ -400,7 +400,6 @@ test('with --project, the item metrics a pack declares are reported over the win
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listPreparingStarts: async () => [],
-    listItemStarts: async () => [],
     listItemLinks: async () => [],
   };
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-item-metrics-')));
