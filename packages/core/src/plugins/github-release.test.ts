@@ -80,6 +80,15 @@ describe('githubRelease', () => {
     );
   });
 
+  it('names the file when the connection is refused', async () => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const { origin } = server.url;
+    await server.stop(true);
+    await expect(githubRelease('o/r', 'v1', origin).file('asset')).rejects.toThrow(
+      `${origin}/o/r/releases/download/v1/asset: `
+    );
+  });
+
   it('does not cut off a slow download that still moves', async () => {
     expect(await download({ chunks: 8, gapMs: 100, ends: true }, 500)).toBe(8);
   });

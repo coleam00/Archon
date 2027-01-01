@@ -52,13 +52,13 @@ export async function downloadReleaseFile(
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const stalled = new AbortController();
   const timer = setTimeout(() => {
-    stalled.abort(new Error(`${url} sent nothing for ${stallMs / 1000} seconds. Try again`));
+    stalled.abort(new Error(`sent nothing for ${stallMs / 1000} seconds. Try again`));
   }, stallMs);
   try {
     const response = await fetch(url, { signal: stalled.signal });
     timer.refresh();
     if (response.status === 404) return undefined;
-    if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     started?.(response.headers.get('content-length'));
     const chunks: Uint8Array[] = [];
     for await (const chunk of response.body ?? []) {
@@ -66,6 +66,9 @@ export async function downloadReleaseFile(
       chunks.push(chunk);
     }
     return new Uint8Array(Bun.concatArrayBuffers(chunks));
+  } catch (error) {
+    // A refused or dropped connection does not say which address it was.
+    throw new Error(`${url}: ${(error as Error).message}`, { cause: error });
   } finally {
     clearTimeout(timer);
   }

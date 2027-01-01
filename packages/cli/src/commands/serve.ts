@@ -182,8 +182,9 @@ async function fetchVerifiedAsset(
   if (embeddedChecksum) expectedHash = parseEmbeddedChecksum(embeddedChecksum);
   else if (phase === 'web_dist') {
     // Development binary builds without a packaged web artifact retain the remote-checksum fallback.
-    const checksums = await downloadReleaseFile(`${release}/checksums.txt`);
-    if (!checksums) throw new Error(`There is no ${release}/checksums.txt`);
+    const checksumsUrl = `${release}/checksums.txt`;
+    const checksums = await downloadReleaseFile(checksumsUrl);
+    if (!checksums) throw new Error(`There is no ${checksumsUrl}`);
     expectedHash = checksumFor(new TextDecoder().decode(checksums), asset);
   } else {
     throw new Error('Missing embedded server checksum');
