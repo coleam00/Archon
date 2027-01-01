@@ -159,7 +159,7 @@ export const runResumeStateRefusals = {
   not_continuable_here: {
     kind: 'conflict',
     meaning:
-      'This surface cannot continue the run; reason says why. Resume it on the host that runs it.',
+      'This surface cannot continue the run; reason says why. The run is unchanged. When the server answers this, resume it on the host that runs it.',
   },
 } as const satisfies Record<RunResumeStateRefusal['code'], DeclaredRefusal>;
 
@@ -243,13 +243,19 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
   }
 }
 
-/** The refusal of a surface that cannot continue run `runId`, for `reason`. */
-export function notContinuableHere(runId: string, reason: string): RunResumeStateRefusal {
+/** The refusal of `surface`, which cannot continue run `runId`, for `reason`. */
+export function notContinuableHere(
+  runId: string,
+  reason: string,
+  surface: 'server' | 'cli'
+): RunResumeStateRefusal {
   return {
     code: 'not_continuable_here',
     message:
-      `The server cannot resume run ${runId}: ${reason}. Resume it on the host that runs it ` +
-      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`,
+      surface === 'server'
+        ? `The server cannot resume run ${runId}: ${reason}. Resume it on the host that runs it ` +
+          `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`
+        : `This CLI cannot resume run ${runId}: ${reason}. The run is unchanged.`,
     final: true,
     reason,
   };

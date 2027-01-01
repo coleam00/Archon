@@ -205,17 +205,13 @@ export async function admitRunExecution(
 
 /**
  * Prepare the resumed run's AI configuration from the checkout it executes in, restoring
- * what its row recorded, then check its native credentials there. A container run's
- * credentials are checked inside its container once it is back (`provisionWorkspace`).
+ * what its row recorded, then check its stored credentials. Its native ones are checked inside
+ * its container once that is back (`provisionWorkspace`).
  */
 export async function prepareResumeAiConfiguration(
   request: OwnedRunRequest,
   admission: OwnedRunAdmission,
-  {
-    cwd,
-    codebaseId,
-    executesInContainer,
-  }: { cwd: string; codebaseId: string | undefined; executesInContainer: boolean }
+  { cwd, codebaseId }: { cwd: string; codebaseId: string | undefined }
 ): Promise<PreparedRunAiConfiguration> {
   const { host } = request;
   const prepared = await prepareRunAiConfiguration(host.deps, admission.workflow, cwd, {
@@ -224,10 +220,6 @@ export async function prepareResumeAiConfiguration(
     userId: cliUserIdOf(admission.cliUser),
     continuationRun: admission.continuationRun,
   });
-  await assertRunCredentials(
-    host.deps,
-    prepared,
-    executesInContainer ? 'pending-container' : { cwd }
-  );
+  await assertRunCredentials(host.deps, prepared, 'pending-container');
   return prepared;
 }

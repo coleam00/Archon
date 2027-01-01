@@ -101,7 +101,7 @@ export function serverContinueRun(
     if (outcome.kind === 'refused')
       return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
     if (outcome.kind === 'unavailable')
-      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason) };
+      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason, 'server') };
     log.info({ runId: run.id, workflowName: run.workflow_name }, 'workflow_run_resumed');
     const webChat = await startingWebChat(run);
     if (webChat !== undefined) {

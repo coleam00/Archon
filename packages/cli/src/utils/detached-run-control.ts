@@ -19,6 +19,17 @@ export function detachedChildEnv(ownsRun: boolean): NodeJS.ProcessEnv {
 }
 
 /**
+ * Whether this process is a run's detached owner. Reads the marker once and clears it, before
+ * any node subprocess can inherit it, and claims what `archon workflow cancel` terminates.
+ */
+export async function takeDetachedRunOwnership(): Promise<boolean> {
+  if (process.env[DETACHED_RUN_OWNER_ENV] !== '1') return false;
+  Reflect.deleteProperty(process.env, DETACHED_RUN_OWNER_ENV);
+  await claimDetachedRunProcessOwner();
+  return true;
+}
+
+/**
  * Take the process container that active cancellation will stop, before the marked owner
  * starts anything. On POSIX that is the process group the owner must already lead; on
  * Windows it is a job object the owner joins here (see `windows-run-job.ts`), after
