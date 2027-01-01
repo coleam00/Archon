@@ -46,10 +46,18 @@ export function ownerElsewhereLines(facts: ElsewhereFacts): string[] {
 
 /** What `workflow wait` on run `watchedId` ends with when it stands for such a sub-run. */
 export function waitedElsewhereText(watchedId: string | null, facts: ElsewhereFacts): string {
-  const { id } = facts.run;
+  return waitedRunText(watchedId, facts.run.id, ownerElsewhereLines(facts));
+}
+
+/** What is said of run `runId`, under a head that names it: run `watchedId` itself or its sub-run. */
+export function waitedRunText(
+  watchedId: string | null,
+  runId: string,
+  lines: readonly string[]
+): string {
   return [
-    id === watchedId ? `Run ${id}:` : `Run ${String(watchedId)} waits for sub-run ${id}:`,
-    ...ownerElsewhereLines(facts).map(line => `  ${line}`),
+    runId === watchedId ? `Run ${runId}:` : `Run ${String(watchedId)} waits for sub-run ${runId}:`,
+    ...lines.map(line => `  ${line}`),
   ].join('\n');
 }
 

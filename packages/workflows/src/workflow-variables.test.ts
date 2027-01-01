@@ -7,6 +7,7 @@ import {
   runWithPackDir,
 } from './workflow-variables';
 import { OUTPUT_REF_SOURCE, templateToken } from './output-ref';
+import { makeInputScope } from './test-utils';
 import { buildExecNodeEnvironment, EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import {
   USER_CONTROLLED_VARIABLES,
@@ -357,7 +358,7 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       undefined,
-      { inputs: { plan: 'do the thing', mode: 'fast' } }
+      { inputs: makeInputScope({ plan: 'do the thing', mode: 'fast' }) }
     );
     expect(prompt).toBe('Plan: do the thing and mode fast');
   });
@@ -372,7 +373,7 @@ describe('substituteWorkflowVariables', () => {
         'main',
         'docs/',
         undefined,
-        { inputs: { plan: 'x' } }
+        { inputs: makeInputScope({ plan: 'x' }) }
       )
     ).toThrow('$INPUTS.plan');
   });
@@ -386,7 +387,7 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       undefined,
-      { shellSafe: true, inputs: { plan: 'x' } }
+      { shellSafe: true, inputs: makeInputScope({ plan: 'x' }) }
     );
     expect(prompt).toBe('echo "$INPUTS.plan"');
   });
@@ -556,7 +557,7 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       undefined,
-      { inputs: { plan: 'plan $ARGUMENTS $$' } }
+      { inputs: makeInputScope({ plan: 'plan $ARGUMENTS $$' }) }
     );
     expect(prompt).toBe("msg $& $' $INPUTS.plan $CONTEXT | plan $ARGUMENTS $$");
   });

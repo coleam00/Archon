@@ -45,6 +45,8 @@ import { locateYamlError, numbersAsWritten, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
 import { declaredInputNames, sessionInputNames } from './workflow-inputs';
+import { undeclaredInputProblems } from './loader/input-references';
+import { nodeProblemsText } from './loader/node-problems';
 import { sessionValueError, unusedSessionInputWarnings } from './loader/session-inputs';
 
 export { parseYaml } from './loader/yaml';
@@ -60,8 +62,8 @@ export interface ParseContext {
   /**
    * The workflow is read to continue a run already admitted. Its graph is returned as
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
-   * that is not upstream, `$INPUTS.<name>` in a script) is not applied, and the run meets it
-   * at the node instead.
+   * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name) is not
+   * applied, and the run meets it at the node instead.
    */
   admittedRun?: boolean;
 }
@@ -251,8 +253,8 @@ function parseWorkflowDocument(
   );
   parseWarnings.push(...words.warnings);
   const workflow = words.workflow;
-  const contractError = workflowContractError(workflow, context, parseWarnings);
-  if (contractError !== null) return reject(contractError);
+  const refusal = workflowRefusal(workflow, context, parseWarnings);
+  if (refusal !== null) return reject(refusal.error, refusal.problems);
 
   return {
     workflow,
@@ -409,6 +411,18 @@ function runPolicies(fields: WorkflowFields): Partial<WorkflowDefinition> {
     ...(fields.deprecated !== undefined ? { deprecated: fields.deprecated } : {}),
     ...(fields.display !== undefined ? { display: fields.display } : {}),
   };
+}
+
+/** What refuses a workflow whose fields all parsed: a broken contract, else undeclared inputs. */
+function workflowRefusal(
+  workflow: WorkflowDefinition,
+  context: ParseContext,
+  parseWarnings: string[]
+): Pick<WorkflowLoadError, 'error' | 'problems'> | null {
+  const error = workflowContractError(workflow, context, parseWarnings);
+  if (error !== null) return { error };
+  const problems = context.admittedRun ? [] : undeclaredInputProblems(workflow);
+  return problems.length > 0 ? { error: nodeProblemsText(problems), problems } : null;
 }
 
 /** The first error in the contracts that span the whole workflow: exec inputs, outcome, budget. */

@@ -15,8 +15,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createCodebase } from '@archon/core/db/codebases';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { wakerStanding } from '@archon/core/workflows/wake-last-pass';
-import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { bindingRefusalText } from '@archon/workflows/attention-text';
 import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
@@ -97,9 +96,16 @@ const NOT_PREPARED = receiptWith({ status: 'pending', error: null });
 async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
   const host = {
     deps: {
-      store: { ...store, getStartReceipt: async () => admittedAs(run.id) },
+      store: {
+        getProjectIdentity: async () => null,
+        ...store,
+        getStartReceipt: async () => admittedAs(run.id),
+      },
     },
-    records: { codebases: { getCodebase: async () => null } },
+    records: {
+      codebases: { getCodebase: async () => null },
+      isolation: { findLatestByCodebaseAndWorkingPath: async () => null },
+    },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
     startId: 'request-1',
@@ -495,13 +501,14 @@ test('names the credential and the switch of a usage-limit wait as workflow get 
   );
   expect(lines).toEqual([
     'Workflow paused.',
-    ...runAttentionLines(CLI_WORKFLOW_SURFACE, run, { provider: 'claude', credential }).map(
-      line => `  ${line}`
+    expect.stringContaining(
+      "  Waiting out the claude usage or rate limit on anthropic credential 'work' at 'implement'; tries again by itself at "
     ),
+    expect.stringContaining('archon credential use --vendor anthropic'),
+    '  Retry sooner: `archon workflow resume --run run-1`',
+    '  Stop it: `archon workflow abandon --run run-1`',
     DEADLINE_LINE,
   ]);
-  expect(lines.join('\n')).toContain("anthropic credential 'work'");
-  expect(lines.join('\n')).toContain('archon credential use --vendor anthropic');
   expect(code).toBe(0);
 });
 
@@ -513,6 +520,38 @@ test.each<[string, ListEvents]>([
   expect(lines.join('\n')).toContain("at 'implement'; tries again by itself at");
   expect(lines).toContain(DEADLINE_LINE);
   expect(lines.join('\n')).not.toContain('credential use');
+  expect(code).toBe(0);
+});
+
+test('ends, and no longer says that it wakes the run, once a host gave up on it', async () => {
+  const paused = pausedRun('quota');
+  const wait = pendingDurableWait(paused);
+  if (wait === undefined) throw new Error('Missing fixture wait');
+  const { stepName: nodeId, cursor } = wait;
+  const { resumeAt, pauseId } = cursor;
+  const givenUp: WorkflowRun = {
+    ...paused,
+    metadata: {
+      ...paused.metadata,
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: new Date().toISOString(),
+        attempts: 1,
+        path: '/gone',
+        cursor: { kind: 'wait', nodeId, resumeAt, pauseId },
+      },
+    },
+  };
+  const { code, lines } = await follow([paused, paused, givenUp], failedWith({}));
+  const announced = lines.indexOf(DEADLINE_LINE);
+  expect(announced).toBeGreaterThan(0);
+  const [end, ...more] = lines.slice(announced + 1);
+  expect(more).toEqual([]);
+  expect(end).toStartWith(
+    'Run run-1:\n  Needs a look: the worktree it runs in (/gone) was removed'
+  );
+  expect(end).toContain('archon workflow restart --run run-1');
+  expect(end).not.toContain('workflow resume');
   expect(code).toBe(0);
 });
 

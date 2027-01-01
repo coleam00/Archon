@@ -9,7 +9,7 @@ import {
   OUTPUT_REF_SOURCE,
   substituteTemplate,
   templateToken,
-  type JsonValue,
+  type InputScope,
   type TemplateToken,
 } from './output-ref';
 
@@ -222,8 +222,8 @@ export interface TemplateReferences {
  *   first iteration (no prior output exists). Useful for fresh_context loops that need
  *   to reference what the previous pass produced or why it failed.
  * - $INPUTS.<name> - Named sub-run inputs (#2470), supplied by a caller's `with:` on a
- *   `workflow:` node. Resolved from `options.inputs` in the non-shell branch only; an
- *   unknown name THROWS. In a shell or script body, exec-input-references.ts owns it.
+ *   `workflow:` node. Resolved from `options.inputs` in the non-shell branch only; a
+ *   name without a value THROWS. In a shell or script body, exec-input-references.ts owns it.
  *
  * Every variable and every `options.references` grammar resolves in one scan of the
  * template: a substituted value is inserted verbatim and never read as template syntax.
@@ -239,7 +239,7 @@ export function substituteWorkflowVariables(
   options?: {
     shellSafe?: boolean;
     stateDir?: string;
-    inputs?: Record<string, JsonValue>;
+    inputs?: InputScope;
     /** Adopted run's artifact directory (#2747). Undefined = no adoption active. */
     adoptedRunDir?: string;
     /**
@@ -347,9 +347,9 @@ export function substituteWorkflowVariables(
       // $INPUTS.<name> — named sub-run inputs (#2470). Non-shell branch ONLY: a sub-run's
       // input value can derive from AI output (e.g. `with: {plan: $plan.output}`), the
       // exact user-controlled class shellSafe keeps out of shell source (#2115): a bash
-      // body's reference is rendered as an environment read by `references.before`. An
-      // unknown name THROWS (mirrors $node.output.field strictness) rather than
-      // substituting '' — a typo'd input silently emptying is worse than a load-visible error.
+      // body's reference is rendered as an environment read by `references.before`. A
+      // name without a value THROWS (mirrors $node.output.field strictness) rather than
+      // substituting ''.
       inputRefToken(options?.inputs)
     );
   }

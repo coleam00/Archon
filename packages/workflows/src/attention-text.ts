@@ -1,11 +1,9 @@
 /**
- * What a run's attention says, and what an attention queue item no run holds, or a stall,
- * says, for every surface that shows it.
- *
- * `runAttentionLines` is what a run needs and how to answer it, with commands spelled for the
- * surface passed in: the CLI's `workflow status`, `workflow get` and paused print render it. The queue-item
- * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
- * serves them so the Web UI shows the same text and the same next step.
+ * What an attention queue item no run holds, or a stall, says, for every surface that shows it,
+ * and the lines of a run its items do not hold: its operator pause and its sub-runs. What a run
+ * needs, in words, is `run-needs-text.ts`, which builds on these. The queue-item helpers are
+ * spelled for the CLI: the CLI prints them under the item's heading, and the server serves them so
+ * the Web UI shows the same text and the same next step.
  */
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
@@ -31,15 +29,8 @@ import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { endItemCommand } from './item-end-command';
 import { limitCredentialLines } from './credential-switch';
-import type { LimitFailure } from './node-record-reader';
 import { stoppedItemRef } from './attention-item-refs';
-import {
-  CLI_WORKFLOW_SURFACE,
-  spellRunCommand,
-  spellWorkflowCommand,
-  type WorkflowCommandSurface,
-} from './deps';
-import { pauseAnswerLines } from './pause-answer';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { waitAboutText } from './schemas/item-wait';
 import { fileSettingFix, fileSettingReason } from './file-setting-text';
 import {
@@ -52,9 +43,8 @@ import {
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import { mappingFaultText } from './schemas/mapping-fault';
-import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
+import type { RunAttentionInput } from './schemas/run-attention';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
@@ -70,7 +60,6 @@ import {
   withdrawCommand,
 } from './start-commands';
 import { drainCommand, retryHandOffCommand } from './trigger-commands';
-import { unreadableRunLines } from './stuck-run';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -528,90 +517,31 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
 export const stallActionsLine = (runId: string): string =>
   `end the run's stalled turns, which discards their unfinished work: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}; or keep waiting: the run is still running`;
 
-/** What a stall says: how long the node's open calls made no progress, each call, what to do. */
-export function stalledLines(item: Extract<AttentionQueueItem, { kind: 'stalled' }>): string[] {
-  const { id, node } = item.run;
+/** What a stall says under its heading: its facts, then what to do. */
+export const stalledLines = (item: StalledItem): string[] => [
+  ...stalledFactLines(item),
+  stallActionsLine(item.run.id),
+];
+
+type StalledItem = Extract<RunAttentionQueueItem, { kind: 'stalled' }>;
+
+/** How long the node's open calls made no progress, then each call. */
+export function stalledFactLines(item: StalledItem): string[] {
+  const { node } = item.run;
   return [
     `${node}: no progress on its open calls for ${formatAge(item.quietSince)} (since ${item.quietSince})`,
     ...item.calls.map(
       call =>
         `open call: ${call.name}${call.title === undefined ? '' : `: ${oneLine(call.title)}`} (running ${formatAge(call.startedAt)})`
     ),
-    stallActionsLine(id),
   ];
 }
 
-/** One line per stalled call: its step, provider and tool, and how long it ran without progress. */
-export function stalledCallLines(
-  attention: Extract<RunAttention, { kind: 'stalled_tool_calls' }>
-): string[] {
-  const seconds = (ms: number): string => `${String(Math.floor(ms / 1000))}s`;
-  return attention.calls.map(
-    call =>
-      `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${seconds(call.elapsedMs)}; no progress ${seconds(call.stalledForMs)})`
-  );
-}
-
-const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+export const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function operatorPauseLines(run: RunAttentionInput): string[] {
   const pause = operatorPause(run);
   return pause === null ? [] : [capitalize(describeOperatorPause(pause))];
-}
-
-/**
- * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps
- * are CLI-spelled on every surface: `logs` exists only in the CLI, and chat reaches `end-turn`
- * only as a tool. `blockedLines` says what a run blocked on sub-runs does, for a view that read them.
- *
- * An operator pause is read from the run because `runAttention` reports none for it. A run an
- * operator paused needs only a resume: any wait beside the pause is history. An attention
- * wait is answered by its ref, which names the pause shown, as `pauseAnswerLines` says it.
- */
-export function runAttentionLines(
-  surface: WorkflowCommandSurface,
-  run: RunAttentionInput,
-  limit?: LimitFailure,
-  blockedLines: typeof childBlockLines = childBlockLines
-): string[] {
-  if (runStopRequest(run) !== undefined) return [];
-  const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
-  const lines = operatorPauseLines(run);
-  if (run.status === 'paused' && lines.length > 0) return [...lines, `Resume: ${resume}`];
-  const attention = runAttention(run);
-  switch (attention?.kind) {
-    case undefined:
-    case 'terminal':
-      return lines;
-    case 'stalled_tool_calls':
-      return [
-        ...lines,
-        'Tool calls need attention; work remains running.',
-        ...stalledCallLines(attention),
-        `Inspect: \`${command(`logs ${run.id}`)}\``,
-        capitalize(stallActionsLine(run.id)),
-      ];
-    case 'attention':
-      return [
-        ...lines,
-        `Needs attention: ${oneLine(attention.message)}`,
-        ...pauseAnswerLines(surface, attention),
-        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
-      ];
-    case 'usage_limit':
-      return [
-        ...lines,
-        `Waiting out ${limit === undefined ? 'a provider usage or rate limit' : `the ${usageLimitName(limit)}`} at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
-        ...limitCredentialLines(limit?.credential, 'it goes again on the next wake pass'),
-        `Retry sooner: ${resume}`,
-        `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
-      ];
-    case 'blocked_on_children':
-      return [...lines, ...blockedLines(attention)];
-    case 'unreadable':
-      return [...lines, ...unreadableRunLines(surface, attention)];
-  }
 }
 
 /** An item `isHeldByRun` turned away: no run holds it. */

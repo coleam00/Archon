@@ -109,7 +109,7 @@ describe('$INPUTS.<name> in bash', () => {
     const result = await run(cwd, 'block');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: expect.stringContaining("Node 'p' (bash line 1): Unknown input '$INPUTS.v'"),
+      reason: expect.stringContaining("Node 'p' (bash line 1): Input '$INPUTS.v' is declared"),
     });
   });
 
@@ -123,13 +123,6 @@ describe('$INPUTS.<name> in bash', () => {
     );
     const result = await run(cwd, 'block');
     expect(result.trace[1]).toMatchObject({ state: 'completed', output: '$INPUTS.x' });
-  });
-
-  test('an undeclared name does not load', async () => {
-    const { errorOf } = await load(project([{ id: 'p', bash: 'echo $INPUTS.w' }], {}));
-    expect(errorOf('block')).toContain(
-      "Node 'p' (bash line 1) uses '$INPUTS.w', which the workflow does not declare. Declared inputs: 'v'."
-    );
   });
 });
 

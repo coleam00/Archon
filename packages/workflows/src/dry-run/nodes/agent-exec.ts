@@ -2,7 +2,7 @@ import { readComposedBindings, readComposedMeta } from '../../compiled-command';
 import { inputEnvVars, resolveNodeBindings } from '../../dag/references';
 import { substituteLoopBodyText } from '../../dag/loop-scope';
 import { bindTypedOutputs } from '../../typed-output-bindings';
-import { isAbsentInputForward, substituteTemplate } from '../../output-ref';
+import { isAbsentInputForward, substituteTemplate, withBoundInputs } from '../../output-ref';
 import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import {
   isAgentNode,
@@ -92,7 +92,7 @@ async function resolveNodeText(
       assertExecutableInputs(node, sourceText, nodeWith, outputs, ctx);
     }
     // The executor's whole input environment: the node's own bindings and its block's inputs.
-    inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs), ctx.inputs);
+    inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs));
     return resolveText(sourceText, ctx, outputs, node.runtime === 'sh' ? 'shell' : 'script');
   }
   // Command bindings merge over run inputs into the `$INPUTS` bag. A composed command node
@@ -101,11 +101,10 @@ async function resolveNodeText(
   const nodeWith = node.source.kind === 'command' ? node.source.with : readComposedBindings(node);
   const nodeBindings =
     nodeWith !== undefined
-      ? resolveNodeBindings(node.id, nodeWith, bindingShellContext(ctx, outputs), ctx.inputs)
+      ? resolveNodeBindings(node.id, nodeWith, bindingShellContext(ctx, outputs))
       : undefined;
-  const commandInputs =
-    nodeBindings !== undefined ? { ...(ctx.inputs ?? {}), ...nodeBindings } : undefined;
-  return resolveText(sourceText, ctx, outputs, 'prompt', '', commandInputs);
+  const inputs = withBoundInputs(ctx.inputs, nodeBindings);
+  return resolveText(sourceText, ctx, outputs, 'prompt', '', inputs);
 }
 
 function assertExecutableInputs(
@@ -160,11 +159,7 @@ async function executeLocally(
     node,
     resolvedText,
     ctx,
-    inputEnvVars(
-      { ...node, with: await boundWith(node, ctx) },
-      bindingShellContext(ctx, outputs),
-      ctx.inputs
-    ),
+    inputEnvVars({ ...node, with: await boundWith(node, ctx) }, bindingShellContext(ctx, outputs)),
     execution
   );
   if ('error' in executed) {

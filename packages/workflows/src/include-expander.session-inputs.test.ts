@@ -14,7 +14,7 @@ import { parseWorkflow } from './loader';
 import { resolveDeclaredInputs } from './workflow-inputs';
 import { readComposedBindings, readComposedMeta } from './compiled-command';
 import { inputEnvVars } from './dag/references';
-import { commandBodies } from './test-utils';
+import { commandBodies, makeInputScope } from './test-utils';
 import { createDryRunStubScaffold } from './dry-run-test-utils';
 import { isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode } from './schemas';
@@ -333,19 +333,16 @@ test('CHECK-6 CHECK-14 INTEG-1 discovers the same graph as its hand-inlined twin
     for (const node of nodes) {
       expect(Object.hasOwn(composedInputs(node) ?? {}, 'implementor')).toBe(false);
       expect(readComposedMeta(node)?.forwarded ?? []).not.toContain('implementor');
-      const env = inputEnvVars(
-        node,
-        {
-          workflowRun: { id: 'fixture', user_message: '', metadata: {} },
-          artifactsDir: '',
-          stateDir: '',
-          baseBranch: '',
-          docsDir: '',
-          nodeOutputs: new Map(),
-          loopBodyScopes: [],
-        },
-        {}
-      );
+      const env = inputEnvVars(node, {
+        workflowRun: { id: 'fixture', user_message: '' },
+        inputs: makeInputScope(),
+        artifactsDir: '',
+        stateDir: '',
+        baseBranch: '',
+        docsDir: '',
+        nodeOutputs: new Map(),
+        loopBodyScopes: [],
+      });
       expect(env.env.INPUTS_IMPLEMENTOR).toBeUndefined();
       if (isLoopGroupNode(node))
         noSessionValues(node.loop_group.nodes.filter(node => !isIncludeDirective(node)));

@@ -37,7 +37,6 @@ import {
   walkInvocation,
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
-import { resolveRunInputs } from './references';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
@@ -253,14 +252,9 @@ async function admitNode(
     }
     return replayCachedSuccess(ctx, node, priorCompletedNodes);
   }
-  const composedBoundaryDecision = checkComposedBlockBoundaries(
-    node,
-    ctx.nodeOutputs,
-    resolveRunInputs(ctx.workflowRun),
-    {
-      loopBodyScopes: ctx.loopBodyScopes,
-    }
-  );
+  const composedBoundaryDecision = checkComposedBlockBoundaries(node, ctx.nodeOutputs, ctx.inputs, {
+    loopBodyScopes: ctx.loopBodyScopes,
+  });
 
   // 0. A node the plan could not settle may still reuse its prior success once its
   // dependencies' values are known.
@@ -292,7 +286,7 @@ async function admitNode(
     const { result: conditionPasses, parsed: conditionParsed } = evaluateCondition(
       node.when,
       ctx.nodeOutputs,
-      resolveRunInputs(ctx.workflowRun),
+      ctx.inputs,
       { loopPrevOutputs: ctx.loopPrevOutputs }
     );
     if (!conditionParsed) {

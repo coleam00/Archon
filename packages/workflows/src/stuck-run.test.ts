@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { CLI_WORKFLOW_SURFACE } from './deps';
 import { ownerLostMovesText, type OwnerLostRun } from './owner-lost-text';
 import type { RunAttentionUnreadableReason } from './schemas/run-attention';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { ownerLostAnswer, unreadableAnswer, unreadableRunLines } from './stuck-run';
+import { ownerLostAnswer, unreadableAnswer } from './stuck-run';
 
 const CONTAINER = { isolation: 'container' };
 const row = (metadata: Record<string, unknown> = {}) =>
@@ -43,17 +42,12 @@ const REASONS: Record<
 };
 
 describe('an unreadable run', () => {
-  test.each(Object.entries(REASONS))('%s: its cause, its moves and the text agree', (key, want) => {
+  test.each(Object.entries(REASONS))('%s: its cause and its moves', (key, want) => {
     const reason = key as keyof typeof REASONS;
     const attention = { kind: 'unreadable', runId: 'r1', reason, detail: 'detail' } as const;
     const answer = unreadableAnswer(row(want.metadata), attention);
     expect(shown(answer)).toEqual(want.moves);
     expect(answer.cause).toBe(want.cause ?? 'detail');
-    expect(unreadableRunLines(CLI_WORKFLOW_SURFACE, attention).slice(1)).toEqual(
-      answer.moves.map(
-        ({ action, command }) => `${action === 'resume' ? 'Resume' : 'Abandon'}: \`${command}\``
-      )
-    );
   });
 
   test('in a container is resumed on its machine whatever stopped it', () => {

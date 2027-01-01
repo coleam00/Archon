@@ -8,9 +8,17 @@ import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import {
+  readRunOwnItems,
+  withAttentionClaims,
+  withObservedOwners,
+  type RunAttentionQueueItem,
+} from '@archon/workflows/attention-queue';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
 import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
 import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
@@ -188,6 +196,24 @@ async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> 
   return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
 }
 
+/**
+ * The attention items `run` itself holds, as the attention list serves them. It throws when they
+ * could not all be read: an empty list says that the run holds none.
+ */
+async function readAttentionItems(
+  { store, records }: Pick<RouteStores, 'store' | 'records'>,
+  run: WorkflowRun,
+  owner: RunOwnerObservation | null
+): Promise<RunAttentionQueueItem[]> {
+  const source = withObservedOwners(
+    attentionQueueSource(store, records.isolation),
+    new Map([[run.id, owner]])
+  );
+  const { values, degraded } = splitAttentionRead(await readRunOwnItems(source, run));
+  if (degraded.length > 0) throw new Error(`The attention items of run ${run.id} do not read`);
+  return withAttentionClaims(source, values);
+}
+
 export function registerWorkflowRunReadRoutes(
   app: OpenAPIHono,
   { store, records }: Pick<RouteStores, 'store' | 'records'>
@@ -296,6 +322,7 @@ export function registerWorkflowRunReadRoutes(
         )
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => adopter.id);
+      const owner = await observeRunOwner(store, run);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -303,7 +330,8 @@ export function registerWorkflowRunReadRoutes(
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
-          owner_observation: await observeRunOwner(store, run),
+          owner_observation: owner,
+          attention_items: await readAttentionItems({ store, records }, run, owner),
           terminal_record: terminalRecord,
           continued_from_run_id: await readContinuedFromRunId(run),
           current_item:

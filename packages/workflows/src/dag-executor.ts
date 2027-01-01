@@ -45,6 +45,8 @@ import { logWorkflowError } from './logger';
 import { safeSendMessage } from './platform-messages';
 import { isTierName, selectModelRef } from './model-validation';
 import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
+import { resolveRunInputs } from './dag/references';
+import { inputDeclaration } from './workflow-inputs';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from './dag/node-source';
@@ -649,6 +651,10 @@ async function createRunContext(
     execContext,
     runChildWorkflow,
     workflowRun,
+    inputs: {
+      values: resolveRunInputs(workflowRun) ?? {},
+      declaration: inputDeclaration(workflow),
+    },
     workflowName: workflow.name,
     workflowPack:
       workflow.pack === undefined

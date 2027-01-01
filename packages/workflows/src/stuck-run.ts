@@ -3,7 +3,7 @@
  * `owner_lost` attention item carry (`wayOutFields`), which every surface shows. The moves of a
  * lost owner are `ownerLostMoves`; those of an unreadable run are decided here, with its text.
  */
-import { CLI_WORKFLOW_SURFACE, spellRunCommand, type WorkflowCommandSurface } from './deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
 import { givenUpCause } from './given-up-attention';
 import {
   OWNER_LOST_ABANDON_WHEN,
@@ -139,20 +139,3 @@ const MOVE_LABEL: Record<RunMove['action'], string> = {
 /** One move as text, with the command that makes it. */
 export const moveLine = ({ action, command }: Pick<RunMove, 'action' | 'command'>): string =>
   `${MOVE_LABEL[action]}: \`${command}\``;
-
-/**
- * What an unreadable run says and what moves it, for a reader that holds its attention and no
- * queue item. Its attention is never a host's give-up (`givenUpAttention`), whose moves the item
- * carries: the CLI prints an item from those.
- */
-export function unreadableRunLines(
-  surface: WorkflowCommandSurface,
-  attention: UnreadableFacts & { runId: string }
-): string[] {
-  return [
-    unreadableLead(attention),
-    ...unreadableMoves(attention.reason).map(action =>
-      moveLine({ action, command: spellRunCommand(surface, action, attention.runId) })
-    ),
-  ];
-}

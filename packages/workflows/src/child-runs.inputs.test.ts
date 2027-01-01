@@ -602,31 +602,28 @@ nodes:
     expect(prompts.some(p => p.includes('ran the SLOW path'))).toBe(false);
   });
 
-  it('FAILS the node when a when: references an input the run does not carry', async () => {
+  it('FAILS the node when a when: reads a declared input that has no value', async () => {
     await writeWorkflow(
-      'child-when-unknown-input',
+      'child-when-unset-input',
       `
-name: child-when-unknown-input
-description: branches on a misspelled input
+name: child-when-unset-input
+description: branches on an input nobody gave
 inputs:
-  mode:
-    default: slow
+  mode: {}
 nodes:
   - id: gated
     prompt: "should never run"
-    when: "$INPUTS.mdoe == 'fast'"
+    when: "$INPUTS.mode == 'fast'"
 `
     );
     await writeWorkflow(
-      'parent-when-unknown-input',
+      'parent-when-unset-input',
       `
-name: parent-when-unknown-input
-description: supplies the declared input
+name: parent-when-unset-input
+description: leaves the declared input out
 nodes:
   - id: sub
-    workflow: child-when-unknown-input
-    with:
-      mode: fast
+    workflow: child-when-unset-input
 `
     );
 
@@ -638,19 +635,18 @@ nodes:
       platform,
       'conv-plat',
       cwd,
-      await discover('parent-when-unknown-input'),
+      await discover('parent-when-unset-input'),
       'goal',
       { conversationId: 'conv-db' }
     );
 
-    // Loud, not a silent skip: the typo fails the node rather than resolving to ''.
+    // Loud, not a silent skip: the node fails rather than comparing ''.
     expect(result.success).toBe(false);
     expect(prompts.some(p => p.includes('should never run'))).toBe(false);
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(sent).toContain("Unknown input '$INPUTS.mdoe'");
-    expect(sent).toContain('Did you mean $INPUTS.mode?');
+    expect(sent).toContain("'$INPUTS.mode' is declared but has no value");
   });
 
   it('reconstitutes $INPUTS from the child run row on a COLD resume (no parent in the loop)', async () => {
