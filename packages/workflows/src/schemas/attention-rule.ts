@@ -8,7 +8,7 @@ import type { SourceReceiptAcceptance } from './resource-start';
 
 /**
  * How an entry stands for the rule. `known`: it starts nothing. `waiting`: a start is owed for it.
- * `handed`: the latest start was told of it, so it waits again when that start never ran.
+ * `handed`: the latest start was told of it, so a start is owed for it while that one stands refused.
  */
 export const attentionStandingSchema = z.enum(['known', 'waiting', 'handed']);
 

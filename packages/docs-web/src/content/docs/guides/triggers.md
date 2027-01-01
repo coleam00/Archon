@@ -124,31 +124,31 @@ archon event list                         # the next and the last time of every 
 
 ### When something needs someone
 
-To start an agent when something new on a project is in `archon workflow attention`, put `attention` in place of `schedule`:
+To start an agent when a project has something new in `archon workflow attention`, replace `schedule` with `attention`:
 
 ```json
 "attention": { "minIntervalSeconds": 3600, "input": "changes" }
 ```
 
-Register it like a `clock` rule. `archon event list` shows its last start and how many entries wait.
+Register it like a `clock` rule. `archon event list` shows its last start and how many entries came since.
 
 **The gap is what the rule costs and how late it is.** `minIntervalSeconds` is the shortest time from one start to the next, and has no default. At `3600` it starts at most 24 runs a day, and a change can wait an hour, or longer while its run goes on.
 
-`input` is optional. It names a declared input that receives what changed:
+`input` is optional. It names the declared input that gets what changed:
 
 ```json
-[{ "kind": "ask", "ref": "ask:5b0c...", "project": "acme/widgets", "item": "issue-42" }]
+[{ "kind": "ask", "ref": "3dfa5f8d-...:6cf3b2be-...", "project": "acme/widgets", "item": "issue-42" }]
 ```
 
-`item` is null for an entry on no item. The workflow reads the rest with `archon workflow attention get <ref>`.
+`item` can be null. The workflow reads the rest with `archon workflow attention --ref <ref>`.
 
-- **One start takes everything new that is still open.** A refused start's changes are in the next one.
+- **One start takes everything new that is still open.** A refused start's changes are in the next one, unless you retry or withdraw it.
 - **A new or changed rule starts with what opens from then on.** An entry without a time, such as a lost owner, counts as open before.
 - **An entry counts again when it opens again** or gets a new date, as when its timer fails again.
 - **The rule does not wake itself** for what its own runs need. A run that one of them fires is not its own, so two rules can start each other, once per gap.
 - Entries about the whole install, such as `no_waker`, never count.
 - A start whose process died holds the rule until someone acts.
-- While the rule exists, its waker reads the attention list whenever attention moves.
+- Its waker reads the attention list whenever attention moves.
 - It needs the database store, and `launch.cwd` must be a registered project.
 
 ### Rules without a timer

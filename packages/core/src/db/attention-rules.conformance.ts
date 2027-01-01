@@ -20,6 +20,7 @@ import {
 } from '@archon/workflows/store-conformance';
 import { type AttentionRules, attentionRules } from '../workflows/attention-rules';
 import { placeClockFile } from '../workflows/clock-rules.test-fixture';
+import { retryRefusedStart } from '../workflows/retry-start';
 import { createWorkflowHostStore } from '../workflows/sql-host';
 import { getTriggersPath, readWatchedBindings } from '../workflows/trigger-files';
 import { ask, type Harness } from './item-asks.conformance';
@@ -40,8 +41,12 @@ interface At {
   /** What the latest start was told of. */
   told(): Promise<AttentionChange[]>;
   starts(): Promise<number>;
-  /** Prepare the rule's latest start: its run, claimed. */
-  runIt(): Promise<string>;
+  /** Prepare the rule's latest start, or that of `receiptId`: its run, claimed. */
+  runIt(receiptId?: string): Promise<string>;
+  /** Start for a new question, and refuse that start: its receipt. */
+  refuseOne(): Promise<string>;
+  /** An operator's retry of a refused start: the retry's receipt. */
+  retry(receiptId: string): Promise<string>;
   /** A run of some workflow on item `item` that ends leaving one question. */
   leaveAsk(item: string, codebaseId?: string): Promise<void>;
   otherProject: string;
@@ -86,7 +91,7 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
           if (receipt === null) throw new Error('Expected a start of the rule');
           return receipt;
         };
-        await body({
+        const at: At = {
           harness,
           otherProject,
           rules,
@@ -105,8 +110,35 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
             (await store.listStartReceipts(50)).filter(
               ({ sourceInstanceId }) => sourceInstanceId === 'look'
             ).length,
-          runIt: async () => {
-            const owned = { receiptId: (await latest()).id, bindingId: 'look', ownerId: 'owner' };
+          refuseOne: async () => {
+            await at.leaveAsk('one');
+            const [first] = (await at.look()).started;
+            if (!first) throw new Error('Expected a start');
+            const owned = { receiptId: first.receiptId, bindingId: 'look', ownerId: 'owner' };
+            await store.claimStartBindingPreparation(owned);
+            await store.failStartBindingPreparation({
+              ...owned,
+              error: 'workflow_unknown',
+              refusal: 'workflow_unknown',
+            });
+            expect((await latest()).bindings[0]?.status).toBe('rejected');
+            return first.receiptId;
+          },
+          retry: async receiptId => {
+            const retried = await retryRefusedStart(
+              host,
+              async () => ({ kind: 'not_kept' }),
+              receiptId
+            );
+            if (retried.kind !== 'retried') throw new Error(retried.message);
+            return retried.receiptId;
+          },
+          runIt: async receiptId => {
+            const owned = {
+              receiptId: receiptId ?? (await latest()).id,
+              bindingId: 'look',
+              ownerId: 'owner',
+            };
             const { launch } = resourceStartFixtures(
               CONFORMANCE_CODEBASE_ID,
               CONFORMANCE_CONVERSATION_ID
@@ -143,7 +175,8 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
               asks: [ask(`What about ${item}?`)],
             });
           },
-        });
+        };
+        await body(at);
       } finally {
         if (saved === undefined) delete process.env.ARCHON_HOME;
         else process.env.ARCHON_HOME = saved;
@@ -159,11 +192,11 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
       await leaveAsk('before');
       await db.query("UPDATE remote_agent_item_asks SET created_at = '2026-01-01 00:00:00'");
       await addRule();
-      expect(await look()).toEqual({ started: [], failures: [], news: [] });
+      // Opened after the rule was added, though no look came between.
       await leaveAsk('one');
       // Under a hold the start is recorded and waits, as any start does.
       await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
-      expect((await look()).started).toMatchObject([
+      expect((await look(later(60))).started).toMatchObject([
         { bindingId: 'look', hostId: 'clock-host', changes: 1 },
       ]);
       const changes = await told();
@@ -184,6 +217,59 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
       expect((await look()).started).toEqual([]);
       expect((await look(later(HOUR + 5))).started).toMatchObject([{ changes: 2 }]);
       expect((await told()).map(({ item }) => item)).toEqual(['two', 'three']);
+      expect(await starts()).toBe(2);
+    }
+  );
+
+  attentionRule(
+    'what opens in the gap starts one run when the gap ends, and nothing before',
+    async ({ harness: { store }, addRule, look, told, starts, runIt, leaveAsk }) => {
+      await addRule();
+      await look();
+      await leaveAsk('first');
+      await look();
+      await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
+      const five = ['a', 'b', 'c', 'd', 'e'];
+      for (const item of five) await leaveAsk(item);
+      const startedAt = Date.parse((await store.readAttentionRule('look'))?.lastStart?.at ?? '');
+      const after = (seconds: number) => look(new Date(startedAt + seconds * 1000));
+      expect((await after(HOUR / 2)).started).toEqual([]);
+      expect((await after(HOUR)).started).toMatchObject([{ changes: 5 }]);
+      expect((await told()).map(({ item }) => item).sort()).toEqual(five);
+      expect(await starts()).toBe(2);
+    }
+  );
+
+  attentionRule(
+    'an entry that closes and reopens starts the rule again',
+    async ({ harness, addRule, look, told, starts, runIt }) => {
+      const { store } = harness;
+      const pass = () => look(later(2 * HOUR));
+      await addRule();
+      await look();
+      const failed = await store.createWorkflowRun({
+        workflow_name: 'plan',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+      });
+      await store.claimPendingWorkflowRun(failed.id);
+      await store.failWorkflowRun(failed.id, 'boom');
+      expect((await look()).started).toMatchObject([{ changes: 1 }]);
+      const before = await told();
+      await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
+      expect((await pass()).started).toEqual([]);
+      // A restart hides the failure, so the list is empty; withdrawn, the failure is back.
+      const receiptId = await acceptRestart(harness, failed.id);
+      expect((await pass()).started).toEqual([]);
+      expect((await store.readAttentionRule('look'))?.entries).toEqual([]);
+      await store.withdrawStartBinding({
+        receiptId,
+        bindingId: 'restart',
+        from: 'unprepared',
+        act: { via: 'cli', by: null, byProof: null, fromRun: null },
+      });
+      expect((await pass()).started).toMatchObject([{ changes: 1 }]);
+      expect(await told()).toEqual(before);
       expect(await starts()).toBe(2);
     }
   );
@@ -285,20 +371,10 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
 
   attentionRule(
     'a refused start of the rule starts nothing, and what it was told of is told again',
-    async ({ harness: { store }, addRule, look, told, starts, leaveAsk }) => {
+    async ({ addRule, look, told, starts, leaveAsk, refuseOne }) => {
       await addRule();
       await look();
-      await leaveAsk('one');
-      const [first] = (await look()).started;
-      if (!first) throw new Error('Expected a start');
-      const owned = { receiptId: first.receiptId, bindingId: 'look', ownerId: 'owner' };
-      await store.claimStartBindingPreparation(owned);
-      await store.failStartBindingPreparation({
-        ...owned,
-        error: 'workflow_unknown',
-        refusal: 'workflow_unknown',
-      });
-      expect((await store.getStartReceipt(first.receiptId))?.bindings[0]?.status).toBe('rejected');
+      await refuseOne();
       expect((await look()).started).toEqual([]);
       await leaveAsk('two');
       expect((await look(later(HOUR + 5))).started).toMatchObject([{ changes: 2 }]);
@@ -307,6 +383,37 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
         ['ask', 'two'],
       ]);
       expect(await starts()).toBe(2);
+    }
+  );
+
+  attentionRule(
+    'a refused start that is retried is settled, though a look saw it refused',
+    async ({ harness: { store }, addRule, look, starts, runIt, refuseOne, retry }) => {
+      await addRule();
+      await look();
+      const refused = await refuseOne();
+      await look();
+      const retried = await retry(refused);
+      expect((await look(later(2 * HOUR))).started).toEqual([]);
+      await store.completeWorkflowRun(await runIt(retried), { duration_ms: 1 });
+      expect((await look(later(2 * HOUR))).started).toEqual([]);
+      expect(await starts()).toBe(2);
+    }
+  );
+
+  attentionRule(
+    'a refused start that is withdrawn is settled, though a look saw it refused',
+    async ({ harness: { store }, addRule, look, starts, refuseOne }) => {
+      await addRule();
+      await look();
+      const receiptId = await refuseOne();
+      await look();
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+      expect(
+        await store.withdrawStartBinding({ receiptId, bindingId: 'look', from: 'refused', act })
+      ).toBe(true);
+      expect((await look(later(2 * HOUR))).started).toEqual([]);
+      expect(await starts()).toBe(1);
     }
   );
 

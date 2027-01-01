@@ -33,7 +33,6 @@ const look = (memory: Memory | null, listed: OpenItem[], facts: Partial<LookFact
     since: ADDED,
     own: new Set(),
     isHeld: () => false,
-    handBack: false,
     ...facts,
   });
 const withStanding = ({ entries }: Memory, standing: string): string[] =>
@@ -84,10 +83,8 @@ test('a lost owner is new again when another execution of the run is lost', () =
   expect(waiting(look(told, [lost('second')]))).toEqual(['run:1']);
 });
 
-test('what a start that never ran was told of waits again, and a later start settles the one before', () => {
+test('a start settles what the one before was told of', () => {
   const told = started(look(look(null, []), [open('q', at(1))]));
-  const refused = look(told, [open('q', at(1)), open('r', at(2))], { handBack: true });
-  expect(waiting(refused)).toEqual(['q', 'r']);
   const next = started(look(told, [open('q', at(1)), open('r', at(2))]));
   expect(withStanding(next, 'handed')).toEqual(['r']);
   expect(withStanding(next, 'known')).toEqual(['q']);

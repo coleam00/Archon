@@ -140,7 +140,7 @@ const listedAttentionRuleSchema = z.object({
   last: z
     .object({ recordedAt: z.string(), startId: startIdSchema, receiptId: z.string() })
     .nullable(),
-  /** How many open attention entries wait for the next start, as the last look left them. */
+  /** How many open attention entries no start was told of yet, as the last look left them. */
   waiting: z.number(),
 });
 export type ListedAttentionRule = z.infer<typeof listedAttentionRuleSchema>;

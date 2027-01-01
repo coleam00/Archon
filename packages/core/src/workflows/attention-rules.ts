@@ -135,8 +135,6 @@ export interface LookFacts {
   own: ReadonlySet<OpenItem>;
   /** Whether an entry that is not listed may still be open. */
   isHeld: (entry: AttentionRuleEntry) => boolean;
-  /** The latest start never ran, so what it was told of waits again. */
-  handBack: boolean;
 }
 
 /**
@@ -147,7 +145,7 @@ export interface LookFacts {
 export function rememberedAfter(
   memory: Pick<AttentionRuleMemory, 'since' | 'entries'> | null,
   listed: readonly OpenItem[],
-  { since, own, isHeld, handBack }: LookFacts
+  { since, own, isHeld }: LookFacts
 ): Pick<AttentionRuleMemory, 'since' | 'entries'> {
   const before = memory?.entries ?? [];
   // Later, never different: two machines have files of their own with change times of their own.
@@ -159,8 +157,7 @@ export function rememberedAfter(
       const unseen = known === undefined && changed && !openedSince(entry.openedAt, since);
       return { ...entry, standing: own.has(open) || unseen ? 'known' : 'waiting' };
     }
-    const standing = known.standing === 'handed' && handBack ? 'waiting' : known.standing;
-    return { ...known, standing };
+    return known;
   });
   const unlisted = before.filter(
     entry => !listed.some(open => names(entry)(open.entry)) && isHeld(entry)
@@ -309,13 +306,15 @@ async function lookAt(
     isHeld: entry =>
       isHeldOpen(entry, list) ||
       (entry.host !== undefined && entry.host !== currentProcessOwner.host),
-    handBack: latest === 'never_ran',
   });
   // Saved apart from the start, so what waits is kept whatever becomes of it.
   const revision = await remember(rule.sourceInstanceId, memory, after, store);
-  const waiting = listed.filter(({ entry }) =>
-    after.entries.some(known => names(entry)(known) && known.standing === 'waiting')
+  // What a start that never ran was told of waits too, but is not stored so: a retry or a
+  // withdrawal of that start still settles it.
+  const owed = after.entries.filter(
+    ({ standing }) => standing === 'waiting' || (standing === 'handed' && latest === 'never_ran')
   );
+  const waiting = listed.filter(({ entry }) => owed.some(names(entry)));
   if (waiting.length === 0 || latest === 'at_work') return {};
   const gapMs = rule.attention.minIntervalSeconds * 1000;
   const gapEnds = lastStart === null ? 0 : Date.parse(lastStart.at) + gapMs;
