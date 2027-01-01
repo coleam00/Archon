@@ -53,7 +53,7 @@ export const workflowHelp: HelpGroup = {
           description:
             'The checkout root whose .archon/workflows the workflow, its commands and scripts\nare read from (default: the current directory)',
         },
-        ...inputFlagRows(operatorDeclarations.runStart.cli),
+        ...inputFlagRows('runStart'),
         OPERATION_FLAG_ROWS['data-file'],
       ],
     },

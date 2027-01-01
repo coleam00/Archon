@@ -14,7 +14,6 @@ export const triggerDeclarations = declareOperations({
           kind: 'string',
           value: '<stopped-ref>',
           required: true,
-          description: 'The stopped item whose hand-off is incomplete, as attention names it',
         },
       },
     },

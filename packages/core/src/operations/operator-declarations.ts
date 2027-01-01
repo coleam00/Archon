@@ -1,6 +1,7 @@
 /**
  * What each operator operation is, as plain data: its resource and action, who may use it,
- * its CLI address (with the help of its input flags) and its HTTP method and text. Its name,
+ * its CLI address and its HTTP method and text. What each input means is not here: the
+ * operation's input schema describes it, for every surface. Its name,
  * route, OpenAPI type names and default CLI command are derived from the resource and action
  * (`declareOperations`), and a declaration that states one does not compile. The operator
  * table (`./operator-operations`) joins every declaration here to its implementation, and the
@@ -11,8 +12,9 @@
  * here, in the order the CLI help and the OpenAPI document list them. A new resource gets its
  * own file and one argument here.
  *
- * The CLI reads this module at startup, to parse, route and print help, before it knows
- * whether any operation is selected; the implementations load only when one is. So this
+ * The CLI reads this module at startup, to parse and route, before it knows whether any
+ * operation is selected; the implementations load only when one is, or when help prints the
+ * inputs of one. So this
  * module, its family files and `./operation-names` import nothing at runtime:
  * `check:cli-import-boundary` allows them on the CLI's startup graph and proves they stay
  * alone there.

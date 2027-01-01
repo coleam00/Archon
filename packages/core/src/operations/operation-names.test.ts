@@ -84,7 +84,7 @@ test('a declaration states no derived name, and is keyed by its own', () => {
       cli: {
         input: {
           // @ts-expect-error an input key is camelCase; its flag is derived from it.
-          'inside-home': { kind: 'boolean', description: 'Allow a directory inside the home' },
+          'inside-home': { kind: 'boolean' },
         },
       },
       http,

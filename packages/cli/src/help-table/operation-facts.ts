@@ -1,9 +1,10 @@
 /**
- * What the help of one operator command says from the operator table: who may use the
- * operation, what it deletes, how it can refuse and what it returns.
+ * What help says from the operator table: the text of each input flag, from the operation's
+ * schema, and in the help of one operator command who may use the operation, what it deletes,
+ * how it can refuse and what it returns.
  *
  * The one help module that imports the table, which loads every operation's implementation.
- * Only `printHelpFor` loads it, for a help request about such a command.
+ * Only `routes/context.ts` loads it, when the help or usage it prints needs one of the two.
  */
 import {
   type AnyOperation,
@@ -11,13 +12,20 @@ import {
   PERMISSION_PHRASES,
 } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { inputDescription } from '@archon/core/orchestrator/operation-tools';
 import { z } from 'zod';
 import { formatSpecLine, type HelpOperation, type HelpSection } from '../help';
 import { callerRefusalRows } from './command-refusals';
+import type { OperationInput } from './types';
 
 /** Why a permission that names other people does not stop the reader at a terminal. */
 const CLI_CALLER =
   'The CLI acts as the operator, who may; in a chat turn it acts as the user who sent the message.';
+
+/** What an operation's input means, as its schema describes it for every surface. */
+export function inputText({ operation, key }: OperationInput): string {
+  return inputDescription(operatorOperations[operation], key);
+}
 
 /** The sections of one operation, each titled with the mode that runs it. */
 export function operationFacts({ name, mode }: HelpOperation): HelpSection[] {

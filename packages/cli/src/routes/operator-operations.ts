@@ -2,8 +2,9 @@
  * How the CLI reaches each operation it serves: from the CLI address in its declaration, the
  * words that name its command, the flag that selects it when its command also has another
  * mode, and the flags that carry its input. The CLI's argument parser, its dispatch, its
- * project gate, its flag check and its help read only declarations, which are plain data, so
- * routing loads no operation; an operation's implementation loads when it runs.
+ * project gate and its flag check read only declarations, which are plain data, so routing
+ * loads no operation; an operation's implementation loads when it runs, or when help prints
+ * what its schema says of its inputs.
  */
 import type {
   CliAddress,
@@ -101,6 +102,11 @@ export function inputFlagSpec(key: string, input: CliInputFlag): string {
   return 'value' in input ? `--${flag} ${input.value}` : `--${flag}`;
 }
 
+/** Whether a call may give the flag of `input` more than once. */
+export function isRepeatable(input: CliInputFlag): boolean {
+  return input.kind === 'strings' || input.kind === 'pairs';
+}
+
 /** How a call gives the input `key`: by the word after the command, or by its flag. */
 function inputSpec(cli: CliAddress, key: string, input: CliInputFlag): string {
   return key === cli.word && 'value' in input ? input.value : inputFlagSpec(key, input);
@@ -148,8 +154,6 @@ export function missingFlags(
  * call that leaves one out.
  */
 export function operationSpec(cli: CliAddress): string {
-  const repeatable = (input: CliInputFlag): boolean =>
-    input.kind === 'strings' || input.kind === 'pairs';
   return [
     ...cli.command,
     ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
@@ -158,7 +162,7 @@ export function operationSpec(cli: CliAddress): string {
       const shown = input.required || key === cli.selectedBy ? spec : `[${spec}]`;
       const files =
         input.files !== undefined ? [`[--${input.files.flag} ${input.files.value}]...`] : [];
-      return [repeatable(input) ? `${shown}...` : shown, ...files];
+      return [isRepeatable(input) ? `${shown}...` : shown, ...files];
     }),
     ...Object.keys(cli.switches ?? {}).map(flag => `[--${flag}]`),
     ...takenOperationFlags(cli).map(flag => `[--${flag} ${OPERATION_FLAG_VALUES[flag]}]`),

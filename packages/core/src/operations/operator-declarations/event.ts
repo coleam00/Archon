@@ -12,7 +12,6 @@ export const eventDeclarations = declareOperations({
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description: "Only this project's bindings, by project id, project name or project key",
         },
       },
       noProjectScope: 'the event list: it names its project with --project.',

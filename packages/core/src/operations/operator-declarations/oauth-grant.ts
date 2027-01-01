@@ -29,13 +29,11 @@ export const oauthGrantDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<client-id>',
-          description: 'The client id of the grant, as the grant list shows it',
         },
         userId: {
           kind: 'string',
           required: true,
           value: '<user-id>',
-          description: 'The user id of the grant, as the grant list shows it',
         },
       },
     },

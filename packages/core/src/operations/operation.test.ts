@@ -44,7 +44,6 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
           kind: 'string',
           required: true,
           value: '<value>',
-          description: 'The value to echo',
         },
       },
     },
@@ -105,9 +104,9 @@ test('a union input takes a flag from any of its variants, and no flag from none
       cli: {
         ...declaration('both').cli,
         input: {
-          value: { kind: 'string', value: '<value>', description: 'A value' },
-          other: { kind: 'string', value: '<other>', description: 'Another value' },
-          every: { kind: 'boolean', description: 'Every one' },
+          value: { kind: 'string', value: '<value>' },
+          other: { kind: 'string', value: '<other>' },
+          every: { kind: 'boolean' },
         },
       },
     },
@@ -119,9 +118,9 @@ test('a union input takes a flag from any of its variants, and no flag from none
       cli: {
         ...declaration('stray').cli,
         input: {
-          value: { kind: 'string', value: '<value>', description: 'A value' },
+          value: { kind: 'string', value: '<value>' },
           // @ts-expect-error `stray` is a key of neither variant.
-          stray: { kind: 'string', value: '<stray>', description: 'In no variant' },
+          stray: { kind: 'string', value: '<stray>' },
         },
       },
     },
@@ -140,7 +139,7 @@ test('a flag is marked required exactly when every variant of the input requires
       cli: {
         command: ['test', 'echo'],
         // @ts-expect-error `value` is required by the input, so its flag must say so.
-        input: { value: { kind: 'string', value: '<value>', description: 'A value' } },
+        input: { value: { kind: 'string', value: '<value>' } },
       },
     },
     { input, result, refusals, run }

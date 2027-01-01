@@ -1,4 +1,5 @@
 /** The shapes of the help tables `help.ts` renders. */
+import type { OperatorOperationName } from '@archon/core/operations/operator-declarations';
 
 export interface FlagOwner {
   command: string;
@@ -13,6 +14,27 @@ export interface FlagHelp {
   // entry owns them; empty means "global".
   owners?: FlagOwner[];
 }
+
+/** One input of an operator operation. */
+export interface OperationInput {
+  operation: OperatorOperationName;
+  key: string;
+}
+
+/**
+ * The row of an operation's input flag. Its text is the input's description on the operation's
+ * schema, which only a module too heavy for startup reads, then `note`, what holds on the CLI
+ * alone. `help.ts` makes a `FlagHelp` of it when it renders.
+ */
+export interface InputFlagHelp {
+  spec: string;
+  input: OperationInput;
+  note?: string;
+  owners?: FlagOwner[];
+}
+
+/** A row of an Options block before its text is read. */
+export type OptionRow = FlagHelp | InputFlagHelp;
 
 export interface ExampleHelp {
   text: string;
@@ -49,7 +71,7 @@ export interface CommandHelp extends HelpEntryText {
   /** What it deletes or replaces, shown in its own help only; absent when it does neither. */
   deletes?: string;
   // Flags shown only in the matching command or subcommand Options block.
-  scopedFlags?: readonly FlagHelp[];
+  scopedFlags?: readonly OptionRow[];
   // The structured request this entry reads, shown only when it is the one entry selected.
   request?: HelpRequest;
 }

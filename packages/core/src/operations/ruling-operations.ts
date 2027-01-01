@@ -179,7 +179,10 @@ const operation = operationOver<RulingDeps>();
 const rulingRecord = operation(operatorDeclarations.rulingRecord, {
   input: itemTargetSchema.extend({
     // The store refuses blank text too; here it is the caller's input_invalid.
-    text: z.string().refine(text => text.trim() !== '', 'A ruling needs text.'),
+    text: z
+      .string()
+      .refine(text => text.trim() !== '', 'A ruling needs text.')
+      .describe("The decision, as the stages that read the item's answers will see it"),
   }),
   result: rulingResultSchema,
   refusals: { set: rulingRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
@@ -199,7 +202,9 @@ const rulingRecord = operation(operatorDeclarations.rulingRecord, {
 
 /** Withdraw a ruling by its id; its record stays and says so. */
 const rulingWithdraw = operation(operatorDeclarations.rulingWithdraw, {
-  input: z.strictObject({ ruling: z.string().min(1) }),
+  input: z.strictObject({
+    ruling: z.string().min(1).describe('The ruling to withdraw, by its id'),
+  }),
   result: rulingResultSchema,
   refusals: { set: rulingWithdrawRefusals, codes: ['unknown_ruling', 'already_withdrawn'] },
   run: async (deps, input, actor, via) => {

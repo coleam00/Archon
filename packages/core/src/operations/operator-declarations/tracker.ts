@@ -15,7 +15,6 @@ export const trackerDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<key>',
-          description: 'The tracked project, as the itemTracker config names it',
         },
       },
     },

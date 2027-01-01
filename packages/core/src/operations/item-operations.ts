@@ -73,7 +73,9 @@ const itemRefSchema = z.object({ projectKey: z.string(), key: z.string() });
 const operation = operationOver<ItemDeps>();
 
 const itemTitleSet = operation(operatorDeclarations.itemTitleSet, {
-  input: itemTargetSchema.extend({ title: itemTitleSchema }),
+  input: itemTargetSchema.extend({
+    title: itemTitleSchema.describe('What the item is called; setting it again replaces it'),
+  }),
   result: z.object({ item: workflowItemSchema }),
   refusals: { set: itemRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input) => {

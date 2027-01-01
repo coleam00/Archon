@@ -9,12 +9,10 @@ const HOLD_TARGET = {
   project: {
     kind: 'string',
     value: '<id|name|key>',
-    description: 'The registered project, by project id, project name or project key',
   },
   item: {
     kind: 'string',
     value: '<key>',
-    description: 'With --project: the item in it, and the items part_of it',
   },
 } as const;
 /**
@@ -24,7 +22,6 @@ const HOLD_TARGET = {
 const HOLD_INSTALL = {
   install: {
     kind: 'boolean',
-    description: 'The whole install, every new run on it, instead of a --project',
   },
 } as const;
 /** What an allow or withdrawal does once it lets starts through, as its summary says it. */
@@ -35,18 +32,14 @@ const HOLD_UNTIL = {
   untilItem: {
     kind: 'string',
     value: '<key>',
-    description:
-      'With --project and --item: hold the item only until this item of the same project has landed, then start what it kept. Archon must already know the item: something is recorded on it, such as a title',
   },
   untilPullRequest: {
     kind: 'string',
     value: '<url>',
-    description:
-      'With --project and --item: hold the item only until the pull request at this URL has merged, whoever merges it, then start what it kept. It need not belong to an item or to the project',
   },
 } as const;
 const HOLD_REASON = {
-  reason: { kind: 'string', value: '<text>', description: 'Why, shown wherever the hold is read' },
+  reason: { kind: 'string', value: '<text>' },
 } as const;
 
 export const holdDeclarations = declareOperations({
@@ -103,14 +96,10 @@ export const holdDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            'The ended run the engine held because its commands were not confirmed stopped; withdraw once you have stopped them',
         },
         setId: {
           kind: 'string',
           value: '<id>',
-          description:
-            'Withdraw only the hold whose setId, as `hold list` shows it, is this one; a hold set with --until-item or --until-pull-request is withdrawn only this way',
         },
       },
       noProjectScope: HOLD_SCOPE,

@@ -64,12 +64,19 @@ async function checkoutOf(
 /** Anyone may check a project's workflows. */
 const workflowValidate = operationOver<WorkflowCheckDeps>()(operatorDeclarations.workflowValidate, {
   input: z.strictObject({
-    project: z.string().min(1),
-    workflow: z.string().min(1).optional(),
+    project: z.string().min(1).describe('The registered project to check, by id, name or key'),
+    workflow: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("The one workflow to check; without it, the project's and the Archon home's own"),
     checkout: z
       .string()
       .refine(path => isAbsolute(path), { message: 'must be an absolute path' })
-      .optional(),
+      .optional()
+      .describe(
+        'The checkout of the project to check, such as a worktree, by its absolute path; without it, the registered one'
+      ),
   }),
   result: workflowCheckReportSchema,
   refusals: {

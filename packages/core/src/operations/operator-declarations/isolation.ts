@@ -33,8 +33,6 @@ export const isolationDeclarations = declareOperations({
           kind: 'integer',
           required: true,
           value: '<n>',
-          description:
-            'Remove worktrees inactive for <n> days or more, and containers created that long ago',
         },
       },
       selectedBy: 'days',
@@ -65,12 +63,9 @@ export const isolationDeclarations = declareOperations({
       input: {
         includeClosed: {
           kind: 'boolean',
-          description: 'Also remove worktrees covered by closed PRs',
         },
         releaseGone: {
           kind: 'boolean',
-          description:
-            "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
         },
       },
       noProjectScope: INSTALL_SCOPE,
@@ -96,13 +91,9 @@ export const isolationDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<name>',
-          description:
-            'The branch whose worktree and local branch to remove; its remote branch is kept',
         },
         force: {
           kind: 'boolean',
-          description:
-            'Remove even when the completion checks or a holder refuse it (uncommitted work, a run,\nan open PR, unpushed or unique commits); ownership checks still apply',
         },
       },
       noProjectScope: "this command: it finds the branch among every project's worktrees.",

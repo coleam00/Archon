@@ -307,10 +307,16 @@ const operation = operationOver<ItemOrderDeps>();
 
 const itemOrder = operation(operatorDeclarations.itemOrder, {
   input: z.strictObject({
-    url: z.string().trim().min(1),
-    priority: z.boolean().optional(),
-    /** Values for the further inputs the binding accepts with an order. */
-    inputs: z.record(z.string(), z.string()).optional(),
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("The issue's or pull request's web URL; it names the project and the item"),
+    priority: z.boolean().optional().describe('Give the item priority with the order'),
+    inputs: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe('Values for the further inputs the order binding accepts, by name'),
   }),
   result: z.object({
     receiptId: z.string(),

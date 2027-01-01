@@ -16,7 +16,7 @@ import {
 } from './run-authorization';
 import {
   resolveRunTarget,
-  runTargetByRunSchema,
+  runTargetByRun,
   runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
@@ -70,7 +70,9 @@ const operation = operationOver<RunReleaseContainerDeps>();
 
 /** Retry the removal of an ended run's managed container that its teardown left behind. */
 const runReleaseContainer = operation(operatorDeclarations.runReleaseContainer, {
-  input: runTargetByRunSchema,
+  input: runTargetByRun(
+    'The ended run whose managed container to remove again, by its full id, as attention lists it'
+  ),
   result: z.object({
     /** The run whose container was removed, and the container's environment. */
     runId: z.string(),

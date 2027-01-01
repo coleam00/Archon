@@ -45,7 +45,11 @@ const operation = operationOver<OperatorTokenDeps>();
 
 const operatorTokenCreate = operation(operatorDeclarations.operatorTokenCreate, {
   // The rule every declared name is held to, so a token's name records as `--as` does.
-  input: z.strictObject({ name: declaredAnswererNameSchema }),
+  input: z.strictObject({
+    name: declaredAnswererNameSchema.describe(
+      'The name every write made with the token records, 1 to 64 characters'
+    ),
+  }),
   result: z.object({
     token: operatorTokenSchema.extend({
       /** The token itself: in this answer only, never stored or shown again. */
@@ -70,7 +74,9 @@ const operatorTokenList = operation(operatorDeclarations.operatorTokenList, {
 });
 
 const operatorTokenRevoke = operation(operatorDeclarations.operatorTokenRevoke, {
-  input: z.strictObject({ id: z.uuid() }),
+  input: z.strictObject({
+    id: z.uuid().describe('The id of the token to revoke, as the token list shows it'),
+  }),
   result: z.object({ id: z.string() }),
   refusals: { set: operatorTokenRefusals, codes: ['unknown_token'] },
   run: async (deps, { id }) =>

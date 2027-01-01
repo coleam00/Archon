@@ -1,6 +1,6 @@
 /** The `attention` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { REF_SCOPE } from './scopes';
+import { CWD_PROJECT_ON_CLI, REF_SCOPE } from './scopes';
 
 export const attentionDeclarations = declareOperations({
   attentionGet: {
@@ -15,8 +15,6 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description:
-            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused once it closed or moved',
         },
       },
       selectedBy: 'ref',
@@ -40,30 +38,27 @@ export const attentionDeclarations = declareOperations({
         description:
           'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; --timeout bounds the wait',
       },
-      // Help shows one row per flag for the whole command, so `--after`, `--project`, `--all`
-      // and `--label` describe the list and `--watch` modes too.
+      // Help shows these rows for the list and `--watch` modes too, which read the same flags.
       input: {
         after: {
           kind: 'string',
           value: '<cursor>',
-          description:
-            'With --wait: the cursor the last batch printed; without it the current set, at once\nWith --watch --protocol: replay readable events after a cursor; gaps may remain',
+          onCli:
+            'On the CLI it goes with --wait, or with --watch --protocol, which replays the readable events after it; gaps may remain',
         },
         timeout: {
           kind: 'integer',
           value: '<seconds>',
-          description: 'With --wait --after: how long to wait, at most 240 (the default)',
         },
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description: 'Scope to another project',
+          onCli: CWD_PROJECT_ON_CLI,
         },
-        all: { kind: 'boolean', description: 'The whole install' },
+        all: { kind: 'boolean' },
         label: {
           kind: 'pairs',
           value: '<k=v>',
-          description: 'Exact label match; repeat to require several',
         },
       },
       noProjectScope:
@@ -92,22 +87,17 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description: 'The attention item to answer, by the ref the attention queue lists',
         },
         choose: {
           kind: 'strings',
           value: '<id>',
-          description:
-            'A choice the item accepts: a declared option; repeat for a multi_select (omit for a message form)',
         },
         recommended: {
           kind: 'boolean',
-          description: 'In place of --choose: the option the item recommends',
         },
         text: {
           kind: 'string',
           value: '<text>',
-          description: 'Free text recorded with the answer',
         },
       },
       noProjectScope: REF_SCOPE,
@@ -132,7 +122,6 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description: 'The ask, or wait:<run-id> for the open waits of a completed run',
         },
       },
       noProjectScope: REF_SCOPE,
@@ -157,13 +146,10 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description:
-            'The attention item to claim, by the ref the attention queue lists; claiming again as\nthe holder renews the lease from now',
         },
         minutes: {
           kind: 'integer',
           value: '<minutes>',
-          description: 'How long the claim holds, 1 to 120 (default 15)',
         },
       },
       noProjectScope: REF_SCOPE,
@@ -188,8 +174,6 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description:
-            'The attention item whose claim to let go, by the ref the attention queue lists',
         },
       },
       noProjectScope: REF_SCOPE,
@@ -213,10 +197,9 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description: 'The attention wait to label, by the ref the attention queue lists',
         },
-        set: { kind: 'pairs', value: '<k=v>', description: 'Set a label; repeatable' },
-        unset: { kind: 'strings', value: '<k>', description: 'Remove a label; repeatable' },
+        set: { kind: 'pairs', value: '<k=v>' },
+        unset: { kind: 'strings', value: '<k>' },
       },
       noProjectScope: REF_SCOPE,
     },

@@ -171,37 +171,81 @@ export function choosesCheckout(
 
 export const runStartInputSchema = z
   .strictObject({
-    workflow: z.string().min(1),
-    project: z.string().min(1),
-    item: itemKeySchema.optional(),
-    message: z.string().optional(),
-    /** Values for the workflow's declared inputs; a file's input is sent as its content. */
+    workflow: z.string().min(1).describe('The workflow to start, by name'),
+    project: z.string().min(1).describe('The project to start it in, by id, name or key'),
+    item: itemKeySchema.optional().describe('The item the run is on, by its key'),
+    message: z.string().optional().describe("The run's message, its $ARGUMENTS"),
     inputs: z
       .record(z.string(), jsonValueSchema)
       .superRefine(checked(inputs => assertInputNames(Object.keys(inputs))))
-      .optional(),
-    /** A sparse run config layer, as a `--config` file would hold it. */
+      .optional()
+      .describe("Values for the workflow's declared inputs, by name"),
     config: z
       .record(z.string(), z.unknown())
       .superRefine(checked(raw => parseWorkflowRunConfig(raw, INLINE_RUN_CONFIG_SOURCE)))
-      .optional(),
-    configFromRun: z.string().min(1).optional(),
-    /** Tier or `@alias` rebindings, `name: model`. */
+      .optional()
+      .describe('A run config layer for this run: only the settings it changes'),
+    configFromRun: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Run on the config the run with this id, or id prefix, started with'),
     model: z
       .record(z.string(), z.string())
       .superRefine(checked(model => parseRunModelAssignments(modelAssignments(model))))
-      .optional(),
-    branch: z.string().min(1).optional(),
-    from: z.string().min(1).optional(),
-    base: z.string().min(1).optional(),
-    noWorktree: z.boolean().optional(),
-    /** Run a folder project in a container (true) or on the host (false), over its config. */
-    container: z.boolean().optional(),
-    adopt: z.string().min(1).optional(),
-    supersedes: z.string().min(1).optional(),
-    conversation: z.string().min(1).optional(),
-    /** Work on this pull request's head, in a worktree of its own detached at that commit. */
-    pullRequest: checkoutPrSchema.optional(),
+      .optional()
+      .describe('Tiers or @aliases to rebind for this run, each to a model as provider/model'),
+    branch: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Work in a worktree on this branch, reusing its checkout when one exists'),
+    from: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Cut the run's worktree from this branch or commit"),
+    base: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Cut the run's worktree from, and read its workflows and pack settings on, this base branch"
+      ),
+    noWorktree: z
+      .boolean()
+      .optional()
+      .describe("Run in the project's checkout, without a worktree"),
+    container: z
+      .boolean()
+      .optional()
+      .describe(
+        'Run a folder project in a container; false runs it on the host, whatever its config says'
+      ),
+    adopt: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Continue an ended run's checkout, by id or id prefix in the project"),
+    supersedes: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Record the run as replacing an ended run, by id or id prefix; for the same workflow it takes over that run's inputs, except those read from the item, which are read again, and each input you give replaces that one"
+      ),
+    conversation: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "An Archon conversation, by record id, that records the run's messages, and its result card on a hosted chat platform (streaming live when a server drains it); one you cannot reach is refused"
+      ),
+    pullRequest: checkoutPrSchema
+      .optional()
+      .describe(
+        "Work on this pull request's head, in a worktree of its own detached at that commit"
+      ),
   })
   .superRefine((input, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });

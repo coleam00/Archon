@@ -52,6 +52,7 @@ import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 import { stoppingRunRefusal } from './workflow/answer-admission';
 import { attentionFeedRead, feedSelectionSchema, type AttentionFeedDeps } from './attention-feed';
+import { listScopeInput } from './listed-projects';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -241,7 +242,9 @@ export function itemMoved(ref: string, movedTo: string) {
 }
 
 export const getAttentionItemInputSchema = z.strictObject({
-  ref: refSchema.describe('The open attention item to read, by the ref the attention queue lists'),
+  ref: refSchema.describe(
+    'The open attention item to read, by the ref the attention queue lists; refused once it closed or moved'
+  ),
 });
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
@@ -270,18 +273,18 @@ const attentionGet = operation(operatorDeclarations.attentionGet, {
 
 export const answerAttentionItemInputSchema = z
   .strictObject({
-    ref: refSchema,
+    ref: refSchema.describe('The attention item to answer, by the ref the attention queue lists'),
     choose: z
       .array(z.string().min(1))
       .optional()
       .describe(
-        'The option ids to choose: one, or several at a multi_select item; omit for a message form'
+        'The options to choose, by id: one, or several at a multi_select item; omit for a message form'
       ),
     recommended: z
       .literal(true)
       .optional()
       .describe('Accept the option the item recommends, instead of choose'),
-    text: z.string().optional(),
+    text: z.string().optional().describe('Free text recorded with the answer'),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
     message: 'Use choose or recommended, not both',
@@ -531,6 +534,9 @@ const attentionWithdraw = operation(operatorDeclarations.attentionWithdraw, {
   },
 });
 
+const labelledRef = refSchema.describe(
+  'The attention wait to label, by the ref the attention queue lists'
+);
 const LABEL_KEYS_NEEDED = 'A label write needs at least one key to set or unset';
 const labelsToSet = attentionLabelsSchema.describe(
   'The labels to set, each replacing any value its key had'
@@ -540,8 +546,8 @@ const labelsToUnset = z.array(attentionLabelKeySchema).describe('The label keys 
 export const labelAttentionItemInputSchema = z
   .union(
     [
-      z.strictObject({ ref: refSchema, set: labelsToSet, unset: labelsToUnset.optional() }),
-      z.strictObject({ ref: refSchema, unset: labelsToUnset, set: labelsToSet.optional() }),
+      z.strictObject({ ref: labelledRef, set: labelsToSet, unset: labelsToUnset.optional() }),
+      z.strictObject({ ref: labelledRef, unset: labelsToUnset, set: labelsToSet.optional() }),
     ],
     { error: LABEL_KEYS_NEEDED }
   )
@@ -666,8 +672,7 @@ export const attentionFeedInputSchema = z
       .describe(
         `With after: how many seconds to wait for a change, at most ${FEED_MAX_WAIT_SECONDS} (the default)`
       ),
-    project: feedSelectionSchema.shape.project,
-    all: z.literal(true).optional().describe('The whole install'),
+    ...listScopeInput,
     label: feedSelectionSchema.shape.label,
   })
   .refine(input => !(input.project !== undefined && input.all === true), {

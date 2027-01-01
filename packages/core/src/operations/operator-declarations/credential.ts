@@ -22,22 +22,17 @@ export const credentialDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<vendor>',
-          description: 'The AI vendor, such as anthropic or openai',
         },
         name: {
           kind: 'string',
           value: '<name>',
-          description: 'The stored credential the scope spends for the vendor',
         },
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description:
-            "The registered project whose default this is; without it, the install's.\nA project's default never falls back to the install's",
         },
         clear: {
           kind: 'boolean',
-          description: 'Clear the default instead of setting one',
         },
       },
       noProjectScope: CREDENTIAL_SCOPE,

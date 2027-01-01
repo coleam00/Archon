@@ -27,8 +27,8 @@ import {
 } from './run-authorization';
 import {
   resolveRunTarget,
-  runTargetByItemSchema,
-  runTargetByRunSchema,
+  runTargetByItem,
+  runTargetByRun,
   runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
@@ -95,8 +95,12 @@ const stalls = endTurnRequestSchema.shape.stalls
 
 export const runEndTurnInputSchema = z.union(
   [
-    runTargetByRunSchema.extend({ stalls }),
-    runTargetByItemSchema.omit({ all: true }).extend({ stalls }),
+    runTargetByRun(
+      'The running run whose stalled turns to end, by its full id; the run keeps running'
+    ).extend({ stalls }),
+    runTargetByItem('Instead of run: the item whose running run has a stalled turn').extend({
+      stalls,
+    }),
   ],
   { error: 'Name one run with run, or one item with project and item.' }
 );

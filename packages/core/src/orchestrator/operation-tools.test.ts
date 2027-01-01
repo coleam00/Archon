@@ -5,7 +5,7 @@ import { modelMayCall } from '../operations/model-surfaces';
 import { operationNames } from '../operations/operation';
 import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
 import { UserLookupFailedError } from '../operations/run-authorization';
-import { invokeOperationTool, operationTools } from './operation-tools';
+import { invokeOperationTool, operationTools, toolInputSchema } from './operation-tools';
 import { CLI_TEXT } from './operation-tools.test-fixture';
 
 const operator = { kind: 'operator' } as const;
@@ -59,6 +59,18 @@ describe('operationTools', () => {
     expect(described('runRestart')).toContain(
       'Refused unless the caller started the run or its role is operator or admin.'
     );
+  });
+
+  test('every input of every operator operation has a description, also where no model may call it', () => {
+    const undescribed = operationNames(operatorOperations).flatMap(name => {
+      const { properties = {} } = toolInputSchema(operatorOperations[name]) as {
+        properties?: Record<string, { description?: string }>;
+      };
+      return Object.entries(properties).flatMap(([key, { description }]) =>
+        description ? [] : [`${name}.${key}`]
+      );
+    });
+    expect(undescribed).toEqual([]);
   });
 
   test('no tool or input description is CLI text: no flag, placeholder, exit code or command', () => {

@@ -14,23 +14,18 @@ export const nodeSessionDeclarations = declareOperations({
         workflow: {
           kind: 'string',
           value: '<name>',
-          description: 'The workflow whose persisted per-node sessions to delete',
           required: true,
         },
         scope: {
           kind: 'string',
           value: '<key>',
-          description:
-            'The one scope to delete them in: a conversation id, or item:<item-id> for a\ncontext: same node',
         },
         allScopes: {
           kind: 'boolean',
-          description: 'In place of --scope: delete them in every scope',
         },
         node: {
           kind: 'string',
           value: '<id>',
-          description: 'Only the sessions of this node',
         },
       },
     },

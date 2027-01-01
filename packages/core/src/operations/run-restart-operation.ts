@@ -38,8 +38,8 @@ import {
 import type { WorkflowOperations } from './workflow-operations';
 import {
   resolveRunTarget,
-  runTargetByItemSchema,
-  runTargetByRunSchema,
+  runTargetByItem,
+  runTargetByRun,
   runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
@@ -101,7 +101,14 @@ export function runRestartDeps(
 }
 
 export const runRestartInputSchema = z.union(
-  [runTargetByRunSchema, runTargetByItemSchema.omit({ all: true })],
+  [
+    runTargetByRun(
+      'The run to start again from its record, by its full id: a failed, cancelled or completed top-level run'
+    ),
+    runTargetByItem(
+      'Instead of run: the item whose stopped run to start again, as attention lists it'
+    ),
+  ],
   { error: 'Name one run with run, or one item with project and item.' }
 );
 

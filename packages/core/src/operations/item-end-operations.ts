@@ -100,7 +100,10 @@ const operation = operationOver<ItemEndDeps>();
 /** End the item the target names; the item must exist and nothing on it may be live. */
 const itemEnd = operation(operatorDeclarations.itemEnd, {
   input: itemTargetSchema.extend({
-    reason: z.string().refine(reason => reason.trim() !== '', 'An end needs a reason.'),
+    reason: z
+      .string()
+      .refine(reason => reason.trim() !== '', 'An end needs a reason.')
+      .describe('Why nothing more will happen on the item'),
   }),
   result: itemEndResultSchema,
   refusals: {

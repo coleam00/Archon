@@ -53,7 +53,13 @@ const ofProject = (projects: EventsRead['projects'], id: string): EventsRead['pr
 
 /** Anyone may read what the install watches; with `project`, what is or may be that project's. */
 const eventList = operationOver<EventDeps>()(operatorDeclarations.eventList, {
-  input: z.strictObject({ project: z.string().min(1).optional() }),
+  input: z.strictObject({
+    project: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Only this project's bindings, by id, name or key"),
+  }),
   result: eventsReadSchema,
   refusals: { set: eventListRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async ({ events, runTargets: { codebases } }, { project }) => {

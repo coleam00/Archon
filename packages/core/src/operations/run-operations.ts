@@ -324,7 +324,7 @@ export const runCancelResultSchema = z.object({
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */
 const runCancel = operationOver<RunCancelDeps>()(operatorDeclarations.runCancel, {
-  input: runTargetSchema,
+  input: runTargetSchema('cancel', 'pending or running'),
   result: runCancelResultSchema,
   refusals: {
     set: runCancelRefusals,
@@ -490,7 +490,11 @@ export const runAbandonResultSchema = z.object({
  * and any refusal refuses the operation as `some_refused`.
  */
 const runAbandon = operation(operatorDeclarations.runAbandon, {
-  input: runTargetSchema,
+  input: runTargetSchema(
+    'abandon',
+    'pending, running or paused',
+    'a pending, running, paused or failed run, or a cancelled run whose worktree release is retried'
+  ),
   result: runAbandonResultSchema,
   refusals: {
     set: runAbandonRefusals,
@@ -639,7 +643,7 @@ export const runPauseResultSchema = z.object({
  * Only the request is recorded; the executor moves the run to `paused` itself.
  */
 const runPause = operation(operatorDeclarations.runPause, {
-  input: runTargetSchema,
+  input: runTargetSchema('pause', 'running'),
   result: runPauseResultSchema,
   refusals: {
     set: runPauseRefusals,
@@ -757,7 +761,11 @@ export const runResumeResultSchema = z.object({
  * `some_refused`.
  */
 const runResume = operation(operatorDeclarations.runResume, {
-  input: runTargetSchema,
+  input: runTargetSchema(
+    'resume',
+    'failed or paused',
+    'a failed or paused one, or a running one whose owner is gone'
+  ),
   result: runResumeResultSchema,
   refusals: {
     set: runResumeRefusals,

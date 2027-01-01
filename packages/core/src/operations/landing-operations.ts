@@ -131,7 +131,7 @@ const operation = operationOver<LandingDeps>();
 /** Record the branch an item lands on, writing the item on first use, as a start does. */
 const landingRecord = operation(operatorDeclarations.landingRecord, {
   input: itemTargetSchema.extend({
-    branch: z.string().min(1),
+    branch: z.string().min(1).describe("The branch the item's change lands on"),
     from: z
       .string()
       .min(1)

@@ -13,6 +13,7 @@ import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import type { AttentionSignal } from '@archon/workflows/store';
 import { attentionLabelsSchema } from '@archon/workflows/schemas/wait-node';
 import { z } from 'zod';
+import { listScopeInput } from './listed-projects';
 import {
   cursorInPlaceOf,
   decodeFeedCursor,
@@ -35,11 +36,7 @@ export interface AttentionFeedDeps {
 
 /** Which items a feed covers: one project or the whole install, and the labels they must have. */
 export const feedSelectionSchema = z.strictObject({
-  project: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('One project, by id, name or key; without it, the whole install'),
+  project: listScopeInput.project,
   label: attentionLabelsSchema.optional().describe('Exact label matches; every one must hold'),
 });
 export type FeedSelection = z.infer<typeof feedSelectionSchema>;
