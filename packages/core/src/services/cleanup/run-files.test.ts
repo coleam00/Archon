@@ -27,6 +27,7 @@ import { createFileWorkflowHost } from '../../workflows/file-host';
 import {
   ORPHAN_MIN_AGE_MS,
   findOrphanRunFiles,
+  removalCandidate,
   removeOrphanRunFiles,
   removeRunFiles,
 } from './run-files';
@@ -331,6 +332,10 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     const { orphans, failed } = await findOrphanRunFiles(host.deps.store);
     expect(orphans.map(({ path }) => path)).toEqual([orphan]);
     expect(failed.map(({ path }) => path).sort()).toEqual([recent, recorded].sort());
+    // The check every removal reads gives no partial size for a tree it cannot read in full.
+    await expect(removalCandidate(recorded, { open: false })).rejects.toMatchObject({
+      code: 'EACCES',
+    });
 
     const report = await removeOrphanRunFiles(orphans);
     expect(report.failed).toEqual([]);
