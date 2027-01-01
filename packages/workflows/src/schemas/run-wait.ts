@@ -318,12 +318,23 @@ export function workflowWaitStepName(wait: WorkflowWaitContext): string {
   return wait.owner === 'loop_group' ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
 }
 
+/**
+ * The wait a paused run sits at, or undefined when it sits at none: what its row records no longer
+ * describes the pause once an operator paused the run or asked it to stop (`pauseContextsAreHistory`).
+ */
+export function pausedWait(run: {
+  status: WorkflowRun['status'];
+  metadata: Record<string, unknown>;
+}): WorkflowWaitContext | undefined {
+  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
+  return readWorkflowWaitContext(run.metadata.wait);
+}
+
 /** The attention wait a paused run sits at, answered or not, if it sits at one. */
 export function pausedAttentionWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowAttentionWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'attention' ? wait : undefined;
 }
 
@@ -331,8 +342,7 @@ export function pausedAttentionWait(
 export function pausedEventWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowEventWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'event' ? wait : undefined;
 }
 
@@ -340,8 +350,7 @@ export function pausedEventWait(
 export function pausedUsageLimitWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowUsageLimitWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'quota' ? wait : undefined;
 }
 
@@ -515,8 +524,7 @@ export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeA
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   if (wait === undefined || !('resumeAt' in wait)) return undefined;
   return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }

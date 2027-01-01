@@ -35,7 +35,8 @@ import { describeOpenRestart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { readQueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { queuedStartLines } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {

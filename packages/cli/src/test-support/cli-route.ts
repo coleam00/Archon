@@ -8,7 +8,7 @@ import { type CliRouteContext, unservedCommand } from '../routes/context';
 import {
   prepareWorkflowRoute,
   runWorkflowAttention,
-  runWorkflowGet,
+  runWorkflowGetEvents,
   runWorkflowResult,
   runWorkflowRuns,
   runWorkflowWait,
@@ -50,7 +50,7 @@ export const route = {
   // `workflow run` is the runStart operation; dispatch always selects it.
   run: workflowRoute(unservedCommand),
   runs: workflowRoute(runWorkflowRuns),
-  get: workflowRoute(runWorkflowGet),
+  get: workflowRoute(runWorkflowGetEvents),
   wait: workflowRoute(runWorkflowWait),
   result: workflowRoute(runWorkflowResult),
   attention: workflowRoute(runWorkflowAttention),

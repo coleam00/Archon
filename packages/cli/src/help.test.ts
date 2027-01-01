@@ -893,7 +893,7 @@ describe('what the help of an operator command says from the operator table', ()
       [[], {}],
       [['workflow'], {}],
       [['isolation'], {}],
-      [['workflow', 'get'], {}],
+      [['workflow', 'artifacts'], {}],
       [['workflow', 'attention'], { watch: true }],
     ] as const) {
       expect(helpOperations(argv, values)).toEqual([]);

@@ -10,7 +10,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
+import {
+  echoOperations,
+  tallyOperations,
+  wordOperations,
+} from '@archon/core/operations/operation.test-fixture';
 import { kebab } from '@archon/core/operations/operation-names';
 import {
   parseOperationInput,
@@ -443,6 +447,50 @@ test("a flag only the command's other operation reads is refused with the usage"
   const stray = await tally('--at-most', '3', '--include-hidden');
   expect(stray.status).toBe(1);
   expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
+});
+
+/** `test show <value>`, whose one input is the word after the command. */
+const wordCli: CliOperations<typeof wordOperations> = {
+  declarations: wordOperations,
+  run: async (route, name) =>
+    runOperationCommand(
+      wordOperations,
+      { store: (await createCliWorkflowHost()).deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+test('an input an address takes as its word is given by exactly one word, and by no flag', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-word-cli-')));
+  const file = join(home, 'input.json');
+  await writeFile(file, '{"value":"y"}');
+  const show = async (...args: string[]) => {
+    const argv = ['test', 'show', ...args, '--json', '--cwd', home];
+    const { status, stdout } = await captureCli(argv, { ARCHON_HOME: home }, {}, wordCli);
+    return { status, printed: JSON.parse(stdout) as Record<string, unknown> };
+  };
+  const usage = 'test show <value> [--whole] [--data-file <path|->] [--json]';
+  expect(operationSpec(wordOperations.testShow.cli)).toBe(usage);
+  expect(await show('x', '--whole')).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'x', whole: true },
+  });
+  expect(await show('--data-file', file)).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'y', whole: false },
+  });
+  for (const [says, ...args] of [
+    ['<value>'],
+    ["'z' does not apply to this command", 'x', 'z'],
+    ['--value', '--value', 'x'],
+    ['--data-file', 'x', '--data-file', file],
+  ] as const) {
+    const { status, printed } = await show(...args);
+    expect({ args, status }).toEqual({ args, status: 1 });
+    expect(String(printed.error)).toContain(says);
+  }
 });
 
 test('a conformance call made while another still runs gets its own result', async () => {

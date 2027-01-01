@@ -11,7 +11,8 @@ import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-meta
 import { TOOL_CALL_ATTENTION_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { attentionItemLines } from './workflow-attention-text';
-import { workflowGetCommand, workflowStatusCommand, workflowWaitCommand } from './workflow-query';
+import { getRun } from '../test-support/get-run';
+import { workflowStatusCommand, workflowWaitCommand } from './workflow-query';
 
 type Host = Awaited<ReturnType<typeof createScratchWorkflowHost>>;
 type Metadata = Record<string, unknown>;
@@ -125,7 +126,7 @@ async function output(command: () => Promise<unknown>): Promise<string> {
   await command();
   return printed.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
 }
-const getText = (host: Host, runId: string) => output(() => workflowGetCommand(host, runId));
+const getText = (host: Host, runId: string) => output(() => getRun(host, runId));
 /** The entry `workflow status` prints for the run. */
 async function statusText(host: Host, runId: string): Promise<string> {
   const all = await output(() => workflowStatusCommand(host, '/tmp', { all: true }));
@@ -270,7 +271,7 @@ describe('a read that fails', () => {
     try {
       let failure: unknown;
       const text = await output(async () => {
-        failure = await workflowGetCommand(host, parentId).catch((error: unknown) => error);
+        failure = await getRun(host, parentId).catch((error: unknown) => error);
       });
       expect(failure).toEqual(new Error('unreadable'));
       expect(text).toContain('Status: paused');

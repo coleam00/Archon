@@ -30,7 +30,7 @@ This is the total, with the runs that `workflow:` nodes started. Cost and tokens
 | `unknown` | Archon cannot say. Do not read it as zero |
 | `not_applicable` | No agent ran |
 
-`archon workflow get <run-id> --json` has the same under `usage`: `totals` with `usd`, `inputTokens` and `outputTokens`, and `coverage` with the state and gaps of each. A number that is not known is `null`.
+`archon workflow get <run-id> --json` has the same under `spend`: `usd`, `inputTokens` and `outputTokens`, and `coverage` with the state and gaps of each. A number that is not known is `null`.
 
 **Read the run's total. Do not add up rows.** The row of a loop or a fan-out repeats what the rows inside it say, so a plain sum counts it twice.
 
@@ -48,7 +48,7 @@ nodes:
     prompt: $ARGUMENTS
   - id: cost
     depends_on: [change]
-    bash: archon workflow get "$WORKFLOW_ID" --json | jq '.usage.totals.usd'
+    bash: archon workflow get "$WORKFLOW_ID" --json | jq '.spend.usd'
 ```
 
 It prints `null` when no cost is known. A dry run cannot test this node, because there is no run to read, and a container run cannot use it.

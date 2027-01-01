@@ -1,6 +1,6 @@
 import { throughputEvents } from '../test-support/throughput-fixtures';
 import { usageEvents } from '../test-support/usage-fixtures';
-import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
+import { recordedSpendSchema } from '@archon/workflows/schemas/run-usage-report';
 import {
   mockCanonicalPath,
   mockListDashboardRuns,
@@ -32,9 +32,13 @@ import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { answered } from '../test-support/answered';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
-import { type QueuedStart, queuedStartLines } from './queued-start-text';
-import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
-import { buildNodeSummaries, formatFanOutOutcome } from './workflow-node-summaries';
+import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { queuedStartLines } from './queued-start-text';
+import { getRun } from '../test-support/get-run';
+import { listedRow } from '../test-support/workflow-harness-host';
+import { workflowStatusCommand } from './workflow-query';
+import { buildNodeSummaries } from '@archon/workflows/run-nodes';
+import { formatFanOutOutcome } from './workflow-node-summaries';
 import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
 import { fanOutOutcome, type FanOutSlot } from '@archon/workflows/schemas/fan-out-outcome';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
@@ -904,7 +908,7 @@ describe('workflowStatusCommand', () => {
   );
 });
 
-describe('workflowGetCommand', () => {
+describe('workflow get', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
   let stdoutSpy: ReturnType<typeof spyOn>;
 
@@ -919,10 +923,9 @@ describe('workflowGetCommand', () => {
   });
 
   it.each([
-    ['default', false, false],
-    ['verbose', true, false],
-    ['raw events', true, true],
-  ])('adds recorded coverage to JSON in the %s mode', async (_mode, verbose, rawEvents) => {
+    ['default', false],
+    ['verbose', true],
+  ])('adds recorded coverage to JSON in the %s mode', async (_mode, verbose) => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({
@@ -936,27 +939,24 @@ describe('workflowGetCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store = store;
     stdoutSpy.mockClear();
-    expect(await workflowGetCommand(host, run.id, true, verbose, undefined, rawEvents)).toBe(0);
+    expect(await getRun(host, run.id, { json: true, verbose })).toBe(0);
     const body = JSON.parse(firstJsonPayload(stdoutSpy));
-    if (rawEvents) expect(Array.isArray(body.events)).toBe(true);
-    const usage = runUsageReportSchema.parse(body.usage);
-    expect(usage.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
-    expect(usage.coverage.inputTokens).toEqual({
+    const spend = recordedSpendSchema.parse(body.spend);
+    expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(spend.coverage.inputTokens).toEqual({
       state: 'complete',
       recordedNodes: 2,
       expectedNodes: 2,
       gaps: [],
     });
-    expect(usage.coverage.usd).toEqual({
+    expect(spend.coverage.usd).toEqual({
       state: 'complete',
       recordedNodes: 2,
       expectedNodes: 2,
       gaps: [],
     });
-    expect(body.metadata.total_cost_usd).toBe(0.5);
-    expect(body.terminal_record).toBeDefined();
     for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
-      expect(JSON.stringify(body.usage)).not.toContain(marker);
+      expect(JSON.stringify(body.spend)).not.toContain(marker);
   });
 
   it('shows what a paused run has spent so far, as not final', async () => {
@@ -998,13 +998,13 @@ describe('workflowGetCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store = store;
 
-    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+    expect(await getRun(host, run.id, { json: true })).toBe(0);
     const body = JSON.parse(firstJsonPayload(stdoutSpy));
     expect(body.status).toBe('paused');
-    const usage = runUsageReportSchema.parse(body.usage);
-    expect(usage.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    const spend = recordedSpendSchema.parse(body.spend);
+    expect(spend).toMatchObject({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
-      expect(usage.coverage[metric]).toEqual({
+      expect(spend.coverage[metric]).toEqual({
         state: 'partial',
         recordedNodes: 1,
         expectedNodes: 1,
@@ -1028,7 +1028,7 @@ describe('workflowGetCommand', () => {
       const host = createTestWorkflowHost();
       host.deps.store = store;
       consoleSpy.mockClear();
-      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      expect(await getRun(host, run.id)).toBe(0);
       const usageLines = consoleSpy.mock.calls
         .map(([chunk]: readonly unknown[]) => String(chunk))
         .filter((line: string) => line.includes('Usage:') || /^    review:/.test(line));
@@ -1064,10 +1064,10 @@ describe('workflowGetCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store = store;
     stdoutSpy.mockClear();
-    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
-    const usage = runUsageReportSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).usage);
+    expect(await getRun(host, run.id, { json: true })).toBe(0);
+    const spend = recordedSpendSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).spend);
     for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
-      expect(usage.coverage[metric]).toEqual({
+      expect(spend.coverage[metric]).toEqual({
         state: 'unknown',
         recordedNodes: 0,
         expectedNodes: 0,
@@ -1097,7 +1097,7 @@ describe('workflowGetCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store = store;
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, run.id)).toBe(0);
+    expect(await getRun(host, run.id)).toBe(0);
     const text = consoleSpy.mock.calls
       .map(([chunk]: readonly unknown[]) => String(chunk))
       .join('\n');
@@ -1126,7 +1126,7 @@ describe('workflowGetCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store = store;
     consoleSpy.mockClear();
-    expect(await workflowGetCommand(host, run.id)).toBe(0);
+    expect(await getRun(host, run.id)).toBe(0);
     const text = consoleSpy.mock.calls
       .map(([chunk]: readonly unknown[]) => String(chunk))
       .join('\n');
@@ -1149,12 +1149,12 @@ describe('workflowGetCommand', () => {
     await store.resumeWorkflowRun(run.id);
     const host = createTestWorkflowHost();
     host.deps.store = store;
-    expect(await workflowGetCommand(host, run.id, false)).toBe(0);
+    expect(await getRun(host, run.id)).toBe(0);
     expect(consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toMatch(
       /Age:\s+4h/
     );
-    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy)).started_at).toBe(creation.toISOString());
+    expect(await getRun(host, run.id, { json: true })).toBe(0);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy)).startedAt).toBe(creation.toISOString());
   });
 
   // An age that keeps growing after the end reads as a run still at work (#6667).
@@ -1173,57 +1173,49 @@ describe('workflowGetCommand', () => {
     }
     const host = createTestWorkflowHost();
     host.deps.store = store;
-    expect(await workflowGetCommand(host, run.id, false)).toBe(0);
+    expect(await getRun(host, run.id)).toBe(0);
     const text = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
     expect(text).toMatch(/Ended:\s+3h 58m ago \(ran 1m30s\)/);
     expect(text).not.toMatch(/Age:/);
   });
 
   it.each([
-    [false, false, false],
-    [true, true, true],
-  ])(
-    'shows effective throughput with json=%s verbose=%s events=%s',
-    async (json, verbose, rawEvents) => {
-      const eventsDb = await import('@archon/core/db/workflow-events');
-      await queueRun({
-        id: 'run-throughput',
-        workflow_name: 'work',
-        status: 'completed',
-        metadata: {},
-        started_at: new Date(),
-      });
-      (eventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(
-        throughputEvents('run-throughput')
-      );
+    [false, false],
+    [true, true],
+  ])('shows effective throughput with json=%s verbose=%s', async (json, verbose) => {
+    const eventsDb = await import('@archon/core/db/workflow-events');
+    await queueRun({
+      id: 'run-throughput',
+      workflow_name: 'work',
+      status: 'completed',
+      metadata: {},
+      started_at: new Date(),
+    });
+    (eventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(
+      throughputEvents('run-throughput')
+    );
+    expect(
+      await getRun(createTestWorkflowHost(), 'run-throughput', {
+        json,
+        verbose,
+        throughput: true,
+      })
+    ).toBe(0);
+    if (json) {
+      const result = JSON.parse(firstJsonPayload(stdoutSpy));
+      expect(result.throughput.summary.effectiveTokensPerSecond).toBe(100);
+      expect(result.throughput.summary.nodesWithoutTokenData).toBe(1);
       expect(
-        await workflowGetCommand(
-          createTestWorkflowHost(),
-          'run-throughput',
-          json,
-          verbose,
-          undefined,
-          rawEvents,
-          true
+        result.throughput.nodes.map(
+          (node: { effectiveTokensPerSecond: number | null }) => node.effectiveTokensPerSecond
         )
-      ).toBe(0);
-      if (json) {
-        const result = JSON.parse(firstJsonPayload(stdoutSpy));
-        expect(result.throughput.summary.effectiveTokensPerSecond).toBe(100);
-        expect(result.throughput.summary.nodesWithoutTokenData).toBe(1);
-        expect(
-          result.throughput.nodes.map(
-            (node: { effectiveTokensPerSecond: number | null }) => node.effectiveTokensPerSecond
-          )
-        ).toEqual([100, 100, null]);
-        if (verbose) expect(rawEvents ? result.events : result.nodes).toHaveLength(4);
-        expect(result.metadata).toEqual({});
-      } else {
-        const text = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
-        expect(text).toContain('Run: 100.00 tok/s; 1 nodes without token data');
-      }
+      ).toEqual([100, 100, null]);
+      expect(result.nodes).toHaveLength(4);
+    } else {
+      const text = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+      expect(text).toContain('Run: 100.00 tok/s; 1 nodes without token data');
     }
-  );
+  });
 
   it('fails the throughput view with the run identity and malformed metadata diagnostic', async () => {
     const eventsDb = await import('@archon/core/db/workflow-events');
@@ -1238,15 +1230,7 @@ describe('workflowGetCommand', () => {
     delete events[0]!.data.invocation;
     (eventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(events);
     expect(
-      await workflowGetCommand(
-        createTestWorkflowHost(),
-        'run-invalid',
-        true,
-        false,
-        undefined,
-        false,
-        true
-      )
+      await getRun(createTestWorkflowHost(), 'run-invalid', { json: true, throughput: true })
     ).toBe(1);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
       ok: false,
@@ -1255,7 +1239,7 @@ describe('workflowGetCommand', () => {
   });
 
   it.each([0, 20, 21])(
-    'summarizes terminal artifact inventory with %s operator files without changing JSON',
+    'summarizes terminal artifact inventory with %s operator files',
     async fileCount => {
       const workflowDb = await import('@archon/core/db/workflows');
       const workflowEventsDb = await import('@archon/core/db/workflow-events');
@@ -1307,14 +1291,12 @@ describe('workflowGetCommand', () => {
           data: { terminal_record: record },
         },
       ];
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
-        .mockResolvedValueOnce(run)
-        .mockResolvedValueOnce(run);
-      (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>)
-        .mockResolvedValueOnce(events)
-        .mockResolvedValueOnce(events);
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(run);
+      (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(
+        events
+      );
 
-      expect(await workflowGetCommand(createTestWorkflowHost(), record.run_id)).toBe(0);
+      expect(await getRun(createTestWorkflowHost(), record.run_id)).toBe(0);
 
       const lines: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
       expect(lines).toContain(`    Artifacts observed: ${fileCount + internalPaths.length}`);
@@ -1325,9 +1307,6 @@ describe('workflowGetCommand', () => {
       for (const path of internalPaths) expect(lines.join('\n')).not.toContain(path);
       expect(lines.includes('    Artifact list truncated at the display cap')).toBe(fileCount > 20);
       expect(lines).toContain('    Inventory limitation: unreadable EACCES (missing-report.md)');
-
-      expect(await workflowGetCommand(createTestWorkflowHost(), record.run_id, true)).toBe(0);
-      expect(JSON.parse(firstJsonPayload(stdoutSpy)).terminal_record).toEqual(record);
     }
   );
 
@@ -1373,7 +1352,7 @@ describe('workflowGetCommand', () => {
       host.deps.store.getWorkflowRun = async id =>
         (await host.deps.store.findChildRuns(parentId)).find(child => child.id === id) ?? read(id);
       try {
-        expect(await workflowGetCommand(host, parentId)).toBe(0);
+        expect(await getRun(host, parentId)).toBe(0);
       } finally {
         children.mockImplementation(async () => []);
       }
@@ -1426,7 +1405,7 @@ describe('workflowGetCommand', () => {
       },
     ]);
 
-    await workflowGetCommand(createTestWorkflowHost(), record.run_id);
+    await getRun(createTestWorkflowHost(), record.run_id);
     return consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
   };
 
@@ -1509,7 +1488,7 @@ describe('workflowGetCommand', () => {
         started_at: new Date(),
         metadata,
       });
-      expect(await workflowGetCommand(createTestWorkflowHost(), 'run-usage')).toBe(0);
+      expect(await getRun(createTestWorkflowHost(), 'run-usage')).toBe(0);
       const text = consoleSpy.mock.calls.flat().join('\n');
       expect(text).toContain(`cost ${cost} (`);
       expect(text).toContain(`input tokens ${input} (`);
@@ -1525,13 +1504,13 @@ describe('workflowGetCommand', () => {
       .mockResolvedValueOnce(null);
 
     const get = (json: boolean) =>
-      answered(workflowGetCommand(createTestWorkflowHost(), 'nope', json), json);
+      answered(getRun(createTestWorkflowHost(), 'nope', { json }), json);
     expect(await get(false)).toBe(2);
     expect(consoleSpy.mock.calls).toEqual([['Workflow run not found: nope']]);
     expect(await get(true)).toBe(2);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
-      refusal: { code: 'unknown_run', message: 'Workflow run not found: nope' },
+      refusal: { code: 'unknown_run', message: expect.stringContaining('runList') },
     });
   });
 
@@ -1542,36 +1521,20 @@ describe('workflowGetCommand', () => {
 
     it('says a queued start waits and what holds its slot, and exits 0', async () => {
       const { host } = startHost({});
-      expect(await workflowGetCommand(host, id)).toBe(0);
+      expect(await getRun(host, id)).toBe(0);
       expect(consoleSpy.mock.calls.flat().join('\n')).toBe(
         queuedStartLines(QUEUED_START).join('\n')
       );
-      expect(await workflowGetCommand(host, id, true)).toBe(0);
-      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
-        id,
-        status: 'queued',
-        workflow_name: 'plan',
-        codebase_id: 'project',
-        host_id: 'host',
-        resource: 'plan-slot',
-        slot: {
-          limit: 1,
-          source: 'start',
-          holders: [{ run_id: 'holder', workflow_name: 'plan' }],
-          waiters: [],
-        },
-        blocker: { kind: 'run', id: 'holder', run_status: 'running' },
-        holds: [],
-        run_holds: [],
-      });
     });
 
     it('shows the run a drain admitted between the two reads', async () => {
       const { host, getWorkflowRun } = startHost({ status: 'admitted' });
-      getWorkflowRun
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...mockWorkflowRun, id, codebase_id: null });
-      expect(await workflowGetCommand(host, id, true)).toBe(0);
+      const run = { ...mockWorkflowRun, id, codebase_id: null };
+      getWorkflowRun.mockResolvedValueOnce(null).mockResolvedValueOnce(run);
+      host.deps.store.listRuns = async () => [
+        { position: { startedAt: '', id }, run: listedRow(run) },
+      ];
+      expect(await getRun(host, id, { json: true })).toBe(0);
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
         id,
         status: mockWorkflowRun.status,
@@ -1580,12 +1543,12 @@ describe('workflowGetCommand', () => {
 
     it('refuses a withdrawn start as an unknown run, and says it was withdrawn', async () => {
       const { host } = startHost({ status: 'withdrawn' });
-      expect(await answered(workflowGetCommand(host, id, true))).toBe(2);
+      expect(await answered(getRun(host, id, { json: true }))).toBe(2);
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
         refusal: {
           code: 'unknown_run',
-          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+          message: expect.stringContaining('The start was withdrawn before it ran.'),
           start: { status: 'withdrawn', receiptId: null },
         },
       });
@@ -1594,7 +1557,7 @@ describe('workflowGetCommand', () => {
 
   // #2213 — the read path for a run whose warnings were recorded but never
   // delivered to a conversation (CLI/REST runs, or a failed chat send).
-  it('carries recorded parse warnings on the verbose --json payload', async () => {
+  it('carries the recorded parse warnings as ignoredKeys', async () => {
     const workflowEventsDb = await import('@archon/core/db/workflow-events');
 
     await queueRun({
@@ -1617,10 +1580,10 @@ describe('workflowGetCommand', () => {
       },
     ]);
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-pw', true, true);
+    await getRun(createTestWorkflowHost(), 'run-pw', { json: true });
 
-    const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { parseWarnings?: string[] };
-    expect(payload.parseWarnings).toEqual(["Node 'plan': unknown key 'interactive'"]);
+    const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { ignoredKeys?: string[] };
+    expect(payload.ignoredKeys).toEqual(["Node 'plan': unknown key 'interactive'"]);
   });
 
   it('shows the notices a run recorded, in text and as valid JSON in both modes', async () => {
@@ -1649,9 +1612,7 @@ describe('workflowGetCommand', () => {
           created_at: at,
         },
       ]);
-      expect(await workflowGetCommand(createTestWorkflowHost(), 'run-notice', json, verbose)).toBe(
-        0
-      );
+      expect(await getRun(createTestWorkflowHost(), 'run-notice', { json, verbose })).toBe(0);
     };
 
     await get(false, false);
@@ -1701,7 +1662,7 @@ describe('workflowGetCommand', () => {
       },
     ]);
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-skip-cause', false, true);
+    await getRun(createTestWorkflowHost(), 'run-skip-cause', { verbose: true });
 
     expect(consoleSpy).toHaveBeenCalledWith('    - publish (upstream failed: validate)');
     expect(consoleSpy).toHaveBeenCalledWith('    - ci-note (timeout)');
@@ -1737,7 +1698,7 @@ describe('workflowGetCommand', () => {
       },
     ]);
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-fanout-blocked', false, true);
+    await getRun(createTestWorkflowHost(), 'run-fanout-blocked', { verbose: true });
 
     const printed: string = consoleSpy.mock.calls
       .map((call: unknown[]) => String(call[0]))
@@ -1754,15 +1715,13 @@ describe('workflowGetCommand', () => {
       new Error('connection refused')
     );
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-x', true);
+    await getRun(createTestWorkflowHost(), 'run-x', { json: true });
 
     const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
       ok: boolean;
-      runId: string;
       error: string;
     };
     expect(parsed.ok).toBe(false);
-    expect(parsed.runId).toBe('run-x');
     expect(parsed.error).toContain('connection refused');
   });
 
@@ -1776,7 +1735,7 @@ describe('workflowGetCommand', () => {
       metadata: { error: 'Step failed: build' },
     });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-xyz');
+    await getRun(createTestWorkflowHost(), 'run-xyz');
 
     expect(consoleSpy).toHaveBeenCalledWith('  ID:     run-xyz');
     expect(consoleSpy).toHaveBeenCalledWith('  Name:   implement');
@@ -1824,7 +1783,7 @@ describe('workflowGetCommand', () => {
       metadata: { error: 'Process terminated', stop_reason },
     });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-stopped');
+    await getRun(createTestWorkflowHost(), 'run-stopped');
 
     if (stopped) expect(consoleSpy).toHaveBeenCalledWith(stopped);
     else expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Stopped:'));
@@ -1867,7 +1826,7 @@ describe('workflowGetCommand', () => {
       metadata: {},
     });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-start');
+    await getRun(createTestWorkflowHost(), 'run-start');
 
     expect(consoleSpy).toHaveBeenCalledWith(
       `  Start:  ${'a'.repeat(40)} (dirty: 1 staged, 2 unstaged, 3 untracked, branch cut from ${'d'.repeat(40)})`
@@ -1885,42 +1844,10 @@ describe('workflowGetCommand', () => {
       metadata: {},
     });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-contradictory');
+    await getRun(createTestWorkflowHost(), 'run-contradictory');
 
     expect(consoleSpy).toHaveBeenCalledWith('  Status: completed');
     expect(consoleSpy).toHaveBeenCalledWith('  Authored outcome: failed');
-  });
-
-  it('emits the raw run as a single clean JSON object', async () => {
-    const metadata = {
-      ...serializeRunUsage({ costUsd: 0.024 }),
-      total_tokens_in: null,
-      total_tokens_out: 'historical',
-      total_tokens_unknown: null,
-      custom: { value: 1 },
-    };
-    await queueRun({
-      id: 'run-json',
-      workflow_name: 'implement',
-      status: 'completed',
-      working_path: '/tmp/wt',
-      started_at: new Date(),
-      metadata,
-    });
-
-    const code = await workflowGetCommand(createTestWorkflowHost(), 'run-json', true);
-
-    expect(stdoutSpy).toHaveBeenCalledTimes(1);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      id: string;
-      status: string;
-      metadata: Record<string, unknown>;
-    };
-    expect(parsed.id).toBe('run-json');
-    expect(parsed.status).toBe('completed');
-    expect(parsed.metadata).toEqual(metadata);
-    expect(consoleSpy).not.toHaveBeenCalled();
-    expect(code).toBe(0);
   });
 
   it('exposes the transcript path from a trusted persisted output root', async () => {
@@ -1940,11 +1867,11 @@ describe('workflowGetCommand', () => {
         codebase_id: 'cb-1',
       });
 
-      await workflowGetCommand(createTestWorkflowHost(), 'run-transcript', true);
+      await getRun(createTestWorkflowHost(), 'run-transcript');
 
-      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-        transcript_path: join(outputRoot, 'logs', 'run-transcript.jsonl'),
-      });
+      expect(consoleSpy).toHaveBeenCalledWith(
+        `  Transcript: ${join(outputRoot, 'logs', 'run-transcript.jsonl')}`
+      );
     } finally {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = previousHome;
@@ -1961,12 +1888,10 @@ describe('workflowGetCommand', () => {
       metadata: {},
     });
 
-    const code = await workflowGetCommand(createTestWorkflowHost(), 'run-legacy', true);
+    const code = await getRun(createTestWorkflowHost(), 'run-legacy');
 
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      transcript_path: null,
-      terminal_record: null,
-    });
+    expect(consoleSpy).toHaveBeenCalledWith('  Transcript: (unavailable)');
+    expect(consoleSpy).toHaveBeenCalledWith('  Terminal record: (unavailable)');
     expect(code).toBe(0);
   });
 
@@ -1994,13 +1919,11 @@ describe('workflowGetCommand', () => {
         output_root: decoyRoot,
       });
 
-      await workflowGetCommand(createTestWorkflowHost(), 'run-artifact-refused', true);
+      await getRun(createTestWorkflowHost(), 'run-artifact-refused');
 
-      const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-        leave_behind?: { artifactFiles?: string[] };
-      };
-      expect(parsed.leave_behind).toBeDefined();
-      expect(parsed.leave_behind?.artifactFiles).toEqual([]);
+      const printed = consoleSpy.mock.calls.flat().join('\n');
+      expect(printed).toContain('  Leave-behind:');
+      expect(printed).not.toContain('should-not-be-listed.txt');
     } finally {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = previousHome;
@@ -2050,16 +1973,12 @@ describe('workflowGetCommand', () => {
         storage_key: null,
       });
 
-      await workflowGetCommand(createTestWorkflowHost(), runId, true);
+      await getRun(createTestWorkflowHost(), runId);
 
-      const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-        transcript_path?: string | null;
-        leave_behind?: { artifactFiles?: string[] };
-      };
-      expect(parsed.transcript_path).toBe(
-        join(archonHome, 'workspaces', 'new', 'widget', 'logs', `${runId}.jsonl`)
+      expect(consoleSpy).toHaveBeenCalledWith(
+        `  Transcript: ${join(archonHome, 'workspaces', 'new', 'widget', 'logs', `${runId}.jsonl`)}`
       );
-      expect(parsed.leave_behind?.artifactFiles).toContain('marker.txt');
+      expect(consoleSpy).toHaveBeenCalledWith('      - marker.txt');
     } finally {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = previousHome;
@@ -2117,41 +2036,7 @@ describe('workflowGetCommand', () => {
         codebase_id: 'cb-1',
       });
 
-      await workflowGetCommand(createTestWorkflowHost(), runId, true);
-
-      const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-        leave_behind?: {
-          artifactFiles?: string[];
-          artifactFilesOmitted?: {
-            internalFiles: number;
-            truncated: boolean;
-            unreadable: string[];
-          };
-        };
-      };
-      // A run's own reports sit at the top level, so they lead the list and the
-      // cap falls on nested content instead of on them.
-      expect(parsed.leave_behind?.artifactFiles?.slice(0, reports.length + 1)).toEqual([
-        '.pr-number',
-        'plan.md',
-        'pr-action.md',
-        'validation.md',
-      ]);
-      expect(parsed.leave_behind?.artifactFiles).toContain('review/report.md');
-      expect(parsed.leave_behind?.artifactFiles).toHaveLength(reports.length + 32);
-      expect(
-        parsed.leave_behind?.artifactFiles?.some(file =>
-          file.startsWith(`${RUN_ARTIFACTS_ENGINE_SUBDIR}/`)
-        )
-      ).toBe(false);
-      expect(parsed.leave_behind?.artifactFilesOmitted).toEqual({
-        internalFiles,
-        truncated: false,
-        unreadable: [],
-      });
-
-      // Human output draws from the same filtered list and says what it omitted.
-      await workflowGetCommand(createTestWorkflowHost(), runId);
+      await getRun(createTestWorkflowHost(), runId);
       const printed: string = consoleSpy.mock.calls
         .map((call: unknown[]) => String(call[0]))
         .join('\n');
@@ -2161,7 +2046,15 @@ describe('workflowGetCommand', () => {
         .split('\n')
         .filter(line => line.startsWith('      - '))
         .map(line => line.slice('      - '.length));
-      for (const report of reports) expect(listed).toContain(report);
+      // A run's own reports sit at the top level, so they lead the list and the cap falls on
+      // nested content instead of on them.
+      expect(listed.slice(0, reports.length + 1)).toEqual([
+        '.pr-number',
+        'plan.md',
+        'pr-action.md',
+        'validation.md',
+      ]);
+      expect(printed).toContain(`Artifacts (${reports.length + 32} files under $ARTIFACTS_DIR):`);
       expect(listed.filter(file => file.startsWith(`${RUN_ARTIFACTS_ENGINE_SUBDIR}/`))).toEqual([]);
       expect(printed).toContain(`Engine-internal artifact files (not listed): ${internalFiles}`);
     } finally {
@@ -2194,20 +2087,11 @@ describe('workflowGetCommand', () => {
         codebase_id: 'cb-1',
       });
 
-      await workflowGetCommand(createTestWorkflowHost(), runId, true);
+      await getRun(createTestWorkflowHost(), runId);
 
-      const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-        leave_behind?: {
-          artifactFiles?: string[];
-          artifactFilesOmitted?: {
-            internalFiles: number;
-            truncated: boolean;
-            unreadable: string[];
-          };
-        };
-      };
-      expect(parsed.leave_behind?.artifactFiles).toHaveLength(200);
-      expect(parsed.leave_behind?.artifactFilesOmitted?.truncated).toBe(true);
+      const printed = consoleSpy.mock.calls.flat().join('\n');
+      expect(printed).toContain('Artifacts (200 files under $ARTIFACTS_DIR):');
+      expect(printed).toContain('Artifact list truncated at the display cap');
     } finally {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = previousHome;
@@ -2248,27 +2132,9 @@ describe('workflowGetCommand', () => {
           codebase_id: 'cb-1',
         });
 
-        await workflowGetCommand(createTestWorkflowHost(), runId, true);
-
-        const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-          leave_behind?: {
-            artifactFiles?: string[];
-            artifactFilesOmitted?: {
-              internalFiles: number;
-              truncated: boolean;
-              unreadable: string[];
-            };
-          };
-        };
-        expect(parsed.leave_behind?.artifactFiles).toEqual(['plan.md']);
-        expect(parsed.leave_behind?.artifactFilesOmitted).toEqual({
-          internalFiles: 0,
-          truncated: false,
-          unreadable: ['review'],
-        });
-
-        await workflowGetCommand(createTestWorkflowHost(), runId);
+        await getRun(createTestWorkflowHost(), runId);
         const printed = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+        expect(printed).toContain('      - plan.md');
         expect(printed).toContain('Unreadable artifact directory: review');
       } finally {
         chmodSync(lockedDir, 0o700);
@@ -2288,7 +2154,7 @@ describe('workflowGetCommand', () => {
       started_at: new Date(),
       metadata: { approval: { nodeId: 'review', message: 'Choose' } },
     });
-    await workflowGetCommand(createTestWorkflowHost(), 'run-legacy');
+    await getRun(createTestWorkflowHost(), 'run-legacy');
     const printed = consoleSpy.mock.calls.flat().join('\n');
     expect(printed).toContain('an approval gate, which 0.20 removed');
     expect(printed).toContain('archon workflow abandon --run run-legacy');
@@ -2297,34 +2163,6 @@ describe('workflowGetCommand', () => {
   });
 
   const EVENT_RUN_ID = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
-
-  it('gives the ref of an event wait in --json', async (): Promise<void> => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: EVENT_RUN_ID,
-      checkout_baseline: null,
-      files_retired_at: null,
-      workflow_name: 'validate',
-      status: 'paused',
-      working_path: '/tmp/wt',
-      started_at: new Date(),
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          event: 'checks.complete',
-          pauseId: 'checks-1',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID, true);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      event_wait_ref: `${EVENT_RUN_ID}:checks-1`,
-    });
-  });
 
   it('prints durable wait, usage-limit wait and scheduled quota continuation state', async (): Promise<void> => {
     const workflowDb = await import('@archon/core/db/workflows');
@@ -2394,9 +2232,9 @@ describe('workflowGetCommand', () => {
         },
       });
 
-    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID);
-    await workflowGetCommand(createTestWorkflowHost(), 'run-limit-human');
-    await workflowGetCommand(createTestWorkflowHost(), 'run-quota-human');
+    await getRun(createTestWorkflowHost(), EVENT_RUN_ID);
+    await getRun(createTestWorkflowHost(), 'run-limit-human');
+    await getRun(createTestWorkflowHost(), 'run-quota-human');
 
     // The ref is the one an operator signals with; the sentence around it may change.
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
@@ -2450,7 +2288,7 @@ describe('workflowGetCommand', () => {
         ])
       );
 
-    await workflowGetCommand(host, 'run-limit-credential');
+    await getRun(host, 'run-limit-credential');
 
     const printed = consoleSpy.mock.calls.flat().join('\n');
     expect(printed).toContain(
@@ -2481,9 +2319,9 @@ describe('workflowGetCommand', () => {
       host.deps.store.listResourceSlots = async () => (slot === null ? [] : [slot]);
       const run = { id: 'run-refused', status: 'paused' as const, metadata };
       await queueRun(run);
-      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      expect(await getRun(host, run.id)).toBe(0);
       await queueRun(run);
-      expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+      expect(await getRun(host, run.id, { json: true })).toBe(0);
       const text: string = consoleSpy.mock.calls.flat().join('\n');
       return { text, json: JSON.parse(firstJsonPayload(stdoutSpy)) };
     }
@@ -2515,17 +2353,15 @@ describe('workflowGetCommand', () => {
         ].join('\n')
       );
       expect(text).not.toContain(PAST);
-      expect(json.capacity_wait).toEqual({
-        resource: 'plan-slot',
+      expect(json.waits.capacity).toMatchObject({
         since: SINCE,
         slot: {
+          resource: 'plan-slot',
           limit: 1,
-          source: 'start',
-          holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+          holders: [{ runId: 'holder', workflowName: 'plan' }],
           waiters: [],
         },
         ahead: null,
-        run_holds: [],
       });
     });
 
@@ -2544,13 +2380,9 @@ describe('workflowGetCommand', () => {
         ].join('\n')
       );
       expect(text).not.toContain(PAST);
-      const ahead = { run_id: 'first', workflow_name: 'plan', since: first.since };
-      expect(json.capacity_wait).toMatchObject({
-        slot: {
-          holders: [],
-          waiters: [ahead, { run_id: 'run-refused', workflow_name: 'plan', since: SINCE }],
-        },
-        ahead,
+      expect(json.waits.capacity).toMatchObject({
+        slot: { holders: [], waiters: [first, self] },
+        ahead: first,
       });
     });
 
@@ -2574,16 +2406,20 @@ describe('workflowGetCommand', () => {
       const { text, json } = await getRefused({ wait: TIME_WAIT, ...marks }, slot);
       expect(text).toContain(`  Wait:   until ${PAST}`);
       expect(text).not.toContain('Waiting for resource');
-      expect(json.capacity_wait).toBeNull();
+      expect(json.waits.capacity).toBeNull();
+      expect(json.unread).toEqual([]);
     });
 
-    it('still shows the run when its resource cannot be read, and leaves the field out', async () => {
+    it('still shows the run when its resource cannot be read, and names the field', async () => {
       const { text, json } = await getRefused({ wait: TIME_WAIT, ...MARKS }, null, () =>
         Promise.reject(new Error('damaged request'))
       );
       expect(text).toContain(`  Wait:   until ${PAST}`);
-      expect(json).toMatchObject({ id: 'run-refused', event_wait_ref: null });
-      expect(json).not.toHaveProperty('capacity_wait');
+      expect(json).toMatchObject({
+        id: 'run-refused',
+        waits: { ref: null, capacity: null },
+        unread: ['waits.capacity'],
+      });
     });
   });
 
@@ -2605,7 +2441,7 @@ describe('workflowGetCommand', () => {
       },
     });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-action-human');
+    await getRun(createTestWorkflowHost(), 'run-action-human');
 
     const printed = consoleSpy.mock.calls.flat().join('\n');
     expect(printed).toContain('recorded without a pause identity');
@@ -2613,7 +2449,7 @@ describe('workflowGetCommand', () => {
     expect(printed).not.toContain('legacy:');
     expect(printed).not.toContain('workflow resume');
   });
-  it('emits the same shared node summaries in verbose JSON by default', async () => {
+  it('adds the whole output of each node to verbose JSON', async () => {
     const eventsDb = await import('@archon/core/db/workflow-events');
     await queueRun({
       id: 'run-v',
@@ -2627,29 +2463,21 @@ describe('workflowGetCommand', () => {
       VERBOSE_EVENTS_FIXTURE
     );
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-v', true, true);
+    await getRun(createTestWorkflowHost(), 'run-v', { json: true, verbose: true });
 
     const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
       nodes: Array<Record<string, unknown>>;
-      events?: unknown[];
-      transcript_path?: string | null;
     };
-    expect(parsed.nodes).toEqual(EXPECTED_VERBOSE_NODES);
+    // A node that recorded no error has none here, where the text says "Unknown error".
+    const nodes = EXPECTED_VERBOSE_NODES.map(({ outputPreview: _, error, ...node }) =>
+      error === undefined || error === 'Unknown error' ? node : { ...node, error }
+    );
+    expect(parsed.nodes).toMatchObject(nodes);
+    for (const node of parsed.nodes) expect(node).not.toHaveProperty('outputPreview');
     expect(parsed.nodes.find(node => node.nodeId === 'orphan')).toMatchObject({
       output: 'y'.repeat(5_000),
       outputTruncated: true,
-      outputPreview: `${'y'.repeat(200)}...`,
     });
-    expect(parsed.nodes.find(node => node.nodeId === 'zeta')).toMatchObject({
-      output: 'x'.repeat(200),
-      outputTruncated: false,
-    });
-    expect(parsed.nodes.map(node => node.state)).toEqual(
-      buildNodeSummaries(VERBOSE_EVENTS_FIXTURE).map(node => node.state)
-    );
-    expect(parsed.events).toBeUndefined();
-    expect(parsed.transcript_path).toBeNull();
-    expect(parsed).not.toHaveProperty('loop_rounds');
   });
 
   it('reads each loop round in verbose JSON and text', async () => {
@@ -2727,21 +2555,21 @@ describe('workflowGetCommand', () => {
     };
 
     queueRead();
-    await workflowGetCommand(createTestWorkflowHost(), 'run-loop', true, true);
+    await getRun(createTestWorkflowHost(), 'run-loop', { json: true, verbose: true });
     const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      loop_rounds: Array<{ nodes: Array<Record<string, unknown>> }>;
+      loopRounds: Array<{ nodes: Array<Record<string, unknown>> }>;
     };
-    expect(parsed.loop_rounds.map(round => round.nodes[0]?.output)).toEqual([
+    expect(parsed.loopRounds.map(round => round.nodes[0]?.output)).toEqual([
       longVerdict,
       'second verdict',
       undefined,
       undefined,
     ]);
-    expect(parsed.loop_rounds[3]?.nodes[0]?.state).toBe('running');
-    expect(parsed.loop_rounds[3]?.nodes[0]).not.toHaveProperty('duration_ms');
+    expect(parsed.loopRounds[3]?.nodes[0]?.state).toBe('running');
+    expect(parsed.loopRounds[3]?.nodes[0]).not.toHaveProperty('durationMs');
 
     queueRead();
-    await workflowGetCommand(createTestWorkflowHost(), 'run-loop', false, true);
+    await getRun(createTestWorkflowHost(), 'run-loop', { verbose: true });
     const calls: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     const rounds = calls.slice(calls.indexOf('  Rounds:'));
     expect(rounds.filter(line => line.includes('fix round'))).toHaveLength(4);
@@ -2798,10 +2626,12 @@ describe('workflowGetCommand', () => {
     expect(summaries[0]?.execution?.spend.costUsd).toEqual({ source: 'provider', value: 0 });
   });
 
-  it('emits raw events in verbose JSON when events=true', async () => {
+  const RAW_RUN_ID = '0a63be1c-4c53-44d3-9126-e6db59d126fe';
+
+  it.each([false, true])('emits only the raw events under --events (verbose=%s)', async verbose => {
     const eventsDb = await import('@archon/core/db/workflow-events');
     await queueRun({
-      id: 'run-v',
+      id: RAW_RUN_ID,
       workflow_name: 'implement',
       status: 'running',
       working_path: '/tmp/wt',
@@ -2812,16 +2642,13 @@ describe('workflowGetCommand', () => {
       VERBOSE_EVENTS_FIXTURE
     );
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-v', true, true, undefined, true);
+    await getRun(createTestWorkflowHost(), RAW_RUN_ID, { json: true, verbose, events: true });
 
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      events: WorkflowEventRow[];
-      nodes?: unknown[];
-      transcript_path?: string | null;
-    };
-    expect(parsed.events).toEqual(VERBOSE_EVENTS_FIXTURE);
-    expect(parsed.nodes).toBeUndefined();
-    expect(parsed.transcript_path).toBeNull();
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+      ok: true,
+      runId: RAW_RUN_ID,
+      events: VERBOSE_EVENTS_FIXTURE,
+    });
   });
 
   it('a failed event query in JSON carries its cause, such as a lost table and its repair', async () => {
@@ -2839,12 +2666,11 @@ describe('workflowGetCommand', () => {
       new Error(`Failed to list workflow events: ${lost}`)
     );
 
-    const code = await workflowGetCommand(createTestWorkflowHost(), 'run-v', true);
+    const code = await getRun(createTestWorkflowHost(), 'run-v', { json: true });
 
     expect(code).toBe(1);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
-      runId: 'run-v',
       error: `Workflow run events unavailable: Failed to list workflow events: ${lost}`,
     });
   });

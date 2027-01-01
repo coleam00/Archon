@@ -155,9 +155,8 @@ nodes:
   try {
     expect(() => connection.getDatabase()).toThrow('CLI reached SQL');
     sqlAccesses = 0;
-    const { workflowGetCommand, workflowStatusCommand, workflowLogsCommand } = await import(
-      './workflow'
-    );
+    const { getRun } = await import('../test-support/get-run');
+    const { workflowStatusCommand, workflowLogsCommand } = await import('./workflow');
     const { operatorOperationCommand } = await import('./operator-operations');
     const { continueResumedRun } = await import('./workflow-control');
     await startRun(host, project, 'portable', 'Run the portable workflow');
@@ -229,7 +228,7 @@ nodes:
     ).toHaveLength(1);
 
     output.length = 0;
-    await workflowGetCommand(host, paused.id, true, true, project);
+    await getRun(host, paused.id, { json: true, verbose: true, cwd: project });
     expect(JSON.parse(output.join('').trim()).id).toBe(paused.id);
     output.length = 0;
     await operatorOperationCommand(host, 'runList', {}, true, process.env, project);

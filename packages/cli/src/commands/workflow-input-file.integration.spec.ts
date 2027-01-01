@@ -122,10 +122,11 @@ describe('workflow run --input-file', () => {
     expect(got.exitCode, got.stderr).toBe(0);
     const detail = JSON.parse(got.stdout) as {
       status: string;
-      metadata: { inputs?: { big?: unknown }; error?: unknown };
+      inputs: { big?: unknown };
+      error: string | null;
     };
-    expect(detail.status, String(detail.metadata.error ?? '')).toBe('paused');
-    expect(detail.metadata.inputs?.big).toBe(CONTENT);
+    expect(detail.status, detail.error ?? '').toBe('paused');
+    expect(detail.inputs.big).toBe(CONTENT);
   }, 90_000);
 
   test('a relative path resolves from a subdirectory --cwd, on a dry run and a real run', async () => {

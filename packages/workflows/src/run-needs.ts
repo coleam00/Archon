@@ -7,6 +7,7 @@
 import { createLogger } from '@archon/paths';
 import {
   readRunOwnItems,
+  withAttentionClaims,
   type AttentionQueueSource,
   type RunAttentionQueueItem,
 } from './attention-queue';
@@ -19,7 +20,7 @@ import { readChildBlock } from './schemas/child-block';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 export interface RunNeeds {
-  /** The items the run itself holds. Empty says that nobody has to act on it, not that it runs. */
+  /** The items the run itself holds, each with its claim. Empty says that nobody has to act on it, not that it runs. */
   items: readonly RunAttentionQueueItem[];
   /** The unfinished sub-runs of a run that waits on them and holds no item of its own. */
   subRuns: readonly UnfinishedSubRun[];
@@ -33,7 +34,7 @@ export type RunNeedsSource = AttentionQueueSource & { store: RunExecutorReadStor
 export async function readRunNeeds(source: RunNeedsSource, run: WorkflowRun): Promise<RunNeeds> {
   let read: Awaited<ReturnType<typeof readRunOwnItems>>;
   try {
-    read = await readRunOwnItems(source, run);
+    read = await withAttentionClaims(source, await readRunOwnItems(source, run));
   } catch (error) {
     return { ...rowNeeds(run), unread: unread(run, 'attention', error) };
   }

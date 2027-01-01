@@ -100,21 +100,19 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'runGet',
+      "Read one run at any status: why it failed, what it waits for or needs, its result and what\nit leaves behind; or the start that still waits under the id. In the run's project its\nshort id works too"
+    ),
     {
       kind: 'command',
       command: 'workflow',
       subcommand: 'get',
-      spec: 'workflow get <run-id> [--json]',
-      description: 'Show detail for a single run (any status)',
+      spec: 'workflow get <run-id> --events [--json]',
+      description: "Read one run's raw events",
       prints:
-        "the run's status, usage, attention, outcome and what it leaves behind;\nwith --json, the run's record with the same facts as one JSON document",
-      scopedFlags: [
-        { spec: '--verbose, -v', description: 'Add the per-node summary and each loop round' },
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per recorded agent attempt and run',
-        },
-      ],
+        'with --json, { ok, runId, events }: every event row as stored;\nwithout it, what workflow get prints',
+      scopedFlags: [{ spec: '--events', description: "With --json: the run's raw event rows" }],
     },
     {
       kind: 'command',

@@ -2,9 +2,9 @@
 
 **What breaks.** Scripts that read `archon workflow runs --json`. It printed the stored
 row of each run. It now prints the document that the new operation `runList` returns over
-HTTP, MCP and chat. `workflow get --json`, `workflow status --json`, and `workflow runs`
-with `--item`, `--item-of` or `--since` do not take this shape. One field of `--since`
-changes, see "Flags".
+HTTP, MCP and chat. `workflow get --json` has these fields too, with more about the one run
+(issue 8998). `workflow status --json`, and `workflow runs` with `--item`, `--item-of` or
+`--since` do not take this shape. One field of `--since` changes, see "Flags".
 
 **A `jq` filter for an old name gives `null` and does not fail.** A sum then reads 0,
 and a `select` matches nothing or everything.
@@ -43,7 +43,7 @@ and a `select` matches nothing or everything.
 | `metadata.operator_pause` | `operatorPause`: `{ state, requested, pausedAt }`, or null |
 | `metadata.stop_requested` | `stopRequested`: `{ at, by }`, with `inherited: true` when it came from a cancelled run above it, or null |
 | `metadata.cancelled_by_node` | `cancelledByNode`, or null |
-| `adopted_from_run_id`, `working_path`, `checkout_baseline` | Gone from the list: `workflow get` has them |
+| `adopted_from_run_id`, `working_path`, `checkout_baseline` | Gone from the list: `workflow get --json` has them, as `links.continues`, `checkout.path` and `checkout.baseline` |
 | The rest of `metadata` | Gone: it is internal |
 | `origin.userId`, `user_id` | Gone |
 | `conversation_id`, `parent_conversation_id`, `platform_type`, `worker_platform_id`, `parent_platform_id` | Gone: conversations are private to their owner |

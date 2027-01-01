@@ -201,7 +201,7 @@ nodes:
     bash: echo "No word from the deploy after two hours." && exit 1
 ```
 
-`event` is only a name; nothing listens for it. Whoever sees the event signals the run by the wait's ref, which is `event_wait_ref` in `archon workflow get <run-id> --json`:
+`event` is only a name; nothing listens for it. Whoever sees the event signals the run by the wait's ref, which is `waits.ref` in `archon workflow get <run-id> --json`:
 
 ```bash
 archon workflow signal --ref <ref>

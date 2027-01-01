@@ -687,7 +687,7 @@ async function dispatchGatedCommand(
         case 'status':
           return await workflowRoutes.runWorkflowStatus(route);
         case 'get':
-          return await workflowRoutes.runWorkflowGet(route);
+          return await workflowRoutes.runWorkflowGetEvents(route);
         case 'artifacts':
           return await workflowRoutes.runWorkflowArtifacts(route);
         case 'logs':

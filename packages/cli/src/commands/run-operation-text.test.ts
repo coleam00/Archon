@@ -5,7 +5,8 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunAbandoned, RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { reportOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
-import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
+import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { queuedStartJson, queuedStartLines } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 

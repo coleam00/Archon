@@ -233,8 +233,11 @@ test("the fires of an installed timer's job are its ticks: their failures are on
   expect(await fixture.cli(route.attention, ['workflow', 'attention', '--all'])).toContain(
     'nightly failed 2 times since '
   );
-  const read = JSON.parse(await fixture.cli(route.get, ['workflow', 'get', newest, '--json']));
-  expect(read.metadata.timer).toEqual({ sourceInstanceId: 'nightly', bindingId: 'nightly' });
+  const read = fixture.rows<RunRow>(RUNS_SQL).find(({ id }) => id === newest);
+  expect(JSON.parse(read?.metadata ?? '{}').timer).toEqual({
+    sourceInstanceId: 'nightly',
+    bindingId: 'nightly',
+  });
 
   writeFileSync(passes, '');
   await tick();

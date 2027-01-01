@@ -152,8 +152,8 @@ describe('the item of a fire that has no install to read', () => {
     );
     for (const part of [
       'on.runEnded.checkout',
-      'issue: metadata.inputs.number in archon workflow get <ended-run-id> --json',
-      'returned: terminal_record.returns.value in archon workflow get <ended-run-id> --json',
+      'issue: inputs.number in archon workflow get <ended-run-id> --json',
+      'returned: result.value in archon workflow get <ended-run-id> --json',
       'answers: the answers in archon workflow runs --item <key> --json',
       'repo_host: binding.launch.inputs',
     ])
@@ -173,7 +173,7 @@ describe('the item of a fire that has no install to read', () => {
     });
     expect(asks.message).toContain('on.asksSettled.checkout');
     expect(asks.message).toContain(
-      "'/verdict' in terminal_record.returns.value in archon workflow get <asking-run-id> --json"
+      "'/verdict' in result.value in archon workflow get <asking-run-id> --json"
     );
     expect(asks.message).toContain('whose runId is <asking-run-id>');
     const failed = await refusalOf({
@@ -184,9 +184,7 @@ describe('the item of a fire that has no install to read', () => {
       },
     });
     expect(failed.message).toContain('on.runFailed.checkout');
-    expect(failed.message).toContain(
-      'metadata.inputs.issue in archon workflow get <failed-run-id> --json'
-    );
+    expect(failed.message).toContain('inputs.issue in archon workflow get <failed-run-id> --json');
   });
 
   test('a refused rule that gives the stage no inputs asks for none', async () => {

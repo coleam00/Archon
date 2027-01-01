@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
@@ -115,20 +116,21 @@ interface StoredEvent {
   data: Record<string, unknown>;
 }
 
-async function getRun(fixture: Fixture, runId: string): Promise<StoredRun> {
-  const { stdout } = await runCli(fixture, ['workflow', 'get', runId, '--json']);
-  return JSON.parse(stdout) as StoredRun;
+/** The run's row: which column holds its outcome is the store's, which no read shows. */
+function storedRun(fixture: Fixture, runId: string): StoredRun {
+  const row = readArchonDb(fixture.archonHome, database =>
+    database
+      .query<Omit<StoredRun, 'metadata'> & { metadata: string }, [string]>(
+        'SELECT status, outcome, completed_outcome, metadata FROM remote_agent_workflow_runs WHERE id = ?'
+      )
+      .get(runId)
+  );
+  if (row === null) throw new Error(`no run ${runId}`);
+  return { ...row, metadata: JSON.parse(row.metadata) as StoredRun['metadata'] };
 }
 
 async function getEvents(fixture: Fixture, runId: string): Promise<StoredEvent[]> {
-  const { stdout } = await runCli(fixture, [
-    'workflow',
-    'get',
-    runId,
-    '--json',
-    '--verbose',
-    '--events',
-  ]);
+  const { stdout } = await runCli(fixture, ['workflow', 'get', runId, '--json', '--events']);
   return (JSON.parse(stdout) as { events: StoredEvent[] }).events;
 }
 
@@ -143,7 +145,7 @@ async function until(
 ): Promise<{ run: StoredRun; events: StoredEvent[] }> {
   let last = '';
   for (const deadline = Date.now() + 60_000; Date.now() < deadline; await Bun.sleep(100)) {
-    const run = await getRun(fixture, runId);
+    const run = storedRun(fixture, runId);
     const events = await getEvents(fixture, runId);
     last = JSON.stringify({ run, events });
     if (done(run, events)) return { run, events };
@@ -169,7 +171,7 @@ test('a process killed after the returns node completed leaves no outcome on the
     if (processHasExited(pid)) break;
   }
 
-  expect(await getRun(fixture, runId)).toMatchObject({
+  expect(storedRun(fixture, runId)).toMatchObject({
     status: 'running',
     outcome: null,
     completed_outcome: null,

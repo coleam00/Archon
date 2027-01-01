@@ -30,7 +30,7 @@ import { registerLocalProject } from '@archon/core/handlers/register-local-proje
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
 import { queuedStarts } from '../test-support/in-process-executor';
-import { workflowGetCommand } from './workflow';
+import { getRun } from '../test-support/get-run';
 import { operatorOperationCommand } from './operator-operations';
 import { continueResumedRun } from './workflow-control';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
@@ -424,9 +424,9 @@ test('a run that completes with a failed outcome says why on its watch line and 
     } finally {
       await watch.close();
     }
-    expect(await workflowGetCommand(host, runId, false)).toBe(0);
+    expect(await getRun(host, runId)).toBe(0);
     stdout.take();
-    expect(await workflowGetCommand(host, runId, true)).toBe(0);
+    expect(await getRun(host, runId, { json: true })).toBe(0);
     expect(JSON.parse(stdout.take())).toMatchObject({
       reason: ['summary: main is red: lint fails on dev'],
     });
@@ -481,7 +481,7 @@ test('a run started and answered by another process reaches the watch from the s
     await continueResumedRun(host, runId);
     const terminal = await watch.next('terminal', ofRun(runId, 'terminal'));
     stdout.take();
-    expect(await workflowGetCommand(host, runId, true)).toBe(0);
+    expect(await getRun(host, runId, { json: true })).toBe(0);
     const got = JSON.parse(stdout.take()) as { status: string; outcome: string | null };
     expect(terminal).toMatchObject({ status: got.status, outcome: got.outcome });
 

@@ -1,7 +1,7 @@
 import { mock } from 'bun:test';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { QueuedStart } from '../commands/queued-start-text';
+import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
 
 /** A start queued behind the one run that holds its full resource. */
 export const QUEUED_START = {

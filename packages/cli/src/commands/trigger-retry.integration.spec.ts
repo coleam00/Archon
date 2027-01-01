@@ -123,7 +123,10 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     const [asking] = await settledRuns(fixture, 1);
     const worktree = asking?.working_path;
     if (!worktree) throw new Error('The asking run recorded no worktree');
-    expect(JSON.stringify(metadata(asking).asks_checkout)).toContain("'work'");
+    const shown = await fixture.cli(route.get, ['workflow', 'get', asking?.id ?? '', '--json']);
+    expect(JSON.parse(shown.stdout).checkout.left).toEqual({
+      refused: expect.stringContaining("'work'"),
+    });
     const inWorktree = (...args: string[]): string =>
       Bun.spawnSync(['git', '-C', worktree, ...args])
         .stdout.toString()

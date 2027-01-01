@@ -25,16 +25,17 @@ const exclusionReasons = {
   loop: 'loop duration may include approval pauses',
 } as const;
 
-export function printRunThroughput(report: RunThroughput | undefined): void {
-  if (!report) return;
-  console.log('  Effective output throughput (recorded agent executions; not decode speed):');
-  console.log(`    Run: ${formatThroughput(report.summary)}`);
-  console.log('    Counts refer to recorded execution attempts.');
-  for (const node of report.nodes) {
-    console.log(
-      `    ${node.path} · loop ${JSON.stringify(node.invocation?.loopPath ?? [])} · invocation ${node.invocation?.id ?? 'not recorded'} · attempt ${node.attempt?.id ?? 'not recorded'} · ${node.provider ?? 'not recorded'}/${node.requestedModel ?? 'not recorded'}: ${node.exclusion !== null ? `unavailable (${exclusionReasons[node.exclusion]})` : `${node.effectiveTokensPerSecond.toFixed(2)} tok/s`}`
-    );
-  }
+export function runThroughputLines(report: RunThroughput | undefined): string[] {
+  if (!report) return [];
+  return [
+    '  Effective output throughput (recorded agent executions; not decode speed):',
+    `    Run: ${formatThroughput(report.summary)}`,
+    '    Counts refer to recorded execution attempts.',
+    ...report.nodes.map(
+      node =>
+        `    ${node.path} · loop ${JSON.stringify(node.invocation?.loopPath ?? [])} · invocation ${node.invocation?.id ?? 'not recorded'} · attempt ${node.attempt?.id ?? 'not recorded'} · ${node.provider ?? 'not recorded'}/${node.requestedModel ?? 'not recorded'}: ${node.exclusion !== null ? `unavailable (${exclusionReasons[node.exclusion]})` : `${node.effectiveTokensPerSecond.toFixed(2)} tok/s`}`
+    ),
+  ];
 }
 
 /** What the listed runs' models produced together, as lines. */

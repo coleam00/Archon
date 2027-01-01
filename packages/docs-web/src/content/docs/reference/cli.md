@@ -47,7 +47,7 @@ The exit code says what happened:
 - The exit code is the same without `--json`.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
-- Test the exit code, not `ok`: reads such as `workflow get` and `workflow status` print the data without it.
+- Test the exit code, not `ok`: some reads, such as `workflow status`, print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
@@ -114,7 +114,7 @@ archon workflow get "$id" --json | jq -e '.status == "completed" and .outcome !=
 - With `--json`, or with `--no-follow`, `workflow run` returns once the start is admitted or queued. The run goes on in a process of its own, on this machine. Workflow keys that Archon ignores are named on stderr, so stdout stays one JSON document.
 - Under a [hold](/guides/starts/#hold-new-work) the start waits, `runId` is null, and `wait` fails.
 - `workflow wait` returns when the run ends or needs someone, and says what it needs as `workflow get` does. Without `--timeout <seconds>` it waits as long as that takes. If your shell gives up first, call it again. The run does not notice.
-- `outcome` is `succeeded`, `failed`, or null when the workflow declares no verdict. A workflow that ends in one of several named outcomes has the name in `completed_outcome`.
+- `outcome` is `succeeded`, `failed`, the name when the workflow ends in one of several named outcomes, or null when it declares no verdict.
 - To wait for many runs, use one stream in place of many waits: `archon workflow attention --watch --all --json`. [Watch runs](/getting-started/operate/#stream-the-queue) explains its lines, and [the attention stream](/reference/attention-stream/) is the contract for a program that must not miss one.
 - A CI machine that is new each time first needs the project: `archon project add --path . --name my-app`. If the workflow has an agent node, it also needs that agent with a login, and its provider. The machine must live until the run ends.
 
