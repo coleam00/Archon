@@ -3,6 +3,7 @@
  * own source path is a link to it.
  */
 import { describe, expect, spyOn, test } from 'bun:test';
+import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import {
   chmod,
@@ -220,6 +221,55 @@ describe('publishCapture', () => {
     }
     expect(lockedAtVerification).toContain(false);
     expect(lockedAtVerification).not.toContain(true);
+  });
+
+  /** The filesystem functions `run` calls, in order, while `lock` exists. */
+  async function callsUnderLock(lock: string, run: () => Promise<unknown>): Promise<string[]> {
+    const calls: string[] = [];
+    const exists = fs.existsSync;
+    const spies: { mockRestore(): void }[] = [];
+    // Every function of both modules, so a new kind of call under the lock is counted too.
+    for (const module of [fs, fsp] as unknown as Record<string, unknown>[]) {
+      for (const [name, real] of Object.entries(module)) {
+        if (typeof real !== 'function' || !/^[a-z]/.test(name)) continue;
+        const spy = spyOn(module as Record<string, (...args: unknown[]) => unknown>, name);
+        spies.push(
+          spy.mockImplementation((...args) => {
+            if (exists(lock)) calls.push(name);
+            return Reflect.apply(real, module, args);
+          })
+        );
+      }
+    }
+    try {
+      await run();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    return calls;
+  }
+
+  test('a start does the same work under the store lock for a small and a large source', async () => {
+    const at = await projectSource();
+    const files = Object.fromEntries(
+      Array.from({ length: 32 }, (_, i) => [`project/${String(i % 4)}/${String(i)}.md`, 'x'])
+    );
+    const calls: string[][] = [];
+    for (const [name, shape] of [
+      ['small', {}],
+      ['large', { files }],
+    ] as const) {
+      await publish(at, `${name}-first`, shape);
+      const { staging } = await stage(at, `${name}-again`, shape);
+      const runRoot = join(at.runsDir, `${name}-again`);
+      calls.push(
+        await callsUnderLock(join(at.storeDir, 'lock'), () => publishCapture({ staging, runRoot }))
+      );
+    }
+    const [small, large] = calls;
+    // The link is made under the lock, so the calls there were seen.
+    expect(small).toContain('symlinkSync');
+    expect(large).toEqual(small);
   });
 
   test('a damaged entry refuses a new run of the same source, and hands its staging back writable', async () => {
