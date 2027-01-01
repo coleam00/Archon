@@ -352,7 +352,11 @@ function RowMenu({
             e.stopPropagation();
             onClose();
             const confirmed = window.confirm(
-              `Remove project "${projectName}"?\n\nLocal files and worktrees are not deleted.`
+              `Remove project "${projectName}" for everyone on this install?\n\n` +
+                'Its worktrees and stored env vars are deleted.\n\n' +
+                'If Archon cloned the project, the whole clone is deleted too, with its ' +
+                'uncommitted files, unpushed commits and local branches.\n\n' +
+                'A directory registered in place is kept.'
             );
             if (confirmed) onRemove();
           }}
