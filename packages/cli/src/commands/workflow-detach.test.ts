@@ -6,7 +6,7 @@ import '../test-support/workflow-command-harness';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
+import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '@archon/paths/run-job-broker';
 import { buildDetachedRunCmd, cliContinueRun } from './workflow-detach';
 
 describe('cliContinueRun', () => {

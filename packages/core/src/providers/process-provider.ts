@@ -1,6 +1,7 @@
 import { Readable, Writable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
+import { runJobEscapeEnv } from '@archon/paths/run-job-broker';
 import { createLogger, isPathInside } from '@archon/paths';
 import { validateCommand } from '@archon/paths/plugin-process';
 import { readOwnProcesses } from '@archon/paths/process-table';
@@ -78,11 +79,11 @@ function protocolFailure(
 }
 
 /**
- * The processes of a stopped provider call that still run. On Windows the host's job names them.
- * Elsewhere a completed stop left nothing in the host's group, so only what a shell moved out of
- * it remains: it carries the call's node execution in its environment. Where the system hides the
- * environment, a process counts that started after the call and works in its folder. Nothing here
- * ends one: an inherited variable does not say whose process it is.
+ * The processes of a stopped provider call that still run. On Windows the host's job names them,
+ * none after a completed stop. Elsewhere such a stop left nothing in the host's group, so only
+ * what a shell moved out of it remains: it carries the call's node execution in its environment.
+ * Where the system hides the environment, a process counts that started after the call and works
+ * in its folder. Nothing here ends one: an inherited variable does not say whose process it is.
  */
 async function leftoverPids(
   tree: OwnedTree,
@@ -103,17 +104,15 @@ async function leftoverPids(
     .map(({ pid }) => pid);
 }
 
-function requirePipes({ stdin, stdout, stderr }: OwnedTree['child']) {
-  if (!stdin || !stdout || !stderr) throw new Error('provider process has no stdio pipes');
-  return { stdin, stdout, stderr };
-}
-
 function startProcess(
   descriptor: ProviderPluginDescriptor,
   argv: readonly [string, ...string[]],
   origin: ProcessProviderOrigin,
   exitGraceMs: number,
-  options: Pick<SendQueryOptions, 'env' | 'execContext' | 'protectedEnvKeys'>,
+  options: Pick<SendQueryOptions, 'env' | 'execContext' | 'protectedEnvKeys'> & {
+    /** Set for the host process alone, over what it inherits. */
+    hostEnv?: Readonly<Record<string, string>>;
+  },
   signal?: AbortSignal
 ): {
   connect(): Promise<ConnectedProvider>;
@@ -133,9 +132,12 @@ function startProcess(
   // A container turn's request env is for the container, not this host process, except an
   // agent node's home handoff (agentArchonHomeEnv): the plugin is the agent's provider, so
   // it must not see the install's ARCHON_HOME either.
-  const env = buildProviderSubprocessEnv(
-    options.execContext?.kind === 'container' ? { env: agentHomeHandoff(options.env) } : options
-  );
+  const env = {
+    ...buildProviderSubprocessEnv(
+      options.execContext?.kind === 'container' ? { env: agentHomeHandoff(options.env) } : options
+    ),
+    ...options.hostEnv,
+  };
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
     ...collectCredentialValues(
@@ -149,14 +151,14 @@ function startProcess(
   const redact = (text: string): string => redactCredentialValues(text, secrets);
   const providerLog = createLogger(`provider.${descriptor.id}`);
   const startedAt = Date.now();
-  // The host starts nothing before its first request, so its job holds all it starts.
+  // The host starts nothing before its first request, so its job holds, and ends, all it starts.
   const tree = spawnOwnedTree(argv[0], argv.slice(1), {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsJob: true,
   });
   const { child } = tree;
-  const { stdin, stdout, stderr } = requirePipes(child);
+  const { stdin, stdout, stderr } = child;
   let stderrBytes = 0;
   let exited = false;
   let spawnError: Error | undefined;
@@ -191,7 +193,7 @@ function startProcess(
   const kill = (): Promise<void> => {
     killing ??= (async (): Promise<void> => {
       try {
-        // Resolves false for a host that never started, and on Windows for one that exited.
+        // Resolves false for a host that never started.
         await tree.stop();
       } finally {
         stdin.destroy();
@@ -387,13 +389,15 @@ export class ProcessAgentProvider implements IAgentProvider {
     resumeSessionId?: string,
     options: SendQueryOptions = {}
   ): AsyncGenerator<ProviderChunk> {
+    // The agent's job ends all in it with the turn; a run the agent starts must not be in it.
+    const hostEnv = await runJobEscapeEnv();
     if (options.abortSignal?.aborted) return;
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      options,
+      { ...options, hostEnv },
       options.abortSignal
     );
     options.onProcesses?.(process.observe(cwd));

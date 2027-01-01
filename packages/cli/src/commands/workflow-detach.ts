@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { detachedChildEnv } from '../utils/detached-run-control';
-import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
-import { keepDesktopForDetachedChild } from '../utils/windows-desktop-handoff';
+import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '@archon/paths/run-job-broker';
+import { keepDesktopForDetachedChild } from '@archon/paths/windows-desktop-handoff';
 import { getLog } from './workflow-shared';
 import {
   DETACHED_RESUME_RECEIPT_ENV,

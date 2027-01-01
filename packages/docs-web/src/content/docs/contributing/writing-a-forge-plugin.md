@@ -604,7 +604,7 @@ The schemas in `@archon/forge/operations` are the authority. These are the rules
 - **Aliases.** `remoteAliases` maps another `host[:port]` of a remote to its repository host, such as `ssh.github.com:443` to `github.com`. The same plugin must serve the canonical host, and aliases do not chain. An alias another plugin claims fails discovery.
 - **Remedies.** `remedies` holds the text an operator sees for `unsupported_op` and `no_credential`.
 - **Icon.** `display.icon` is an SVG in base64, at most 16,384 characters. It is drawn in one colour.
-- **Limits.** Output is limited to 16 MiB. On a timeout Archon ends the whole process tree. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
+- **Limits.** Output is limited to 16 MiB. On a timeout, and when the plugin exits, Archon ends every process it started. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
 
 ## Load it into Archon
 

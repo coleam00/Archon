@@ -28,6 +28,7 @@ import { RunModelPresetValidationError } from '@archon/workflows/model-validatio
 import { failureStopReason } from '@archon/workflows/workflow-run-failure';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { followWakeEnv } from '../utils/follow-wake';
+import type { TriggerExecutorLaunch } from '../utils/run-job-escape';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 // The launch is recorded instead of made: no test here starts a process.
@@ -37,13 +38,9 @@ const launchEnvs: Readonly<Record<string, string | undefined>>[] = [];
 const realRunJobEscape = await import('../utils/run-job-escape');
 mock.module('../utils/run-job-escape', () => ({
   ...realRunJobEscape,
-  spawnDetachedCli: async (
-    command: readonly string[],
-    _cwd: string,
-    env: Readonly<Record<string, string | undefined>>
-  ) => {
+  startTriggerExecutor: async ({ command, env }: TriggerExecutorLaunch) => {
     launchEnvs.push(env);
-    return launches.push([...command]);
+    return launches.push(realRunJobEscape.triggerExecutorArgs(command));
   },
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
@@ -1088,7 +1085,7 @@ const followLimitedRun = (change: () => Promise<unknown>) =>
 
 test('a switch to another credential starts one wake pass before the reset', async () => {
   const dueReads = await followLimitedRun(() => useDefault('personal'));
-  expect(launches.map(command => command.slice(-2))).toEqual([['workflow', 'wake']]);
+  expect(launches).toEqual([['workflow', 'wake']]);
   // One read when the pause is seen, one five seconds later, none once the pass is started.
   expect(dueReads).toBe(2);
 });

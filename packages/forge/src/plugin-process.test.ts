@@ -91,6 +91,14 @@ describe('forge plugin process', () => {
     expect(hung.timedOut).toBe(true);
   });
 
+  test('returns the answer of a plugin that exits and ends the child it left holding its output', async () => {
+    const result = await runPluginProcess(candidate('leaves-child'), ['op', 'resolve'], {
+      env: process.env,
+    });
+    expect(result).toMatchObject({ exitCode: 3, timedOut: false, outputExceeded: false });
+    expect(processHasExited(Number(result.stdout))).toBe(true);
+  });
+
   test('terminates descendants on timeout', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'archon-forge-process-'));
     const pidFile = join(directory, 'child.pid');

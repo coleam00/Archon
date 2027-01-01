@@ -17,7 +17,7 @@ mock.module('@archon/paths/cli-command', () => ({
   archonCliInvocation: () => program,
 }));
 const { spawnAdmitted } = await import('./spawn-admitted');
-const { RUN_JOB_ESCAPE_ENV } = await import('./run-job-escape');
+const { RUN_JOB_ESCAPE_ENV } = await import('@archon/paths/run-job-broker');
 const { HandOffUncertainError } = await import('@archon/core/workflows/start-executor');
 
 const track = trackTempRoots();

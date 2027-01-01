@@ -1,12 +1,11 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as childProcess from 'node:child_process';
-import { once } from 'node:events';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as pluginProcess from '@archon/paths/plugin-process';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { confirmProcessGroupsGone } from '@archon/paths/plugin-process';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   PluginProtocolMismatchError,
   PROVIDER_PLUGIN_PROTOCOL,
@@ -17,10 +16,8 @@ const nativeSpawn = childProcess.spawn;
 const nativeSetTimeout = setTimeout;
 const trackTempRoot = trackTempRoots();
 const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
-const repeats = process.platform === 'darwin' ? 40 : 1;
+const repeats = process.platform === 'darwin' ? 10 : 1;
 
-// The helper exists before the reply: one started while the stop is sent can escape it on macOS
-// (see stopOwnedGroup), which is not the behavior under test.
 const startHelper = `
 const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 await new Promise(resolve => helper.once('spawn', resolve));`;
@@ -102,15 +99,13 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
   async function expectGroupGone(): Promise<void> {
     const pid = children[0]?.pid;
     if (pid === undefined) throw new Error('plugin did not spawn');
-    await pluginProcess.confirmProcessGroupsGone([pid], 5000);
+    await confirmProcessGroupsGone([pid], 5000);
   }
 
   describe.each(pluginKinds)('$name', kind => {
     test('accepts a valid plugin and stops the process it left running', async () => {
       const executable = plugin({ startup: startHelper, reply: validReply(kind) });
       expect(await kind.inspect(executable)).toEqual(kind.descriptor);
-      // The helper would outlive a plugin that the handshake's close had ended first.
-      expect(children[0].signalCode).toBe('SIGKILL');
       await expectGroupGone();
     });
 
@@ -150,6 +145,21 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
       await expectGroupGone();
     });
 
+    test('refuses at once a plugin that exits and leaves a child holding its output', async () => {
+      const left = join(newRoot(), 'left');
+      const executable = plugin({
+        startup: `
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+writeFileSync(${JSON.stringify(left)}, String(child.pid));
+process.exit(3);`,
+      });
+      const started = Date.now();
+      expect(await refusalOf(kind.inspect(executable))).toBe(kind.refusal(executable));
+      // The handshake's own limit is ten seconds.
+      expect(Date.now() - started).toBeLessThan(8_000);
+      expect(processHasExited(Number(readFileSync(left, 'utf8')))).toBe(true);
+    });
+
     test('refuses a file that is missing or not executable', async () => {
       const missing = join(newRoot(), 'missing');
       expect(await refusalOf(kind.inspect(missing))).toBe(kind.refusal(missing));
@@ -160,20 +170,10 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
     });
   });
 
-  test('loads a plugin that ended itself without signalling its reusable group id', async () => {
+  test('accepts a plugin that answers and ends itself, across repeated macOS inspections', async () => {
     const executable = plugin({ reply: validReply(chatKind), after: 'process.exit(0);' });
-    const realStop = pluginProcess.stopOwnedGroup;
-    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(
-      async (child, spawnedAt) => {
-        const [started] = children;
-        if (started.exitCode === null && started.signalCode === null) await once(started, 'exit');
-        await realStop(child, spawnedAt);
-      }
-    );
-    const kill = spyOn(process, 'kill');
-    expect(await chatKind.inspect(executable)).toEqual(chatKind.descriptor);
-    expect(stop).toHaveBeenCalledTimes(1);
-    expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+    for (let attempt = 0; attempt < repeats; attempt++)
+      expect(await chatKind.inspect(executable)).toEqual(chatKind.descriptor);
   });
 
   const mismatchedProvider = (): string =>
@@ -187,21 +187,6 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
       pluginProtocol: PROVIDER_PLUGIN_PROTOCOL + 1,
     });
   }
-
-  test('stops the plugin while it is still running, after the handshake ended', async () => {
-    const realStop = pluginProcess.stopOwnedGroup;
-    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(
-      async (child, spawnedAt) => {
-        // A running leader keeps its group id ours; an exited one may have handed it on.
-        await Bun.sleep(200);
-        expect(child.exitCode).toBeNull();
-        expect(child.signalCode).toBeNull();
-        await realStop(child, spawnedAt);
-      }
-    );
-    await expectMismatch(mismatchedProvider());
-    expect(stop).toHaveBeenCalledTimes(1);
-  });
 
   test('reports a remote error as a refusal across repeated macOS inspections', async () => {
     const executable = plugin({

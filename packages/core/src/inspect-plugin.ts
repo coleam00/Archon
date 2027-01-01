@@ -1,12 +1,11 @@
-import { spawn } from 'node:child_process';
-import { Readable } from 'node:stream';
-import { stdinKeptOpen, stopOwnedGroup } from '@archon/paths/plugin-process';
+import { Readable, Writable } from 'node:stream';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
 import { PluginProtocolMismatchError, type PluginIO } from '@archon/provider-contract/plugin';
 
 /**
- * Start a plugin executable Archon has not run before, run `handshake` against it and stop it.
+ * Start a plugin executable Archon has not run before, run `handshake` against it and stop it
+ * with every process it started.
  *
- * The plugin is kept running until the stop, so its process group is still ours to signal.
  * After a failed stop this reports the process instead of waiting for one that may never close.
  */
 export async function inspectPlugin<T>(
@@ -22,18 +21,17 @@ export async function inspectPlugin<T>(
   handshake: (io: PluginIO) => Promise<T>
 ): Promise<T> {
   const [executable, ...args] = plugin.argv;
-  const spawnedAt = Date.now();
-  let child;
+  let tree;
   try {
-    child = spawn(executable, args, {
-      detached: process.platform !== 'win32',
-      windowsHide: true,
+    tree = spawnOwnedTree(executable, args, {
       env: plugin.env,
       stdio: ['pipe', 'pipe', 'ignore'],
+      windowsJob: true,
     });
   } catch {
     throw new Error(plugin.failure);
   }
+  const { child, stop: stopTree, release } = tree;
   const { pid, stdin, stdout } = child;
   const closed = new Promise<void>(resolve => {
     child.once('close', () => resolve());
@@ -46,20 +44,26 @@ export async function inspectPlugin<T>(
       reject(new Error('initialize timed out'));
     }, 10_000);
   });
-  const stop = async (): Promise<void> => {
+  let stopping: Promise<boolean> | undefined;
+  const stop = (): Promise<boolean> => (stopping ??= stopTree());
+  // A child the plugin left may hold its stdout, and the handshake reads until that closes. A
+  // failed stop is reported below.
+  child.once('exit', () => void stop().catch(() => undefined));
+  const end = async (): Promise<void> => {
     try {
-      await stopOwnedGroup(child, spawnedAt);
+      await stop();
     } catch {
       throw new Error(`${plugin.label}: process cleanup failed (pid ${String(pid)})`);
     } finally {
       stdin.destroy();
       stdout.destroy();
+      release();
     }
     await closed;
   };
   try {
     return await Promise.race([
-      handshake({ readable: Readable.toWeb(stdout), writable: stdinKeptOpen(stdin) }),
+      handshake({ readable: Readable.toWeb(stdout), writable: Writable.toWeb(stdin) }),
       failed,
     ]);
   } catch (error) {
@@ -68,6 +72,6 @@ export async function inspectPlugin<T>(
     throw new Error(plugin.failure);
   } finally {
     clearTimeout(timer);
-    await stop();
+    await end();
   }
 }

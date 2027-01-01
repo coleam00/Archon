@@ -1,24 +1,31 @@
-import { spawn, type ChildProcessByStdio } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
 import { createConnection, createServer, type Socket } from 'node:net';
-import type { Readable, Writable } from 'node:stream';
 import { parseArgs } from 'util';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
+import {
+  RUN_JOB_BROKER_ENV,
+  RUN_JOB_BROKER_READY,
+  RUN_JOB_ESCAPE_BUN_CONFIG_ARG,
+  RUN_JOB_ESCAPE_ENV,
+} from '@archon/paths/run-job-broker';
+import { keepDesktopForDetachedChild } from '@archon/paths/windows-desktop-handoff';
 import { cliArgOptions } from '../args';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
-import { keepDesktopForDetachedChild } from './windows-desktop-handoff';
 
 /*
- * The way a detached launch made inside a Windows run leaves that run's job object.
+ * The way a detached launch made inside a Windows run, or by an agent, leaves the job object
+ * that holds it.
  *
  * A detached owner's job holds every process the run starts and grants no breakaway
  * (`windows-run-job.ts` in core), so `workflow resume` from a node would put the resumed
  * run's owner in the launching run's job, and cancelling the launching run would kill a
  * run it does not own. So before the owner joins its job, it starts a broker, which stays
- * outside the job, and names the broker's pipe in the environment its descendants inherit.
+ * outside the job, and names the broker's pipe in the environment its descendants inherit
+ * (`run-job-broker.ts` in paths). An agent's own job ends with its turn, so a host that owns no
+ * run, such as the server, names a broker to the agents it starts in the same way.
  * A `workflow resume` that finds the pipe sends its whole invocation there instead of
  * running it. The broker runs it outside the job and relays its output and exit status, so
  * the detached owner it launches starts outside the launching run's job and claims its own.
@@ -27,21 +34,14 @@ import { keepDesktopForDetachedChild } from './windows-desktop-handoff';
  * admitted start: the owner starts one for each follow-up its end admits, and a node can
  * fire a trigger or start a run (`workflow run`, whose start the CLI drains into an
  * executor). `trigger drain` is the run-end hand-off to an engine the install replaced
- * during the run. The job is kill-on-close, so an executor started inside it would die when
+ * during the run. `workflow wake` is the pass a followed run's wait needs, which can execute the
+ * run itself. The job is kill-on-close, so an executor started inside it would die when
  * its launcher's owner exits. {@link startTriggerExecutor} hands it to the broker, which
  * starts it detached outside the job and answers once it has started.
  *
  * Only `workflow resume` and the {@link TriggerExecutorCommand}s go through the broker. Any
  * other process in the run that asks Windows for breakaway is still refused by the job.
  */
-
-/** In a Windows run owner and its descendants: the pipe of the owner's broker. */
-export const RUN_JOB_ESCAPE_ENV = 'ARCHON_RUN_JOB_ESCAPE';
-export const RUN_JOB_ESCAPE_BUN_CONFIG_ARG = `--config=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`;
-/** In the broker process only: the pipe it serves. */
-const BROKER_ENV = 'ARCHON_RUN_JOB_ESCAPE_BROKER';
-const BROKER_READY = 'ready\n';
-const BROKER_STARTUP_TIMEOUT_MS = 10_000;
 
 /** One CLI invocation for the broker to run outside the job. */
 export interface EscapedInvocation {
@@ -113,7 +113,8 @@ function parseInvocation(line: string, program: readonly [string, ...string[]]):
 /** A trigger executor command, the only CLI commands the broker starts detached with a log. */
 export type TriggerExecutorCommand =
   | { readonly kind: 'execute'; readonly requestId: string; readonly hostId: string }
-  | { readonly kind: 'drain'; readonly hostId: string };
+  | { readonly kind: 'drain'; readonly hostId: string }
+  | { readonly kind: 'wake' };
 
 /** The CLI arguments of `command`. This is the only place an executor's argv is spelled out. */
 export function triggerExecutorArgs(command: TriggerExecutorCommand): string[] {
@@ -122,6 +123,8 @@ export function triggerExecutorArgs(command: TriggerExecutorCommand): string[] {
       return ['start', 'execute', command.requestId, '--host', command.hostId];
     case 'drain':
       return ['trigger', 'drain', '--host', command.hostId];
+    case 'wake':
+      return ['workflow', 'wake'];
   }
 }
 
@@ -135,6 +138,7 @@ const executorCandidates: {
 } = {
   execute: args => ({ kind: 'execute', requestId: args[2] ?? '', hostId: args[4] ?? '' }),
   drain: args => ({ kind: 'drain', hostId: args[3] ?? '' }),
+  wake: () => ({ kind: 'wake' }),
 };
 
 function isExecutorKind(value: string | undefined): value is TriggerExecutorKind {
@@ -389,84 +393,10 @@ export async function serveRunJobEscape(
   };
 }
 
-/**
- * Start the broker for this run owner and return its pipe. Call it before the owner joins
- * its job: the broker is outside the job only because it already exists when the owner
- * joins.
- */
-export async function startRunJobEscapeBroker(): Promise<string> {
-  const pipe = `\\\\.\\pipe\\archon-run-escape-${randomUUID()}`;
-  const program = archonCliInvocation();
-  const args = program.slice(1);
-  const broker = spawn(
-    program[0],
-    BUNDLED_IS_BINARY ? args : [RUN_JOB_ESCAPE_BUN_CONFIG_ARG, ...args],
-    {
-      // The broker starts outside the job, so startup hooks cannot run here either.
-      env: { ...process.env, BUN_OPTIONS: '', [BROKER_ENV]: pipe },
-      // The owner never writes to stdin; its end closing is how the broker learns the owner
-      // is gone. `detached` keeps the broker out of the runtime's own kill-on-close job.
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
-      windowsHide: true,
-    }
-  );
-  keepDesktopForDetachedChild(broker.pid);
-  await waitForRunJobEscapeBroker(broker);
-  return pipe;
-}
-
-export async function waitForRunJobEscapeBroker(
-  broker: ChildProcessByStdio<Writable, Readable, Readable>,
-  timeoutMs = BROKER_STARTUP_TIMEOUT_MS
-): Promise<void> {
-  let stderr = '';
-  const captureError = (chunk: Buffer): void => {
-    stderr = (stderr + chunk.toString()).slice(-8_192);
-  };
-  broker.stderr.on('data', captureError);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onClose: ((code: number | null) => void) | undefined;
-  try {
-    await new Promise<void>((resolveReady, reject) => {
-      let output = '';
-      timer = setTimeout(() => {
-        reject(
-          new Error(
-            `Windows run job broker did not become ready within ${String(timeoutMs)} ms${stderr ? `: ${stderr}` : ''}`
-          )
-        );
-      }, timeoutMs);
-      broker.once('error', reject);
-      onClose = code => {
-        reject(
-          new Error(
-            `Windows run job broker exited during startup (code ${String(code)})${stderr ? `: ${stderr}` : ''}`
-          )
-        );
-      };
-      broker.once('close', onClose);
-      broker.stdout.setEncoding('utf8');
-      broker.stdout.on('data', (chunk: string) => {
-        output += chunk;
-        if (output.includes(BROKER_READY)) resolveReady();
-      });
-    });
-  } catch (error) {
-    broker.kill();
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    if (onClose !== undefined) broker.removeListener('close', onClose);
-    broker.stdout.destroy();
-    broker.stderr.destroy();
-  }
-}
-
 /** The broker's process body: serve until the owner that started it exits. */
 async function serveUntilOwnerExits(pipe: string): Promise<number> {
   const server = await serveRunJobEscape(pipe);
-  await writeStdout(BROKER_READY);
+  await writeStdout(RUN_JOB_BROKER_READY);
   await new Promise<void>(resolveEnd => {
     process.stdin.once('end', resolveEnd);
     process.stdin.once('close', resolveEnd);
@@ -486,7 +416,7 @@ export async function escapeRunJobIfRequested(
   args: readonly string[],
   inheritedEnv: Readonly<Record<string, string | undefined>>
 ): Promise<void> {
-  const brokerPipe = process.env[BROKER_ENV];
+  const brokerPipe = process.env[RUN_JOB_BROKER_ENV];
   if (brokerPipe !== undefined) await withDrainedExit(() => serveUntilOwnerExits(brokerPipe));
   const pipe = process.env[RUN_JOB_ESCAPE_ENV];
   if (pipe === undefined || !isDetachedLaunch(args)) return;
