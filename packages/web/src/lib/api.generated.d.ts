@@ -3292,8 +3292,8 @@ export interface paths {
           };
         };
         /**
-         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.
-         *     - `workspace_retained`: The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.
+         * @description - `worktree_cleanup_failed`: A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause, names any worktree already removed, and says when part of this one may be gone and where the rest is. Resolve the cause, then remove the project again.
+         *     - `workspace_retained`: The project's registration is deleted, but its managed clone, or the link to its checkout, could not be removed from disk. Remove what the message names by hand; of a link, only the link.
          *
          *     Without a refusal: a server error.
          */
@@ -15738,6 +15738,11 @@ export interface components {
         name: string;
       };
       keptCheckout?: string;
+      keptStorage?: string;
+      keptWorktrees?: {
+        reason: string;
+        paths: string[];
+      };
     };
     ProjectRemoveInput: {
       project: string;
