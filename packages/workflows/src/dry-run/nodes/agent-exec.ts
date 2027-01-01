@@ -39,7 +39,11 @@ import {
   assertAuthoredOutput,
   authoredOutputReferences,
 } from '../output-provenance';
-import { withheldListingToken, writeDryRunInvocationListings } from '../invocation-listings';
+import {
+  withheldListingsReason,
+  withheldListingToken,
+  writeDryRunInvocationListings,
+} from '../invocation-listings';
 import { executeCodeNode, scriptRuntimeMismatch } from './exec';
 
 /** An agent or exec node: resolve its text, then hydrate a stub or, with `--exec-code`, run the code. */
@@ -135,7 +139,7 @@ function assertExecutableInputs(
   ctx: DryRunContext
 ): void {
   const references = authoredOutputReferences(outputs, ctx.loopBodyScopes, ctx.generatedOutputs);
-  substituteTemplate(sourceText, [...references.current, withheldListingToken(ctx)]);
+  substituteTemplate(sourceText, [...references.current, withheldListingToken(ctx, node.id)]);
   assertAuthoredBindings(Object.values(nodeWith ?? {}), outputs, references);
   const composed = readComposedMeta(node);
   assertAuthoredBindings(
@@ -184,7 +188,11 @@ async function executeLocally(
     execution
   );
   if ('error' in executed) {
-    recordFailed(node, outputs, ctx, executed.error, resolvedText, iteration);
+    // The code may have failed on an empty listing it read through its environment, as
+    // `outcomes()` does, and only the dry run knows why that is empty.
+    const withheld = withheldListingsReason(ctx, node.id);
+    const error = withheld === undefined ? executed.error : `${executed.error}\n${withheld}`;
+    recordFailed(node, outputs, ctx, error, resolvedText, iteration);
     return;
   }
   if ('timeoutSkipped' in executed) {

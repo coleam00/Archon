@@ -3,11 +3,18 @@ import { planGraph } from '../../graph-plan';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
-import { canSuspend, type LoopGroupNode, type NodeOutput, type SessionCursor } from '../../schemas';
+import {
+  canSuspend,
+  type DagNode,
+  type LoopGroupNode,
+  type NodeOutput,
+  type SessionCursor,
+} from '../../schemas';
 import {
   firstOperationalFailure,
   recordSkipped,
   recordFailed,
+  recordsStructuredOutput,
   withResolution,
   dryRunHandle,
   type DryRunContext,
@@ -121,7 +128,11 @@ export async function simulateLoopGroup(
       return;
     }
     const previousOutput = lastOutput;
-    lastOutput = groupOutput(iterationResult, ctx);
+    lastOutput = groupOutput(
+      iterationResult,
+      bodyNodes.find(body => bodyOutputs.get(body.id) === iterationResult),
+      ctx
+    );
     const groupCompletion = await evaluateLoopCompletion(
       node,
       iterationResult,
@@ -208,13 +219,21 @@ function publishGroupExports(
   }
 }
 
-function groupOutput(output: NodeOutput, ctx: DryRunContext): NodeOutput {
+/** A round's result as the group's own; `producer` is the body node that gave it. */
+function groupOutput(
+  output: NodeOutput,
+  producer: DagNode | undefined,
+  ctx: DryRunContext
+): NodeOutput {
   const result: NodeOutput = {
     state: 'completed',
     output: output.output,
     // Not truthiness: a structured `null` is a value. As in a run (`completeLoopGroup`), the
     // body node's declared paths stay behind.
-    ...('structuredOutput' in output && output.structuredOutput !== undefined
+    ...(producer !== undefined &&
+    recordsStructuredOutput(producer) &&
+    'structuredOutput' in output &&
+    output.structuredOutput !== undefined
       ? { structuredOutput: output.structuredOutput }
       : {}),
   };

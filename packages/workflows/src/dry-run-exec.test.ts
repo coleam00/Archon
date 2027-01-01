@@ -596,7 +596,83 @@ process.exit(9);`,
       expect(typed.artifactsByType.judgment?.map(({ nodeId }) => nodeId)).toEqual(['judge']);
     });
 
+    test('list the value, the skip reason and the running groups a run lists', async () => {
+      const cwd = temporaryDirectory();
+      const result = await dryRunWorkflow({
+        cwd,
+        workflow: makeTestWorkflow({
+          name: 'listing-entries',
+          nodes: [
+            { id: 'child', workflow: 'other' },
+            { id: 'children', workflow: 'other', fan_out: { items: '["a"]' } },
+            { id: 'plain', prompt: 'no declared format' },
+            { id: 'slow', bash: 'sleep 20', timeout: 100, on_timeout: 'skip' },
+            { id: 'off', bash: 'true', depends_on: ['plain'], when: "$plain.output == 'x'" },
+            {
+              id: 'wrapped',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'free', prompt: 'no declared format' }],
+              },
+            },
+            {
+              id: 'outer',
+              depends_on: ['child', 'children', 'plain', 'slow', 'off', 'wrapped'],
+              trigger_rule: 'all_done',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [
+                  {
+                    id: 'inner',
+                    loop_group: { max_iterations: 1, until_bash: 'true', nodes: [reads] },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        stubs: {
+          child: { verdict: 'ok' },
+          children: [{ verdict: 'ok' }],
+          plain: { verdict: 'ok' },
+          free: { verdict: 'ok' },
+        },
+        execCode: true,
+      });
+      expect(result.outcome).toBe('completed');
+      const { nodes } = nodeOutcomesListingSchema.parse(
+        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
+      );
+      const outer = { groupId: 'outer', iteration: 1 };
+      const inner = { groupId: 'inner', iteration: 1 };
+      expect(nodes).toEqual([
+        { node_id: 'child', state: 'completed', output: { verdict: 'ok' } },
+        { node_id: 'children', state: 'completed', output: [{ verdict: 'ok' }] },
+        { node_id: 'plain', state: 'completed' },
+        { node_id: 'slow', state: 'skipped', reason: 'timeout', cause: { kind: 'timeout' } },
+        {
+          node_id: 'off',
+          state: 'skipped',
+          reason: 'when_condition',
+          cause: { kind: 'condition', expr: "$plain.output == 'x'" },
+        },
+        { node_id: 'wrapped', state: 'completed' },
+        { node_id: 'outer', state: 'running' },
+        {
+          node_id: 'wrapped.free',
+          state: 'completed',
+          loop_group_path: [{ groupId: 'wrapped', iteration: 1 }],
+        },
+        { node_id: 'outer.inner', state: 'running', loop_group_path: [outer] },
+        { node_id: 'outer.inner.reads', state: 'running', loop_group_path: [outer, inner] },
+      ]);
+    });
+
     test('are withheld beside a generated placeholder', async () => {
+      const withheldReason = (id: string) =>
+        `$NODE_OUTCOMES_FILE and $TYPED_ARTIFACTS_FILE are empty for node '${id}' because these nodes have a generated placeholder as output: judge. Write a stub for each if the code reads either file`;
       const result = await dryRunWorkflow({
         cwd: temporaryDirectory(),
         workflow: makeTestWorkflow({
@@ -609,6 +685,12 @@ process.exit(9);`,
               depends_on: ['judge'],
               bash: 'printf "[%s]" "$(printenv NODE_OUTCOMES_FILE)"',
             },
+            {
+              id: 'api',
+              depends_on: ['judge'],
+              runtime: 'bun',
+              script: "import { outcomes } from 'archon:script';\noutcomes();",
+            },
           ],
         }),
         defaultStubs: true,
@@ -617,10 +699,11 @@ process.exit(9);`,
       const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
       expect(entry('reads')).toMatchObject({
         state: 'failed',
-        reason:
-          '$NODE_OUTCOMES_FILE requires an authored stub or executed output for every earlier node, not a generated placeholder (judge)',
+        reason: withheldReason('reads'),
       });
       expect(entry('environment')).toMatchObject({ state: 'completed', output: '[]' });
+      expect(entry('api')?.state).toBe('failed');
+      expect(entry('api')?.reason).toEndWith(withheldReason('api'));
     });
   });
 

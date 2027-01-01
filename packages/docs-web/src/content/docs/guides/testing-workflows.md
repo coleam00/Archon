@@ -57,7 +57,7 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 Two things hold for executed code as they do in a run:
 
 - **Without a `timeout` it runs until it ends.** A `bash` or `script` node or an `until_bash` check that hangs also hangs the dry run or the fixture. Give a node that can hang a `timeout`. With `on_timeout: skip`, a timed-out step is skipped as in a run.
-- **It can read [`$NODE_OUTCOMES_FILE` and `$TYPED_ARTIFACTS_FILE`](/reference/variables/#report-what-other-nodes-did)**, which list what the dry run produced so far, stubs included. A generated placeholder is not listed. After a node that got one, both variables are empty and a body that names them fails, so write a stub for that node.
+- **It can read [`$NODE_OUTCOMES_FILE` and `$TYPED_ARTIFACTS_FILE`](/reference/variables/#report-what-other-nodes-did)**, which list what the dry run produced so far, stubs included. A generated placeholder is not listed. After a node that got one, both variables are empty: a body that names them fails, and `outcomes()` throws. The reason of the failed step names the nodes that need a stub.
 
 With `--exec-code`, the trace shows `[REDACTED]` for each secret Archon knows, also under `--json`. The next step still gets the real value. In the reason of a failure, a secret shorter than 8 characters, or only a part of a secret, can still show.
 

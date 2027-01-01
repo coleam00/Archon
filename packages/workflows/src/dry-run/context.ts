@@ -21,7 +21,9 @@ import { resolveNodeModelScope, type WorkflowModelScope } from '../node-model-re
 import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
 import {
+  isAgentNode,
   isExecNode,
+  isLoopNode,
   type DagNode,
   type SessionCursor,
   type NodeOutput,
@@ -348,6 +350,17 @@ export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
 
 export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
   return Object.hasOwn(ctx.stubs, node.id) || Object.hasOwn(ctx.iterationStubs, node.id);
+}
+
+/**
+ * Whether a run records a structured value for this node whenever it has one. The engine makes
+ * the value of a wait, a child run or a group; an agent, a loop, a `bash` or a `script` node
+ * has one only by its `output_format`, also where an object stub gave the simulation one.
+ */
+export function recordsStructuredOutput(node: DagNode): boolean {
+  return (
+    node.output_format !== undefined || !(isAgentNode(node) || isLoopNode(node) || isExecNode(node))
+  );
 }
 
 /** Whether the dry run runs this node's own code, rather than reading a stub for it. */

@@ -11,25 +11,35 @@ import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
 import { DRY_RUN_ID, simulatedNodePath, type DryRunContext } from './context';
 
 /**
- * Executed code never reads a generated placeholder, and a listing that leaves one out is not
- * what a run would hand over. So once a reached node has a placeholder output, both files are
- * withheld. `own` is the output of a loop that is not recorded yet when its check runs.
+ * Why node `nodeId` gets no listings, or undefined when it gets them. Executed code never reads
+ * a generated placeholder, and a listing that leaves one out is not what a run would hand over.
+ * So once a reached node has a placeholder output, both files are withheld. `own` is the output
+ * of a loop that is not recorded yet when its check runs.
  */
-function listingsWithheld(ctx: DryRunContext, own?: NodeOutput): boolean {
-  return ctx.unlistedNodes.size > 0 || (own !== undefined && ctx.generatedOutputs.has(own));
+export function withheldListingsReason(
+  ctx: DryRunContext,
+  nodeId: string,
+  own?: NodeOutput
+): string | undefined {
+  const unlisted = new Set(ctx.unlistedNodes);
+  if (own !== undefined && ctx.generatedOutputs.has(own))
+    unlisted.add(simulatedNodePath(nodeId, ctx));
+  if (unlisted.size === 0) return undefined;
+  return `$NODE_OUTCOMES_FILE and $TYPED_ARTIFACTS_FILE are empty for node '${nodeId}' because these nodes have a generated placeholder as output: ${[...unlisted].sort().join(', ')}. Write a stub for each if the code reads either file`;
 }
 
 /** Refuses executed text that names a listing file while the files are withheld. */
-export function withheldListingToken(ctx: DryRunContext, own?: NodeOutput): TemplateToken {
+export function withheldListingToken(
+  ctx: DryRunContext,
+  nodeId: string,
+  own?: NodeOutput
+): TemplateToken {
   return templateToken(
-    String.raw`\$(?:(TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\b|\{(TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\})`,
-    match => {
-      if (!listingsWithheld(ctx, own)) return '';
-      const unlisted =
-        ctx.unlistedNodes.size > 0 ? ` (${[...ctx.unlistedNodes].sort().join(', ')})` : '';
-      throw new Error(
-        `$${match[1] ?? match[2]} requires an authored stub or executed output for every earlier node, not a generated placeholder${unlisted}`
-      );
+    String.raw`\$(?:(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\b|\{(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\})`,
+    () => {
+      const withheld = withheldListingsReason(ctx, nodeId, own);
+      if (withheld !== undefined) throw new Error(withheld);
+      return '';
     }
   );
 }
@@ -40,7 +50,8 @@ export async function writeDryRunInvocationListings(
   nodeId: string,
   own?: NodeOutput
 ): Promise<InvocationListings> {
-  if (listingsWithheld(ctx, own)) return { typedArtifactsFile: '', nodeOutcomesFile: '' };
+  if (withheldListingsReason(ctx, nodeId, own) !== undefined)
+    return { typedArtifactsFile: '', nodeOutcomesFile: '' };
   const typedArtifactsFile = await writeNodeArtifactsListing(ctx.artifactsDir, DRY_RUN_ID);
   const nodeOutcomesFile = join(
     ctx.artifactsDir,
@@ -60,9 +71,9 @@ export async function writeDryRunInvocationListings(
 
 /**
  * The same observation a live run hands a node: every graph node starts pending, recorded
- * outcomes replace their entry, and the invocation that reads the listing is running. Without
- * the pending entries a predicate over `$NODE_OUTCOMES_FILE` takes a different route in a
- * fixture than it does live.
+ * outcomes replace their entry, and the invocation that reads the listing is running, as is
+ * each loop group around it. Without the pending entries a predicate over
+ * `$NODE_OUTCOMES_FILE` takes a different route in a fixture than it does live.
  */
 function dryRunNodeOutcomes(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
   const nodes: NodeOutcome[] = ctx.workflow.nodes.map(node => ({
@@ -80,15 +91,21 @@ function dryRunNodeOutcomes(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
       Object.assign(existing, outcome);
     }
   }
-  const running: NodeOutcome = {
-    node_id: simulatedNodePath(nodeId, ctx),
-    state: 'running',
-    ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
-  };
-  const existing = index.get(outcomeKey(running));
-  if (existing === undefined) nodes.push(running);
-  else Object.assign(existing, running);
+  for (const running of runningInvocations(ctx, nodeId)) {
+    const existing = index.get(outcomeKey(running));
+    if (existing === undefined) nodes.push(running);
+    else Object.assign(existing, running);
+  }
   return nodes;
+}
+
+/** The loop groups around node `nodeId`, outermost first, then the node itself. */
+function runningInvocations(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
+  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].map((_, depth, ids) => ({
+    node_id: ids.slice(0, depth + 1).join('.'),
+    state: 'running',
+    ...(depth > 0 ? { loop_group_path: ctx.loopGroupPath.slice(0, depth) } : {}),
+  }));
 }
 
 function outcomeKey(outcome: Pick<NodeOutcome, 'node_id' | 'loop_group_path'>): string {

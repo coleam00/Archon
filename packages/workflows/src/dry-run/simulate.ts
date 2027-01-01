@@ -24,6 +24,7 @@ import {
   executesCode,
   recordFailed,
   recordSkipped,
+  recordsStructuredOutput,
   simulatedNodePath,
   type DryRunContext,
 } from './context';
@@ -286,10 +287,11 @@ function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext
     state: result.state,
     ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
     ...(result.state === 'failed' ? { error: result.error } : {}),
-    ...(result.state === 'skipped' ? { cause: result.cause } : {}),
+    ...(result.state === 'skipped'
+      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
+      : {}),
     ...(result.state === 'completed' &&
-    // A group declares no format of its own: a run lists its last round's value.
-    (node.output_format !== undefined || node.kind === 'loop_group') &&
+    recordsStructuredOutput(node) &&
     'structuredOutput' in result
       ? { output: result.structuredOutput }
       : {}),

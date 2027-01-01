@@ -177,7 +177,7 @@ function assertProbeOutputs(
       assertAuthoredOutput(previous, ctx.generatedOutputs);
       return '';
     }),
-    withheldListingToken(ctx, hydrated),
+    withheldListingToken(ctx, node.id, hydrated),
   ]);
 }
 
