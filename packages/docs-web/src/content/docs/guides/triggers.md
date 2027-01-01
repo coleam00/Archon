@@ -116,7 +116,7 @@ archon event list                         # the next and the last time of every 
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
 - **A missed time starts once, late,** when a waker runs again. Of several only the last one starts. A workflow for which that is too late reads `input` and ends.
 - **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also restoring a backup, and drops a time that has not started yet.
-- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` does that, or refuses if you edited its file.
+- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` handles [moves both ways](/guides/workflow-packs/#set-the-time-of-a-rule).
 - **To change the time,** run `archon trigger set <binding-id> --at 07:30`, with `--days` or `--time-zone` too. A pack's rule [keeps your choice](/guides/workflow-packs/#set-the-time-of-a-rule).
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.

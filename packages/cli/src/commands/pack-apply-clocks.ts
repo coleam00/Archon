@@ -3,7 +3,7 @@
  * in `settings` what this install chose: the time zone, and the time or days once `archon trigger
  * set` changed them. The pack can change its part, and an apply keeps the install's.
  */
-import { resolve } from 'node:path';
+import { basename } from 'node:path';
 import { problemsText } from '@archon/core/workflows/config-problems';
 import { nextClockTime } from '@archon/core/workflows/clock-times';
 import { isRecord } from '@archon/paths/record';
@@ -13,9 +13,9 @@ import { type ClockSettings, clockSettingsSchema } from '@archon/workflows/schem
 import { type PackClockBinding, packClockOf } from '@archon/workflows/schemas/pack-bindings';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
-import type { TimerJob } from '../triggers/installed-timers';
 import {
   type ApplyPlan,
+  ownName,
   type PackFile,
   provenanceOf,
   readPackFile,
@@ -118,16 +118,36 @@ export function zoneRefusals({ edited }: ApplyPlan, timeZone: string | undefined
 }
 
 /**
- * Why the apply cannot register a clock rule that was a timer: someone edited the timer's file, so
- * its job is kept, and beside the clock rule it would start the same work.
+ * Why the apply cannot go on while the pack moved a binding between a timer and a clock rule and
+ * someone edited its file: an edited file is kept, and the old kind would stay beside the new one.
+ * `triggers` and `out` are the plans of the triggers directory and of `--out`.
  */
-export function keptTimerRefusals({ edited }: ApplyPlan, jobs: readonly TimerJob[]): string[] {
-  return edited.flatMap(({ present, desired }) => {
-    const fired = jobs.some(({ configPath }) => configPath === resolve(present.file));
-    if (!fired || present.former !== undefined || !clockRuleOf(desired?.document)) return [];
-    const file = shellWord(present.file);
+export function movedEditRefusals(
+  generated: readonly Generated[],
+  triggers: ApplyPlan,
+  out: ApplyPlan
+): string[] {
+  return generated.flatMap(({ id, kind, path }) => {
+    if (kind !== 'timer' && kind !== 'clock') return [];
+    const before = kind === 'timer' ? 'clock' : 'schedule';
+    const moved = ({ edited }: ApplyPlan) =>
+      edited
+        .map(({ present }) => present)
+        .filter(({ name, value }) => name === basename(path) && isRecord(value) && before in value);
+    const [registered] = moved(triggers);
+    // A copy from before a rename is used by nothing: the new one is written beside it.
+    const edited = registered ?? moved(out).find(({ former }) => former === undefined);
+    if (edited === undefined) return [];
+    const turnOn = kind === 'timer' ? 'trigger schedule install --config' : 'trigger add';
+    const steps = [
+      ...(registered ? [`archon trigger remove ${basename(ownName(registered), '.json')}`] : []),
+      `this command with --only ${id} --force in place of --apply and --schedule`,
+      // Removed, it counts as turned off, so the apply alone would leave it off.
+      ...(registered ? [`archon ${turnOn} ${shellWord(path)}`] : []),
+      'the apply again',
+    ];
     return [
-      `${present.file} was edited by hand and its timer still runs, but the pack now starts this work at a time of day. Both would start it. Note the edit, remove the timer with archon trigger schedule remove --config ${file}, delete ${file} and apply again.`,
+      `${edited.file} was edited by hand, and the pack changed binding '${id}' from ${kind === 'timer' ? 'a time of day to a timer' : 'a timer to a time of day'}. An edit cannot be kept across that change. Note it, then run: ${steps.join('; then ')}.`,
     ];
   });
 }

@@ -1600,32 +1600,76 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 
-  it('replaces timers the pack made clock rules, and refuses while the job of an edited one runs', async () => {
-    const { schedules } = scheduler();
-    const clockRules = async () =>
-      (await readWatchedBindings(join(root, 'home', 'triggers'))).clock.length;
-    await writePack(PACK);
-    await apply(schedules, { schedule: true });
-    const jobs = await firedFiles(schedules);
-    const sweep = join(out, await fileFor('sweep'));
-    const edited = JSON.parse(await readFile(sweep, 'utf8')) as Record<string, unknown>;
-    edited.schedule = { intervalSeconds: 1200, runAtLoad: false };
-    await writeFile(sweep, fileText(edited));
-    await writePack(PACK.replaceAll(/schedule: \{.*\}/g, 'clock: { at: "08:00", days: daily }'));
-    await expect(apply(schedules)).rejects.toThrow('archon trigger schedule remove --config');
-    expect([await clockRules(), await firedFiles(schedules)]).toEqual([0, jobs]);
+  describe('a pack that moves its bindings between timers and clock rules', () => {
+    const CLOCKS = PACK.replaceAll(/schedule: \{.*\}/g, 'clock: { at: "08:00", days: daily }');
+    const clockFiles = async () =>
+      (await readWatchedBindings(join(root, 'home', 'triggers'))).clock.map(({ file }) => file);
+    /** Raises the capacity in a file of the pack's, as an operator might by hand. */
+    const edit = async (file: string) => {
+      const document = JSON.parse(await readFile(file, 'utf8')) as { binding: object };
+      const binding = { ...document.binding, capacity: 3 };
+      await writeFile(file, fileText({ ...document, binding }));
+    };
+    /** An apply and its dry run are refused, name `commands`, and change nothing. */
+    const refused = async (schedules: NativeScheduleOptions, commands: string[]) => {
+      const before = [await clockFiles(), await firedFiles(schedules)];
+      for (const dryRun of [true, false]) {
+        const refusal = await apply(schedules, { dryRun, schedule: true }).catch(String);
+        for (const command of [...commands, '--only sweep --force'])
+          expect(refusal).toContain(command);
+      }
+      expect([await clockFiles(), await firedFiles(schedules)]).toEqual(before);
+    };
+    /** The step that writes the pack's own file over the edited one. */
+    const rewrite = (schedules: NativeScheduleOptions) =>
+      apply(schedules, { apply: false, only: 'sweep', force: true });
 
-    // What the refusal says to do.
-    await scheduleTimer({
-      operation: 'remove',
-      config: triggerConfigSchema.parse(edited),
-      configPath: sweep,
-      schedules,
-      assertKnownRunAsUser: async () => {},
+    it.each([
+      ['whose job is installed', true],
+      ['that was never installed', false],
+    ])(
+      'refuses an edited timer %s, and the steps it prints leave only the clock rules',
+      async (_case, schedule) => {
+        const { schedules } = scheduler();
+        await writePack(PACK);
+        await apply(schedules, { schedule });
+        await edit(join(out, await fileFor('sweep')));
+        await writePack(CLOCKS);
+        await refused(schedules, []);
+
+        await rewrite(schedules);
+        await apply(schedules);
+        expect([(await clockFiles()).length, await firedFiles(schedules)]).toEqual([2, []]);
+      }
+    );
+
+    it('refuses an edited clock rule, and the steps it prints leave only the timers', async () => {
+      const { schedules } = scheduler();
+      await writePack(CLOCKS);
+      await apply(schedules);
+      const sweep = join(out, await fileFor('sweep'));
+      const id = basename(sweep, '.json');
+      await edit(join(root, 'home', 'triggers', basename(sweep)));
+      await writePack(PACK);
+      const commands = [
+        `trigger remove ${id}`,
+        `trigger schedule install --config ${shellWord(sweep)}`,
+      ];
+      await refused(schedules, commands);
+
+      expect((await captureCli(['trigger', 'remove', id, '--cwd', cwd])).status).toBe(0);
+      await rewrite(schedules);
+      await scheduleTimer({
+        operation: 'install',
+        config: triggerConfigSchema.parse(JSON.parse(await readFile(sweep, 'utf8'))),
+        configPath: sweep,
+        schedules,
+        assertKnownRunAsUser: async () => {},
+      });
+      await apply(schedules, { schedule: true });
+      const nightly = join(out, await fileFor('nightly'));
+      expect([await clockFiles(), await firedFiles(schedules)]).toEqual([[], [nightly, sweep]]);
     });
-    await rm(sweep);
-    await apply(schedules);
-    expect([await clockRules(), await firedFiles(schedules)]).toEqual([2, []]);
   });
 
   it('leaves the schedule of a kept timer whose file changed at the same interval', async () => {
