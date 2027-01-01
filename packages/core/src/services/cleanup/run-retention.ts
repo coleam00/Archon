@@ -221,13 +221,12 @@ async function removeFiles(
   remove: RemovePath | undefined
 ): Promise<RetentionReport['projects']> {
   const projects = new Map<string, Omit<RetentionReport['projects'][number], 'root'>>();
-  // Per project, the source links that went (or would go): only those stop naming an entry.
-  const unlinked = new Map<string, Set<string>>();
   for (const { run, root, paths } of removable) {
     const project = projects.get(root) ?? {
       runs: 0,
       bytes: 0,
       byKind: { artifacts: 0, logs: 0, source: 0 },
+      runPaths: [],
       sourceEntries: [],
     };
     projects.set(root, project);
@@ -239,7 +238,7 @@ async function removeFiles(
       project.byKind[kind] += files.removedBytes;
       runBytes += files.removedBytes;
       if (files.failed.length > 0) runFailed = true;
-      else if (kind === 'source') unlinked.set(root, (unlinked.get(root) ?? new Set()).add(path));
+      else project.runPaths.push(path);
     }
     project.bytes += runBytes;
     // A run counts only when every one of its paths went (or would go).
@@ -248,7 +247,8 @@ async function removeFiles(
       getLog().info({ runId: run.id, bytes: runBytes }, 'run_files.retired');
   }
   for (const [root, project] of projects) {
-    const freed = await storeBytes(root, unlinked.get(root) ?? new Set(), report, remove);
+    // Only a source link that went (or would go) stops naming its entry.
+    const freed = await storeBytes(root, new Set(project.runPaths), report, remove);
     project.bytes += freed.bytes;
     project.byKind.source += freed.bytes;
     project.sourceEntries = freed.entries;
@@ -260,7 +260,7 @@ async function removeFiles(
  * A run's frozen source path links into its project's shared source store, so removing it
  * frees the store entry only when no other run links to that entry. Applied, the project's
  * store is swept once. A dry run must not sweep, because withdrawal moves entries even with
- * a no-op remove; it measures what the sweep would free once the links in `leaving` are
+ * a no-op remove; it measures what the sweep would free once the run paths in `leaving` are
  * gone, counting only the entries removal would not refuse. A link whose removal was (or
  * would be) refused still names its entry, so it is not in `leaving`. Returns the bytes and
  * the entries freed.

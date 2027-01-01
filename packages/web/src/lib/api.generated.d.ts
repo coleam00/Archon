@@ -19034,6 +19034,7 @@ export interface components {
           logs?: number;
           source?: number;
         };
+        runPaths: string[];
         sourceEntries: string[];
       }[];
       kept: {
@@ -19104,6 +19105,7 @@ export interface components {
                 logs?: number;
                 source?: number;
               };
+              runPaths: string[];
               sourceEntries: string[];
             }[];
             kept: {

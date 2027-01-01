@@ -149,8 +149,9 @@ export const orphanRunFilesSchema = z.object({
   }),
   /**
    * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
-   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
-   * scan goes on with the other runs, as retention does per run.
+   * cycle, or a folder that a run which may still be live has locked), with the error.
+   * Nothing is listed for them, so nothing removes them, and the scan goes on with the other
+   * runs, as retention does per run.
    */
   failed: z.array(z.object({ path: z.string(), file: runFileKindSchema, error: z.string() })),
 });
@@ -182,7 +183,8 @@ export const retentionReportSchema = z.object({
   /**
    * False for a dry run: the bytes are what the pass would free, and nothing was removed. A
    * dry run checks each path can be removed, so a path removal would refuse is in `failed`
-   * and its bytes are not counted.
+   * and its bytes are not counted. To look inside a folder the run locked, it opens the folder
+   * and puts its mode back.
    */
   applied: z.boolean(),
   /**
@@ -197,6 +199,8 @@ export const retentionReportSchema = z.object({
       runs: z.number(),
       bytes: z.number(),
       byKind: z.record(runFileKindSchema, z.number()),
+      /** The run paths that are (or would be) gone after the pass; `byKind` counts their bytes. */
+      runPaths: z.array(z.string()),
       /**
        * In a dry run, the shared source store entries the sweep of this project would free.
        * An applied pass lists none: its sweep renames each entry aside before removing it.

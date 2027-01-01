@@ -16,7 +16,7 @@
  */
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
-import { access, lstat, readdir, readlink, realpath, rm, stat } from 'node:fs/promises';
+import { access, lstat, readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
@@ -32,6 +32,7 @@ import {
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
 import { isMissingPathError } from '@archon/paths/missing-path';
+import { removeTree, withFoldersOpen } from '@archon/paths/writable-tree';
 import { STAGED_SOURCE_TTL_MS } from '@archon/workflows/staged-source-ttl';
 import {
   unreferencedEntries,
@@ -47,14 +48,13 @@ export type { RunFilesReport };
 /** Removes one path and everything under it; injected by tests to fail a removal. */
 export type RemovePath = (path: string) => Promise<void>;
 
-const removeTree: RemovePath = path => rm(path, { recursive: true, force: true });
-
 /**
  * A dry run's stand-in for removal: removes nothing, and throws where removing `path` would
  * be refused, so a dry run counts only what a pass can free. Unlinking an entry needs write
  * and search on its directory. Emptying a directory means listing it and unlinking its
  * entries, so a directory with entries needs read, write and search; an empty one goes on
- * its parent's permissions alone.
+ * its parent's permissions alone. Inside `path` the locked folders are open for the check, as
+ * `removeTree` opens them; the directory `path` is in is never opened by either.
  */
 export const checkRemovable: RemovePath = async path => {
   const { W_OK, X_OK } = constants;
@@ -66,7 +66,7 @@ export const checkRemovable: RemovePath = async path => {
     await access(dir, W_OK | X_OK);
     for (const entry of entries) if (entry.isDirectory()) await check(join(dir, entry.name));
   };
-  if ((await lstat(path)).isDirectory()) await check(path);
+  if ((await lstat(path)).isDirectory()) await withFoldersOpen(path, () => check(path));
 };
 
 /** One of a run's paths, with which of them it is. */
@@ -168,7 +168,7 @@ function emptyReport(): RunFilesReport {
 }
 
 /**
- * The links that stop the run's paths from being removed (`removalCandidate`): removal
+ * The links that stop an ended run's paths from being removed (`removalCandidate`): removal
  * refuses each such path, so a caller that must remove all of them or none checks first.
  */
 export async function runPathsOutsideWorkspace(
@@ -176,7 +176,7 @@ export async function runPathsOutsideWorkspace(
 ): Promise<{ path: string; linksTo: string }[]> {
   const outside: { path: string; linksTo: string }[] = [];
   for (const path of paths) {
-    const candidate = await removalCandidate(path);
+    const candidate = await removalCandidate(path, { open: true });
     if (typeof candidate === 'object' && 'outside' in candidate) outside.push(...candidate.outside);
   }
   return outside;
@@ -202,7 +202,7 @@ async function removePath(
   remove: RemovePath
 ): Promise<boolean> {
   try {
-    const candidate = await removalCandidate(path);
+    const candidate = await removalCandidate(path, { open: true });
     if (candidate === 'missing') return false;
     if ('outside' in candidate) {
       const links = candidate.outside.map(link => `${link.path} is ${link.linksTo}`).join('; ');
@@ -453,17 +453,26 @@ export async function linksOutOfWorkspace(paths: readonly string[]): Promise<Lin
  * and nothing under it is a link that leads out of the workspaces root: removing such a tree
  * would unlink a reference the operator made, so its links are returned instead, to be
  * listed and kept.
+ *
+ * With `open`, folders under `path` that its run locked are opened for the look inside and
+ * then get their modes back (`withFoldersOpen`). Only for a path nothing can still be using:
+ * the caller knows that its run has ended. Without it, such a folder fails the check.
  */
 export async function removalCandidate(
-  path: string
+  path: string,
+  { open }: { open: boolean }
 ): Promise<'missing' | { bytes: number } | { outside: LinkedPath[] }> {
   const where = await containment(path);
   if (where === 'missing') return 'missing';
   if (where !== 'contained') return { outside: [{ path, linksTo: where.linksTo }] };
-  const links: string[] = [];
-  const bytes = await pathBytes(path, { links });
-  const outside = await linksOutOfWorkspace(links);
-  return outside.length > 0 ? { outside } : { bytes };
+  const look = async (): Promise<{ bytes: number } | { outside: LinkedPath[] }> => {
+    const links: string[] = [];
+    const bytes = await pathBytes(path, { links });
+    // Resolving a link reads the folder it is in, so it too needs the folders open.
+    const outside = await linksOutOfWorkspace(links);
+    return outside.length > 0 ? { outside } : { bytes };
+  };
+  return open ? withFoldersOpen(path, look) : look();
 }
 
 /** Windows takes either separator, so a link's target may mix them. */
@@ -548,6 +557,28 @@ function sourceRunsDir(project: string): string {
 }
 
 /**
+ * `removalCandidate` for a run path the orphan scan meets, with when the path last changed. A
+ * run with a row may be live, and a recent path may belong to one just starting: a command of
+ * either may rely on its locked folder, so only an old path without a row has its opened.
+ */
+async function scannedCandidate(
+  path: string,
+  recorded: boolean,
+  now: number
+): Promise<'missing' | (({ bytes: number } | { outside: LinkedPath[] }) & { changed: number })> {
+  let changed;
+  try {
+    changed = (await lstat(path)).mtimeMs;
+  } catch (error) {
+    if (isMissingPathError(error)) return 'missing';
+    throw error;
+  }
+  const open = !recorded && now - changed >= ORPHAN_MIN_AGE_MS;
+  const candidate = await removalCandidate(path, { open });
+  return candidate === 'missing' ? candidate : { ...candidate, changed };
+}
+
+/**
  * Add one run directory's entries to `result`: those that are or hold links out of the
  * workspace as `linked`, those that could not be classified as `failed`, and those with no
  * row as orphans or deferred.
@@ -563,12 +594,13 @@ async function scanRunDirectory(
     const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
+    const recorded = await hasRow(id);
     // A path that is, or holds, a link out of the workspace is shown and never removed,
     // whether or not its run has a row: the check retention reads too
     // (`runPathsOutsideWorkspace`). An orphan is listed only when its removal could go ahead.
     let candidate;
     try {
-      candidate = await removalCandidate(path);
+      candidate = await scannedCandidate(path, recorded, now);
     } catch (error) {
       result.failed.push({ path, file: kind, error: describe(error) });
       continue;
@@ -578,8 +610,8 @@ async function scanRunDirectory(
       result.linked.push(...candidate.outside);
       continue;
     }
-    if (await hasRow(id)) continue;
-    const changed = (await lstat(path)).mtimeMs;
+    if (recorded) continue;
+    const { changed } = candidate;
     const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {
       result.orphans.push({ ...found, kind: 'run' });
@@ -654,7 +686,7 @@ async function keptStoreEntries(
   const kept = { keeping: new Set<string>(), linked: [] as LinkedPath[] };
   for (const entry of await children(storeDir)) {
     const path = join(storeDir, entry.name);
-    const candidate = await removalCandidate(path);
+    const candidate = await removalCandidate(path, { open: false });
     if (typeof candidate === 'object' && 'outside' in candidate) {
       kept.keeping.add(path);
       kept.linked.push(...candidate.outside);
