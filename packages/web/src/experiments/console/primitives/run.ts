@@ -158,8 +158,8 @@ export interface Run {
    */
   openRestart?: DetailRun['open_restart'];
   /**
-   * What does a failed run's work again now, as of this read of the run detail; undefined on a run
-   * not read there. While it is set the console offers and sends no resume of the run.
+   * What does a failed run's work again, or waits to, as of this read of the run detail; undefined
+   * on a run not read there. While it is set the console offers and sends no resume of the run.
    */
   repair?: DetailRun['repair'];
   /**

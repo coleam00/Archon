@@ -3,7 +3,9 @@ import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { envPath } from './env-path';
+import { createLogger } from './logger';
 import { stopOwnedGroup, terminateTree } from './plugin-process';
+import { WindowsJob } from './windows-job';
 import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-process-tree';
 
 /**
@@ -17,8 +19,9 @@ import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-
  * way, which a single `kill(-pgid)` can miss on macOS.
  *
  * On Windows the tree is stopped through `stopOwnedGroup` until the command's exit is observed;
- * a tree whose root exit was already observed cannot be stopped there yet (the Job Object
- * side of issue 7039), but the process table still names what it left (`members`).
+ * a tree whose root exit was already observed cannot be stopped there yet (issue 7039), but
+ * `members` still names what it left: all of it when a job holds the tree (`windowsJob`), else
+ * what the process table still connects to the root.
  */
 export interface OwnedTree {
   /** The command itself: its pid, stdio, exit code and signal are its own. */
@@ -33,9 +36,9 @@ export interface OwnedTree {
   /**
    * The pids of the tree's processes, the keeper's own left out, without signalling any.
    * Rejects when the tree cannot be listed: the process table cannot be read, the keeper is
-   * gone, or the tree is no longer owned. On Windows, ask once as soon as the command exited:
-   * that listing pins what it left, and later ones follow it. A process whose own parent exited
-   * before that listing is not found there.
+   * gone, or the tree is no longer owned. On Windows without `windowsJob`, ask once as soon as
+   * the command exited: that listing pins what it left, and later ones follow it. A process
+   * whose own parent exited before that listing is not found there.
    */
   members(): Promise<number[]>;
   /** End ownership after a normal end. Processes still in the tree keep running. */
@@ -48,6 +51,15 @@ export interface OwnedTreeOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   stdio: readonly [Stdio, Stdio, Stdio];
+  /**
+   * On Windows, hold the tree in a job object, so `members` names all of it also after the
+   * command exited. Only for a command that starts nothing until its owner asks it to, such as a
+   * provider host: what it starts before the assignment that follows the spawn is not in the job.
+   *
+   * The job only lists. It is not ended through, because it also holds a detached Archon run the
+   * command started, which its owner does not own.
+   */
+  windowsJob?: true;
 }
 
 /** How long a stop waits for the keeper's answer before it reports the tree as unproven. */
@@ -121,6 +133,37 @@ export function findableCommand(
   );
 }
 
+/** A job that holds the just-spawned `pid`, or why there is none. */
+function holdInJob(pid: number): WindowsJob | Error {
+  let job: WindowsJob | undefined;
+  try {
+    job = WindowsJob.create();
+    job.assign(pid);
+    return job;
+  } catch (cause) {
+    job?.close();
+    return new Error('process tree is not held in a job object', { cause });
+  }
+}
+
+/**
+ * The shell that becomes the command, as argv. Some `/bin/sh`, such as dash, drop a variable
+ * whose name is no shell identifier, for example `npm_config_@scope:registry`. Bash passes it
+ * on, and with `--posix` reads no startup file. Never hand such a variable over as an argument:
+ * every user of the machine can read those, and its value may be a credential.
+ */
+function leaderShell(env: NodeJS.ProcessEnv): readonly [string, ...string[]] {
+  const names = Object.keys(env).filter(
+    name => env[name] !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+  );
+  if (names.length === 0) return ['/bin/sh'];
+  const bash = Bun.which('bash');
+  if (bash !== null) return [bash, '--posix'];
+  // Without bash the command still runs, as it does for every other variable.
+  createLogger('paths.owned-tree').warn({ names }, 'owned_tree.env_names_may_be_dropped');
+  return ['/bin/sh'];
+}
+
 export function spawnOwnedTree(
   command: string,
   args: readonly string[],
@@ -136,6 +179,10 @@ export function spawnOwnedTree(
       detached: process.platform !== 'win32',
       stdio: [...options.stdio],
     });
+    const job =
+      options.windowsJob && process.platform === 'win32' && child.pid !== undefined
+        ? holdInJob(child.pid)
+        : undefined;
     let left: WindowsProcessTree | undefined;
     return {
       child,
@@ -147,6 +194,8 @@ export function spawnOwnedTree(
       },
       members: async () => {
         if (child.pid === undefined) return [];
+        if (job instanceof Error) throw job;
+        if (job !== undefined) return job.pids();
         const listing = readWindowsProcesses();
         const spawned = toFileTime(spawnedAt);
         const exited = child.exitCode !== null || child.signalCode !== null;
@@ -155,11 +204,15 @@ export function spawnOwnedTree(
           : WindowsProcessTree.fromRoot(child.pid, listing, spawned);
         return tree?.observe(listing).map(({ pid }) => pid) ?? [];
       },
-      release: () => undefined,
+      release: () => {
+        if (job instanceof WindowsJob) job.close();
+      },
     };
   }
 
-  const child = spawn('/bin/sh', ['-c', LEADER, 'archon-tree', KEEPER, command, ...args], {
+  const [shell, ...flags] = leaderShell(options.env ?? process.env);
+  const leader = [...flags, '-c', LEADER, 'archon-tree', KEEPER, command, ...args];
+  const child = spawn(shell, leader, {
     ...base,
     detached: true,
     stdio: [...options.stdio, 'pipe'],

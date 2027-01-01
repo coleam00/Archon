@@ -1,4 +1,5 @@
 import { expect, test, spyOn } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import {
   buildProviderSubprocessEnv,
   MAINTAINED_PROVIDER_IDS,
   type ProviderChunk,
+  type TurnProcesses,
 } from '@archon/provider-contract';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import {
@@ -119,7 +121,9 @@ test.each(['host', 'container'] as const)(
       const expected = kind === 'container' ? options.env : buildProviderSubprocessEnv(options);
       const actual = JSON.parse(result[0].text ?? '{}') as Record<string, unknown>;
       const missing = Object.entries(expected).filter(
-        ([key, value]) => value !== undefined && actual[key] !== value
+        // The shell that starts an owned tree sets `_` itself, and the one on macOS drops `OLDPWD`.
+        ([key, value]) =>
+          !['_', 'OLDPWD'].includes(key) && value !== undefined && actual[key] !== value
       );
       expect(missing.map(([key]) => key)).toEqual([]);
       expect(actual.PROCESS_CANARY).toBe('request-value');
@@ -201,6 +205,66 @@ test('crash fails without settled and redacts split stderr in errors and logs', 
     expect(JSON.stringify(debug.mock.calls)).not.toContain('private message');
   } finally {
     debug.mockRestore();
+  }
+});
+
+/** A query whose processes are observed, as the engine observes an attempt's. */
+function observed(runtime: ProcessAgentProvider, abortSignal?: AbortSignal) {
+  const seen: TurnProcesses[] = [];
+  const turn = runtime.sendQuery('turn', tmpdir(), undefined, {
+    env: { ARCHON_NODE_EXECUTION: `test-${randomUUID()}` },
+    onProcesses: processes => seen.push(processes),
+    ...(abortSignal ? { abortSignal } : {}),
+  });
+  return { turn, processes: () => seen[0] };
+}
+
+test(
+  'after a crash, a child still running is named and left alone',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'archon-provider-leftover-'));
+    const file = join(directory, 'pids');
+    const { turn, processes } = observed(shortGraceProvider('crash-with-children', file));
+    let pids: number[] = [];
+    try {
+      await expect(collect(turn)).rejects.toBeInstanceOf(ProviderPluginExitedError);
+      pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
+      const [inGroup, detached] = pids;
+      const running = await processes().running();
+      // The child that stayed with the host ends with it, on Windows too.
+      expect(running).toEqual([detached]);
+      expect(processHasExited(inGroup)).toBe(true);
+      expect(processHasExited(detached)).toBe(false);
+      for (const pid of running) process.kill(pid, 'SIGKILL');
+      expect(await processes().running()).toEqual([]);
+    } finally {
+      for (const pid of pids) if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
+      processes().release();
+      await removeTempTree(directory);
+    }
+  },
+  testTimeout(20_000)
+);
+
+test('an abandoned turn is answered for only once its host has stopped', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'archon-provider-abandoned-'));
+  const file = join(directory, 'pids');
+  const abort = new AbortController();
+  const { turn, processes } = observed(shortGraceProvider('tree', file), abort.signal);
+  try {
+    await turn.next();
+    const pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
+    // What an idle timeout does: it aborts and does not wait for the pending chunk.
+    const pending = turn.next();
+    const running = processes().running();
+    expect(pids.some(processHasExited)).toBe(false);
+    abort.abort();
+    expect(await running).toEqual([]);
+    expect(pids.every(processHasExited)).toBe(true);
+    await pending;
+  } finally {
+    processes().release();
+    await removeTempTree(directory);
   }
 });
 

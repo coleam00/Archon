@@ -26,6 +26,7 @@ import {
   inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
+  scheduledJobEnvironment,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
@@ -155,7 +156,9 @@ function heldAs(source: HomeBackupSource): string {
  * reported success, so it is refused, by env key only: an inline key's value is never printed.
  */
 function assertJobEnvironment(config: NativeScheduleConfig): void {
-  const jobEnv: NodeJS.ProcessEnv = { ARCHON_HOME: config.archonHome, PATH: config.path };
+  // The schedule primitive declares the job's environment; the config carries no launch key,
+  // so the check loads `.env` over ARCHON_HOME and PATH only, as the job's key changes nothing.
+  const jobEnv: NodeJS.ProcessEnv = scheduledJobEnvironment(config);
   loadArchonEnv(config.workingDirectory, { env: jobEnv });
   const held = (env: NodeJS.ProcessEnv) =>
     new Map(

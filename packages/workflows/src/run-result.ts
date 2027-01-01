@@ -120,10 +120,9 @@ export interface ReturnsCheckout {
  * Sample the checkout the moment the top-level `returns:` node completes: the checkout its
  * result was given at. A node of a loop body or fan-out instance (a non-empty step prefix)
  * is never the run's `returns:` node, and a node replayed from an earlier pass is never
- * sampled: its checkout then is not observed. When another node of its concurrent phase
- * `mayRun` (it was dispatched, or its admission has not yet settled), it is not sampled
- * either: that sibling may have moved the checkout while it judged, and the engine cannot
- * tell that commit from one the node made itself.
+ * sampled: its checkout then is not observed. When another node of its concurrent phase may run
+ * (`besideOthers`), it is not sampled either: that sibling may have moved the checkout while it
+ * judged, and the engine cannot tell that commit from one the node made itself.
  */
 export async function observeReturnsCheckout(
   ctx: {
@@ -134,11 +133,11 @@ export async function observeReturnsCheckout(
   },
   nodeId: string,
   output: { state: string },
-  mayRun: ReadonlySet<string> | undefined
+  besideOthers: boolean
 ): Promise<void> {
   const held = ctx.returnsCheckout;
   if (held?.nodeId !== nodeId || ctx.stepNamePrefix !== '' || output.state !== 'completed') return;
-  held.observed = [...(mayRun ?? [])].some(id => id !== nodeId)
+  held.observed = besideOthers
     ? { concurrent: true }
     : await observeReturns(ctx.cwd, ctx.execContext);
 }

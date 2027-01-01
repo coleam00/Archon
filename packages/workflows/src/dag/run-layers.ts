@@ -39,7 +39,7 @@ import {
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { isCheckoutGuarded } from './checkout-guard';
+import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
@@ -102,8 +102,7 @@ async function runLayer(
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in
   // it may write: the writer still sees its own write and fails, and a sibling
   // whose window overlapped fails with it, its error naming the siblings.
-  const guardedCount = layer.filter(isCheckoutGuarded).length;
-  const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
+  const serializeLayer = hasMixedCheckoutGuards(layer);
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
@@ -141,7 +140,9 @@ async function runLayerPhase(
       : undefined;
   // Mixed checkout guards still require sequential execution within each phase.
   const sequential = serializeLayer && layer.some(isCheckoutGuarded);
-  const mayRun = sequential ? undefined : new Set(layer.map(node => node.id));
+  // The nodes that were dispatched or whose admission has not settled: a skipped one leaves.
+  const mayRun = new Set(sequential ? [] : layer.map(node => node.id));
+  const besideOthers = (id: string): boolean => [...mayRun].some(other => other !== id);
   let stopped = false; // a node failed over an unknown outcome: nothing queued starts
   const nodeThunks = layer.map(
     (node, index): (() => Promise<LayerNodeResult>) =>
@@ -152,12 +153,14 @@ async function runLayerPhase(
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
           guardedLayerSnapshots,
+          // A body's node also runs beside whatever its loop group runs beside.
+          besideOthers: () => ctx.besideOthers?.() === true || besideOthers(node.id),
           nodeInvocation: invocation,
         };
         let settled: LayerNodeResult;
         try {
           const admitted = await admitNode(nodeCtx, node);
-          if (admitted !== undefined) mayRun?.delete(node.id);
+          if (admitted !== undefined) mayRun.delete(node.id);
           if (admitted !== undefined) {
             await releaseAdmittedScratch(
               nodeCtx,
@@ -176,7 +179,7 @@ async function runLayerPhase(
               )
             ));
           if (admitted === undefined)
-            await observeReturnsCheckout(nodeCtx, node.id, result.output, mayRun);
+            await observeReturnsCheckout(nodeCtx, node.id, result.output, besideOthers(node.id));
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);
           settled = result;
         } catch (error) {

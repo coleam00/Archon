@@ -31,7 +31,7 @@ import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { resumedOverElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
-import { describeOpenRestart } from '@archon/workflows/run-failed-text';
+import { describeOpenStart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
@@ -95,7 +95,7 @@ function cancelledLines(run: RunCancelled): string[] {
 
 /** The restart an abandon left alone: where it stands, and how to drop it while it waits. */
 function leftRestartLines(restart: ReportedOpenRestart): string[] {
-  const { standing, inspect } = describeOpenRestart(restart);
+  const { standing, inspect } = describeOpenStart(restart);
   return [
     `Its restart is ${standing}. Abandoning this run does not stop it.`,
     `Inspect it: ${inspect}`,

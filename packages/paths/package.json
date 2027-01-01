@@ -36,6 +36,7 @@
     "./plugin-process": "./src/plugin-process.ts",
     "./process-table": "./src/process-table.ts",
     "./windows-process-tree": "./src/windows-process-tree.ts",
+    "./windows-job": "./src/windows-job.ts",
     "./owned-tree": "./src/owned-tree.ts",
     "./plugin-id": "./src/plugin-id.ts",
     "./upgrading-pages": "./src/upgrading-pages.ts",

@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type { SafeConfig, ProviderInfo, AssistantConfigForm, UserAiPrefs } from '../skills';
+import { useProviders } from '../lib/use-providers';
 import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
@@ -52,7 +53,7 @@ function seedForm(config: SafeConfig, providers: ProviderInfo[]): AssistantConfi
  */
 export function AssistantConfigPanel(): ReactElement {
   const { data: config, error: configError } = useEntity(K.config, skill.getConfig);
-  const { data: providers, error: providersError } = useEntity(K.providers, skill.listProviders);
+  const { data: providers, error: providersError } = useProviders();
   // Per-user default assistant (Phase 3): a "Just me" select that overrides the
   // install default for runs/chats this user starts. Hidden on a 401 (no web
   // identity — solo-PAT or logged out); any other prefs read failure is shown.
