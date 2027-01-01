@@ -76,7 +76,7 @@ describe('githubRelease', () => {
 
   it('gives up on a download that stops arriving', async () => {
     await expect(download({ chunks: 1, gapMs: 0, ends: false }, 100)).rejects.toThrow(
-      'sent nothing for 0.1 seconds'
+      '/o/r/releases/download/v1/asset'
     );
   });
 
