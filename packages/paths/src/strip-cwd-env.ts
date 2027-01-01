@@ -27,9 +27,9 @@
  *    spawned child regardless of the explicit `env` option
  *    (see coleam00/Archon#1097), so the only way to prevent the nested-session
  *    deadlock is to delete the markers from process.env at the entry point.
- *    Auth vars (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK,
- *    CLAUDE_CODE_USE_VERTEX) are kept. `bun test` never runs this boot, so
- *    scripts/test-preload.ts blanks the same keys (see nestedSessionMarkerKeys).
+ *    CLAUDE_CODE_OAUTH_TOKEN and every CLAUDE_CODE_USE_* key are kept. `bun test`
+ *    never runs this boot, so scripts/test-preload.ts blanks the same keys
+ *    (see nestedSessionMarkerKeys).
  */
 import { config } from 'dotenv';
 import { existsSync, realpathSync } from 'fs';
@@ -40,13 +40,6 @@ import { dropRepoTelemetryKeys, telemetryKeysIn } from './telemetry-env';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
-
-/** CLAUDE_CODE_* vars that are auth-related and must be kept in process.env. */
-const CLAUDE_CODE_AUTH_VARS = new Set([
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-]);
 
 /** The key names the target repo env files in `cwd` name, split by what the boot does with them. Names only, never values. */
 export interface CwdEnvKeys {
@@ -143,11 +136,19 @@ function mayBeFileValue(fileValue: string | undefined, value: string | undefined
  * The keys in `env` that describe the Claude Code session Archon was started from, not the
  * user's provider setup. Pattern-matched (not hardcoded) so new CLAUDE_CODE_* markers added
  * by future Claude Code versions are automatically handled.
+ *
+ * CLAUDE_CODE_USE_* is kept by prefix: those keys are the operator's choice of Claude backend,
+ * and a new one needs no edit here. CLAUDE_CODE_API_KEY_HELPER_FD and
+ * CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR are credential inputs but still count as markers:
+ * a descriptor number from a parent process means nothing in this one.
  */
 export function nestedSessionMarkerKeys(env: NodeJS.ProcessEnv = process.env): string[] {
   return Object.keys(env).filter(
     key =>
-      key === 'CLAUDECODE' || (key.startsWith('CLAUDE_CODE_') && !CLAUDE_CODE_AUTH_VARS.has(key))
+      key === 'CLAUDECODE' ||
+      (key.startsWith('CLAUDE_CODE_') &&
+        key !== 'CLAUDE_CODE_OAUTH_TOKEN' &&
+        !key.startsWith('CLAUDE_CODE_USE_'))
   );
 }
 
