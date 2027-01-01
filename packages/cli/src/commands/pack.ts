@@ -68,10 +68,14 @@ import {
   type PackGraph,
   PackNotFoundError,
   bindingWorkflowNames,
-  packWorkflowName,
+  qualifiedPackWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
+import {
+  bindingNameProblems,
+  packBindingScope,
+  type BindableWorkflows,
+} from '@archon/workflows/pack-binding-rule';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
   listInstalledPacks,
@@ -425,8 +429,8 @@ interface DeclaredPack {
   key: string;
   copies: Awaited<ReturnType<typeof packCopies>>;
   bindings: Readonly<Record<string, PackBinding>>;
-  /** The workflow names a binding may name (`packBindingScope`), as it must spell them. */
-  workflowNames: readonly string[];
+  /** The workflows a binding may name (`packBindingScope`), as it must spell them. */
+  bindable: BindableWorkflows;
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
   /** Why a workflow file in the pack's folder is not one of its workflows (`looseFilesOfPack`). */
@@ -471,7 +475,7 @@ async function findPack(
     key: packKey,
     copies,
     bindings: scope?.bindings ?? {},
-    workflowNames: scope?.names ?? [],
+    bindable: scope ?? { names: [], unloaded: [] },
     workflows: workflows.map(entry => entry.workflow),
     looseFiles,
     ...(version === undefined ? {} : { version }),
@@ -491,14 +495,16 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
   return [...new Set(ids)];
 }
 
+/** Refuses a binding that names a workflow it cannot, with every such name in one error. */
+function assertBindable(pack: DeclaredPack, id: string, declared: readonly string[]): void {
+  const problems = bindingNameProblems(pack.key, id, declared, pack.bindable);
+  if (problems.length > 0) throw new Error([...problems, ...pack.looseFiles].join('\n'));
+}
+
 /** An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name. */
 function workflowNameFor(pack: DeclaredPack, id: string, declared: string): string {
-  const name = packWorkflowName(pack.workflowNames, declared);
-  if (name === undefined)
-    throw new Error(
-      [packBindingWorkflowMissing(pack.key, id, declared), ...pack.looseFiles].join('\n')
-    );
-  return name;
+  assertBindable(pack, id, [declared]);
+  return qualifiedPackWorkflowName(pack.bindable.names, declared);
 }
 
 /**
@@ -561,7 +567,7 @@ async function generateChecked(
     if (binding === undefined) continue;
     await assertSiblingFiles(id, binding, ids, target);
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
-    for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
+    assertBindable(pack, id, bindingWorkflowNames(binding));
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);

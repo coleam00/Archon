@@ -955,7 +955,7 @@ describe("a pack's bindings checked statically", () => {
     });
   });
 
-  test('an invalid manifest is one refusal that names each bad field in a line', async () => {
+  test('an invalid manifest is unreadable, with one message that names each bad field in a line', async () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
     await writeFile(
       join(dir, 'archon-plugin.json'),
@@ -968,8 +968,8 @@ describe("a pack's bindings checked statically", () => {
       })
     );
     const found = await packBindingRefusals(dir, []);
-    expect(found?.refusals).toHaveLength(1);
-    const [{ message, hint }] = found?.refusals ?? [];
+    if (found === undefined || !('unreadable' in found)) throw new Error('the manifest was read');
+    const { message, hint } = found.unreadable;
     expect(message).toMatch(/^Invalid .*archon-plugin\.json: name: .*; entrypoints\.hello: .*$/);
     expect(hint).not.toContain('bind one of them');
   });

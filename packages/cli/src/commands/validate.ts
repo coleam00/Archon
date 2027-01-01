@@ -36,9 +36,9 @@ import {
  * `all` adds the bundled and installed ones (`checkWorkflows`).
  * Returns exit code: 0 = all valid, 1 = errors found.
  *
- * `pluginRoot` is the directory whose `archon-plugin.json` is checked: the directory
- * the operator ran from, before `cwd` was resolved to the project root, so a plugin in
- * a repository subdirectory is checked too. `source` is an explicit `--workflow-source`.
+ * `pluginRoot` is the directory the operator ran from, before `cwd` was resolved to the
+ * project root: the nearest `archon-plugin.json` at or above it is checked, so a plugin in a
+ * repository subdirectory is checked too. `source` is an explicit `--workflow-source`.
  */
 export async function validateWorkflowsCommand(
   cwd: string,

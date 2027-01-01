@@ -2477,6 +2477,43 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  it('tells a listed workflow that did not load from one the manifest does not list', async () => {
+    const source = await writePackFolder();
+    const manifestFile = join(source, 'archon-plugin.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    manifest.entrypoints['fixture-plan'] = 'fixture-plan/fixture-plan.yaml';
+    await writeFile(manifestFile, JSON.stringify(manifest));
+    await writeWorkflow(source, 'fixture-plan', 'name: fixture-plan\nnodes: [\n');
+    await mkdir(cwd, { recursive: true });
+    const refusal = async (workflow: string, wakes: string): Promise<string[]> => {
+      await writeFile(
+        join(source, '.pack', 'pack.yaml'),
+        `bindings:
+  one:
+    workflow: ${workflow}
+    resource: one
+    overlap: queue
+    event: { kind: check.changed, actions: [changed] }
+    wake: { workflow: ${wakes}, wait: checks, about: check.revision }
+`
+      );
+      const error = await packCommand(
+        'bindings',
+        ['fixture'],
+        options({ workflowSource: source })
+      ).catch((caught: unknown) => caught);
+      if (!(error instanceof Error)) throw new Error('pack bindings did not refuse');
+      return error.message.split('\n');
+    };
+    const unloaded = expect.not.stringContaining('does not provide');
+
+    expect(await refusal('fixture-plan', 'fixture-sweep')).toEqual([unloaded]);
+    expect(await refusal('fixture-plan', 'ghost')).toEqual([
+      "Binding 'one' names workflow 'ghost', which pack 'fixture' does not provide.",
+      unloaded,
+    ]);
+  });
+
   /**
    * The pack folder also installed as acme/fixture, the way `archon plugin add` leaves it,
    * and a checkout whose discovery sees only that installed copy.
