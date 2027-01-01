@@ -20,8 +20,8 @@ pack or to none.
 - **For a single file,** do not register the rules again: the file has no pack to register. Take
   the whole pack folder from Archon's repository at your version, put it in `.archon/workflows/`
   under the same folder name, such as `sdlc-reference`, make your change there, and delete the
-  single file. The rules then work as they are. To keep the single file instead, copy each rule file the check names, delete `pack`
-  from the copy, and run `archon trigger add <copy>`.
+  single file. The rules then work as they are. To keep the single file instead, copy each rule
+  file the check names, delete `pack` from the copy, and run `archon trigger add <copy>`.
 - **For two copies,** the check reads the copy the rule names, so if you start runs from another
   one, compare the keys too: `archon workflow runs --item <key> --json` shows each run's `pack`.
   Then register the rules from the copy you run, with the same `--workflow-source` or without

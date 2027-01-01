@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -6,7 +7,8 @@ import {
   type ReactElement,
   type Ref,
 } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { StartedNote, type SentStart } from './StartedNote';
 import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
 import { ReadFailure } from './ReadFailure';
@@ -19,7 +21,6 @@ import { collectSuppliedInputs, messageBoxValue } from '../lib/workflow-inputs';
 import type { WorkflowInput } from '../primitives/workflow';
 import { takeRerun } from '../lib/rerun';
 import { shortRunId } from '../lib/format';
-import { runDetailPath } from '../primitives/run';
 import { collectRunModelOverrides, type RunModelOverrideRow } from '../lib/run-model-overrides';
 
 interface DraftRunCardProps {
@@ -58,11 +59,9 @@ function resolveDraftWorkflowName(
   sortedWorkflows: readonly { name: string }[],
   adoptRunId: string | null
 ): string {
-  const pick = sortedWorkflows[0];
-  if (pick === undefined) return current;
-  if (current.length > 0 && sortedWorkflows.some(w => w.name === current)) return current;
-  if (adoptRunId !== null && current.length > 0) return current;
-  return pick.name;
+  if (current.length > 0 && (adoptRunId !== null || sortedWorkflows.some(w => w.name === current)))
+    return current;
+  return sortedWorkflows[0]?.name ?? '';
 }
 
 function draftPromptPlaceholder(adoptRunId: string | null, workflowName: string): string {
@@ -155,8 +154,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   const [typedMessage, setTypedMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The run the last launch started, linked under the collapsed card. */
-  const [startedRun, setStartedRun] = useState<{ id: string; workflow: string } | null>(null);
+  /** What the last launch started, shown under the collapsed card. */
+  const [sent, setSent] = useState<SentStart | null>(null);
+  const onBegun = useCallback(() => {
+    setSent(current => current && { ...current, status: 'admitted' });
+  }, []);
   // Values for a workflow's declared `inputs:` (#2554), keyed by input name, held with
   // the workflow they were filled for, so one workflow's values can never be shown or
   // submitted against another's declaration, whichever path changes the workflow.
@@ -216,22 +218,24 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // sending none would drop a re-run's inputs, so it does not start.
   const workflowsLoaded = workflowData !== undefined;
 
-  const allWorkflows = workflowData?.workflows ?? [];
+  const startable = (workflowData?.workflows ?? []).filter(w => !w.includeOnly);
   const recommendedNames = workflowData?.recommended ?? [];
 
   // Recommended workflows pinned on top in declared order, then the rest by
   // source/name. The picker draws a divider between the groups.
-  const { ordered: sortedWorkflows } = orderWithRecommended(allWorkflows, recommendedNames);
+  const { ordered: sortedWorkflows } = orderWithRecommended(startable, recommendedNames);
 
-  // Default workflow: last-used if still valid, else first available. When continuing a
-  // prior run (`adoptRunId !== null`), preserve the pre-filled workflow name even if missing
-  // so it does not silently fall back to an unrelated workflow.
+  // Default workflow: last-used if still valid, else first available, else none. When
+  // continuing a prior run (`adoptRunId !== null`), preserve the pre-filled workflow name even
+  // if missing so it does not silently fall back to an unrelated workflow. Until the list
+  // loads nothing can be judged missing, so the name stays.
   useEffect(() => {
+    if (!workflowsLoaded) return;
     setDraftTarget(current => {
       const next = resolveDraftWorkflowName(current.workflow, sortedWorkflows, current.adoptRunId);
       return next === current.workflow ? current : { ...current, workflow: next };
     });
-  }, [sortedWorkflows]);
+  }, [sortedWorkflows, workflowsLoaded, adoptRunId]);
 
   const unavailableContinuationWorkflow =
     adoptRunId !== null &&
@@ -316,7 +320,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     }
     try {
       writePreference(LAST_WORKFLOW_KEY, workflowName);
-      const runId = await skill.startRun({
+      const started = await skill.startRun({
         projectId,
         workflow: workflowName,
         message,
@@ -328,14 +332,13 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         },
         ...(adoptRunId !== null ? { adoptRunId } : {}),
       });
-      // The run row exists once runStart answers with its id; nudge the runs feed so its
-      // card appears now rather than on the next poll tick.
-      setStartedRun(runId === null ? null : { id: runId, workflow: workflowName });
+      setSent({ ...started, workflow: workflowName });
       setTypedMessage(null);
       setInputDraft(NO_INPUTS);
       setDraftTarget(current => ({ ...current, adoptRunId: null }));
       setModelOverrideRows([]);
       setMode('collapsed');
+      // The start is recorded, as a run or as one that waits: show it in the list now.
       invalidate('runs');
     } catch (err: unknown) {
       const failure = startFailure(err);
@@ -435,7 +438,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       <button
         type="button"
         onClick={() => {
-          setStartedRun(null);
+          setSent(null);
           setMode('expanded');
         }}
         className="group flex w-full items-center gap-2.75 rounded-console-12 border border-dashed border-border bg-surface px-4.5 py-3.75 text-left transition-colors hover:border-accent-bright/50 hover:bg-surface-elevated"
@@ -455,19 +458,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         </span>
       </button>
     );
-    if (startedRun === null) return card;
+    if (sent === null) return card;
     return (
       <div className="flex flex-col gap-1.5">
         {card}
-        <p data-started-run className="px-1 text-console-12 text-text-secondary">
-          Started {startedRun.workflow} ·{' '}
-          <Link
-            to={runDetailPath({ id: startedRun.id, projectId })}
-            className="font-mono underline decoration-border-bright underline-offset-2 hover:text-text-primary"
-          >
-            {shortRunId(startedRun.id)}
-          </Link>
-        </p>
+        <StartedNote sent={sent} projectId={projectId} onBegun={onBegun} />
       </div>
     );
   }
@@ -513,12 +508,9 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
               <span>Continuing run {shortRunId(adoptRunId)}</span>
               <button
                 type="button"
-                onClick={() =>
-                  setDraftTarget(current => ({
-                    workflow: resolveDraftWorkflowName(current.workflow, sortedWorkflows, null),
-                    adoptRunId: null,
-                  }))
-                }
+                onClick={() => {
+                  setDraftTarget(current => ({ ...current, adoptRunId: null }));
+                }}
                 disabled={submitting}
                 aria-label="Clear continuation run"
                 className="rounded px-0.5 hover:bg-surface-hover disabled:opacity-50"

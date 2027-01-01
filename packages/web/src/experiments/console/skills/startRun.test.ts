@@ -1,6 +1,6 @@
 /**
  * Request-shape tests for startRun: it starts a run through `runStart`, carries the declared
- * inputs (#2554) and model rebindings in their own fields, and answers with the run it started.
+ * inputs (#2554) and model rebindings in their own fields, and answers with the start it made.
  */
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { startRun } from './startRun';
@@ -9,13 +9,18 @@ const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
 let calls: { url: string; init: RequestInit | undefined }[] = [];
 
-function stubFetch(runId: string | null = 'run-1'): void {
+function stubFetch(): void {
   calls = [];
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: typeof input === 'string' ? input : input.toString(), init });
     return Promise.resolve(
       new Response(
-        JSON.stringify({ receiptId: 'r1', workflowName: 'w', status: 'admitted', runId }),
+        JSON.stringify({
+          receiptId: 'r1',
+          workflowName: 'w',
+          status: 'admitted',
+          startId: 'run-1',
+        }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     );
@@ -37,8 +42,8 @@ describe('startRun', () => {
     globalThis.window = originalWindow;
   });
 
-  test('posts one start to /api/run/start and answers with its run', async () => {
-    const runId = await startRun({
+  test('posts one start to /api/run/start and answers with its start', async () => {
+    const started = await startRun({
       projectId: 'p1',
       workflow: 'review-block',
       message: 'go',
@@ -46,7 +51,7 @@ describe('startRun', () => {
       model: { large: 'openai/gpt-5.6', '@planner': 'codex/gpt-5.6-sol' },
       adoptRunId: 'abc123',
     });
-    expect(runId).toBe('run-1');
+    expect(started).toEqual({ startId: 'run-1', status: 'admitted' });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('/api/run/start');
     expect(calls[0]?.init?.method?.toUpperCase()).toBe('POST');
@@ -63,10 +68,5 @@ describe('startRun', () => {
   test('leaves out empty maps and an empty adoption', async () => {
     await startRun({ projectId: 'p1', workflow: 'plain', message: '', inputs: {}, model: {} });
     expect(body()).toEqual({ workflow: 'plain', project: 'p1', message: '' });
-  });
-
-  test('a start still waiting for its host answers null', async () => {
-    stubFetch(null);
-    expect(await startRun({ projectId: 'p1', workflow: 'plain', message: '' })).toBeNull();
   });
 });

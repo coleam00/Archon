@@ -9,7 +9,7 @@
  * host (`readStartFiles`).
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import { canonicalPath, isSameFileIgnoringCase } from '@archon/paths/canonical-path';
@@ -24,8 +24,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { AttentionTrigger } from '@archon/workflows/schemas/attention-trigger';
 import type { ClockTrigger } from '@archon/workflows/schemas/clock-trigger';
-import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/paths/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -266,10 +264,10 @@ function looseIdentity(value: unknown): UnreadTriggerFile['loose'] {
 }
 
 /**
- * The command that fixes a trigger file that does not read, or a binding that cannot start:
- * `trigger remove` by its id, which reads the id without checking the rest of the file, and
- * for a file a pack wrote, the apply that brings the pack's set in step. A file with no id is
- * fixed or deleted by hand (see `unreadFile`).
+ * The command that fixes a trigger file that does not read, or removes one that does
+ * (`removeRuleFix`): `trigger remove` by its id, which reads the id without checking the rest of
+ * the file, and for a file a pack wrote, the apply that brings the pack's set in step. A file
+ * with no id is fixed or deleted by hand (see `unreadFile`).
  */
 function triggerFix(
   bindingId: string,
@@ -280,7 +278,7 @@ function triggerFix(
 }
 
 /** The apply that brings a pack's set in step, or undefined for a file no pack wrote. */
-function packApply(
+export function packApply(
   pack: { key?: string | undefined; repository?: string | undefined } | undefined
 ): string | undefined {
   return pack?.key !== undefined && pack.repository !== undefined
@@ -288,61 +286,9 @@ function packApply(
     : undefined;
 }
 
-/**
- * What gives a file's binding a run-as user this install knows. A pack's file is applied again:
- * an edit by hand would keep it from the pack's later updates. A registration is changed in a
- * copy and added again, and any other file, such as a timer's config, is changed in place.
- * Without a file, for a start that knows only its binding, it says what to set. That text also
- * reaches chat and MCP, in the stored problem of a refused start, so its command is labelled.
- */
-export function runAsUserFix(file?: Pick<OnBindingFile, 'file' | 'pack'>): string {
-  const known = 'a user this install knows (on the CLI: `archon trigger whoami` prints yours)';
-  if (file === undefined) return `set its runAsUserId to ${known}`;
-  const apply = packApply(file.pack);
-  if (apply !== undefined)
-    return `${apply}, with --run-as <user-id> for a user other than you and the other flags you registered it with`;
-  return isRegistration(file.file)
-    ? `set runAsUserId to ${known} in a copy of ${file.file} that keeps its name, then archon trigger add <copy>`
-    : `set runAsUserId in ${file.file} to ${known}`;
-}
-
-/** The command that fixes a binding with a problem, such as a started workflow that is gone. */
-export function bindingFix(file: OnBindingFile): string {
+/** The command that removes a binding that reads, for a caller whose repair is the removal. */
+export function removeRuleFix(file: OnBindingFile): string {
   return triggerFix(file.binding.bindingId, file.pack);
-}
-
-/**
- * A binding that reads but cannot start, as every surface reports it: its file, why
- * (`reason`, such as a workflow its project no longer has) and the command that fixes it.
- */
-export function bindingReport(file: OnBindingFile, reason: string): TriggerFileReport {
-  return { ...bindingSource(file), reason };
-}
-
-/** A registered trigger file as the source of the starts it makes (`bindingFix`). */
-export function bindingSource(file: OnBindingFile): BindingSource {
-  return { file: file.file, fix: bindingFix(file) };
-}
-
-/** Whether `path` is a file `trigger add` and `trigger remove` reach: one of the triggers directory. */
-function isRegistration(path: string): boolean {
-  const file = resolve(path);
-  return dirname(file) === resolve(getTriggersPath()) && isTriggerFileName(basename(file));
-}
-
-/**
- * The file `trigger fire --binding` fired. A registration (`isRegistration`) is fixed as one
- * (`bindingSource`). Any other file, such as a timer's config, even one kept in that directory,
- * is fixed in place and fired again: `trigger remove` would reach a registration of the same
- * binding id instead.
- */
-export function firedSource(file: OnBindingFile): BindingSource {
-  const path = resolve(file.file);
-  if (isRegistration(path)) return bindingSource({ ...file, file: path });
-  return {
-    file: path,
-    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${shellWord(path)}`,
-  };
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -468,7 +414,7 @@ function withOwnSources<B extends OnBindingFile>(
       result.unread.push({
         file,
         reason: `Trigger file ${file} shares sourceInstanceId '${sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with ${form === 'watched' ? 'clock or attention' : form} needs its own`,
-        fix: `${bindingFix(entry)}, or give one of them another sourceInstanceId`,
+        fix: `${removeRuleFix(entry)}, or give one of them another sourceInstanceId`,
         loose: {
           bindingId: binding.bindingId,
           sourceInstanceId,

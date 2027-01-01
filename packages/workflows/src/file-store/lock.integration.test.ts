@@ -1,5 +1,6 @@
 // @archon-test-windows
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import * as fs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import {
   readReplacedFile,
   renameReplacing,
   withFileStoreLock,
+  withFileStoreLockSync,
 } from './lock';
 import { readJson } from './commit';
 import { readFileStoreSnapshot } from './snapshot';
@@ -702,6 +704,32 @@ describe('file store filesystem primitives', () => {
     expect((error as FileStoreLockReleaseError).result).toBe('committed');
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(currentProcessOwner);
     expect(await withFileStoreLock(root, async () => 'reclaimed', 100)).toBe('reclaimed');
+    expect(await readdir(root)).not.toContain('lock');
+  });
+
+  test('synchronous work that throws releases the lock and keeps its error', async () => {
+    const root = await fixture();
+    await expect(
+      withFileStoreLockSync(root, () => {
+        throw new Error('operation failed');
+      })
+    ).rejects.toThrow('operation failed');
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  test('a failed release after synchronous work is reported, and the next call reclaims the lock', async () => {
+    const root = await fixture();
+    const path = join(root, 'lock');
+    spies.push(
+      spyOn(fs, 'unlinkSync').mockImplementationOnce(() => {
+        throw injected();
+      })
+    );
+    const error = await rejection(withFileStoreLockSync(root, () => 'committed'));
+    expect(error).toBeInstanceOf(FileStoreLockReleaseError);
+    expect((error as FileStoreLockReleaseError).result).toBe('committed');
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(currentProcessOwner);
+    expect(await withFileStoreLockSync(root, () => 'reclaimed', 100)).toBe('reclaimed');
     expect(await readdir(root)).not.toContain('lock');
   });
 

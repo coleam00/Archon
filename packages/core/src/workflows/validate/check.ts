@@ -48,11 +48,21 @@ import {
   type WorkflowValidationResult,
 } from '@archon/workflows/validator';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  explicitSourceRoots,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
 import { readCheckedVersion } from '../checkout-definitions';
 import { displayDeclarationIssues, withDisplayIssues } from './display';
 import { includeIssues } from './include';
-import { bindingInputIssues, loosePackFileResults, packBindingResults } from './pack-bindings';
+import {
+  bindingInputIssues,
+  loosePackFileResults,
+  loosePacks,
+  packBindingResults,
+  type LoosePack,
+} from './pack-bindings';
 import { packSettingsIssues, packSettingsResults, type RunSettingsDeps } from './pack-settings';
 
 /** Where a check reads, as absolute paths. */
@@ -63,7 +73,8 @@ export interface CheckTarget {
   pluginRoot: string;
   /**
    * An explicit source, read live, as a fresh `workflow try --source` discovers it: workflows,
-   * commands, scripts, the manifest and the source's command settings come from the source;
+   * commands, scripts, the manifest and the source's command settings come from the source, and
+   * a pack folder's workflows and scripts only from the files a run copies (`explicitSourceRoots`);
    * config, `.archon/.env` names, MCP configs, skills and pack settings come from `cwd`. Only the
    * source's own workflows are reported: a bundled, global or installed one stays available to
    * resolve against, but must not pass in the source's place.
@@ -100,11 +111,13 @@ function reportedSources(
 
 /**
  * What a check answers: its report, or that there is nothing to report. That is a name none of
- * the `available` workflows has, or an explicit source that holds none at all.
+ * the `available` workflows has, or an explicit source that holds none at all. `unloaded` says
+ * of each workflow file that explains it why discovery does not load it and where it belongs: the
+ * files of that name, or all of them when nothing is available.
  */
 export type WorkflowCheck =
   | { kind: 'checked'; report: WorkflowCheckReport }
-  | { kind: 'nothing'; suggestions: string[]; available: string[] };
+  | { kind: 'nothing'; suggestions: string[]; available: string[]; unloaded: string[] };
 
 /**
  * Check one workflow by name, or without a name the project's and the Archon home's own
@@ -119,8 +132,9 @@ export async function checkWorkflows(
   const { cwd, pluginRoot, source } = target;
   const discovery = await discoverForValidation(target, request, deps);
   const selected = selectReported(discovery, request.name);
+  const loose = await loosePacks(source ?? cwd, source === undefined);
   if ((request.name || source !== undefined) && reportsNothing(selected))
-    return nothingToReport(request.name, discovery);
+    return nothingToReport(request.name, discovery, loose);
   const { workflowEntries, unreported } = discovery;
   let results = await collectWorkflowResults(cwd, selected, deps.discoverForgePlugins);
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
@@ -140,7 +154,7 @@ export async function checkWorkflows(
       source === undefined ? pluginRoot : undefined,
       workflowEntries
     )),
-    ...(await loosePackFileResults(source ?? cwd, source === undefined)),
+    ...loosePackFileResults(loose),
     ...(await manifestResults(source ?? pluginRoot)),
     ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
   );
@@ -207,10 +221,14 @@ function selectReported(
   };
 }
 
-/** The workflows a check may report, and those whose name comes close to `name`. */
+/**
+ * The workflows a check may report, those whose name comes close to `name`, and the files of
+ * `loose` that would have been found had discovery loaded them.
+ */
 function nothingToReport(
   name = '',
-  { reported, loadErrors }: ValidationDiscovery
+  { reported, loadErrors }: ValidationDiscovery,
+  loose: readonly LoosePack[]
 ): Extract<WorkflowCheck, { kind: 'nothing' }> {
   const available = [
     ...loadErrors.map(workflowLoadErrorName),
@@ -220,7 +238,14 @@ function nothingToReport(
     name,
     available.map(name => ({ name }))
   );
-  return { kind: 'nothing', suggestions, available };
+  const unloaded = loose
+    .flatMap(({ files }) => files)
+    .filter(
+      ({ unloadedName }) =>
+        unloadedName !== undefined && (available.length === 0 || unloadedName === name)
+    )
+    .map(({ message, hint }) => `${message} ${hint}`);
+  return { kind: 'nothing', suggestions, available, unloaded };
 }
 
 /**
@@ -239,10 +264,10 @@ async function discoverForValidation(
 ): Promise<ValidationDiscovery> {
   const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
-  const sourceRoots = liveSourceRoots(
-    source ?? cwd,
-    workflowSourceConfigFrom(source === undefined ? projectConfig : await loadConfig(source))
-  );
+  const sourceRoots =
+    source === undefined
+      ? liveSourceRoots(cwd, workflowSourceConfigFrom(projectConfig))
+      : await explicitSourceRoots(source, loadConfig);
   const config = workflowValidationConfig(projectConfig, sourceRoots, userAiPrefs);
   const catalog = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
   const { workflows, errors } = catalog;

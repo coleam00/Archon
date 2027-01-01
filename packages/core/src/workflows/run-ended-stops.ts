@@ -10,7 +10,8 @@ import {
   outcomeValues,
 } from '@archon/workflows/completed-outcome';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
+import { discoverBindingWorkflows } from './checked-binding-workflows';
+import type { BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
   bindsRunEnd,
@@ -132,8 +133,8 @@ async function placeBindings(
       candidate.kind === 'runEnded' &&
       candidate.trigger.linked === undefined
     ) {
-      const { problems, startsStep } = await onBindingCheck(candidate, deps);
-      if (problems.length === 0 && startsStep) bound.push({ project, file: candidate });
+      const { refusals, startsStep } = await onBindingCheck(candidate, deps);
+      if (refusals.length === 0 && startsStep) bound.push({ project, file: candidate });
     }
     read.push({ project, candidate, named });
   }

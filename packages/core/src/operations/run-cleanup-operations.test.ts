@@ -121,6 +121,9 @@ function fakeStore(
         return { count };
       }),
     getCodebase: async () => null,
+    findStart: async () => null,
+    getStartReceipt: async () => null,
+    getResourceStartRequest: async () => null,
     getWorkflowRun: async (runId: string) => (options.withRow?.includes(runId) ? {} : null),
     canBeShared: () => false,
     listRunFilesRetention: async () => ({

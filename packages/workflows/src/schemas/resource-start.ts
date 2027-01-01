@@ -531,6 +531,11 @@ const sourceReceiptAcceptanceBaseSchema = z
      * engine while resolving its wake.
      */
     route: sourceRefusalRouteSchema.optional(),
+    /**
+     * The id a start and its run get, by binding id, given by a caller that must know it before
+     * the start is recorded. A binding without one gets a new id (`newStartIds`).
+     */
+    startIds: z.record(z.string(), z.uuid()).optional(),
     evaluatedBindings: z
       .array(
         z

@@ -73,8 +73,8 @@ export {
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
+import { bindingReport } from './trigger-fixes';
 import {
-  bindingReport,
   fileOn,
   followsWorkflow,
   mayBindEnd,
