@@ -649,6 +649,10 @@ const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
   };
 });
 
+type WorkflowHostDeps = Omit<WorkflowDeps, 'loadConfig'> & {
+  loadConfig: typeof loadMergedConfig;
+};
+
 /**
  * Create the canonical WorkflowDeps for the workflow engine.
  * Single construction point — avoids duplicating the wiring across callers.
@@ -656,15 +660,13 @@ const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
 export function createWorkflowDeps(
   store: IWorkflowStore = createWorkflowStore(),
   credentialStore: WorkflowStoreKind = 'database'
-): Omit<WorkflowDeps, 'loadConfig'> & {
-  loadConfig: typeof loadMergedConfig;
-} {
+): WorkflowHostDeps {
   const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
     findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
   });
-  return {
+  const deps: WorkflowHostDeps = {
     store,
     credentialStore,
     runEndedStarts: createRunEndedStarts({
@@ -732,5 +734,13 @@ export function createWorkflowDeps(
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
         {}),
+  };
+  return {
+    ...deps,
+    // Loaded on call: worktree setup loads the isolation provider.
+    setUpCheckoutCopy: async input => {
+      const { createCheckoutCopySetup } = await import('./worktree-setup');
+      return createCheckoutCopySetup(deps)(input);
+    },
   };
 }

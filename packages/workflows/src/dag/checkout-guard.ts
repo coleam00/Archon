@@ -5,6 +5,7 @@ import { dirname, resolve as resolvePath } from 'path';
 import { isPathInside } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
 import { withoutRepositorySelectors } from '@archon/git/archon-commit';
+import type { ExecutionContext } from '@archon/provider-contract';
 import { type DagNode, isExecNode, isAgentNode } from '../schemas';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { recordNodeState } from '../node-event-write';
@@ -17,14 +18,19 @@ import { getLog } from './log';
 /**
  * Absolute directories a run writes into by engine design (artifacts, state, logs).
  * Changes under them never count against a node's `mutates_checkout: false`
- * assertion (#2771) — extend here if another engine-write root appears.
+ * assertion (#2771) — extend here if another engine-write root appears. One that holds the
+ * checkout itself is left out: a step's own copy of the checkout lies under the artifacts
+ * directory, and everything in it counts.
  */
-export function checkoutSnapshotExcludes(
-  artifactsDir: string,
-  stateDir: string,
-  logDir: string
-): readonly string[] {
-  return [artifactsDir, stateDir, logDir].map(d => resolvePath(d));
+export function checkoutSnapshotExcludes({
+  cwd,
+  artifactsDir,
+  stateDir,
+  logDir,
+}: Pick<RunLayersContext, 'cwd' | 'artifactsDir' | 'stateDir' | 'logDir'>): readonly string[] {
+  return [artifactsDir, stateDir, logDir]
+    .map(dir => resolvePath(dir))
+    .filter(dir => !isInsideAny(resolvePath(cwd), [dir]));
 }
 
 export function isInsideAny(absPath: string, dirs: readonly string[]): boolean {
@@ -389,6 +395,15 @@ export function isCheckoutGuarded(node: DagNode): boolean {
   return node.mutates_checkout === false && (isExecNode(node) || isAgentNode(node));
 }
 
+/**
+ * Whether each of a layer's nodes may work in its own copy of the checkout: several run side
+ * by side and none of them may write. Not in a container, whose writes the guard, which runs
+ * Git on the host, does not see.
+ */
+export function runsInCopies(layer: readonly DagNode[], execContext: ExecutionContext): boolean {
+  return layer.length > 1 && layer.every(isCheckoutGuarded) && execContext.kind === 'host';
+}
+
 /** Decide before splitting off waits. An unguarded sibling may write during a guarded step. */
 export function hasMixedCheckoutGuards(layer: readonly DagNode[]): boolean {
   const guarded = layer.filter(isCheckoutGuarded).length;
@@ -433,9 +448,11 @@ function headMoveBetween(
 /**
  * The violation's error. Git shows what changed in the checkout, not who changed it, so the
  * error names everyone who may have: the node, its guarded siblings, an operator, another run.
+ * Nothing but the node works in its own copy.
  */
 function violationError(
   nodeId: string,
+  ownCopy: boolean,
   siblings: readonly string[],
   headMove: string | undefined,
   changed: readonly string[]
@@ -445,6 +462,8 @@ function violationError(
     ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
     ...(changed.length === 0 ? [] : [quoted(changed.slice(0, MAX_LISTED_PATHS))]),
   ].join('; ');
+  if (ownCopy)
+    return `Node \`${nodeId}\` changed its copy of the checkout: ${what}. The node declared \`mutates_checkout: false\`.`;
   const authors = [
     'the node',
     ...(siblings.length === 0
@@ -486,7 +505,7 @@ export type OnCheckoutViolation = (
  * not compared; when neither half was read before the node, there is no baseline.
  */
 export async function assertCheckoutUntouched(
-  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots'>,
+  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots' | 'ownCopy'>,
   node: DagNode,
   excludeDirs: readonly string[],
   before: GuardBaseline | undefined,
@@ -502,7 +521,7 @@ export async function assertCheckoutUntouched(
   const changed = changedPaths(before.paths, after.paths).sort();
   if (headMove === undefined && changed.length === 0) return result;
   const siblings = [...(ctx.guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
-  const error = violationError(node.id, siblings, headMove, changed);
+  const error = violationError(node.id, ctx.ownCopy === true, siblings, headMove, changed);
   return violated({ error, changed, headMove, siblings, before, after }, result);
 }
 
