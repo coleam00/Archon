@@ -62,12 +62,13 @@ const { projectCredentialEnv } = await import('@archon/adapters/project-forge-ac
 const { createGitCredentialHandler } = await import(
   '@archon/core/github-auth/git-credential-source'
 );
+const { githubAppForgeCredential } = await import('@archon/core/github-auth/forge-credential');
 const { ensureRepoReady } = await import('@archon/adapters/forge/github/repository-readiness');
 const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
 const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflowGitHubAppAuth } =
   await import('@archon/core');
-const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
+const { registerGitHubAppAuthProvider } = await import('@archon/core/github-auth/process-app');
 const clone = await import('@archon/core/handlers/clone');
 const codebaseDb = await import('@archon/core/db/codebases');
 const { installCredentialHelper, installCredentialHelperScript } = await import(
@@ -636,6 +637,31 @@ const PATHS: TokenPath[] = [
     ),
   },
   {
+    name: 'forge call as the App with no gh',
+    branches: Object.fromEntries(
+      (['ok', 'fail'] as const).map(mode => [
+        mode === 'ok' ? 'reads' : 'plugin echoes the token',
+        {
+          forms: ['app'],
+          run: async (token: string, _form: GitHubTokenForm, captured: CapturedOutput) => {
+            fake.appToken = token;
+            setMode('plugin-mode', mode);
+            const { config, env } = forgeOptions();
+            const result = await dispatchForge(prView(ghe), {
+              config,
+              env: { ...env, PATH: '' },
+              credentialEnv: {},
+              githubApp: githubAppForgeCredential(appProvider),
+            });
+            captured.record(JSON.stringify(result));
+            must(result.credentialSource === 'GitHub App archon-hygiene', 'the App to be used');
+            must(result.response.ok === (mode === 'ok'), `the read to be ${mode}`);
+          },
+        },
+      ])
+    ),
+  },
+  {
     name: 'GitHub adapter startup',
     branches: {
       'starts in its mode': {
@@ -860,6 +886,7 @@ const PATHS: TokenPath[] = [
             github: git.resolveGitHubHost(),
             getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
             readRun: async () => null,
+            readTurn: async () => null,
             engineCredentialHash: hashGitCredentialSecret(engine.secret),
           });
           const ask = (credential: string) =>

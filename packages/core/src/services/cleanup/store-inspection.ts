@@ -11,6 +11,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { fileStoreEventRetention, readFileStoreSnapshot } from '@archon/workflows/file-store';
 import type { ArchonStoreKind } from '@archon/paths';
 import { loadOpenedStoreKind } from '../../config/store-selection';
+import type { NamedRunReads } from '../../workflows/start-state';
 import { codebaseRowSchema } from '../../schemas/codebase';
 import type { DatabaseStorage } from '../../db/database-storage';
 
@@ -19,13 +20,14 @@ export type StoreStorage = DatabaseStorage;
 
 export type InspectionStore = Pick<
   IWorkflowStore,
+  | 'canBeShared'
   | 'listRunFilesRetention'
   | 'retireRunFiles'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
   | 'getCodebase'
   | 'getProjectByKey'
-  | 'getWorkflowRun'
+  | keyof NamedRunReads
 >;
 
 export interface StoreInspection {
@@ -58,20 +60,25 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
   }
   const [
     { listRunFilesRetention, countRunEventsPastRetention },
-    { getWorkflowRun },
+    { canBeShared, getWorkflowRun },
     { getCodebase },
     { getProjectByKey },
     { measureDatabaseStorage },
+    { findStart, getStartReceipt },
+    { getResourceStartRequest },
   ] = await Promise.all([
     import('../../db/workflow-run-writes'),
     import('../../db/workflow-run-reads'),
     import('../../db/codebases'),
     import('../../db/codebase-project-key'),
     import('../../db/database-storage'),
+    import('../../db/start-receipt-reads'),
+    import('../../db/resource-starts'),
   ]);
   return {
     kind,
     store: {
+      canBeShared,
       listRunFilesRetention,
       retireRunFiles: refuseRetire,
       countRunEventsPastRetention,
@@ -79,6 +86,9 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
       getCodebase,
       getProjectByKey,
       getWorkflowRun,
+      findStart,
+      getStartReceipt,
+      getResourceStartRequest,
     },
     measure: measureDatabaseStorage,
   };
@@ -97,6 +107,7 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
   return {
     kind: 'files',
     store: {
+      canBeShared: () => false,
       listRunFilesRetention: days => snapshot.listRunFilesRetention(days),
       retireRunFiles: refuseRetire,
       countRunEventsPastRetention: fileStoreEventRetention,
@@ -105,6 +116,7 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
       getProjectByKey: async key =>
         projectsByKey(await readFileHostCodebases(root)).get(key) ?? null,
       getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
+      ...snapshot.starts,
     },
     measure: async () => {
       // A deleted run's rows have no owner, as SQL's LEFT JOIN leaves them.

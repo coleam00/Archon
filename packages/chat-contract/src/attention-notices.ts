@@ -21,13 +21,16 @@ const pausedRun = {
   /**
    * How to answer the pause from the CLI: the answer command by its ref, the command that
    * lists the full question and every choice, and each choice it accepts with its whole
-   * command. Display only; a host before this field sends none.
+   * command. `artifacts` holds one line of Markdown text for each file the question names: its
+   * path and the command that prints it, or why there was nothing to read. Display only; a
+   * host before either field sends none.
    */
   cliAnswer: z
     .object({
       command: id,
       see: id,
       choices: z.array(z.object({ label: z.string(), does: z.string().optional(), command: id })),
+      artifacts: z.array(id).optional(),
     })
     .optional(),
 };

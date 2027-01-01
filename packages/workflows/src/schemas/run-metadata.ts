@@ -298,7 +298,7 @@ export const storedRefusalReasonSchema = z.string().min(1);
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
  * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
  * that reads but cannot start, such as one naming a workflow its project no longer has
- * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ * (`binding` on a refusal). `trigger-files.ts` and `trigger-fixes.ts` in core write every one.
  */
 export const triggerFileReportSchema = z.object({
   file: z.string(),
@@ -308,8 +308,8 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
- * The file that made a start and the command that fixes it: a refusal of that start reports
- * this file and never another.
+ * The file that made a start, and its fix for a start whose workflow is not there: that refusal
+ * reports this file and never another.
  */
 export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
 export type BindingSource = z.infer<typeof bindingSourceSchema>;
@@ -739,11 +739,9 @@ export const workflowSourceMetadataSchema = z.object({
   origin: z.string().refine(p => isAbsolute(p), { message: 'must be an absolute path' }),
   captured_at: z.string(),
   /**
-   * Content digest of the capture, mirrored from its manifest.
-   *
-   * Duplicated onto the run row on purpose: it is what lets a reader inspect a run's
-   * source identity — and compare two runs — without touching the capture directory,
-   * which may since have been reclaimed. Verification still reads the manifest.
+   * Content digest of the capture, mirrored from its manifest on purpose: a reader can inspect
+   * a run's source identity, and compare two runs, without the capture directory, which may
+   * since have been reclaimed. Verification still reads the manifest.
    */
   digest: z.string(),
   /**
@@ -753,6 +751,8 @@ export const workflowSourceMetadataSchema = z.object({
   source_config: workflowSourceConfigSchema.optional(),
   /** Key of the store entry `root` links to, checked on resume; absent before the store. */
   store_key: z.string().optional(),
+  /** `store-id` of the home holding `root` (`locateRunSource`); absent before it was recorded. */
+  home_id: z.string().optional(),
   file_count: z.number(),
   byte_count: z.number(),
   /**

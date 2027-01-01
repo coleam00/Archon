@@ -370,8 +370,10 @@ export interface TriggerDependencies {
 }
 
 /**
- * `archon trigger` from its route, on a workflow host of its own that executes workflows: each
- * admitted run starts in its own detached `start execute` process.
+ * `archon trigger` from its route, on a workflow host of its own. `fire` and `drain` start work,
+ * each admitted run in its own detached `start execute` process, so their host prepares the item
+ * tracker first and this process makes its pass at exit. Every other action only reads, or edits
+ * rules and timers, so its host leaves the tracker alone.
  *
  * A fire from code a dry run executes gets no host: the install's store is not its run's, and
  * nothing may start.
@@ -388,7 +390,11 @@ export async function cliTriggerCommand(
     return simulateFire(simulation.storeRoot, options, process.env).catch(rethrowFireRefusal);
   }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost({ forgeTrustedEnv: context.forgeTrustedEnv });
+  const startsWork = action === 'fire' || action === 'drain';
+  const host = await createCliWorkflowHost({
+    forgeTrustedEnv: context.forgeTrustedEnv,
+    ...(startsWork ? {} : { preparesOnly: true as const }),
+  });
   return triggerCommand(host, action, args, options, {
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
   });

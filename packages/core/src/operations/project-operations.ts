@@ -66,7 +66,7 @@ export interface ProjectOperationDeps {
     moveProject: (id: string, path: string) => Promise<void>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
     deleteProject: typeof deleteProject;
-    /** The GitHub App a clone authenticates with, where the host has one (the server). */
+    /** The GitHub App a clone authenticates with, where the host has one: the server, and `archon chat`. */
     githubAppAuth?: CloneOptions['githubAppAuth'];
   };
 }
@@ -106,12 +106,12 @@ const removalRefusals = {
   worktree_cleanup_failed: {
     kind: 'failed',
     meaning:
-      "A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause and names any worktree already removed. Resolve the cause, then remove the project again.",
+      "A worktree could not be removed, so the project and that worktree's record are kept. The message gives the cause, names any worktree already removed, and says when part of this one may be gone and where the rest is. Resolve the cause, then remove the project again.",
   },
   workspace_retained: {
     kind: 'failed',
     meaning:
-      "The project's registration is deleted, but its managed clone could not be removed from disk. Remove that directory by hand.",
+      "The project's registration is deleted, but its managed clone, or the link to its checkout, could not be removed from disk. Remove what the message names by hand; of a link, only the link.",
   },
 } as const satisfies Record<ProjectRemovalRefusal['kind'], DeclaredRefusal>;
 
@@ -315,6 +315,10 @@ export const removeProjectResultSchema = z.object({
   removed: targetProjectSchema,
   /** The project's checkout, when it stays on disk because it is not at its managed `source/`. */
   keptCheckout: z.string().optional(),
+  /** The project's storage folder, where its logs, artifacts and state stay. */
+  keptStorage: z.string().optional(),
+  /** Worktree folders left on disk because the project's own folder is gone. */
+  keptWorktrees: z.object({ reason: z.string(), paths: z.array(z.string()) }).optional(),
 });
 
 /** Remove a project through `deleteProject`, the one owner of removal and its refusals. */

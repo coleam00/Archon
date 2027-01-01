@@ -249,8 +249,8 @@ export interface IWorkflowStore
     input: { rulingId: string } & ItemAct
   ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
-   * The newest end on an item while no step on it is live or started or resumed since, or
-   * null. Runs only: readers call `readHoldingItemEnd`, which adds `listItemStarts`. An
+   * The newest end on an item while it holds, or null: no step on the item is live, queued, or
+   * started or resumed since. An observer opens nothing, nor does a start not yet prepared. An
    * unreadable row is reported, not thrown.
    */
   getHoldingItemEnd(
@@ -449,8 +449,8 @@ export interface IWorkflowStore
   /**
    * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
    * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
-   * while the item stands at it and nothing moves the item. And every run that failed with stop reason
-   * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
+   * while the item stands at it and nothing moves it. And every `outcome_unknown` failure until resumed
+   * or abandoned. `scope` keeps those it covers, in order; without it, a merged item may list failures only.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
@@ -571,16 +571,6 @@ export interface IWorkflowStore
    * the association is read, so a run whose row does not otherwise read still names its item.
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
-  /**
-   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
-   * their deadline, usage limits a credential switch released, signaled event waits with a pause
-   * id, due quota resumes, attention waits answered (`answeredPauseContinuation`) or past their
-   * deadline (`overduePause`), and runs with an unreadable source (`readSourceRelease`). Timed
-   * ones earliest first, answered pauses after.
-   * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
-   * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
-   */
-  listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
   /**
    * Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes
    * nothing. The same write records `refused` as why the run was not continued, or clears an

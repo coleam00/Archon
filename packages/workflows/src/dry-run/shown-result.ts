@@ -40,7 +40,7 @@ function shownAsk(
   ask: NonNullable<DryRunTraceEntry['attentionAsk']>,
   mask: Mask
 ): DryRunTraceEntry['attentionAsk'] {
-  const { options, recommendation, labels } = ask;
+  const { options, recommendation, artifacts, labels } = ask;
   return {
     ...ask,
     ...(options && {
@@ -56,6 +56,13 @@ function shownAsk(
         option: mask(recommendation.option),
         why: mask(recommendation.why),
       },
+    }),
+    ...(artifacts && {
+      artifacts: artifacts.map(({ type, run_id, path }) => ({
+        type,
+        run_id: mask(run_id),
+        path: mask(path),
+      })),
     }),
     ...(labels && { labels: maskLabels(labels, mask) }),
   };

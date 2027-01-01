@@ -18,7 +18,7 @@ import {
 import { migrateColumns } from './sqlite-migrations';
 import { prepareAll, prepareGet } from './sqlite-statements';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
-import { configureConnection } from './sqlite-connection';
+import { openForWriting } from './sqlite-connection';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -104,8 +104,7 @@ export class SqliteAdapter implements IDatabase {
       mkdirSync(dir, { recursive: true });
     }
 
-    this.db = new Database(dbPath);
-    configureConnection(this.db);
+    this.db = openForWriting(dbPath);
 
     // Initialize schema if needed
     try {
@@ -623,7 +622,9 @@ export class SqliteAdapter implements IDatabase {
         item_id TEXT REFERENCES remote_agent_items(id),
         completed_outcome TEXT,
         files_retired_at TEXT,
-        owner_seen_at TEXT
+        owner_seen_at TEXT,
+        tracker_settled_end TEXT,
+        push_settled_end TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.

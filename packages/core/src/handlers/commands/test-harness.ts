@@ -383,6 +383,7 @@ export const mockIsolationDestroy = mock(
 const {
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -390,6 +391,7 @@ const {
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
+  MissingLocalBaseError,
   refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
@@ -551,7 +553,9 @@ export function setupSpies(): void {
   spyExecFileAsync = spyOn(gitUtils, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
   spyWorktreeExists = spyOn(gitUtils, 'worktreeExists').mockResolvedValue(false);
   spyListWorktrees = spyOn(gitUtils, 'listWorktrees').mockResolvedValue([]);
-  spyRemoveWorktree = spyOn(gitUtils, 'removeWorktree').mockResolvedValue();
+  spyRemoveWorktree = spyOn(gitUtils, 'removeWorktree').mockResolvedValue({
+    kind: 'removed',
+  });
   spyGetWorktreeBase = spyOn(gitUtils, 'getWorktreeBase').mockImplementation(repoPath => ({
     base: join(repoPath, 'worktrees'),
     layout: 'workspace-scoped',

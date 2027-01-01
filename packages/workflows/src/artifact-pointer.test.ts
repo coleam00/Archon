@@ -1,11 +1,12 @@
 // @archon-test-isolated
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   ARTIFACT_POINTER_TYPE,
+  checkQuestionArtifacts,
   validateArtifactPointers,
   type ArtifactPointer,
 } from './artifact-pointer';
@@ -265,6 +266,42 @@ describe('artifact pointers (#2453)', () => {
           current
         )
       ).toBeNull();
+    });
+  });
+
+  describe('the files a question names', () => {
+    it('says which files there is nothing to read in, and why', async () => {
+      await writeArtifact('run-self', 'plan.md');
+      await writeArtifact('run-self', 'empty.md', '');
+      await writeArtifact('run-self', 'reports/a.md');
+      const check = await checkQuestionArtifacts(
+        ['plan.md', 'gone.md', 'empty.md', 'reports'].map(path => pointer('run-self', path)),
+        makeRun('run-self')
+      );
+
+      expect(check).toEqual({
+        artifacts: [
+          pointer('run-self', 'plan.md'),
+          { ...pointer('run-self', 'gone.md'), unavailable: 'missing' },
+          { ...pointer('run-self', 'empty.md'), unavailable: 'empty' },
+          { ...pointer('run-self', 'reports'), unavailable: 'unreadable' },
+        ],
+      });
+    });
+
+    it('refuses a path or a link that leads outside, and a file of another run', async () => {
+      await writeArtifact('run-self', 'plan.md');
+      await writeArtifact('run-b', 'plan.md');
+      await symlink(join(artifactsDir('run-b'), 'plan.md'), join(artifactsDir('run-self'), 'link'));
+
+      for (const named of [
+        pointer('run-self', '../run-b/plan.md'),
+        pointer('run-self', 'link'),
+        pointer('run-b', 'plan.md'),
+      ])
+        expect(await checkQuestionArtifacts([named], makeRun('run-self'))).toEqual({
+          refusal: expect.stringContaining(named.path),
+        });
     });
   });
 });

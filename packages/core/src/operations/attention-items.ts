@@ -62,6 +62,7 @@ export interface AttentionItemDeps {
     store: AttentionQueueSource['store'] &
       Pick<
         IWorkflowStore,
+        | 'canBeShared'
         | 'getItemAsk'
         | 'getProjectByKey'
         | 'answerItemAsk'
@@ -139,6 +140,8 @@ export type AttentionItemAnswerResult =
   | {
       kind: 'answered';
       item: Answerable;
+      /** The run the answer moved, as it was when answered. */
+      run: WorkflowRun;
       /**
        * True when the run is eligible for a continuation host (`continuablePause`). Whether a
        * host runs that continues it is the host's to say (`HostWaking` in `./answer-continuation`).
@@ -334,7 +337,7 @@ async function answerHeldItem(
   // Judged on the run as it was answered: a host may already have continued it afterwards.
   const continues = continuablePause(holder) !== undefined;
   await deps.operations.answerWorkflow(id, answer, actor, origin);
-  return { kind: 'answered', item, continues };
+  return { kind: 'answered', item, run: holder, continues };
 }
 
 /** What reading the item a ref names found. */

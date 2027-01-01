@@ -18,6 +18,12 @@ import { readWorkflowRunStatus } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
 import { isNotAUuid } from './not-a-uuid';
 
+/**
+ * Whether other Archon homes can open the database (see `IWorkflowStore.canBeShared`): a SQLite
+ * one is a file in this home.
+ */
+export const canBeShared = (): boolean => getDatabaseType() === 'postgresql';
+
 export async function getWorkflowRun(id: string): Promise<WorkflowRun | null> {
   try {
     const result = await pool.query<WorkflowRunRow>(
@@ -237,15 +243,26 @@ export async function getPausedWorkflowRun(
 }
 
 /**
+ * `FROM` text that joins to the tables before it the rows of `table`, as `alias`, that `where`
+ * matches, looked up again for each row before them, so the read costs what those rows cost and not
+ * what the table does. SQLite never reorders a CROSS JOIN, and takes `index` by name. PostgreSQL
+ * reorders one, and misjudges how few rows these reads start from, so `OFFSET 0` keeps the lookup
+ * a subquery of its own.
+ */
+export function seekEach(table: string, alias: string, where: string, index?: string): string {
+  return getDatabaseType() === 'sqlite'
+    ? `CROSS JOIN ${table} ${alias}${index === undefined ? '' : getDialect().indexedBy(index)} ON ${where}`
+    : `CROSS JOIN LATERAL (SELECT * FROM ${table} ${alias} WHERE ${where} OFFSET 0) ${alias}`;
+}
+
+/**
  * The runs a scoped read decides on, as `FROM` text that reads them as `r`: those `candidates`
- * select as `scoped_id`, for `r.id = scoped.scoped_id`. The read costs what the named runs and
- * items cost, not what the run history does. The candidates come first in a CROSS JOIN, which
- * SQLite never reorders: given `r.id IN (...)` beside an OR of statuses, its planner chose the
- * status index past a handful of ids and read the history.
+ * select as `scoped_id`. The candidates come first (`seekEach`): given `r.id IN (...)` beside an OR
+ * of statuses, SQLite's planner chose the status index past a handful of ids and read the history.
  */
 export function scopedRuns(candidates: readonly string[]): string {
   return `(${candidates.join(' UNION ')}) scoped
-     CROSS JOIN remote_agent_workflow_runs r`;
+     ${seekEach('remote_agent_workflow_runs', 'r', 'r.id = scoped.scoped_id')}`;
 }
 
 /** The runs `ids` name, as a candidate of `scopedRuns`. `ids` names at least one. */

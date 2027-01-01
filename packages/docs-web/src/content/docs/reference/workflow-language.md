@@ -110,7 +110,7 @@ A node has an `id` and exactly one of these keys:
 | `script` | Runs TypeScript, JavaScript or Python, inline or from a file. Needs `runtime`; takes `deps` and `with:` | [Script nodes](/guides/script-nodes/) |
 | `loop` | Repeats one prompt until a check passes | [Loops](/guides/loop-nodes/) |
 | `loop_group` | Repeats a small graph until a check passes | [Loops](/guides/loop-nodes/) |
-| `wait` | Pauses the run for an answer, a time or an event | [Waits](/guides/waits/) |
+| `wait` | Pauses the run for an answer, a time or an event. A question can [name the files to read](/guides/waits/#name-the-files-to-read) in `artifacts` | [Waits](/guides/waits/) |
 | `cancel` | Ends the run as cancelled, with this reason | [Order and conditions](/guides/order-and-conditions/#end-a-run-early) |
 | `include` | Puts another workflow's nodes into this run. Takes `with:` and `fan_out` | [Composition](/guides/composition/) |
 | `workflow` | Starts another workflow as a child run. Takes `with:` or `input`, `isolation` and `fan_out` | [Composition](/guides/composition/) |
@@ -238,6 +238,8 @@ A start without a message is refused before anything runs, and the refusal repea
 - One input takes the message.
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
+
+A run that the assistant starts from a console chat message gets a copy of each file sent with it, in `$ARTIFACTS_DIR/message-files/`. The message, and the input it fills, end with that folder and the file names. Files alone do not count as a message. A start whose files cannot be copied fails.
 
 ## Providers and models
 

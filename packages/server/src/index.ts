@@ -78,6 +78,7 @@ import {
   type InstallTriggerHost,
   serverDrainedHosts,
 } from '@archon/core/workflows/trigger-host';
+import { hostGitHubApp } from '@archon/core/github-auth/process-app';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import {
@@ -259,7 +260,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   if (!opts.skipPlatformAdapters) warnRetiredAdapters(adapterContext.installedChatIds);
   const chat = await startChatHosting(chatPlugins, config, lockManager, registry, operatorDeps);
   const tracker = config.itemTracker
-    ? new ItemTracker(config.itemTracker, hostItemTrackerForge())
+    ? new ItemTracker(config.itemTracker, hostItemTrackerForge(hostGitHubApp))
     : undefined;
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
@@ -621,7 +622,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   const observer = createItemWaitObserver({
     sources: webhookSources,
     store: workflowHost.deps.store,
-    forge: hostSourceForgeReader(),
+    forge: hostSourceForgeReader(hostGitHubApp),
     record: eventWatcher,
   });
   for (const { sourceInstanceId, everySeconds } of observer.observing)
@@ -778,8 +779,8 @@ async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>)
     if (githubAppAuth) {
       getLog().info(
         'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
-          'repositories the GitHub App serves do not use its gh login. Event sources, the item ' +
-          'tracker, and runs of projects with no repository on the GitHub host can use it. Run `gh auth login` if you need one of these.'
+          'repositories the GitHub App serves do not use its gh login. Event sources and the item tracker use the App only ' +
+          'if gh has no login for the host. Run `gh auth login` to repair a login that fails, or `gh auth logout` to remove it.'
       );
       return;
     }

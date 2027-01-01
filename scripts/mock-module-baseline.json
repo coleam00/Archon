@@ -663,7 +663,6 @@
       "listConversationDetachBlockers",
       "listDashboardRuns",
       "listDueWorkflowContinuations",
-      "listNotifiedTerminalRuns",
       "listWorkflowEventSignalCandidates",
       "listWorkflowRuns",
       "pauseWorkflowRunForWait",
@@ -807,9 +806,7 @@
     ],
     "packages/core/src/workflows/store-adapter.ts": [
       "completedRunWorktreeDeps",
-      "createWorkflowStore",
-      "initializeWorkflowGitHubAppAuth",
-      "registerGitHubAppAuthProvider"
+      "createWorkflowStore"
     ],
     "packages/git/src/index.ts": [
       "CanonicalRepoPathUnavailableError",

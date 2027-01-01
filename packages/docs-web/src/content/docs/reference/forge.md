@@ -20,7 +20,7 @@ archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"
 
 Source installs and Docker come with the GitHub plugin and skip the first line. Other forges need a plugin from their community.
 
-The token is `GH_TOKEN`, then `GITHUB_TOKEN`, then the login of `gh`. **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the login of `gh`** when neither has a value; delete both lines. In a run, the run's own token is used, and no `.env` file replaces it. The token needs write access to contents, issues and pull requests, read access to checks and commit statuses, and Actions write to rerun checks. For an identity of its own, use a [GitHub App](/adapters/github-app-setup/).
+The token is `GH_TOKEN`, then `GITHUB_TOKEN`, then the login of `gh`. **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the login of `gh`** when neither has a value; delete both lines. In a run, the run's own token is used, and no `.env` file replaces it. Event sources, waits, the item tracker and the console's reads have one more step: with no `gh` login for the host, they use the install's [GitHub App](/adapters/github-app-setup/#what-works-without-a-gh-login). The token needs write access to contents, issues and pull requests, read access to checks and commit statuses, and Actions write to rerun checks. For an identity of its own, use a [GitHub App](/adapters/github-app-setup/).
 
 ## Call it
 
