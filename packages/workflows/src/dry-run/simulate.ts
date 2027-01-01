@@ -9,7 +9,6 @@ import {
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
 import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
-import type { NodeOutcome } from '../schemas/node-outcomes';
 import {
   DRY_RUN_ID,
   executesCode,
@@ -19,6 +18,7 @@ import {
   recordSkipped,
   simulatedNodePath,
   type DryRunContext,
+  type OutcomeList,
 } from './context';
 import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
@@ -190,7 +190,7 @@ export async function simulateNodes(
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
-      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
+      if (shouldStopDryRun(ctx)) return;
       await simulatePhase(phase, outputs, ctx, parallelCode, iteration);
     }
   }
@@ -239,9 +239,14 @@ async function simulateInteractivePhase(
   iteration?: number
 ): Promise<void> {
   const peers = peerAdmissions(interactionAdmission, phase.length);
+  const outcomeLists = peerOutcomeLists(phase, ctx);
   await Promise.all(
     phase.map(async (node, index) => {
-      const nodeCtx = { ...ctx, interactionAdmission: peers[index].admission };
+      const nodeCtx = {
+        ...ctx,
+        interactionAdmission: peers[index].admission,
+        outcomeList: outcomeLists[index],
+      };
       try {
         await simulateLayerNode(node, outputs, nodeCtx, iteration);
         if (nodeCtx.halted) ctx.halted = nodeCtx.halted;
@@ -274,15 +279,18 @@ async function simulateParallelSegment(
   if (ctx.loopGroupPath.length > 0) {
     for (const node of segment) recordNodeOutcome(node, undefined, ctx);
   }
-  const existingKeys = new Set(ctx.nodeOutcomes.byInvocation.keys());
+  const outcomeLists = peerOutcomeLists(segment, ctx);
   const guardedLayerSnapshots = new Set<string>();
   // Each peer runs on its own context copy so loop groups swap scope fields without racing;
   // loop groups omit `guardedLayerSnapshots` so the enclosing layer's snapshot set does not
   // leak into their body. `phaseSegments` already isolates any node that can set `halted`.
   const results = await Promise.allSettled(
-    segment.map(async node => {
-      const peerCtx: DryRunContext =
-        node.kind === 'loop_group' ? { ...ctx } : { ...ctx, guardedLayerSnapshots };
+    segment.map(async (node, index) => {
+      const peerCtx: DryRunContext = {
+        ...ctx,
+        outcomeList: outcomeLists[index],
+        ...(node.kind === 'loop_group' ? {} : { guardedLayerSnapshots }),
+      };
       try {
         await simulateLayerNode(node, outputs, peerCtx, iteration);
       } finally {
@@ -291,34 +299,13 @@ async function simulateParallelSegment(
     })
   );
   settledValuesOrThrow(results, DRY_RUN_ID);
-  orderParallelOutcomes(
-    ctx.nodeOutcomes.byInvocation,
-    existingKeys,
-    segment,
-    ctx.loopGroupPath.length
-  );
 }
 
-/** Keeps entries added by concurrent peers (such as loop-group bodies) in segment file order. */
-function orderParallelOutcomes(
-  byInvocation: Map<string, NodeOutcome | undefined>,
-  existingKeys: ReadonlySet<string>,
-  segment: readonly DagNode[],
-  depth: number
-): void {
-  const added: [string, NodeOutcome | undefined][] = [];
-  for (const entry of byInvocation) {
-    if (!existingKeys.has(entry[0])) added.push(entry);
-  }
-  if (added.length <= 1) return;
-  const rank = new Map(segment.map((node, index) => [node.id, index]));
-  const ownerRank = (outcome: NodeOutcome | undefined): number => {
-    const id = outcome?.loop_group_path?.[depth]?.groupId ?? outcome?.node_id.split('.')[depth];
-    return (id !== undefined ? rank.get(id) : undefined) ?? segment.length;
-  };
-  added.sort(([, a], [, b]) => ownerRank(a) - ownerRank(b));
-  for (const [key] of added) byInvocation.delete(key);
-  for (const [key, value] of added) byInvocation.set(key, value);
+/** An outcome list for each parallel peer, placed in file order before any peer starts. */
+function peerOutcomeLists(peers: readonly DagNode[], ctx: DryRunContext): OutcomeList[] {
+  const lists = peers.map((): OutcomeList => []);
+  ctx.outcomeList.push(...lists);
+  return lists;
 }
 
 /** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
