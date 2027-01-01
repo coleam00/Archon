@@ -734,7 +734,8 @@ test("a pack's item metrics read its own runs the same in the project and instal
     installedAt: new Date(0).toISOString(),
   });
   const project = join(root, 'project');
-  for (const copy of [join(project, '.archon', 'workflows', 'kit'), installedCopy])
+  // The project folder has another name than the plugin, so neither copy can pass on the other's run.
+  for (const copy of [join(project, '.archon', 'workflows', 'local-kit'), installedCopy])
     await write(join(copy, '.shared', 'item-metrics.json'), {
       metrics: [
         {
@@ -757,7 +758,7 @@ test("a pack's item metrics read its own runs the same in the project and instal
         ['item-a', [run('a1', 'item-a', 'review', '2026-11-02T00:00:00.000Z')]],
         ['item-b', [run('b1', 'item-b', 'acme/kit:check', '2026-11-03T00:00:00.000Z')]],
       ]),
-      metadata: { a1: dispatched('kit'), b1: dispatched('acme.kit') },
+      metadata: { a1: dispatched('local-kit'), b1: dispatched('acme.kit') },
     }),
     {
       ...liveSourceRoots(project, { load_default_workflows: false, load_default_commands: false }),
@@ -782,7 +783,7 @@ test("a pack's item metrics read its own runs the same in the project and instal
   ];
   expect(report.errors).toEqual([]);
   expect(report.packs).toEqual([
-    { pack: 'kit', source: 'project', metrics },
+    { pack: 'local-kit', source: 'project', metrics },
     { pack: 'acme/kit', source: 'installed', metrics },
   ]);
 });
