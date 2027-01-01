@@ -1019,8 +1019,13 @@ test("a chat turn pushes as the App within its project's reach, and only while i
     clearConfigCache();
   }
   expectPushedAsApp(f);
-  // The source still listens, in this process: only the turn has ended.
-  expect(await askSource(port, credential, 'fixture-repo')).toBe(403);
+  // The source still listens, in this process. Asked as the fixture's install, so the project is
+  // found as it was during the turn, and only the turn's end refuses.
+  const after = await captureCommand(coldEnv(f), async () => {
+    expect(await askSource(port, credential, 'fixture-repo')).toBe(403);
+  });
+  expect(after.status, after.output).toBe(0);
+  expect(after.output).toContain('turn_ended');
 });
 
 // The same fake agent judges a run's AI node in each mode, so both are held to one expectation.
