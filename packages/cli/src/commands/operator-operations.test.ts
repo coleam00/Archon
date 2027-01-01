@@ -1,9 +1,9 @@
 // @archon-test-isolated
 /**
- * A new operation gets its CLI command from its table entry alone. The `echo` fixture has no
- * code in the CLI: handed to `runCli` as the table it serves, it is parsed with the flags its
- * entry declares, selected, gated, checked and run through the CLI's own dispatch, and printed
- * with the operator envelope and exit codes.
+ * A new operation gets its CLI command from its table entry, and the CLI holds only its text. The
+ * `echo` fixture, handed to `runCli` as the table it serves, is parsed with the flags its entry
+ * declares, selected, gated, checked and run through the CLI's own dispatch, and printed with the
+ * operator envelope and exit codes.
  */
 import { expect, test } from 'bun:test';
 import { mkdtemp, writeFile } from 'node:fs/promises';
