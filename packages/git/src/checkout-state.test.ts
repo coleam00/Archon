@@ -113,15 +113,16 @@ describe('putting a checkout back', () => {
     expect(look()).toEqual(before);
   });
 
-  test('converts line endings as the checkout does', async () => {
+  test('gives an open edit back byte for byte where Git converts line endings', async () => {
     git('config', 'core.autocrlf', 'true');
-    write('crlf.txt', 'one\r\ntwo\r\n');
+    write('committed.txt', 'one\r\ntwo\r\n');
     commit('crlf');
-    write('crlf.txt', 'one\r\nopen\r\n');
+    write('dir/a.txt', 'one\r\nopen\r\n');
+    // What an agent or a script writes on Windows too. Git would check it out with CRLF.
+    write('script.sh', 'echo one\necho two\n');
     const before = look();
     const first = await state();
-    write('crlf.txt', 'one\r\nattempt\r\n');
-    write('added.txt', 'a\r\n');
+    for (const path of ['committed.txt', 'dir/a.txt', 'script.sh']) write(path, 'attempt\r\n');
     expect(await putCheckoutBack(root, await state(first), first, [])).toEqual({ put: true });
     expect(look()).toEqual(before);
   });

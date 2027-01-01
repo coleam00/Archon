@@ -230,11 +230,9 @@ test(
       pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
       const [inGroup, detached] = pids;
       const running = await processes().running();
-      // Elsewhere the group is ended with the host. On Windows nothing reaches it any more, so
-      // the job names both.
-      expect(running).toContain(detached);
-      expect(running.includes(inGroup)).toBe(process.platform === 'win32');
-      expect(processHasExited(inGroup)).toBe(process.platform !== 'win32');
+      // The child that stayed with the host ends with it, on Windows too.
+      expect(running).toEqual([detached]);
+      expect(processHasExited(inGroup)).toBe(true);
       expect(processHasExited(detached)).toBe(false);
       for (const pid of running) process.kill(pid, 'SIGKILL');
       expect(await processes().running()).toEqual([]);

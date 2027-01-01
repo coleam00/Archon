@@ -92,6 +92,8 @@ beforeAll(() => {
   root = toWorktreePath(join(template, 'repo'));
   mkdirSync(root);
   git('init', '-q', '-b', 'work');
+  // Git for Windows converts by default; the test about it turns this on.
+  git('config', 'core.autocrlf', 'false');
   write('.gitignore', '.env\nbuild/\n');
   for (const name of [
     'both.txt',

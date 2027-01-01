@@ -155,6 +155,7 @@ beforeEach(() => {
   root = join(home, 'repo');
   mkdirSync(root);
   git('init', '-q', '-b', 'work');
+  git('config', 'core.autocrlf', 'false');
   write('base.txt', 'base\n');
   write('both.txt', 'base\n');
   git('add', '-A');

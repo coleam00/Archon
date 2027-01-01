@@ -5,15 +5,16 @@
  *
  * Files Git ignores are not part of a state and are never changed or removed.
  */
-import { copyFile, lstat, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { isPathInside } from '@archon/paths';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { withoutRepositorySelectors } from './archon-commit';
 import { readIndexHiding } from './branch';
 import { exitedUnclassified, GitFailure } from './errors';
-import { execFileAsync } from './exec';
+import { execFileAsync, execFileBytes } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import { inspectRemoteHeads } from './remote-branches';
 import { toRepoPath, toWorktreePath, type WorktreePath } from './types';
@@ -27,6 +28,11 @@ export interface CheckoutState {
   indexTree: string;
   /** The tracked and untracked files, without the ignored ones. */
   workTree: string;
+  /**
+   * Each file that differs from the commit, with a blob of its exact bytes. `workTree` holds it
+   * as Git would commit it, and Git may write that back with other line endings.
+   */
+  open: ReadonlyMap<string, string>;
   /** What Git ignored: files, and wholly ignored folders as `dir/`. */
   ignored: readonly string[];
   /** Milliseconds, read before anything else. */
@@ -275,6 +281,51 @@ export function failureReason(error: unknown): string {
   return (said || (error as Error).message).trim().replaceAll(/\s+/g, ' ');
 }
 
+/** Few enough paths for one Windows command line. */
+const PATHS_PER_CALL = 50;
+
+/** The blob id of each file's exact bytes; `store` also writes the blob. */
+async function rawBlobs(
+  git: Git,
+  paths: readonly string[],
+  store: boolean
+): Promise<Map<string, string>> {
+  const blobs = new Map<string, string>();
+  for (let at = 0; at < paths.length; at += PATHS_PER_CALL) {
+    const batch = paths.slice(at, at + PATHS_PER_CALL);
+    const args = ['hash-object', '--no-filters', ...(store ? ['-w'] : []), '--', ...batch];
+    const ids = (await git(args)).trim().split(/\r?\n/);
+    for (const [i, path] of batch.entries()) blobs.set(path, ids[i]);
+  }
+  return blobs;
+}
+
+async function readOpenFiles(
+  git: Git,
+  commit: string,
+  workTree: string
+): Promise<Map<string, string>> {
+  const changes = records(await git(['diff-tree', '-r', '-z', '--no-renames', commit, workTree]));
+  // Pairs of `:<old mode> <new mode> ...` and a path. 100 is a regular file.
+  const paths = changes.filter((_, i) => i % 2 === 1 && / 100\d{3} /.test(changes[i - 1]));
+  return rawBlobs(git, paths, true);
+}
+
+/** Write back the exact bytes of the open files that Git wrote in another form. */
+async function restoreBytes(root: string, git: Git, open: CheckoutState['open']): Promise<void> {
+  const written = await rawBlobs(git, [...open.keys()], false);
+  for (const [path, blob] of open) {
+    if (written.get(path) === blob) continue;
+    const { stdout } = await execFileBytes('git', ['cat-file', 'blob', blob], {
+      cwd: root,
+      env: withoutRepositorySelectors(process.env),
+      timeout: GIT_TREE_TIMEOUT_MS,
+      maxBuffer: MAX_BUFFER,
+    });
+    await writeFile(join(root, path), stdout);
+  }
+}
+
 interface Capture {
   state: CheckoutState;
   /** Git on a private index that holds `state.workTree` with the files' current times. */
@@ -321,9 +372,12 @@ async function withCapture<T>(
     const blocked = since && (await applyFirstIgnores(root, staged, since));
     if (blocked) return unrestorable(blocked);
     const workTree = (await staged(['write-tree'])).trim();
-    const tip = await branchTip(git, since ? since.branch : branch);
+    const [tip = null, open] = await Promise.all([
+      branchTip(git, since ? since.branch : branch),
+      readOpenFiles(git, commit, workTree),
+    ]);
     return await use({
-      state: { commit, branch, branchTip: tip ?? null, indexTree, workTree, ignored, takenAt },
+      state: { commit, branch, branchTip: tip, indexTree, workTree, open, ignored, takenAt },
       staged,
     });
   } finally {
@@ -350,7 +404,8 @@ export function sameCheckout(a: CheckoutState, b: CheckoutState): boolean {
     a.branch === b.branch &&
     a.branchTip === b.branchTip &&
     a.indexTree === b.indexTree &&
-    a.workTree === b.workTree
+    a.workTree === b.workTree &&
+    isDeepStrictEqual(a.open, b.open)
   );
 }
 
@@ -400,6 +455,7 @@ async function move(
   await git(['read-tree', to.indexTree]);
   // Needs current file times in its index, which only the one `git add` just filled has.
   await staged(['read-tree', '-m', '-u', from.workTree, to.workTree]);
+  await restoreBytes(root, git, to.open);
   const message = ['-m', 'archon: checkout put back'];
   // The branch before HEAD, so HEAD never names a branch that could not be made again.
   if (watched !== null && from.branchTip !== to.branchTip) {
