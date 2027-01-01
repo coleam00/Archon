@@ -1,5 +1,10 @@
 import { readContinuationGiveUp, type ContinuationGiveUp } from './schemas/continuation-give-up';
-import type { QueuedRunAttention, WorkflowRun } from './schemas/workflow-run';
+import { runStopRequest } from './schemas/run-stop-request';
+import {
+  queuedRunAttention,
+  type QueuedRunAttention,
+  type WorkflowRun,
+} from './schemas/workflow-run';
 import { resumeCursorMatches } from './store/continuation-cursors';
 import { checkoutGoneAdvice } from './store/errors';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, type WorkflowCommandSurface } from './deps';
@@ -26,6 +31,17 @@ export function givenUpAttention(
     reason: 'continuation_given_up',
     detail: `${givenUpFact(givenUp)}. ${advice}`,
   };
+}
+
+/**
+ * What the row of `run` puts in the attention queue, without a store: that a host gave up on it,
+ * else its pause or its stalls. Undefined for a run asked to stop, whose waits are withdrawn. A
+ * new fact a row records about what its run needs joins here, for the queue and every view.
+ */
+export function rowQueuedAttention(run: WorkflowRun): QueuedRunAttention | undefined {
+  return runStopRequest(run) === undefined
+    ? (givenUpAttention(run) ?? queuedRunAttention(run))
+    : undefined;
 }
 
 /** What `givenUpAttention` says of `run`, without commands; undefined when it says nothing. */

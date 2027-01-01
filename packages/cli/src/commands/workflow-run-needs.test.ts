@@ -145,11 +145,6 @@ const commandsIn = (text: string): string[] => [
   ),
 ];
 
-const withoutAbandon = (text: string): string[] =>
-  commandsIn(text)
-    .filter(command => !command.includes(' abandon '))
-    .sort();
-
 /** Each state: how it is seeded, and what every view of the run leads with. */
 const STATES: [string, (host: Host) => Promise<string>, string | undefined][] = [
   [
@@ -213,10 +208,10 @@ describe('the views of one run agree with attention', () => {
     else expect(attention).toContain(lead);
 
     const views = { get: await getText(host, runId), status: await statusText(host, runId) };
+    // A view of a question also names the abandon it leaves open.
+    const extra = item?.kind === 'ask' ? [`archon workflow abandon --run ${runId}`] : [];
     for (const text of Object.values(views)) {
-      expect(commandsIn(text)).toEqual(expect.arrayContaining(commandsIn(attention)));
-      // A view also names the abandon a question leaves open; nothing else is offered beyond it.
-      expect(withoutAbandon(text)).toEqual(withoutAbandon(attention));
+      expect(commandsIn(text).sort()).toEqual([...commandsIn(attention), ...extra].sort());
       expect(text.includes('tries again by itself')).toBe(
         attention.includes('tries again by itself')
       );
@@ -248,6 +243,14 @@ describe('a wait ends with what attention says', () => {
       `archon workflow restart --run ${runId}`,
     ]);
     expect(text).not.toContain('tries again by itself');
+  });
+
+  it('of a usage limit nobody gave up on: it tries again by itself, and when', async () => {
+    const host = await createScratchWorkflowHost(trackStoreRoot);
+    const limited = limitWait();
+    const { resumeAt } = limited.wait as Record<string, string>;
+    const runId = await seed(host, GONE, 'paused', limited);
+    expect(await waitText(host, runId)).toContain(`tries again by itself at ${resumeAt}`);
   });
 
   it('of a run asked to stop whose owner is gone: only abandon', async () => {

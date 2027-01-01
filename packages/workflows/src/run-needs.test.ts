@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { withObservedOwners } from './attention-queue';
 import { mockWorkflowRun } from './dag/test-utils';
 import { readRunNeeds, type RunNeedsSource } from './run-needs';
@@ -52,9 +52,11 @@ describe('a read that fails is a value, beside what the row alone says', () => {
 });
 
 test('an owner a surface observed is not observed again, and a null observation is an answer', async () => {
-  const ownerLost = { runs: async () => [], observe: down };
+  const observe = mock(down);
+  const ownerLost = { runs: async () => [], observe };
   const seen = (owner: 'unreachable' | null) =>
     readRunNeeds(withObservedOwners(source({ ownerLost }), new Map([['run-2', owner]])), running);
   expect((await seen('unreachable')).items).toMatchObject([{ kind: 'owner_lost' }]);
   expect(await seen(null)).toEqual({ items: [], subRuns: [] });
+  expect(observe).not.toHaveBeenCalled();
 });

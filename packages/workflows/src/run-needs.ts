@@ -10,14 +10,13 @@ import {
   type AttentionQueueSource,
   type RunAttentionQueueItem,
 } from './attention-queue';
-import { givenUpAttention } from './given-up-attention';
+import { rowQueuedAttention } from './given-up-attention';
 import { unfinishedSubRuns, type UnfinishedSubRun } from './owner-observation';
 import type { RunExecutorReadStore } from './run-attention-resolution';
 import { toAttentionQueueItems } from './run-queue-items';
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { readChildBlock } from './schemas/child-block';
-import { runStopRequest } from './schemas/run-stop-request';
-import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
 
 export interface RunNeeds {
   /** The items the run itself holds. Empty says that nobody has to act on it, not that it runs. */
@@ -54,11 +53,7 @@ export async function readRunNeeds(source: RunNeedsSource, run: WorkflowRun): Pr
 
 /** What the row of `run` says it needs, without a store: no owner, project or usage limit. */
 export function rowNeeds(run: WorkflowRun): RunNeeds {
-  // The waits of a run asked to stop are withdrawn, and its status says that it is stopping.
-  const attention =
-    runStopRequest(run) === undefined
-      ? (givenUpAttention(run) ?? queuedRunAttention(run))
-      : undefined;
+  const attention = rowQueuedAttention(run);
   const sources = { codebase: null, branch: null, item: null, priority: false };
   return {
     items: attention === undefined ? [] : toAttentionQueueItems(run, attention, sources),

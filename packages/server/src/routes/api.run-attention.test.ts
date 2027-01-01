@@ -108,12 +108,13 @@ test("the run detail lists the run's own attention items, as the attention list 
   try {
     mockListAttentionQueueRows.mockImplementationOnce(async () => [makeDashboardWorkflowRun(run)]);
     mockGetWorkflowRun.mockImplementation(async () => run);
-    const list = runsNeedingAttentionResponseSchema.parse(
-      await (await app.request('/api/runs/attention')).json()
-    );
+    const body = (await (await app.request('/api/runs/attention')).json()) as { runs: unknown[] };
+    // Read before parsing, which drops a field the schema does not declare.
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0]).not.toHaveProperty('attention_items');
+    const list = runsNeedingAttentionResponseSchema.parse(body);
     const listed = list.items.filter(item => heldRunOf(item)?.id === run.id);
     expect(listed).toMatchObject([{ kind: 'unreadable', reason: 'continuation_given_up' }]);
-    expect(list.runs[0]).not.toHaveProperty('attention_items');
 
     const detail = await detailOf(run);
     expect(detail.attention_items).toEqual(listed);

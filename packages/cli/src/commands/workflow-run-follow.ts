@@ -22,7 +22,7 @@ import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
 import { refusedStartReportLines } from '@archon/workflows/attention-text';
-import { givenUpAttention } from '@archon/workflows/given-up-attention';
+import { rowQueuedAttention } from '@archon/workflows/given-up-attention';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
@@ -205,10 +205,9 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
-    const attention = runAttention(run);
-    if (attention?.kind === 'unreadable' || givenUpAttention(run) !== undefined) return true;
+    if (rowQueuedAttention(run)?.kind === 'unreadable') return true;
     const wait = pendingDurableWait(run);
-    if (wait === undefined) return attention?.kind !== 'blocked_on_children';
+    if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;
     if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
       announced.add(key);

@@ -43,7 +43,7 @@ import {
   resolveRunAttention,
   type RunAttentionReadStore,
 } from './run-attention-resolution';
-import { givenUpAttention } from './given-up-attention';
+import { rowQueuedAttention } from './given-up-attention';
 import { ownerLostRun } from './owner-lost-text';
 import { ownerLostAnswer } from './stuck-run';
 import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
@@ -317,9 +317,7 @@ async function ownQueuedAttention(
   source: AttentionQueueSource,
   run: WorkflowRun
 ): Promise<QueuedRunAttention | undefined> {
-  const givenUp = givenUpAttention(run);
-  if (givenUp !== undefined) return givenUp;
-  const own = queuedRunAttention(run);
+  const own = rowQueuedAttention(run);
   if (own !== undefined || run.status !== 'paused') return own;
   const resolution = await resolveRunAttention(source.store, run);
   return resolution.kind === 'attention' && resolution.attention.runId === run.id
