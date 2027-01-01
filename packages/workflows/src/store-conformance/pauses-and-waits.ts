@@ -485,11 +485,14 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       });
       await released({ isolation: 'container' });
 
-      const due = async (limit: number): Promise<string[]> =>
-        (await store.listDueWorkflowContinuations(new Date(at(10)), limit)).map(run => run.id);
+      const due = async (...page: [number, ((run: { id: string }) => Promise<boolean>)?]) =>
+        (await store.listDueWorkflowContinuations(new Date(at(10)), ...page)).map(run => run.id);
       expect(await due(50)).toEqual([scheduled.id, time, event, quota, source]);
       // A limit keeps the most overdue.
       expect(await due(1)).toEqual([scheduled.id]);
+      // What a host leaves alone does not fill its page.
+      const takes = async ({ id }: { id: string }) => id === source;
+      expect(await due(1, takes)).toEqual([source]);
     });
     test('a run whose checkout is gone is due no more, while a source give-up stays due', async () => {
       const giveUp = (reason?: 'checkout_gone') => ({

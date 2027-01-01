@@ -70,11 +70,18 @@ export function operatorPause(
   return null;
 }
 
+/**
+ * Who asked for the pause and through what; the channel alone when nobody is named. The run
+ * API serves it, because the web console cannot import the engine.
+ */
+export function operatorPauseWho({ by, byProof, via }: OperatorPause['requested']): string {
+  return by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
+}
+
 /** One line for a surface that describes the run: who asked, through what, and when. */
 export function describeOperatorPause(pause: OperatorPause): string {
-  const { by, byProof, via, at } = pause.requested;
-  const who = by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
+  const who = operatorPauseWho(pause.requested);
   return pause.state === 'paused'
-    ? `paused by an operator (${who}) at ${pause.pausedAt ?? at}`
-    : `pause requested by an operator (${who}) at ${at}; takes effect when the running nodes, loop rounds and list items finish`;
+    ? `paused by an operator (${who}) at ${pause.pausedAt ?? pause.requested.at}`
+    : `pause requested by an operator (${who}) at ${pause.requested.at}; takes effect when the running nodes, loop rounds and list items finish`;
 }

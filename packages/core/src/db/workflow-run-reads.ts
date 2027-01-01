@@ -18,6 +18,12 @@ import { readWorkflowRunStatus } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
 import { isNotAUuid } from './not-a-uuid';
 
+/**
+ * Whether other Archon homes can open the database (see `IWorkflowStore.canBeShared`): a SQLite
+ * one is a file in this home.
+ */
+export const canBeShared = (): boolean => getDatabaseType() === 'postgresql';
+
 export async function getWorkflowRun(id: string): Promise<WorkflowRun | null> {
   try {
     const result = await pool.query<WorkflowRunRow>(

@@ -738,7 +738,11 @@ describe('reading an item', () => {
       // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
         const stop = await stoppedQueueItem(
-          { ...source.store, readCheckoutRefusal: async () => undefined },
+          {
+            ...source.store,
+            canBeShared: () => false,
+            readCheckoutRefusal: async () => undefined,
+          },
           failed
         );
         return stop === null || holding !== null ? [] : [stop];

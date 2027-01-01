@@ -177,6 +177,7 @@ describe('resumeWorkflow', () => {
       getWorkflowRunForAttention: async () => null,
       getItemMerge: async () => null,
       getHoldingItemEnd: async () => null,
+      canBeShared: () => false,
       readCheckoutRefusal: async () => undefined,
       getWorkflowRunsByIds: async () => [],
       getWorkflowRunItemIds: async () => [],

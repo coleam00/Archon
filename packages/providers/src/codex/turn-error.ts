@@ -243,6 +243,7 @@ const MISCONFIGURED_SPAWN_ERRNOS: ReadonlySet<string> = new Set([
  * unknown variant ..."), `thread/resume` of a missing thread ("no rollout found for
  * thread id ..."), a malformed thread id ("invalid session id: ..."), and `thread/start`
  * with an unparseable config.toml ("failed to load configuration: ...").
+ * A missing thread is told apart by `thread/list`, in `continue-thread.ts`, not here.
  */
 export function failureClassOfStop(error: unknown): ProviderFailureClass {
   if (!(error instanceof ConnectionClosedError)) return failureClassOfThrown(error);

@@ -226,7 +226,7 @@ If the run's AI login no longer works when the wait is over, the run stays pause
 
 An `archon workflow signal` also tries to continue the run at once, and an `archon workflow run` that is still following the run continues it when a time is reached.
 
-If an answered run stays paused, nothing is waking. `archon workflow attention` says so.
+If an answered run stays paused, nothing is waking. `archon workflow attention` says so. When machines share a database, only [the machine that started the run](/guides/stop-and-resume/#the-run-was-started-on-another-machine) continues it.
 
 ## Keep others out while an operator decides
 

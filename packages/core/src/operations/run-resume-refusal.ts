@@ -60,6 +60,8 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   z.object(refused('checkout_unverified', false)),
   z.object(refused('ai_not_ready', false)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
+  z.object({ ...refused('other_home', true), host: z.string().optional() }),
+  z.object(refused('source_home_unknown', true)),
   z.object({
     ...refused('requirement_unmet', false),
     requirement: workflowRequirementSchema,
@@ -153,6 +155,16 @@ export const runResumeStateRefusals = {
     meaning:
       "The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.",
   },
+  other_home: {
+    kind: 'conflict',
+    meaning:
+      'The run belongs to another Archon home on the same database, which has its workflow files. The run is unchanged. host, when present, names the machine it last ran on; resume it there.',
+  },
+  source_home_unknown: {
+    kind: 'conflict',
+    meaning:
+      "The run's workflow files are not on this machine, and the run, which an older version started, does not say which machine has them. The run is unchanged. Resume it on the machine that started it, or abandon it if the files are gone.",
+  },
   requirement_unmet: {
     kind: 'conflict',
     meaning:
@@ -187,8 +199,16 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         final: true,
         ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),
       };
+    case 'other_home':
+      return {
+        code: 'other_home',
+        message,
+        final: true,
+        ...(refusal.host === undefined ? {} : { host: refusal.host }),
+      };
     case 'awaiting_answer':
     case 'run_files_retired':
+    case 'source_home_unknown':
       return { code: refusal.kind, message, final: true };
     case 'live_owner':
     case 'owner_unreachable':

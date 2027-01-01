@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import { readComposedMeta } from './compiled-command';
 import { expandWorkflowIncludes } from './include-expander';
 import { wf, mapOf, nodeById, inlinePrompt, bashScript } from './include-expander.fixtures';
 
@@ -159,4 +160,98 @@ test('include aliases and prior-iteration namespaces retain complete nested suff
     '$sub__work.output.proposal.action $LOOP_PREV.sub__work.output.proposal.details.count'
   );
   expect(inlinePrompt(nodeById(expanded, 'summary'))).toBe('$sub__read.output.proposal.action');
+});
+
+describe('expandWorkflowIncludes — nested includes sharing an include id (#9142)', () => {
+  test('renames a step when: exactly once when nested includes share an include id', () => {
+    const leaf = wf('leaf', [{ id: 'seed', bash: 'echo leaf' }]);
+    const mid = wf('mid', [
+      { id: 'seed', bash: 'echo mid' },
+      { id: 'one', include: 'leaf', depends_on: ['seed'] },
+      {
+        id: 'use',
+        bash: 'echo used',
+        depends_on: ['seed', 'one'],
+        when: "$seed.output == 'mid'",
+      },
+    ]);
+    const top = wf('top', [{ id: 'one', include: 'mid' }]);
+
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, mid, top));
+    expect(errors).toEqual([]);
+    expect(nodeById(workflows.get('top')!, 'one__use')?.when).toBe("$one__seed.output == 'mid'");
+  });
+
+  test('does not refuse an include gate when: when nested includes share an include id', () => {
+    const leaf = wf('leaf', [{ id: 'seed', bash: 'echo leaf' }]);
+    const mid = wf('mid', [
+      { id: 'seed', bash: 'echo mid' },
+      {
+        id: 'one',
+        include: 'leaf',
+        depends_on: ['seed'],
+        when: "$seed.output == 'mid'",
+      },
+    ]);
+    const top = wf('top', [{ id: 'one', include: 'mid' }]);
+
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, mid, top));
+    expect(errors).toEqual([]);
+    const innerSeed = nodeById(workflows.get('top')!, 'one__one__seed')!;
+    expect(innerSeed.when).toBe("$one__seed.output == 'mid'");
+    const gates = readComposedMeta(innerSeed)?.boundaries?.flatMap(({ when }) => when ?? []);
+    expect(gates).toEqual(["$one__seed.output == 'mid'"]);
+  });
+
+  test('leaves reference-shaped quoted literals in when: unchanged while renaming LHS once', () => {
+    const leaf = wf('leaf', [{ id: 'seed', bash: 'echo leaf' }]);
+    const mid = wf('mid', [
+      { id: 'seed', bash: 'echo mid' },
+      { id: 'one', include: 'leaf', depends_on: ['seed'] },
+      {
+        id: 'use',
+        bash: 'echo used',
+        depends_on: ['seed', 'one'],
+        when: "$seed.output == '$seed.output'",
+      },
+    ]);
+    const top = wf('top', [{ id: 'one', include: 'mid' }]);
+
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, mid, top));
+    expect(errors).toEqual([]);
+    expect(nodeById(workflows.get('top')!, 'one__use')?.when).toBe(
+      "$one__seed.output == '$seed.output'"
+    );
+  });
+
+  test('still renames when: on loop_group body steps once under nested shared include ids', () => {
+    const leaf = wf('leaf', [{ id: 'seed', bash: 'echo leaf' }]);
+    const mid = wf('mid', [
+      { id: 'seed', bash: 'echo mid' },
+      { id: 'one', include: 'leaf', depends_on: ['seed'] },
+      {
+        id: 'grp',
+        depends_on: ['seed', 'one'],
+        loop_group: {
+          until_bash: 'true',
+          max_iterations: 2,
+          nodes: [
+            {
+              id: 'step',
+              bash: 'echo body',
+              when: "$seed.output == 'mid'",
+            },
+          ],
+        },
+      },
+    ]);
+    const top = wf('top', [{ id: 'one', include: 'mid' }]);
+
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, mid, top));
+    expect(errors).toEqual([]);
+    const grp = nodeById(workflows.get('top')!, 'one__grp');
+    expect(grp && 'loop_group' in grp ? grp.loop_group.nodes[0]?.when : undefined).toBe(
+      "$one__seed.output == 'mid'"
+    );
+  });
 });

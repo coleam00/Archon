@@ -42,6 +42,7 @@ import { describeSqlFoldedRefusedStartConformance } from './folded-refused-start
 import { describeSqlStartProjectConformance } from './start-project.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlOtherHomeRunConformance } from './other-home-runs.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
@@ -135,6 +136,7 @@ describeSqlFoldedRefusedStartConformance(makeHarness);
 describeSqlStartProjectConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
+describeSqlOtherHomeRunConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
 describeSqlItemAttentionScopeConformance(makeHarness);
 describeSqlItemFailureConformance(makeHarness);

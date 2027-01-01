@@ -15,7 +15,8 @@ import {
   capturedSourceFailureMessage,
   type WorkflowSourceGoneError,
 } from '@archon/workflows/run-source';
-import { recordedSourceGone } from '@archon/workflows/workflow-source';
+import { otherHomeName } from '@archon/workflows/run-failed-text';
+import { locateRunSource } from '@archon/workflows/workflow-source';
 import {
   WorkflowNotResumableError,
   executionClaim,
@@ -92,19 +93,67 @@ export async function resumeWorkflow(
 }
 
 /**
- * `run`, admitted, unless its stored source is gone (then the resume fails it,
- * `failOnGoneSource`), or it has no checkout. A gone source is checked first, so a paused run
- * that lacks both is failed rather than left paused behind a resume that cannot work.
+ * `run`, admitted, unless its stored source is gone or not this home's (`assertSourceHere`), or
+ * it has no checkout. The source is checked first, so a paused run that lacks both is failed
+ * rather than left paused behind a resume that cannot work.
  */
 async function admitWithSource(
   ctx: OperationContext,
   run: WorkflowRun,
   refusal: 'no_checkout' | undefined
 ): Promise<WorkflowRun> {
-  const gone = await recordedSourceGone(run.metadata);
-  if (gone) return failOnGoneSource(ctx.store, run, gone);
+  await assertSourceHere(ctx.store, run);
   if (refusal === 'no_checkout') throw noCheckoutError(run);
   return run;
+}
+
+/**
+ * Refuse a resume of `run` whose stored workflow files this home cannot continue it from
+ * (`locateRunSource`). Only files that are gone settle the run (`failOnGoneSource`); a run of
+ * another home, or one that names none, is refused unchanged.
+ */
+export async function assertSourceHere(
+  store: Pick<
+    IWorkflowStore,
+    'canBeShared' | 'failWorkflowRun' | 'updateWorkflowRun' | 'getWorkflowRun'
+  >,
+  run: WorkflowRun
+): Promise<void> {
+  const source = await locateRunSource(store, run);
+  switch (source.kind) {
+    case 'here':
+      return;
+    case 'gone':
+      return failOnGoneSource(store, run, source.error);
+    case 'other_home':
+      throw new ResumeRefusedError({ kind: 'other_home', ...otherHome(run.id, source.host) });
+    case 'home_unknown':
+      throw new ResumeRefusedError({
+        kind: 'source_home_unknown',
+        message:
+          `Run ${run.id} was not continued: its workflow files are not on host ${hostname()} ` +
+          `(${source.path}), and it does not record which machine has them. It stays ` +
+          `${run.status}. Resume it on the machine that started it with ` +
+          `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`, or abandon it with ` +
+          `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\` if the files are gone.`,
+      });
+  }
+}
+
+/** Whose run `runId` is when another Archon home stored its files, and how it goes on there. */
+export function otherHome(
+  runId: string,
+  host: string | undefined
+): { host?: string; message: string } {
+  return {
+    ...(host === undefined ? {} : { host }),
+    message:
+      `Run ${runId} was not continued from this Archon home (on host ${hostname()}): it belongs to ` +
+      `${otherHomeName(host)}, which has its workflow files. A wake pass there continues it once it is due, or ` +
+      `resume it there with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`. If ` +
+      `that home is gone for good, abandon it with ` +
+      `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`.`,
+  };
 }
 
 /**

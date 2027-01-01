@@ -28,10 +28,7 @@ import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
-    key,
-    process.env[key],
-  ])
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'].map(key => [key, process.env[key]])
 );
 let projectRoot: string;
 let otherRoot: string;
@@ -40,8 +37,6 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = roots(await mkdtemp(join(tmpdir(), 'run-retention-')));
   process.env.ARCHON_DOCKER = '';
   process.env.WORKSPACE_PATH = '';
-  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
-  process.env.DATABASE_URL = '';
   projectRoot = join(getArchonWorkspacesPath(), 'owner', 'repo');
   otherRoot = join(getArchonWorkspacesPath(), 'owner', 'other');
 });
@@ -93,7 +88,8 @@ type RetentionStore = Parameters<typeof runRetentionPass>[0];
 function storeOf(
   retention: RunFilesRetention,
   refuse: readonly string[] = [],
-  events: number | 'append_only' = 0
+  events: number | 'append_only' = 0,
+  shared = false
 ) {
   const claims: string[][] = [];
   const windows: number[] = [];
@@ -102,6 +98,7 @@ function storeOf(
   let remaining = events;
   let position: string | null = null;
   const store: RetentionStore = {
+    canBeShared: () => shared,
     countRunEventsPastRetention: async days => {
       eventWindows.push(days);
       return remaining === 'append_only'
@@ -236,9 +233,7 @@ test('a run holding a link whose target is missing, through a directory relocate
   for (const link of links) expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
-test('on PostgreSQL every run past the window, eligible or guarded, keeps its files and is reported as a shared database', async () => {
-  // Only the env is read; no connection is made.
-  process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
+test('in a store other homes can open every run past the window, eligible or guarded, keeps its files and is reported as a shared database', async () => {
   const paths = [
     ...(await writeRunFiles(projectRoot, id(1))),
     ...(await writeRunFiles(projectRoot, id(2))),
@@ -252,9 +247,10 @@ test('on PostgreSQL every run past the window, eligible or guarded, keeps its fi
       ],
     },
     [],
-    3
+    3,
+    true
   );
-  // A guard's reason would say the files go once it clears; on PostgreSQL they never do.
+  // A guard's reason would say the files go once it clears; in a shared store they never do.
   // The dry run is what `workflow cleanup --retention` without `--yes` and home status show.
   const sortedKept = (report: RetentionReport): RetentionReport['kept'] =>
     [...report.kept].sort((a, b) => a.runId.localeCompare(b.runId));

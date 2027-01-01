@@ -26,6 +26,7 @@ export interface WorkflowOperationsDeps {
   getUserRole: (userId: string) => Promise<UserRole | undefined>;
   store: Pick<
     IWorkflowStore,
+    | 'canBeShared'
     | 'getWorkflowRun'
     | 'getWorkflowRunsByIds'
     | 'findChildRuns'
