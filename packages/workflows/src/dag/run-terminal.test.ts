@@ -264,6 +264,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
         kind: 'agent',
         source: { kind: 'inline', prompt: 'Classify.' },
         output_format: { type: 'object', properties: { kind: { type: 'string' } } },
+        retry: { max_attempts: 1, on_error: 'transient' },
       },
     ]);
     expect(failureKinds).toEqual({ classify: 'schema_unmet' });

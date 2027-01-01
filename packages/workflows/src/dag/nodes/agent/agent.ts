@@ -158,6 +158,7 @@ export async function executeAgentNode(
     statusCheckAt: 0,
     activity: { at: 0 },
     nodeStartTime,
+    earlierMiss: checkout?.missedFormat,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
     recordSlotWait: slotWaitRecorder({
       store: deps.store,

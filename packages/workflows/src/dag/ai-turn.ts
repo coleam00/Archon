@@ -4,6 +4,7 @@ import type {
   ProviderAdmissionEvent,
   ProviderCapabilities,
   ProviderEvent,
+  ProviderStopReason,
   SendQueryOptions,
 } from '@archon/provider-contract';
 import type { SessionResumeIntent } from './run-context';
@@ -110,11 +111,16 @@ export function formatWatchdogResetDiagnostic(lastReset: WatchdogReset | undefin
 /**
  * Max validate-and-reask attempts for a provider that declares `structuredOutputCorrection`,
  * when its structured output is missing or fails schema validation (separate from the
- * transient-error retries in dag/retry.ts). A provider that declares none is not asked
- * again: Claude's SDK retries an invalid answer itself, so a miss that reaches Archon is a
- * genuine edge (refusal / max_tokens truncation) and fails fast.
+ * retries in dag/retry.ts, which start the node again). A provider that declares none is not
+ * asked again in the attempt: Claude's SDK retries an invalid answer itself, so a miss that
+ * reaches Archon ends the attempt.
  */
 export const STRUCTURED_OUTPUT_MAX_REASKS = 3;
+
+/** Whether the provider cut the reply off at its output-token limit, so it is incomplete. */
+export function stoppedAtOutputLimit(stopReason: string | undefined): boolean {
+  return stopReason === ('max_tokens' satisfies ProviderStopReason);
+}
 
 /** How many times a node's structured output may be asked again on this provider. */
 export function structuredOutputMaxReasks(

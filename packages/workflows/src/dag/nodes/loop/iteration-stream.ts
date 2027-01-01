@@ -56,7 +56,7 @@ function failed(result: NodeExecutionResult): IterationFailed {
  * reask loop and schema gate, and the cancelled, unsettled and empty checks, and
  * `runAttemptsWithRetry` retries a failed attempt under the node's `retry:` policy. So a loop
  * iteration and an agent node send the same correction prompt and notices and make the same
- * number of attempts for the same stream. Each attempt is a fresh turn: a transient retry
+ * number of attempts for the same stream. Each attempt is a fresh turn: a retry
  * starts from the task, never inside an earlier attempt's correction thread.
  *
  * What is the loop's own: session threading across iterations (every attempt resumes the
@@ -81,7 +81,10 @@ export async function runIterationAttempts(
       {
         run: () =>
           runIterationAttempt(run, state, { i, iterationStart, resumeSessionId, checkout }),
-        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
+        failure: ({ verdict, turn }) =>
+          verdict.kind === 'accepted'
+            ? undefined
+            : { ...verdict.failure, stopReason: turn.stopReason },
       },
       runRetryBoundary({
         node,
@@ -189,8 +192,7 @@ async function runIterationAttempt(
     // fails the iteration like any other attempt failure, before a provider is called.
     const prompt = withNotice(attemptPrompt(run, state, listings), checkout.notice());
     state.providerCalled = true;
-    const pc = iterationTurn(run, i, iterationStart, resumeSessionId);
-    pc.queryOptions.onProcesses = checkout.onProcesses;
+    const pc = iterationTurn(run, i, iterationStart, resumeSessionId, checkout);
     verdict = await runAgentTurn(pc, turn, prompt, {
       resumeSessionId,
       forksNamedSource: false,
@@ -294,7 +296,8 @@ function iterationTurn(
   run: LoopRun,
   i: number,
   iterationStart: number,
-  resumeSessionId: string | undefined
+  resumeSessionId: string | undefined,
+  checkout: AttemptCheckout
 ): AgentPassContext {
   const { ctx, node } = run;
   const abortController = new AbortController();
@@ -311,6 +314,7 @@ function iterationTurn(
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: abortController.signal,
+      onProcesses: checkout.onProcesses,
       ...attemptSessionRequest(resumeSessionId, 'ordinary'),
     },
     attemptEvents: run.attemptEvents,
@@ -321,6 +325,7 @@ function iterationTurn(
     statusCheckAt: 0,
     activity: run.activity,
     nodeStartTime: iterationStart,
+    earlierMiss: checkout.missedFormat,
     staleResumeRetry: true,
     onStaleResume: async () => {
       await safeSendMessage(

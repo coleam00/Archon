@@ -1,7 +1,12 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import { runAttemptsWithRetry, runNodeRetryLoop, runRetryBoundary } from './retry';
+import {
+  runAttemptsWithRetry,
+  runNodeRetryLoop,
+  runRetryBoundary,
+  type RetryableFailure,
+} from './retry';
 import { assertCheckoutUntouched, recordCheckoutViolation } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../node-record-serialization';
@@ -158,6 +163,30 @@ describe('retry usage completeness', () => {
 });
 
 describe('runAttemptsWithRetry', () => {
+  const miss = { failureKind: 'schema_unmet', error: 'Missed' } as const;
+  const cutOff = { ...miss, stopReason: 'max_tokens' } as const;
+  const dropped = { failureKind: 'transient', error: 'Dropped' } as const;
+
+  it.each([
+    ['one miss', 2, undefined, [miss], 2],
+    ['two misses', 2, undefined, [miss, miss], 2],
+    ['a miss after every transient retry', 2, undefined, [dropped, dropped, miss, miss], 4],
+    ['transient failures after a miss', 2, undefined, [miss, dropped, dropped, dropped], 4],
+    ['a miss under on_error: transient', 2, 'transient', [miss], 1],
+    ['a cut-off reply', 2, undefined, [cutOff], 1],
+    ['a cut-off reply under on_error: schema_unmet', 1, 'schema_unmet', [cutOff], 2],
+  ] as const)('%s', async (_, maxRetries, onError, failures, calls) => {
+    const run = mock(async (): Promise<RetryableFailure | undefined> => {
+      return failures[run.mock.calls.length - 1];
+    });
+    await runAttemptsWithRetry(
+      { maxRetries, delayMs: 0, onError },
+      { run, failure: result => result },
+      async () => undefined
+    );
+    expect(run).toHaveBeenCalledTimes(calls);
+  });
+
   it('runs a failure that opts out of retry once, under any on_error', async () => {
     const store = createMockStore();
     const run = mock(async () => ({
