@@ -50,7 +50,14 @@ test.each([
   const run = { ...mockWorkflowRun, working_path: join(root, 'removed') };
   await createRunEndRelease({
     getWorkflowRun: async () => run,
-    getCodebase: async () => ({ id: 'codebase-789', name: 'clone', default_cwd: clone }),
+    getCodebase: async () => ({
+      id: 'codebase-789',
+      name: 'clone',
+      repository_url: null,
+      default_cwd: clone,
+      kind: 'repo',
+      storage_key: null,
+    }),
     getWorkflowRunsByIds: async () => [],
     listUnfinishedRuns: async () => [],
     ...NO_RUN_HOLDS,
