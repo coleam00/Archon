@@ -213,10 +213,14 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
     }
   });
 
-  test('a sub-run on a gone checkout is sent to its parent, not restarted alone', async () => {
+  test.each([
+    ['its restart', {}, true],
+    ["no restart when it is on a pull request's head", { pr_head: { pr: { number: 7 } } }, false],
+  ])('a sub-run on a gone checkout is sent to its parent, with %s', async (_, record, restarts) => {
     const harness = await makeHarness();
     try {
       const parent = await seed(harness, 'parent', 'paused');
+      await harness.store.updateWorkflowRun(parent.runId, { metadata: record });
       const child = await seed(harness, 'child', 'paused', parent.runId);
       await withCheckoutRemoval(child.checkout, { force: true }, destroyed => destroyed());
       await pass(harness, new Date(Date.parse(due) + 1000));
@@ -224,7 +228,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       const [listed] = (await reads(harness, child.runId)).listed;
       for (const advice of [refusal?.message, listed && 'detail' in listed ? listed.detail : '']) {
         expect(advice).toContain(`archon workflow abandon --run ${parent.runId}`);
-        expect(advice).not.toContain(`--supersedes ${child.runId}`);
+        if (restarts) expect(advice).toContain(`archon workflow restart --run ${parent.runId}`);
+        else expect(advice).not.toContain('workflow restart');
       }
     } finally {
       await harness.close();

@@ -565,7 +565,7 @@ async function appModeSetup({
   );
   const { installGitHubCliShim } = await import('../github-auth/gh-shim-install');
   const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
-  const { registerGitHubAppAuthProvider } = await import('./store-adapter');
+  const { registerGitHubAppAuthProvider } = await import('../github-auth/process-app');
   const getProjectToken = mock(async () => 'ghs_engine-reach');
   // App mode is the provider the engine registered, never anything the env carries.
   registerGitHubAppAuthProvider(

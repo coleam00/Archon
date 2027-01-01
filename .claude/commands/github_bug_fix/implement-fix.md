@@ -145,4 +145,4 @@ gh issue comment $ARGUMENTS --body "Fix implemented. Ready for review."
 - If the RCA document is missing, request it with `/rca $ARGUMENTS`
 - If you discover the RCA analysis was incorrect, document findings and update the RCA
 - If additional issues are found during implementation, note them for separate issues
-- Follow Archon coding standards exactly (AGENTS.md + relevant .claude/rules/)
+- Follow Archon coding standards exactly (AGENTS.md)

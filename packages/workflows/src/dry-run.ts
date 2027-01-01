@@ -22,7 +22,8 @@ import { resolveRunStartInputs, type PackSettingsSource, type SettingFiles } fro
 import { inputDeclaration } from './workflow-inputs';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
-import { runWithRunRepository } from './workflow-variables';
+import { readHead } from './checkout-observation';
+import { runWithRunScope } from './workflow-variables';
 import {
   isExecNode,
   isAgentNode,
@@ -325,9 +326,16 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     const repository = JSON.stringify(
       runRepositorySource(options.workflow, ctx.inputs.values, null)
     );
+    // Executed code can diff against the commit, so it gets the one its workspace stands at.
+    // A preview starts no Git process.
+    const startCommit = ctx.execCode
+      ? ((await readHead(ctx.execWorkspace))?.commit ?? null)
+      : 'dry-run-start-commit';
     const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
     await runWithSecrets(secrets, () =>
-      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
+      runWithRunScope({ adoptedRunDir: undefined, repository, startCommit }, () =>
+        simulateNodes(options.workflow.plan, outputs, ctx)
+      )
     );
     notices = await ctx.store.notices();
     fires = await ctx.store.fires();

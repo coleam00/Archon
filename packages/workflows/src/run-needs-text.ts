@@ -28,9 +28,10 @@ import { pauseAnswer, pauseAnswerLines, queueItemPause } from './pause-answer';
 import type { RunNeeds } from './run-needs';
 import { readChildBlock } from './schemas/child-block';
 import { operatorPause } from './schemas/operator-pause';
+import { readContinuationGiveUp } from './schemas/continuation-give-up';
 import { runStopRequest } from './schemas/run-stop-request';
 import { runAttention, type WorkflowRun } from './schemas/workflow-run';
-import { moveLine, unreadableAnswer, unreadableLead } from './stuck-run';
+import { moveLine, unreadableLead, unreadableRunMoves } from './stuck-run';
 
 type HeldItem<Kind extends RunAttentionQueueItem['kind']> = Extract<
   RunAttentionQueueItem,
@@ -144,13 +145,19 @@ function viewedLimitLines(
   ];
 }
 
-/** The detail of a host's give-up with its commands spelled for the view; an item's are the CLI's. */
+/**
+ * The detail of a host's give-up with its commands spelled for the view; an item's are the CLI's.
+ * A gone checkout's names the CLI's on every surface, so the item's own stands.
+ */
 const givenUpDetail = (
   item: HeldItem<'unreadable'>,
   run: WorkflowRun,
   surface: WorkflowCommandSurface
 ): string | undefined =>
-  item.reason === 'continuation_given_up' ? givenUpAttention(run, surface)?.detail : undefined;
+  item.reason === 'continuation_given_up' &&
+  readContinuationGiveUp(run.metadata)?.reason !== 'checkout_gone'
+    ? givenUpAttention(run, undefined, surface)?.detail
+    : undefined;
 
 /** Why `run` cannot go on by itself, then each move open on it as `surface` spells it. */
 function viewedUnreadableLines(
@@ -253,7 +260,7 @@ function unlistedLines(
   return attention?.kind === 'unreadable'
     ? viewedUnreadableLines(surface, run, {
         ...attention,
-        moves: unreadableAnswer(run, attention).moves,
+        moves: unreadableRunMoves(run, attention.reason),
       })
     : [];
 }

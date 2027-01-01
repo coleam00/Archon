@@ -31,6 +31,7 @@ const ROOTS = [
   'v2/ThreadStartResponse',
   'v2/ThreadResumeResponse',
   'v2/ThreadForkResponse',
+  'v2/ThreadListResponse',
   'v2/TurnStartResponse',
   'v2/TurnInterruptResponse',
   'v2/LoginAccountResponse',

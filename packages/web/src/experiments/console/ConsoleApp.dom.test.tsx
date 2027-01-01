@@ -11,6 +11,12 @@ import { set } from './store/cache';
 import { K } from './store/keys';
 
 const { mount, settle } = await installDom();
+// The chat page follows its scroll box with one.
+globalThis.ResizeObserver ??= class {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+};
 // Loaded after the window exists: react-dom reads it when it loads.
 const { ConsoleApp } = await import('./ConsoleApp');
 

@@ -106,8 +106,9 @@ export interface IPlatformAdapter extends WorkflowCommandSurface {
    * A platform that implements this shows worker conversations: a run started for one of its
    * conversations gets a hidden worker conversation and a worktree of its own (the server's
    * `startDelivery`). Every other platform's run lives in the conversation that started it, in
-   * that conversation's checkout. The returned finalizer is awaited when the worker's run
-   * settles.
+   * that conversation's checkout. So a start leaves a conversation without a project as it is
+   * here, and moves it to the run's project elsewhere (`startInConversation`). The returned
+   * finalizer is awaited when the worker's run settles.
    */
   prepareBackgroundConversation?(context: {
     workerConversationId: string;

@@ -1272,6 +1272,7 @@ describe('GitHubAdapter', () => {
             getInstallationToken: async owner => `ghs_${owner}_token`,
             getProjectToken: async () => 'ghs_project',
             withApiToken: async (owner, _repo, call) => call(`ghs_${owner}_token`),
+            withRepositoryToken: async (owner, _repo, call) => call(`ghs_${owner}_token`),
             primeInstallationLookup: () => {},
           },
         },
