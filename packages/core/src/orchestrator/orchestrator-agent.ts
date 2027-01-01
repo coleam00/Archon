@@ -206,7 +206,12 @@ export async function handleMessage(
 
     await reportWorkspaceSync(platform, conversationId, discovery);
     const workflowContext = await loadWorkflowResultContext(conversation, conversationId);
-    const pausedGateContext = await loadPausedGateContext(platform, conversation, conversationId);
+    const pausedGateContext = await loadPausedGateContext(
+      platform,
+      conversation,
+      conversationId,
+      context.operatorDeps
+    );
 
     const fullPrompt = buildFullPrompt(
       message,

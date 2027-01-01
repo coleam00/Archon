@@ -7,7 +7,8 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
+import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 import { answered } from '../test-support/answered';
 import { queuedStartJson, queuedStartLines } from './queued-start-text';
@@ -35,43 +36,61 @@ describe('workflowWaitCommand', () => {
     attention: { kind: 'terminal', runId: FULL_ID, status, at: new Date('2026-08-28T12:00:00Z') },
   });
 
+  /** A host on which the wait ends with what `run`'s row needs. */
+  function waitedOn(run: WorkflowRun) {
+    mockWaitForRunAttention.mockResolvedValueOnce({
+      kind: 'attention',
+      attention: runAttention(run),
+    });
+    const host = createTestWorkflowHost();
+    const read = host.deps.store.getWorkflowRun;
+    host.deps.store.getWorkflowRun = async id => (id === run.id ? run : read(id));
+    return host;
+  }
+  const pausedAt = (wait: Record<string, unknown>): WorkflowRun => ({
+    ...mockWorkflowRun,
+    id: FULL_ID,
+    status: 'paused',
+    metadata: {
+      wait: { owner: 'node', kind: 'attention', waitingSince: '2026-08-28T10:00:00Z', ...wait },
+    },
+  });
+
   it.each([false, true])(
     'returns live tool attention with exit 0 and no resume advice (json=%s)',
     async json => {
-      const attention = {
-        kind: 'stalled_tool_calls',
-        runId: 'child-run',
-        status: 'running',
-        calls: [
-          {
-            streamId: 's',
-            nodeId: 'implement',
-            provider: 'codex',
-            toolCallId: 'call',
-            name: 'bash',
-            title: 'bun test',
-            startedAt: '2026-10-01T00:00:00Z',
-            lastProgressAt: '2026-10-01T00:00:00Z',
-            raisedAt: '2026-10-01T00:30:00Z',
-            thresholdMs: 1800000,
-            elapsedMs: 1800000,
-            stalledForMs: 1800000,
-          },
-        ],
+      const child: WorkflowRun = {
+        ...mockWorkflowRun,
+        id: 'child-run',
+        metadata: {
+          tool_call_attention: [
+            {
+              streamId: 's',
+              nodeId: 'implement',
+              provider: 'codex',
+              toolCallId: 'call',
+              name: 'bash',
+              title: 'bun test',
+              startedAt: '2026-10-01T00:00:00Z',
+              lastProgressAt: '2026-10-01T00:00:00Z',
+              raisedAt: '2026-10-01T00:30:00Z',
+              thresholdMs: 1800000,
+            },
+          ],
+        },
       };
-      mockWaitForRunAttention.mockResolvedValueOnce({ kind: 'attention', attention });
-      expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, json, '/repo')).toBe(0);
+      expect(await workflowWaitCommand(waitedOn(child), FULL_ID, json, '/repo')).toBe(0);
       if (json)
         expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
           result: 'attention',
-          attention,
+          attention: { kind: 'stalled_tool_calls', runId: 'child-run', status: 'running' },
         });
       else {
         const printed = consoleSpy.mock.calls.flat().join(' ');
-        expect(printed).toContain('child-run is still running');
+        expect(printed).toContain(`Run ${FULL_ID} waits for sub-run child-run:`);
+        expect(printed).toContain('work remains running');
         expect(printed).toContain('implement');
         expect(printed).toContain('bun test');
-        expect(printed).toContain('1800s');
         expect(printed).not.toContain('resume');
       }
     }
@@ -89,17 +108,8 @@ describe('workflowWaitCommand', () => {
   });
 
   it('offers only abandon for a wait an older version recorded without a pause id', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'unreadable',
-        runId: FULL_ID,
-        reason: 'wait_without_pause_id',
-        detail: "paused by an older version at attention wait 'rerun-ci'",
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+    const host = waitedOn(pausedAt({ nodeId: 'rerun-ci', message: 'Rerun?' }));
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
@@ -109,25 +119,20 @@ describe('workflowWaitCommand', () => {
   });
 
   it('names how to answer a multi_select attention wait at its occurrence', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'attention',
-        runId: FULL_ID,
+    const host = waitedOn(
+      pausedAt({
         nodeId: 'pick',
-        occurrence: 'pause-7',
-        ref: `${FULL_ID}:pause-7`,
+        pauseId: 'pause-7',
         message: 'Which checks?',
         form: 'multi_select',
         options: [{ id: 'lint' }, { id: 'test', label: 'Tests' }],
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+      })
+    );
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain(`Run ${FULL_ID} needs attention: Which checks?`);
+    expect(printed).toContain(`Run ${FULL_ID}:\n  Needs attention: Which checks?`);
     expect(printed).toContain(
       `archon workflow answer --ref ${FULL_ID}:pause-7 --choose lint [--choose <id>]`
     );
@@ -138,14 +143,10 @@ describe('workflowWaitCommand', () => {
   });
 
   it('leads with the recommendation and says what each option does', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'attention',
-        runId: FULL_ID,
+    const host = waitedOn(
+      pausedAt({
         nodeId: 'ask',
-        occurrence: 'pause-8',
-        ref: `${FULL_ID}:pause-8`,
+        pauseId: 'pause-8',
         message: 'Merge it?',
         form: 'select',
         options: [
@@ -153,10 +154,9 @@ describe('workflowWaitCommand', () => {
           { id: 'hold' },
         ],
         recommendation: { option: 'merge', why: 'Review is ready.', confidence: 'high' },
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+      })
+    );
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
@@ -164,7 +164,7 @@ describe('workflowWaitCommand', () => {
       'Accept the recommendation: merge (high confidence). Review is ready.'
     );
     expect(printed).toContain(
-      `Merge it (merge): Squash-merges the pull request.\n  \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
+      `Merge it (merge): Squash-merges the pull request.\n    \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
     );
   });
 

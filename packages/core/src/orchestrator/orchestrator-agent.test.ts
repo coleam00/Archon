@@ -1,9 +1,13 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
 import { shellWord } from '@archon/paths/shell-word';
-import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
+import { depsWith, operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import {
+  makeTestResolvedWorkflow,
+  makeTestWorkflowWithSource,
+  workflowStoreDouble,
+} from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
 
@@ -1070,6 +1074,18 @@ describe('paused run routing', () => {
     );
   });
 
+  /** The queue the turn reads the paused run's needs from: a run in no registered project. */
+  const pausedRunDeps = operatorDepsWith({
+    queue: depsWith<OperatorDeps['queue']>(
+      {
+        store: workflowStoreDouble({ getProjectIdentity: async () => null }),
+        branchOf: async () => null,
+        ownerLost: undefined,
+      },
+      'queue dep'
+    ),
+  });
+
   // ── The removed behaviour: prose no longer decides the gate ────────────────
 
   test('a rejecting message is never recorded as an approval', async () => {
@@ -1077,7 +1093,7 @@ describe('paused run routing', () => {
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'no, stop — why is it editing the schema?', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: pausedRunDeps,
       actor: operator,
     });
 
@@ -1091,7 +1107,7 @@ describe('paused run routing', () => {
     arrangeGatedChat();
 
     await handleMessage(makePlatform(), 'conv-1', 'what would that change?', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: pausedRunDeps,
       actor: operator,
     });
 
@@ -1133,7 +1149,7 @@ describe('paused run routing', () => {
     });
 
     await handleMessage(makePlatform(), 'conv-1', 'sounds good', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: pausedRunDeps,
       actor: operator,
     });
 
@@ -1147,7 +1163,7 @@ describe('paused run routing', () => {
     });
 
     await handleMessage(makePlatform(), 'conv-1', 'looks good', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: pausedRunDeps,
       actor: operator,
     });
 

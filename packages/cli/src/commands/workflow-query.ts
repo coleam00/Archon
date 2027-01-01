@@ -165,7 +165,7 @@ export async function workflowWaitCommand(
       to: 'stdout',
     });
   }
-  await writeWaitOutcome(runId, resolvedId, result, json);
+  await writeWaitOutcome(host, runId, resolvedId, result, json);
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
