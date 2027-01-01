@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { realpathSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import { depsWith, operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
@@ -586,7 +586,8 @@ describe('typed chat tools', () => {
   });
 
   test("a workflow check reads the conversation's own checkout, and another project's registered one", async () => {
-    const worktree = process.cwd();
+    // Not the process's folder, nor the other project's: reading either instead must show.
+    const worktree = import.meta.dir;
     const here = makeCodebase();
     const other = makeCodebase({ id: 'other', name: 'other-repo', default_cwd: tmpdir() });
     mockGetOrCreateConversation.mockResolvedValueOnce(
@@ -616,7 +617,7 @@ describe('typed chat tools', () => {
       }),
       actor: operator,
     });
-    expect(read).toEqual([realpathSync(worktree), realpathSync(tmpdir())]);
+    expect(read).toEqual([await realpath(worktree), await realpath(tmpdir())]);
   });
 
   test('scoped and unscoped chats get the same tools: every operator operation a model may call', async () => {

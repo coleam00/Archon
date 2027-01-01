@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ConformanceHost } from './operation.conformance';
+import { sameDirectory } from '@archon/paths/canonical-path';
+import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 
 const workflow = (name: string, after = ''): string =>
   `name: ${name}\ndescription: A fixture.\nnodes:\n  - id: first\n    bash: "true"\n${after}`;
@@ -36,6 +37,11 @@ export function workflowValidateConformance(host: ConformanceHost): void {
         ],
       });
     const fine = expect.objectContaining({ workflowName: 'fine', valid: true });
+    /** Git names the checkout, and on Windows spells it differently than `join` does. */
+    const expectChecked = async (outcome: SurfaceOutcome, root: string): Promise<void> => {
+      const { result } = outcome as { result: { checked: { checkout: string } } };
+      expect(await sameDirectory(result.checked.checkout, root)).toBe(true);
+    };
 
     // The project: `fine` committed, `broken` written since and not committed.
     beforeAll(async () => {
@@ -52,11 +58,12 @@ export function workflowValidateConformance(host: ConformanceHost): void {
     });
 
     test('a check names each problem and the version of the files it read', async () => {
-      expect(await call('workflowValidate', { project: PROJECT })).toEqual({
+      const outcome = await call('workflowValidate', { project: PROJECT });
+      expect(outcome).toEqual({
         ok: true,
         result: {
           checked: {
-            checkout,
+            checkout: expect.any(String),
             commit,
             uncommitted: [{ path: '.archon/workflows/broken.yaml', change: 'added' }],
           },
@@ -70,6 +77,7 @@ export function workflowValidateConformance(host: ConformanceHost): void {
           },
         },
       });
+      await expectChecked(outcome, checkout);
     });
 
     test('a named workflow is reported alone, and an unknown name is refused', async () => {
@@ -91,12 +99,12 @@ export function workflowValidateConformance(host: ConformanceHost): void {
       const worktree = join(host.home, 'checked-worktree');
       git('worktree', 'add', '-q', '-b', 'side', worktree);
       await write(worktree, 'elsewhere', DANGLING);
-      expect(
-        await call('workflowValidate', { project: PROJECT, checkout: worktree })
-      ).toMatchObject({
+      const outcome = await call('workflowValidate', { project: PROJECT, checkout: worktree });
+      expect(outcome).toMatchObject({
         ok: true,
-        result: { checked: { checkout: worktree }, results: [dangling('elsewhere'), fine] },
+        result: { results: [dangling('elsewhere'), fine] },
       });
+      await expectChecked(outcome, worktree);
       // The home is the checkout of another project.
       for (const outside of [host.home, join(host.home, 'nowhere')])
         expect(
