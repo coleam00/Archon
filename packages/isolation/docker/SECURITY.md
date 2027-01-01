@@ -176,10 +176,10 @@ empty directory of its own. The apply:
 The change summary and the apply are one walk script run in two modes; the summary
 mode performs every check apply does and only skips the writes, so it lists exactly
 what apply will do, every skip and its reason included. There is one known exception:
-when the overlay holds a delete mark and a new entry at the same path, apply deletes the
-live path first and then writes what the summary showed as skipped. Ordinary work in the
-container does not leave such a pair, only an agent that forges the mark does, and the
-write stays inside the project root. A run whose overlay holds
+when the overlay holds a delete mark and a new entry at the same path, apply can write
+what the summary showed as skipped, or remove what it showed as added, depending on which
+of the two the walk meets first. Ordinary work in the container does not leave such a
+pair, only an agent that forges the mark does, and apply stays inside the project root. A run whose overlay holds
 only skipped entries still raises the write-back gate. Approval is bound to a digest
 of the upper contents and the touched live paths. Before writing anything, apply
 rechecks that digest; a changed overlay or live path refuses with no writes and opens
