@@ -161,6 +161,28 @@ export async function foreignRepo(
 }
 
 /**
+ * Whether the checkout at `cwd` has moved from the repository `former` to `current`, both as
+ * `<host>/<path>`: a remote points at `current` and none at `former` any more, or both name one
+ * repository. A rename that was interrupted keeps a remote at the old address, and a checkout
+ * with remotes for both works for both, so neither has moved. Throws when Git cannot read the
+ * checkout's remotes.
+ */
+export async function checkoutMovedFrom(
+  cwd: string,
+  former: string,
+  current: string,
+  remoteAliases: RemoteAliases
+): Promise<boolean> {
+  const [from, to] = [`https://${former}`, `https://${current}`];
+  if (!(await checkoutHasRemote(cwd, to, remoteAliases))) return false;
+  if (!(await checkoutHasRemote(cwd, from, remoteAliases))) return true;
+  return (
+    (await remoteIdentity(from, remoteAliases, cwd)) ===
+    (await remoteIdentity(to, remoteAliases, cwd))
+  );
+}
+
+/**
  * Verify a project's saved checkout with {@link assertCheckoutRemote}. A path
  * confirmed missing has nothing to verify, nor has the empty managed source/
  * that project setup creates before the first clone (or a failed clone leaves
