@@ -277,6 +277,7 @@ const source: ItemReadSource = {
     listOpenItemWaits: async () => [],
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
+    listItemPullRequests: async () => new Map(),
     getItemLanding: async id => (id === item.id ? landing : null),
     getItemRunConfig: async () => null,
     getItemPriority: async () => null,
@@ -894,12 +895,15 @@ describe('reading an item', () => {
 
   test('an unknown key reads as null, an item with no runs as empty but for its rulings', async () => {
     expect(await readItem(source, item.projectKey, 'issue-8')).toBeNull();
+    // What the store reads for an item with this merge and no recorded change.
+    const pullRequest = { url: merge.change, number: null, merged: true };
     const empty: ItemReadSource = {
       ...source,
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [], descendantIds: [] }),
         listItemLinks: async () => [],
+        listItemPullRequests: async () => new Map([[item.id, pullRequest]]),
       },
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
@@ -920,6 +924,7 @@ describe('reading an item', () => {
       questions: [],
       answers: rulings,
       merged: merge,
+      pullRequest,
       landing: { branch: 'feat/order-1', from: { kind: 'own' } },
       runConfig: null,
       priority: null,

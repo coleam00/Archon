@@ -310,9 +310,6 @@ export function runGetConformance(host: ConformanceHost): void {
       );
       const onChild = await get(parent);
       expect(onChild.waits.on).toMatchObject({ kind: 'sub_runs', node: 'parts', runIds: [child] });
-      expect(onChild.links.unfinishedSubRuns).toEqual([
-        { id: child, workflow: 'build', status: 'running', parentRunId: parent },
-      ]);
     });
 
     test('attentionItems is what attention says, where the row alone does not', async () => {
@@ -370,9 +367,65 @@ export function runGetConformance(host: ConformanceHost): void {
       expect((await get(first)).links).toEqual({
         continues: null,
         continuedBy: [replaced, elsewhere],
-        unfinishedSubRuns: [],
+        subRuns: [],
       });
       expect((await get(elsewhere)).links.continues).toBe(first);
+    });
+
+    test('a run names every run it started directly, whatever became of it, and not theirs', async () => {
+      const parent = await running();
+      const startedBy = (parentId: string, metadata: Record<string, unknown>) =>
+        running({ parent_run_id: parentId, workflow_name: 'part', metadata });
+      const item = (index: number) =>
+        startedBy(parent, { parent_node_id: 'parts', child_index: index });
+      const stillRuns = await item(1);
+      const completed = await item(0);
+      await host.store.completeWorkflowRun(completed, { duration_ms: 1 });
+      const didFail = await startedBy(parent, { parent_node_id: 'check' });
+      await host.store.failWorkflowRun(didFail, 'boom');
+      const waiting = await startedBy(parent, { parent_node_id: 'review' });
+      await host.store.pauseWorkflowRunForWait(
+        waiting,
+        {
+          owner: 'node',
+          nodeId: 'sleep',
+          kind: 'time',
+          pauseId: 'pause-1',
+          waitingSince: ago(1),
+          resumeAt: new Date(Date.now() + HOUR).toISOString(),
+        },
+        { kind: 'started', stepName: 'sleep' }
+      );
+      const below = await startedBy(completed, { parent_node_id: 'deeper' });
+      const { pool } = await import('../db/connection');
+      await pool.query(
+        "UPDATE remote_agent_workflow_runs SET started_at = '2026-01-02 03:04:05' WHERE id IN ($1, $2)",
+        [stillRuns, completed]
+      );
+
+      const { subRuns } = (await get(parent)).links;
+      expect(subRuns?.slice(0, 2)).toEqual([
+        { id: completed, workflow: 'part', status: 'completed', nodeId: 'parts', index: 0 },
+        { id: stillRuns, workflow: 'part', status: 'running', nodeId: 'parts', index: 1 },
+      ]);
+      expect(subRuns).toHaveLength(4);
+      expect(subRuns).toContainEqual({
+        id: didFail,
+        workflow: 'part',
+        status: 'failed',
+        nodeId: 'check',
+        index: null,
+      });
+      expect(subRuns).toContainEqual({
+        id: waiting,
+        workflow: 'part',
+        status: 'paused',
+        nodeId: 'review',
+        index: null,
+      });
+      expect((await get(completed)).links.subRuns).toEqual([
+        { id: below, workflow: 'part', status: 'running', nodeId: 'deeper', index: null },
+      ]);
     });
 
     test('the id of a queued start gives what it waits for, and the run once it began', async () => {

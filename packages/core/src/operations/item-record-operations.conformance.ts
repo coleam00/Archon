@@ -28,11 +28,13 @@ export function itemRecordConformance(host: ConformanceHost): void {
       const first = await call('itemChangeRecord', {
         ...target('change-new'),
         change: 'https://example.test/pull/1',
+        number: 1,
       });
       expect(first).toEqual({
         ok: true,
         result: {
           change: 'https://example.test/pull/1',
+          number: 1,
           recordedAt: expect.any(String),
           fromRun: null,
         },
@@ -41,7 +43,10 @@ export function itemRecordConformance(host: ConformanceHost): void {
         ...target('change-new'),
         change: 'https://example.test/pull/2',
       });
-      expect(again).toMatchObject({ ok: true, result: { change: 'https://example.test/pull/2' } });
+      expect(again).toMatchObject({
+        ok: true,
+        result: { change: 'https://example.test/pull/2', number: null },
+      });
       const item = await host.store.getItemRuns(await projectKey(), 'change-new');
       expect(await host.store.getItemChange(item?.item.id ?? '')).toMatchObject({
         change: 'https://example.test/pull/2',

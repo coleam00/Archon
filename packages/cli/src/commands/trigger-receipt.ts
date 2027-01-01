@@ -16,7 +16,6 @@ import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/fail
 import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
 import { failedRunWayOnLines, restartCancelledText } from '@archon/workflows/run-failed-text';
 import { runFailureReason } from '@archon/workflows/run-failure-reason';
-import { restartFrom } from '@archon/workflows/schemas/restart-from';
 import {
   refusedBindingRetryable,
   retryOrRouteLine,
@@ -259,7 +258,7 @@ async function deadRunLines(
   deliveryId: string | null
 ): Promise<string[]> {
   const about = [`show the run: archon workflow get ${run.id}`, ...repeatLines(deliveryId)];
-  if (run.status === 'cancelled') return [restartCancelledText(run.id, restartFrom(run)), ...about];
+  if (run.status === 'cancelled') return [restartCancelledText(run), ...about];
   const events =
     (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
   const wayOn = await readFailedRunWayOn(store, run, await readFailedResume(store, run, events));

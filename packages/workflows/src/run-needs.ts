@@ -73,7 +73,8 @@ export async function readRunNeeds(source: RunNeedsSource, run: WorkflowRun): Pr
 
 /** What the row of `run` says it needs, without a store: no owner, project or usage limit. */
 export function rowNeeds(run: WorkflowRun): RunNeeds {
-  const attention = rowQueuedAttention(run);
+  // Without a store no parent is read, so a sub-run's advice names no restart.
+  const attention = rowQueuedAttention(run, undefined);
   const sources = { codebase: null, branch: null, item: null, priority: false };
   return {
     items: attention === undefined ? [] : toAttentionQueueItems(run, attention, sources),

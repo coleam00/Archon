@@ -5,10 +5,11 @@
  * merged; the facts come from the forge's answer, never from the request: the merge result, or
  * the refusal's evidence of the earlier merge. `item merge-record` given the landing branch
  * applies the rule for what is written (`recordForgeMerge`). An applied `pr.create` records
- * the pull request as the item's change (`item change-record`), which a run's end then reads
- * the forge through for a merge made any other way.
+ * the pull request, by URL and number, as the item's change (`item change-record`), which a
+ * run's end then reads the forge through for a merge made any other way.
  */
 import { closeDatabase } from '@archon/core/db/connection';
+import type { ForgePrRecord } from '@archon/forge';
 import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
 import { projectSelector } from '@archon/workflows/schemas/registered-project';
 import { cliActor } from '../utils/calling-node';
@@ -78,7 +79,7 @@ export async function recordRunMerge(
 /** Record the pull request a run's `pr.create` opened as its item's change. */
 export async function recordRunChange(
   runId: string,
-  change: string,
+  { url, number }: Pick<ForgePrRecord, 'url' | 'number'>,
   env: NodeJS.ProcessEnv
 ): Promise<'recorded' | 'no_item'> {
   try {
@@ -86,7 +87,7 @@ export async function recordRunChange(
     if (item === undefined) return 'no_item';
     const recorded = await invokeCliOperation(
       'itemChangeRecord',
-      { ...item, change },
+      { ...item, change: url, number },
       cliActor(undefined, OPERATOR_CALLER, env),
       'forge',
       env

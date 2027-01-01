@@ -495,6 +495,7 @@ export function runDetailLines(
     ...failedNodeErrorLines(terminalRecord, runError),
     ...wayOnLines(run.id, read.wayOn),
     ...terminalRecordLines(terminalRecord),
+    ...subRunLines(read.subRuns),
     ...leaveBehindLines(read, artifacts),
     ...(verbose ? verboseLines(run, events) : []),
   ];
@@ -519,6 +520,22 @@ function wayOnLines(runId: string, wayOn: RunRead['wayOn']): string[] {
   if (wayOn === undefined) return ['  Next: (unavailable)'];
   if (wayOn === null) return [];
   return ['  Next:', ...failedRunWayOnLines(runId, wayOn).map(line => `    ${line}`)];
+}
+
+/** Every run this one started directly; nothing for a run that started none. */
+function subRunLines(subRuns: RunRead['subRuns']): string[] {
+  if (subRuns === undefined) return ['  Sub-runs: (unavailable)'];
+  if (subRuns.length === 0) return [];
+  return [
+    `  Sub-runs (${String(subRuns.length)}):`,
+    ...subRuns.map(({ id, workflow, status, nodeId, index }) => {
+      const from = [
+        ...(nodeId === null ? [] : [`node ${nodeId}`]),
+        ...(index === null ? [] : [`item ${String(index)}`]),
+      ];
+      return `    ${id}  ${workflow}  ${status}${from.length === 0 ? '' : `  (${from.join(', ')})`}`;
+    }),
+  ];
 }
 
 /** The run and node that asked for this run's start, when one did and its receipt reads. */

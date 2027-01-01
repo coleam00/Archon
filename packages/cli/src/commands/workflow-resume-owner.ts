@@ -3,6 +3,7 @@ import {
   resumeStateRefusal,
 } from '@archon/core/operations/run-resume-refusal';
 import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
+import { readParentRecord } from '@archon/workflows/item-of-run';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeContinuation,
@@ -58,7 +59,7 @@ export async function ownResumedRun(
     detachedProcessOwner,
     rerun
   );
-  answer?.(continuationOf(run, first.admission));
+  answer?.(await continuationOf(host, run, first.admission));
   let pending = await first.finish();
   while (pending !== undefined) {
     const { run: waiting, wait } = pending;
@@ -168,10 +169,12 @@ async function attemptResume(
     finish: async () => {
       if (admitted.kind === 'refused')
         throw new Error(admitted.refusal.message, { cause: admitted.error });
-      if (admitted.kind === 'unavailable')
-        throw new Error(notContinuableOnCli(run, admitted).message, {
+      if (admitted.kind === 'unavailable') {
+        const parent = await readParentRecord(host.deps.store, run);
+        throw new Error(notContinuableOnCli(run, parent, admitted).message, {
           cause: admitted.sourceError,
         });
+      }
       const result = await admitted.settled.finally(endProgress);
       const { workflow } = admitted;
       const cleanupError = container && (await releaseImages(host, runId, container, result));
@@ -232,13 +235,20 @@ function preparationFailedError(run: WorkflowRun, error: unknown): Error {
   );
 }
 
-function continuationOf(run: WorkflowRun, admission: ContinuationAdmission): RunContinuation {
+async function continuationOf(
+  host: WorkflowHost,
+  run: WorkflowRun,
+  admission: ContinuationAdmission
+): Promise<RunContinuation> {
   switch (admission.kind) {
     case 'accepted':
       return { ok: true };
     case 'refused':
       return { ok: false, refusal: resumeStateRefusal(admission.refusal) };
     case 'unavailable':
-      return { ok: false, refusal: notContinuableOnCli(run, admission) };
+      return {
+        ok: false,
+        refusal: notContinuableOnCli(run, await readParentRecord(host.deps.store, run), admission),
+      };
   }
 }

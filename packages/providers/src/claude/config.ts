@@ -2,7 +2,7 @@
  * Claude provider config: the schema owns the shape, and the defaults type is
  * derived from it.
  */
-import { DEFAULT_SETTING_SOURCES, SETTING_SOURCES } from '@archon/paths/skills';
+import { DEFAULT_SETTING_SOURCES, SETTING_SOURCES, type SettingSource } from '@archon/paths/skills';
 import { snapshotConfigSchema, withConfigError } from '@archon/provider-contract';
 import { z } from 'zod';
 import { configStringSchema, parseConfigLenient } from '../shared/run-config';
@@ -12,15 +12,19 @@ const portableFields = {
 };
 const localFields = {
   /** Claude Code settingSources — controls which sources the SDK loads:
-   *  CLAUDE.md, skills, commands, agents, and hooks. Both project-level
-   *  (`<cwd>/.claude/`) and user-level (`~/.claude/`) are loaded by default.
+   *  CLAUDE.md, skills, commands, agents, and hooks: project-level
+   *  (`<cwd>/.claude/`), user-level (`~/.claude/`) and the person's own for this
+   *  repository (`.claude/settings.local.json`, `CLAUDE.local.md`).
    *  Set explicitly to `['project']` to scope a workflow to project-only
    *  resources (e.g. CI, shared environments).
-   *  @default ['project', 'user']
+   *  @default every source
    */
   settingSources: z
     .array(
-      withConfigError("expected 'project' or 'user'", error => z.enum(SETTING_SOURCES, { error }))
+      withConfigError(
+        `expected one of: ${SETTING_SOURCES.map(source => `'${source}'`).join(', ')}`,
+        error => z.enum(SETTING_SOURCES, { error })
+      )
     )
     .optional(),
   /** Absolute path to the Claude Code SDK's `cli.js`. Required in compiled
@@ -48,8 +52,8 @@ export function parseClaudeConfig(raw: Record<string, unknown>): ClaudeProviderD
 
 /** The Claude setting sources a run loads: the node's own, then the provider config's. */
 export function resolveSettingSources(
-  nodeSettingSources: readonly (typeof SETTING_SOURCES)[number][] | undefined,
+  nodeSettingSources: readonly SettingSource[] | undefined,
   config: ClaudeProviderDefaults
-): readonly (typeof SETTING_SOURCES)[number][] {
+): readonly SettingSource[] {
   return nodeSettingSources ?? config.settingSources ?? DEFAULT_SETTING_SOURCES;
 }

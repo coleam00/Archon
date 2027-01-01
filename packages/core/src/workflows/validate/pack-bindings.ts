@@ -19,10 +19,10 @@ import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/sch
 import { liveFiles } from '@archon/workflows/workflow-files';
 import { loosePackFiles, readScopePacks } from '@archon/workflows/pack-layout';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '@archon/workflows/workflow-source';
-import { startedWorkflowInputProblems } from '@archon/core/workflows/binding-workflow';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { makeWorkflowResult } from '@archon/workflows/validator';
 import type { ValidationIssue, WorkflowValidationResult } from '@archon/workflows/validator';
+import { startedWorkflowInputProblems } from '../binding-workflow';
+import { packWakeInputProblems } from '../declared-inputs';
 
 /**
  * Each pack whose `.pack/pack.yaml` breaks a rule of `packBindingRefusals` (a binding to a

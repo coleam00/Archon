@@ -9,6 +9,7 @@ import { RunStream } from '../components/RunStream';
 import { RunPageActions } from '../components/RunPageActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { StepSubRuns } from '../components/StepSubRuns';
 import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ReadFailure } from '../components/ReadFailure';
@@ -18,11 +19,11 @@ import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
 import { useBrowserPreference } from '../lib/browser-preference';
-import { buildRunLog, LOG_FILTERS } from '../lib/run-log';
+import { buildRunLog, LOG_FILTERS, type RunLog } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { projectPath, runMessageConversationId } from '../primitives/run';
+import { hasEnded, projectPath, runMessageConversationId } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
@@ -45,7 +46,8 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
- * for runs that are still running/paused, and for a failed run while something does its work again.
+ * for runs that are still running/paused or have a sub-run that has not ended, and for a failed run
+ * while something does its work again.
  */
 const TOGGLE_KEYS = {
   system: 'archon.console.showSystem',
@@ -155,9 +157,14 @@ function useRunDetailData(runId: string | undefined) {
   // it stops the moment the run hits a terminal state. A failed run's page keeps it
   // while something does its work again (`repair`): the repairing run's events do not name
   // this run, so nothing else would bring Resume back once that run fails or is cancelled,
-  // or what waits is withdrawn, or say that nothing is left to do once it completes.
+  // or what waits is withdrawn, or say that nothing is left to do once it completes. A run can
+  // also end before a sub-run it could not stop, whose status the page shows.
   const status = detail?.run.status;
-  const live = status === 'running' || status === 'paused' || Boolean(detail?.run.repair);
+  const live =
+    status === 'running' ||
+    status === 'paused' ||
+    Boolean(detail?.run.repair) ||
+    (detail?.subRuns?.some(subRun => !hasEnded(subRun.status)) ?? false);
   useEffect(() => {
     if (runId === undefined) return;
     if (!live) return;
@@ -227,6 +234,29 @@ function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | nul
       </div>
       <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
     </div>
+  );
+}
+
+/** The sub-runs no step of the log shows, or, for null, that the server could not read any. */
+function OtherSubRuns({
+  subRuns,
+  projectId,
+}: {
+  subRuns: RunLog['otherSubRuns'];
+  projectId: string | null;
+}): ReactElement | null {
+  if (subRuns === null)
+    return (
+      <p className="py-2 text-console-12 text-warning">
+        The sub-runs of this run could not be read.
+      </p>
+    );
+  if (subRuns.length === 0) return null;
+  return (
+    <section className="py-2">
+      <h2 className="text-console-12 font-semibold text-text-primary">Other sub-runs</h2>
+      <StepSubRuns subRuns={subRuns} projectId={projectId} />
+    </section>
   );
 }
 
@@ -321,6 +351,7 @@ export function RunDetailPage(): ReactElement {
         messages: messages ?? [],
         events: detail?.events ?? [],
         nodes: detail?.nodes ?? [],
+        subRuns: detail?.subRuns ?? null,
         providerEvents,
         knownPaths: detail?.knownPaths ?? [],
         selectedNodeId,
@@ -332,6 +363,7 @@ export function RunDetailPage(): ReactElement {
       messages,
       detail?.events,
       detail?.nodes,
+      detail?.subRuns,
       detail?.knownPaths,
       providerEvents,
       selectedNodeId,
@@ -500,11 +532,14 @@ export function RunDetailPage(): ReactElement {
                   showSystem={showSystem}
                   fullPaths={showFullPaths}
                   knownPaths={detail.knownPaths}
+                  projectId={run.projectId}
                   live={
                     stuck === undefined && (run.status === 'running' || run.status === 'paused')
                   }
                 />
               </div>
+
+              <OtherSubRuns subRuns={log.otherSubRuns} projectId={run.projectId} />
 
               <RunFinishedLine run={run} />
 

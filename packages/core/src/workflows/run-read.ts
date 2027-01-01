@@ -6,7 +6,7 @@
  */
 import { createLogger } from '@archon/paths';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
-import { observeRunOwners, unfinishedSubRuns } from '@archon/workflows/owner-observation';
+import { observeRunOwners } from '@archon/workflows/owner-observation';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
 import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
 import type { RunRead } from '@archon/workflows/run-document';
@@ -27,6 +27,7 @@ import {
   readNeedsOf,
   readRequestingRun,
   readRunBranch,
+  readSubRuns,
   runCheckoutPath,
 } from './run-facts';
 import { type NamedRun, readNamedRun } from './start-state';
@@ -164,7 +165,7 @@ export function runReader({ store, isolation, codebases }: RunReadDeps): RunRead
         continuedBy: await optionalFact(run.id, 'continued_by', () =>
           readContinuingRuns(store, run)
         ),
-        subRuns: await optionalFact(run.id, 'sub_runs', () => unfinishedSubRuns(store, run)),
+        subRuns: await optionalFact(run.id, 'sub_runs', () => readSubRuns(store, run)),
         checkout: {
           ...runCheckoutPath(run),
           branch: await optionalFact(run.id, 'branch', () => readRunBranch(isolation, run)),

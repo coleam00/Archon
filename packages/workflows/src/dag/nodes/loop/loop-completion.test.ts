@@ -543,9 +543,9 @@ describe('loop node completion channels', () => {
       ],
     ],
   ])(
-    'retries an iteration whose output missed its schema (%s) only under on_error: schema_unmet',
+    'retries an iteration whose output missed its schema (%s) unless on_error is transient',
     async (_source, firstAttempt) => {
-      const runLoop = async (onError: 'transient' | 'schema_unmet') => {
+      const runLoop = async (onError?: 'transient' | 'schema_unmet') => {
         let calls = 0;
         mockSendQueryDag.mockImplementation(async function* () {
           calls++;
@@ -584,10 +584,16 @@ describe('loop node completion channels', () => {
         return { calls, store };
       };
 
-      const optedIn = await runLoop('schema_unmet');
-      expect(optedIn.calls).toBe(2);
-      expect(optedIn.store.completeWorkflowRun).toHaveBeenCalled();
-      expect(optedIn.store.failWorkflowRun).not.toHaveBeenCalled();
+      for (const onError of [undefined, 'schema_unmet'] as const) {
+        const retried = await runLoop(onError);
+        expect(retried.calls).toBe(2);
+        expect(retried.store.completeWorkflowRun).toHaveBeenCalled();
+        expect(retried.store.failWorkflowRun).not.toHaveBeenCalled();
+        const retries = persistedEvents(retried.store).filter(
+          event => event.event_type === 'node_retry_scheduled'
+        );
+        expect(retries.map(event => event.data?.retry_class)).toEqual(['schema_unmet']);
+      }
 
       const transientOnly = await runLoop('transient');
       expect(transientOnly.calls).toBe(1);
@@ -1047,7 +1053,7 @@ describe('loop node completion channels', () => {
                 id: 'my-loop',
                 output_format: untilFieldSchema,
                 kind: 'loop',
-                retry: { max_attempts: 1, delay_ms: 0 },
+                retry: { max_attempts: 1, delay_ms: 0, on_error: 'transient' },
                 loop: {
                   prompt: 'go',
                   fresh_context: false,
@@ -1298,6 +1304,7 @@ describe('loop node completion channels', () => {
               id: 'my-loop',
               provider: 'pi',
               output_format: untilFieldSchema,
+              retry: { max_attempts: 1, on_error: 'transient' },
               kind: 'loop',
               loop: {
                 fresh_context: false,
@@ -1399,6 +1406,7 @@ describe('loop node completion channels', () => {
               id: 'my-loop',
               output_format: untilFieldSchema,
               kind: 'loop',
+              retry: { max_attempts: 1, on_error: 'transient' },
               loop: {
                 fresh_context: false,
                 prompt: 'go',

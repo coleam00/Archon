@@ -1,4 +1,4 @@
-import type { SETTING_SOURCES } from '@archon/paths/skills';
+import type { SettingSource } from '@archon/paths/skills';
 import type { NodeConfig } from '@archon/provider-contract';
 import type { z } from 'zod';
 import type { AssertNever, PiExtensionPosture } from '@archon/provider-contract';
@@ -32,5 +32,5 @@ export type PiNodeOverrideMatchesContract = AssertNever<
 
 // The contract does not depend on paths; this conformance check binds their vocabularies.
 export type SettingSourcesMatchContract = AssertNever<
-  Mismatch<NonNullable<NodeConfig['settingSources']>, (typeof SETTING_SOURCES)[number][]>
+  Mismatch<NonNullable<NodeConfig['settingSources']>, SettingSource[]>
 >;

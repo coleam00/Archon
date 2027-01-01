@@ -569,11 +569,17 @@ describe('workflow continuation scanner', () => {
 
     expect(mockResumeWorkflow).toHaveBeenCalledWith(selected.id);
     expect(mockResolveRunWorkflow.mock.calls[0]?.[1]).toBe(refreshed);
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
-      mutatesCheckout: true,
-      workingPath: REFRESHED_WORKTREE,
-      spellings: [REFRESHED_WORKTREE],
-    });
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(
+      expect.anything(),
+      refreshed,
+      undefined,
+      {
+        mutatesCheckout: true,
+        workingPath: REFRESHED_WORKTREE,
+        spellings: [REFRESHED_WORKTREE],
+      },
+      undefined
+    );
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');
@@ -821,7 +827,7 @@ describe('workflow continuation scanner', () => {
   test('a released checkout reports checkout_released with its message', async () => {
     const failed = run('checkout-released', 'failed', {});
     resolvable(failed);
-    const released = new ResumeCheckoutReleasedError(failed, true);
+    const released = new ResumeCheckoutReleasedError(failed, undefined, true);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({

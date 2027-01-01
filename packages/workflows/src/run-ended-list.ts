@@ -7,11 +7,13 @@
 import { z } from 'zod';
 import { runFailureReason } from './run-failure-reason';
 import { listedProjectSchema, runFields, runFieldsSchema, type ListedProject } from './run-fields';
+import type { ListedRunRow } from './run-list';
 import {
   attentionDegradedSchema,
   splitAttentionRead,
   type AttentionRead,
 } from './schemas/attention-degraded';
+import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { workflowRunOutcomeSchema } from './schemas/run-status';
 import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
 import type { DashboardWorkflowRun } from './schemas/workflow-run-listing';
@@ -53,7 +55,7 @@ const namedOutcomeCountSchema = z.object({ outcome: z.string(), runs: z.number()
 
 /** What `IEndedRunStore.listEndedRuns` returns. */
 export interface EndedRuns {
-  runs: AttentionRead<DashboardWorkflowRun>[];
+  runs: AttentionRead<DashboardWorkflowRun & Pick<ListedRunRow, 'item_pull_request'>>[];
   total: number;
   namedOutcomes: z.infer<typeof namedOutcomeCountSchema>[];
 }
@@ -76,7 +78,7 @@ export const endedRunSchema = runFieldsSchema
     /** The item the run is on; a sub-run is on none of its own. */
     item: workflowItemSchema
       .pick({ key: true })
-      .extend({ title: z.string().nullable() })
+      .extend({ title: z.string().nullable(), pullRequest: itemPullRequestSchema })
       .nullable(),
     /** The run this one is a sub-run of; both are listed when both failed. */
     parentRunId: z.string().nullable(),
@@ -144,7 +146,10 @@ export async function readEndedRuns(
     runs: values.map(run => ({
       ...runFields(run),
       project: projectOf(run.codebase_id),
-      item: run.item_key === null ? null : { key: run.item_key, title: run.item_title },
+      item:
+        run.item_key === null
+          ? null
+          : { key: run.item_key, title: run.item_title, pullRequest: run.item_pull_request },
       parentRunId: run.parent_run_id,
       ...(events === undefined ? {} : { reason: runFailureReason(run, events.get(run.id) ?? []) }),
     })),

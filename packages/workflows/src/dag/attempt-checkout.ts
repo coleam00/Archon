@@ -2,6 +2,8 @@
  * The checkout one agent node, or one `loop:` iteration, works in across its attempts. It is
  * noted before the first attempt. Between a failed attempt and its retry, what the attempt left
  * is saved on a branch and the checkout put back, or it stays as it is and the run says why.
+ * After an attempt that ended its turn and only missed its answer's format it always stays: the
+ * work is done, and later retries go back to it.
  * Local branches that appeared meanwhile are only named to the next attempt: worktrees share
  * them, so Archon cannot tell who made one.
  *
@@ -79,6 +81,10 @@ const kept = (reason: string, detail: string, branch?: string): Kept => ({
 const shared = kept('shared', 'another step or run may work in the same folder');
 const gitFailed = (error: unknown): Kept =>
   kept('git_failed', `Git could not read it (${failureReason(error)})`);
+const answerMissed = kept(
+  'answer_missed_format',
+  'the attempt ended its turn, and only its answer did not fit the format'
+);
 const RECOVERY_PREFIX = 'archon/recovered/';
 const MAX_STEP_IN_BRANCH = 60;
 
@@ -102,13 +108,14 @@ export class AttemptCheckout {
   /** Local branches that were not there before the first attempt, as of the last retry. */
   private newBranches: string[] = [];
   private last: CheckoutRecovery | undefined;
+  private missed = false;
 
   private constructor(
     private readonly ctx: CheckoutContext,
     private readonly step: string,
     private readonly path: WorktreePath,
-    /** The checkout before the first attempt, which every retry goes back to. */
-    private readonly first: CheckoutRead | Kept,
+    /** What a retry goes back to: the checkout before the first attempt, or after the last one that missed its format. */
+    private base: CheckoutRead | Kept,
     /** The local branches before the first attempt; undefined when they were not read. */
     private readonly branchesBefore?: ReadonlySet<string>
   ) {}
@@ -116,16 +123,18 @@ export class AttemptCheckout {
   /** Note the checkout before a step's first attempt. Never throws: a failed read keeps it. */
   static async note(ctx: CheckoutContext, step: string): Promise<AttemptCheckout> {
     const path = toWorktreePath(ctx.cwd);
-    const noted = (first: Kept): AttemptCheckout => new AttemptCheckout(ctx, step, path, first);
+    const noted = (base: Kept): AttemptCheckout => new AttemptCheckout(ctx, step, path, base);
     if (ctx.checkoutHold === 'shared') return noted(shared);
     if (ctx.checkoutHold !== 'own')
       return noted(kept('not_made_for_run', 'Archon did not make this folder for this run'));
-    const [first, branches] = await Promise.all([
-      readCheckoutState(path, { exclude: excludes(ctx) }).catch(gitFailed),
-      localBranches(path, step),
-    ]);
+    const [base, branches] = await Promise.all([readBase(ctx, path), localBranches(path, step)]);
     const before = branches && new Set(branches.map(branch => branch.name));
-    return new AttemptCheckout(ctx, step, path, first, before);
+    return new AttemptCheckout(ctx, step, path, base, before);
+  }
+
+  /** Whether an earlier attempt of the step missed its answer's format. */
+  get missedFormat(): boolean {
+    return this.missed;
   }
 
   /** Given to every provider call of the step, so its processes can be asked for. */
@@ -137,8 +146,8 @@ export class AttemptCheckout {
    * Act between a failed attempt and its retry. Throws only when the checkout was left between
    * two states: no attempt may start there.
    */
-  async recover(): Promise<CheckoutRecovery> {
-    const recovery = await this.decide();
+  async recover({ missedFormat }: { missedFormat: boolean }): Promise<CheckoutRecovery> {
+    const recovery = missedFormat ? await this.keepFinishedWork() : await this.decide();
     this.last = recovery;
     this.newBranches = await this.findNewBranches();
     const { workflowRun, logDir } = this.ctx;
@@ -154,10 +163,19 @@ export class AttemptCheckout {
     if (this.last === undefined) return undefined;
     return [
       '--- EARLIER ATTEMPT ---',
-      'An earlier attempt of this step did not finish with a usable result.',
-      this.last.outcome === 'kept'
-        ? `Its changes may still be in this folder: ${this.last.detail}.`
-        : 'This checkout is as it was before that attempt, except for files Git ignores.',
+      ...(this.missed
+        ? [
+            `What an earlier attempt of this step did is still in this folder: ${answerMissed.detail}. Look at that work before you repeat any of it.`,
+          ]
+        : []),
+      ...(this.last === answerMissed
+        ? []
+        : [
+            `${this.missed ? 'A later' : 'An earlier'} attempt of this step did not finish with a usable result.`,
+            this.last.outcome === 'kept'
+              ? `Its changes may still be in this folder: ${this.last.detail}.`
+              : 'This checkout is as it was before that attempt, except for files Git ignores.',
+          ]),
       ...(this.savedOn.length === 0
         ? []
         : [
@@ -176,6 +194,13 @@ export class AttemptCheckout {
     for (const processes of this.processes.splice(0)) processes.release();
   }
 
+  /** Its processes stay listed: one may still write here when a later attempt is cut off. */
+  private async keepFinishedWork(): Promise<Kept> {
+    this.missed = true;
+    if (!('outcome' in this.base)) this.base = await readBase(this.ctx, this.path);
+    return answerMissed;
+  }
+
   private async findNewBranches(): Promise<string[]> {
     const before = this.branchesBefore;
     if (before === undefined) return [];
@@ -189,27 +214,27 @@ export class AttemptCheckout {
   }
 
   private async decide(): Promise<CheckoutRecovery> {
-    const { first, path } = this;
-    if ('outcome' in first) return first;
+    const { base, path } = this;
+    if ('outcome' in base) return base;
     if (this.ctx.besideOthers?.() === true) return shared;
-    if (first.kind === 'unrestorable')
-      return kept(first.code, `before the step started, ${first.detail}`);
+    if (base.kind === 'unrestorable')
+      return kept(base.code, `before the attempt started, ${base.detail}`);
     const reported = this.processes.length > 0;
     const busy = await this.stillRunning();
     if (busy !== undefined) return busy;
     let now: CheckoutRead;
     try {
-      now = await readCheckoutState(path, { exclude: excludes(this.ctx), since: first.state });
+      now = await readCheckoutState(path, { exclude: excludes(this.ctx), since: base.state });
       if (now.kind === 'unrestorable') return kept(now.code, now.detail);
-      if (sameCheckout(now.state, first.state)) return { outcome: 'unchanged' };
+      if (sameCheckout(now.state, base.state)) return { outcome: 'unchanged' };
       if (!reported)
         return kept('processes_unknown', 'the provider does not say which processes it started');
-      const pushed = await this.pushed(first.state, now.state);
+      const pushed = await this.pushed(base.state, now.state);
       if (pushed !== undefined) return pushed;
     } catch (error) {
       return gitFailed(error);
     }
-    return this.saveAndPutBack(first.state, now.state);
+    return this.saveAndPutBack(base.state, now.state);
   }
 
   /**
@@ -243,9 +268,9 @@ export class AttemptCheckout {
       : undefined;
   }
 
-  private async pushed(first: CheckoutState, now: CheckoutState): Promise<Kept | undefined> {
+  private async pushed(base: CheckoutState, now: CheckoutState): Promise<Kept | undefined> {
     const env = { ...process.env, ...this.ctx.config.envVars };
-    const answer = await attemptPushed(this.path, first, now, env);
+    const answer = await attemptPushed(this.path, base, now, env);
     if (answer.pushed === false) return undefined;
     return answer.pushed === 'unknown'
       ? kept(
@@ -255,10 +280,7 @@ export class AttemptCheckout {
       : kept('pushed', 'the attempt already pushed commits');
   }
 
-  private async saveAndPutBack(
-    first: CheckoutState,
-    now: CheckoutState
-  ): Promise<CheckoutRecovery> {
+  private async saveAndPutBack(base: CheckoutState, now: CheckoutState): Promise<CheckoutRecovery> {
     const step = this.step.replaceAll(/[^A-Za-z0-9_-]/g, '-').slice(0, MAX_STEP_IN_BRANCH);
     const branch = `${RECOVERY_PREFIX}${this.ctx.workflowRun.id.slice(0, 8)}-${step}-${randomUUID().slice(0, 8)}`;
     try {
@@ -268,7 +290,7 @@ export class AttemptCheckout {
     }
     this.savedOn.push(branch);
     try {
-      const result = await putCheckoutBack(this.path, now, first, excludes(this.ctx));
+      const result = await putCheckoutBack(this.path, now, base, excludes(this.ctx));
       return result.put
         ? { outcome: 'put_back', branch }
         : kept('not_put_back', `it could not be put back (${result.reason})`, branch);
@@ -284,6 +306,11 @@ export class AttemptCheckout {
 /** A prompt followed by the {@link AttemptCheckout.notice} of a retry. */
 export function withNotice(prompt: string, notice: string | undefined): string {
   return notice === undefined ? prompt : `${prompt}\n\n${notice}`;
+}
+
+/** Never throws: a failed read keeps the checkout at every later retry. */
+function readBase(ctx: CheckoutContext, path: WorktreePath): Promise<CheckoutRead | Kept> {
+  return readCheckoutState(path, { exclude: excludes(ctx) }).catch(gitFailed);
 }
 
 /** Undefined when Git cannot list them: the next attempt is then told of none. */

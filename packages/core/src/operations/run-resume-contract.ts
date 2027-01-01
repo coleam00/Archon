@@ -1,6 +1,7 @@
 /**
  * What the `runResume` operation (`./run-operations`) takes and answers: the run to resume, the
- * finished steps of it to do again, and the runs it continued. Which steps can be done again is the engine's to decide (`planRerun`).
+ * finished steps of it to do again, and the runs it continued. Which steps can be done again is
+ * the engine's to decide (`planRerun`).
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';

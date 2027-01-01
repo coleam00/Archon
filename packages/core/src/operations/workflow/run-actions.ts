@@ -9,6 +9,7 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { startAgainOf } from '@archon/workflows/schemas/restart-from';
 import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
@@ -22,7 +23,6 @@ import {
   type IWorkflowStore,
 } from '@archon/workflows/store';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { restartRefusalOf } from '../../workflows/run-restart';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
@@ -39,7 +39,8 @@ import { probeRunExecutor } from './run-executor-probe';
  * execution claim read here, so of two resumers only one wins.
  *
  * With `rerun` a run that waits for an answer resumes too: there is work to do. A wait outside
- * the steps done again then asks the same question again.
+ * the steps done again then asks the same question again, except a message-form one: as on any
+ * resume, it completes with empty text.
  */
 export async function resumeWorkflow(
   ctx: OperationContext,
@@ -197,13 +198,13 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 
 /**
  * The command that starts a run again from its record (`archon workflow restart`), fresh,
- * without its completed nodes, or none when its record refuses a restart (`restartRefusalOf`):
+ * without its completed nodes, or none when its record refuses a restart (`startAgainOf`):
  * a `workflow:` sub-run, a run on a pull request's head, or an unreadable source record.
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return restartRefusalOf(run) === undefined
+  return startAgainOf(run).from === 'record'
     ? spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)
     : undefined;
 }

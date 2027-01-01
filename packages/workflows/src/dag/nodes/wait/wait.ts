@@ -240,7 +240,7 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
 /** True when the wait completes on this pass instead of pausing. */
 function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean {
   if (context.kind !== 'attention') return workflowWaitDue(context, pass.now.getTime());
-  // An answered attention wait completes with its answer. A bare `resume` completes only a
+  // An answered attention wait completes with its answer. A `resume` without one completes only a
   // message-form wait, with empty text; any other form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&

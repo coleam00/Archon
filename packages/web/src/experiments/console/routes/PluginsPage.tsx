@@ -400,6 +400,8 @@ function InstallLine({
     );
   if (installed) return <Note>Installed</Note>;
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
+  if (plugin.problems?.length)
+    return <Note>Its latest release can't be installed: {plugin.problems.join('. ')}</Note>;
   if (!plugin.compatible)
     return <Note>Needs Archon {plugin.archon}, which this install is not</Note>;
   return (

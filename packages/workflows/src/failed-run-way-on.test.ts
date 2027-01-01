@@ -70,7 +70,7 @@ const failedRun = (over: Partial<WorkflowRun> = {}): WorkflowRun => ({
 
 const iterations: FailedResume = { resumeRefusal: 'max_iterations' };
 const WHY =
-  'it cannot be resumed: a loop_group in it used all its max_iterations, and a resume starts no other round';
+  'it cannot be resumed: a loop_group in it used all its max_iterations, and a resume starts no other round, unless it does a step before the loop again (--rerun <step>), which starts the loop from round one, where that step can be done again';
 interface Case {
   resume?: FailedResume;
   merged?: boolean;

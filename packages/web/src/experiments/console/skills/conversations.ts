@@ -3,7 +3,7 @@ import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
 import { toConversationSummary, type ConversationSummary } from '../primitives/conversation';
 
 /**
- * Conversation verbs for the project-scoped agent chat.
+ * Conversation verbs for the agent chat, of one project or of none.
  *
  * This is where the "conversation" concept lives in the console: a chat makes the
  * conversation a first-class entity, so these verbs are the sanctioned home for
@@ -13,11 +13,14 @@ import { toConversationSummary, type ConversationSummary } from '../primitives/c
  *     the backend dispatches it to the orchestrator atomically and the response
  *     also carries dispatch fields, `turnId` among them. `conversationId` is the
  *     platform id used by every other conversation route.
- *   - listConversations:  GET /api/conversations?codebaseId=<id>&mine=true
- *     (JSON array). `mine=true` narrows every platform to the caller's own
- *     conversations when an identity resolves, which it always does where
- *     conversations are private (web auth, or a proxy setting
- *     ARCHON_WEB_AUTH_HEADER); with no identity (solo installs) nothing narrows.
+ *   - listConversations:  GET /api/conversations?platform=web&mine=true with
+ *     `codebaseId=<id>`, or `withoutProject=true` for the chats of no project
+ *     (JSON array). The server returns a limited number of rows, so it filters by
+ *     platform: a CLI or Slack conversation would take a web chat's place.
+ *     `mine=true` narrows every platform to the caller's own conversations when an
+ *     identity resolves, which it always does where conversations are private (web
+ *     auth, or a proxy setting ARCHON_WEB_AUTH_HEADER); with no identity (solo
+ *     installs) nothing narrows.
  *   - sendMessage:        POST /api/conversations/:id/message. JSON, or
  *     multipart when files are attached.
  *   - cancelConversation: POST /api/conversations/:id/cancel. Stops the reply the
@@ -28,17 +31,20 @@ type CreateConversationResponse =
   paths['/api/conversations']['post']['responses'][200]['content']['application/json'];
 
 export async function createConversation(
-  projectId: string,
+  projectId: string | undefined,
   message?: string
 ): Promise<CreateConversationResponse> {
   return requestJson('/api/conversations', 'post', {
-    body: message !== undefined ? { codebaseId: projectId, message } : { codebaseId: projectId },
+    // JSON leaves out a key whose value is undefined.
+    body: { codebaseId: projectId, message },
   });
 }
 
-export async function listConversations(projectId: string): Promise<ConversationSummary[]> {
+export async function listConversations(projectId?: string): Promise<ConversationSummary[]> {
+  const scope =
+    projectId === undefined ? { withoutProject: 'true' as const } : { codebaseId: projectId };
   const raw = await requestJson('/api/conversations', 'get', {
-    query: { codebaseId: projectId, mine: 'true' },
+    query: { ...scope, platform: 'web', mine: 'true' },
   });
   return raw.map(toConversationSummary);
 }

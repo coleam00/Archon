@@ -87,7 +87,7 @@ The output is **the last round's only**. With `output_format` it is that JSON. T
 
 Of the agent fields, `loop:` reads `provider`, `model`, `pi`, `allowed_tools`, `denied_tools` and `output_format`. The rest of them, such as `mcp`, `skills`, `plugins`, `tools`, `hooks`, `effort` and `maxBudgetUsd`, are dropped with a warning. **So a loop has no cost cap of its own**: `max_iterations` is the limit. `agents:` fails to load. When a round needs those, use a `loop_group` with a `prompt:` node in it.
 
-A failed round is retried like any agent node, and a retry does not use up a round. `retry:` on the loop changes that, with at most `on_error: schema_unmet`; `on_error: all` is refused. See [Failure and resume](/guides/failure-and-resume/).
+A failed round is retried like any agent node, also once when its output does not fit `output_format`, and a retry does not use up a round. `retry:` on the loop changes what is retried, with at most `on_error: schema_unmet`; `on_error: all` is refused. See [Failure and resume](/guides/failure-and-resume/).
 
 `idle_timeout` counts per round.
 
@@ -176,7 +176,7 @@ A loop inside a round of another loop, or inside an item of a list, does not sto
 
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a `loop_group` that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and use `archon workflow restart` instead.
+`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a `loop_group` that failed because its rounds ran out fails again at once. To start it again from round one, resume with [`--rerun`](/guides/failure-and-resume/#run-a-completed-node-again) on a node before the loop, if that node can run again. Or raise `max_iterations` in the workflow and use `archon workflow restart`.
 
 A `loop:` that failed or whose process died starts again at round one. It runs, and pays for, all its rounds again.
 

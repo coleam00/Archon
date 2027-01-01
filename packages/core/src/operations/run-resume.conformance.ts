@@ -5,9 +5,14 @@
  * conformance one, which only claims the run, so nothing executes.
  */
 import { describe, expect, test } from 'bun:test';
+import { readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { executionClaim } from '@archon/workflows/store';
 import { startRunLiveOwner } from '../services/run-live-owner';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 import { RunActionForbiddenError } from './run-authorization';
 import type { RunResumeRefusal } from './run-operations';
 
@@ -271,27 +276,15 @@ export function runResumeConformance(host: ConformanceHost): void {
       expect(await statusOf(runId)).toBe('failed');
     });
 
-    test('the steps to do again and the reason reach the run with who asked', async () => {
+    test('the steps to do again and the reason reach the claim of the run, with who asked', async () => {
       const runId = await failedRun('build');
-      const operations = host.deps.operations;
-      const resume = operations.resumeWorkflow;
-      const received: unknown[] = [];
-      operations.resumeWorkflow = async (id, actor, rerun) => {
-        received.push(rerun);
-        return resume(id, actor, rerun);
-      };
-      try {
-        const rerun = ['checks', 'lint'];
-        const outcome = await call('runResume', { run: runId, rerun, reason: 'CI was flaky' });
-        expect(outcome).toMatchObject({ ok: true });
-      } finally {
-        operations.resumeWorkflow = resume;
-      }
-      expect(received).toEqual([
+      const input = { run: runId, rerun: ['checks', 'lint'], reason: 'CI was flaky' };
+      expect(await call('runResume', input)).toMatchObject({ ok: true });
+      expect(readRerunRequests(await host.store.listWorkflowEvents(runId))).toEqual([
         {
           steps: ['checks', 'lint'],
           reason: 'CI was flaky',
-          requested: expect.objectContaining({ at: expect.any(String), via: expect.any(String) }),
+          requested: expect.objectContaining({ by: { declared: CONFORMANCE_OPERATOR } }),
         },
       ]);
     });

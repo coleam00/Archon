@@ -17,6 +17,6 @@ export const ITEM_RECORD_OPERATION_TEXT: {
     text: async ({ merge, recorded }) =>
       recorded
         ? `Recorded the item as merged (${merge.change}).`
-        : `The item was already recorded as merged (${merge.change}); kept that.`,
+        : `The item keeps its first recorded merge (${merge.change}). If you named its current pull request, that one now reads as merged too.`,
   },
 };

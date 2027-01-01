@@ -117,6 +117,21 @@ describe('GET /api/codebases/{id}/config', () => {
     expect(body.envKeys).toEqual(['FORGE_SOURCE', 'SECRET_TOKEN']);
   });
 
+  test.each([
+    ['both', 'dev', 'release', { branch: 'dev', source: 'worktree_config' }],
+    ['only the stored branch', null, 'release', { branch: 'release', source: 'project' }],
+    ['neither', null, null, undefined],
+  ] as const)('with %s set, names the base branch in effect', async (_, repo, stored, expected) => {
+    if (repo !== null)
+      writeFileSync(join(project, '.archon', 'config.yaml'), `worktree:\n  baseBranch: ${repo}\n`);
+    const row = codebases.get('cb-1');
+    if (!row) throw new Error('no project');
+    row.default_branch = stored;
+    const response = await app().request('/api/codebases/cb-1/config');
+    const body = projectConfigResponseSchema.parse(await response.json());
+    expect(body.baseBranch).toEqual(expected);
+  });
+
   test('never returns a secret value', async () => {
     const response = await app().request('/api/codebases/cb-1/config');
     expect(response.status).toBe(200);

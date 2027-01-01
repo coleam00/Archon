@@ -35,7 +35,7 @@ describe('parseClaudeConfig settingSources', () => {
 
   test('a wholly invalid list resolves to no sources, never the permissive default', () => {
     // Regression: the previous guard left settingSources unset here, so a single
-    // typo fell through to the ['project','user'] default at provider level —
+    // typo fell through to the load-everything default at provider level —
     // silently granting the ambient access the author was trying to exclude.
     expect(parseClaudeConfig({ settingSources: ['projct'] }).settingSources).toEqual([]);
   });

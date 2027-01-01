@@ -88,7 +88,7 @@ describe('buildDetachedRunCmd', () => {
 
   it('hands the request to do steps again to the child unchanged', () => {
     const rerun: RerunRequest = {
-      steps: ['checks'],
+      steps: ['checks', 'lint'],
       reason: 'CI was "flaky"\n--run other',
       requested: {
         at: '2026-01-01T00:00:00.000Z',

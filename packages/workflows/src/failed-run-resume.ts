@@ -16,7 +16,7 @@ import {
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ChildLimit, FailedResumeRefusal, WorkflowRun } from './schemas/workflow-run';
 import { recordedResumeRefusal } from './schemas/workflow-run';
-import { isRecoverableFanOutCancel, missingResumeCheckout, type IWorkflowStore } from './store';
+import { isRecoverableFanOutCancel, isResumeCheckoutMissing, type IWorkflowStore } from './store';
 import { recordedSourceGone } from './workflow-source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -57,11 +57,12 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 }
 
 /**
- * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
+ * The limit a plain resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
  * A run budget refuses on every pass, an unknown cost included. A `loop_group` that ran out of
  * rounds starts no other one, also inside another group, whose round runs again up to it. A plain
- * `loop` starts over from round one, so a resume of it works.
+ * `loop` starts over from round one, so a resume of it works. So does a group when the resume does
+ * a step before it again (`planRerun`).
  */
 function usedUpLimit(
   run: WorkflowRun,
@@ -205,7 +206,7 @@ async function readResumeRefusal(
   if (await store.readCheckoutRefusal(run.id)) return 'checkout_released';
   if (await recordedSourceGone(run.metadata)) return 'source_unavailable';
   try {
-    return missingResumeCheckout(run) ? 'checkout_missing' : null;
+    return isResumeCheckoutMissing(run) ? 'checkout_missing' : null;
   } catch (err) {
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.

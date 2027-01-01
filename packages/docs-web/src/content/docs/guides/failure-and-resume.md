@@ -26,7 +26,8 @@ Agent nodes, and each round of a `loop`, retry by themselves. `bash` and `script
 |---|---|---|
 | Dropped connection, server error, timeout | 2 retries, after 3 and 6 seconds | Only with `retry:` |
 | Provider rate limit or overload | At least 5 retries, over several minutes | Does not apply |
-| Output does not fit `output_format` | With `on_error: schema_unmet` or `all` | Never |
+| Output does not fit `output_format` | 1 fresh try, after 3 seconds or more | Never |
+| Reply cut off at the provider's output limit, with `output_format` | Only with `on_error: schema_unmet` or `all` | Does not apply |
 | Exit code other than 0 | Does not apply | Only with `on_error: all` |
 | Unknown error | Only with `on_error: all` | Only with `on_error: all` |
 | Login, wrong setup, budget, usage limit, cancel | Never | Never |
@@ -48,8 +49,9 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 |---|---|
 | `max_attempts` | Required. Retries after the first try, 1 to 5 |
 | `delay_ms` | The first wait, 1000 to 60000. Doubles each time. Default 3000. A `loop` may use 0 |
-| `on_error` | `transient` (default), `schema_unmet` or `all`. Each includes the one before |
+| `on_error` | What `max_attempts` counts for: `transient`, `schema_unmet` or `all`. Each includes the one before. Leave it out for the default below |
 
+- **Without `on_error`**, `max_attempts` counts for dropped connections, server errors, timeouts and provider limits. An agent whose output does not fit gets 1 fresh try on top of it, so `max_attempts: 1` can lead to 2 retries. `on_error: transient` turns that fresh try off. `schema_unmet` and `all` give such an output `max_attempts` retries instead.
 - For a `bash` or `script` node, use `on_error: all`. Any exit code other than 0 is an unknown error, so without it only a timeout is retried.
 - Set `retry:` on such a node only when running it twice is safe.
 - `loop_group` and `workflow` nodes take no `retry:`. Put it on the nodes inside. A `loop` does not take `on_error: all`.
@@ -60,7 +62,9 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 
 ### What a retried agent finds
 
-In a worktree that Archon made for the run, a retried agent node or `loop` round starts from the checkout the first try started from: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
+When only the output did not fit its format, the work is done: the checkout stays as the try left it, with its commits and files. The next try is told that the work is there and that only the answer did not fit. The rest of this section is about a try that was interrupted, except that new branches are named to the next try in both cases.
+
+In a worktree that Archon made for the run, a retried agent node or `loop` round starts from the checkout the first try started from, or from what the last try with a wrong format left: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
 
 ```bash
 git log -p archon/recovered/<run>-<node>-<id>      # look at the work
@@ -116,7 +120,7 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 - Nodes that completed are skipped, and their output is used again. One whose input changed runs again, and so does one you [name](#run-a-completed-node-again).
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
-- A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
+- A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [fails again](/guides/loop-nodes/#resume-a-failed-loop), unless you [run a node before it again](#run-a-completed-node-again). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
 - Files that nodes changed in the worktree are still there.
 - A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.

@@ -331,6 +331,23 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     });
   }
 
+  it('says at add and set that a base branch was stored without a check', async () => {
+    const repo = repoWithRemote();
+    git(repo, ['remote', 'set-url', 'origin', join(repo, 'missing.git')]);
+    const cli = cliIn(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-'))));
+
+    const added = await cli('project', 'add', '--path', repo, '--base-branch', 'one');
+    expect(added).toMatchObject({
+      status: 0,
+      body: { project: { baseBranch: 'one' }, baseBranchUnchecked: { kind: 'remote_unavailable' } },
+    });
+    const { id } = (added.body as { project: Codebase }).project;
+    expect(await cli('project', 'set', '--project', id, '--base-branch', 'two')).toMatchObject({
+      status: 0,
+      body: { baseBranch: 'two', baseBranchUnchecked: { kind: 'remote_unavailable' } },
+    });
+  });
+
   it('refuses, with no remote, a base branch the repository lacks at add and set', async () => {
     // A checkout with no remote and one branch, main: its local branches decide.
     const repo = join(

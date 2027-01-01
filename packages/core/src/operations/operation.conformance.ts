@@ -62,6 +62,7 @@ import { runEndTurnConformance } from './end-turn.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
+import { workflowValidateConformance } from './workflow-validate-operation.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -127,6 +128,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
+  workflowValidateConformance,
   startConformance,
   runOperationsConformance,
   runResumeConformance,
@@ -316,6 +318,14 @@ export function runOperatorConformance(
         ...startRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
         ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        workflowCheck: {
+          codebases: records.codebases,
+          users: records.users,
+          getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          discoverForgePlugins: async () => {
+            throw new Error('No fixture checks a pack that needs a forge operation.');
+          },
+        },
         endTurns: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
         // reach which; the operator reaches every one whatever this says.
@@ -375,8 +385,10 @@ export function runOperatorConformance(
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
-        continueRun: async run => {
-          await store.resumeWorkflowRun(run.id);
+        // No workflow backs the run, so the claim records what was asked with no step planned for it.
+        continueRun: async (run, _actor, rerun) => {
+          const plan = rerun && { request: rerun, steps: [] };
+          await store.resumeWorkflowRun(run.id, undefined, undefined, plan);
           return { ok: true };
         },
         hostWaking,
