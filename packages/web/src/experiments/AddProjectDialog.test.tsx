@@ -127,6 +127,29 @@ function control(
   return found;
 }
 
+/** The dialog once it has inspected the repository `source` names, whose remote default is dev. */
+async function inspected(mode: 'url' | 'path', source: string): Promise<React.ReactElement | null> {
+  let tree = render();
+  if (mode === 'path') {
+    control(
+      tree,
+      el => el.type === 'button' && React.Children.toArray(el.props.children).includes('Local path')
+    ).onClick?.();
+    tree = render();
+  }
+  control(tree, el => el.type === 'input' && el.props.placeholder !== undefined).onChange?.({
+    target: { value: source },
+  });
+  render();
+  for (const effect of effects.splice(0)) {
+    const cleanup = effect();
+    if (cleanup) cleanups.push(cleanup);
+  }
+  for (const timer of timers.splice(0)) timer();
+  await Promise.resolve();
+  return render();
+}
+
 for (const [mode, edited] of [
   ['url', null],
   ['url', 'release'],
@@ -134,27 +157,8 @@ for (const [mode, edited] of [
   ['path', 'release'],
 ] as const) {
   test(`${mode}: displayed dev submits ${edited === 'release' ? 'an explicit choice' : 'null'} after editing ${String(edited)}`, async () => {
-    let tree = render();
-    if (mode === 'path') {
-      control(
-        tree,
-        el =>
-          el.type === 'button' && React.Children.toArray(el.props.children).includes('Local path')
-      ).onClick?.();
-      tree = render();
-    }
     const source = mode === 'url' ? 'https://example.com/repo' : '/repo';
-    control(tree, el => el.type === 'input' && el.props.placeholder !== undefined).onChange?.({
-      target: { value: source },
-    });
-    tree = render();
-    for (const effect of effects.splice(0)) {
-      const cleanup = effect();
-      if (cleanup) cleanups.push(cleanup);
-    }
-    for (const timer of timers.splice(0)) timer();
-    await Promise.resolve();
-    tree = render();
+    let tree = await inspected(mode, source);
     expect(renderToStaticMarkup(tree)).toContain('value="dev"');
     const branch = control(tree, el => el.props['aria-label'] === 'Base branch');
     if (edited !== null) {
@@ -297,20 +301,13 @@ test.each([
     registered: true,
     ...(message ? { baseBranchUnchecked: { kind: 'remote_unavailable', message } } : {}),
   });
-  let tree = render();
-  control(
-    tree,
-    el => el.type === 'button' && React.Children.toArray(el.props.children).includes('Local path')
-  ).onClick?.();
-  tree = render();
-  control(tree, el => el.type === 'input' && el.props.placeholder !== undefined).onChange?.({
-    target: { value: '/app' },
-  });
-  control(tree, el => el.props.type === 'checkbox').onChange?.({
-    target: { value: '', checked: true },
+  const tree = await inspected('path', '/app');
+  control(tree, el => el.props['aria-label'] === 'Base branch').onChange?.({
+    target: { value: 'release' },
   });
   control(render(), el => el.type === 'form').onSubmit?.({ preventDefault: noop });
   await new Promise(resolve => setTimeout(resolve, 0));
+  expect(addPath).toHaveBeenCalledWith('/app', 'release', false);
   expect(onAdded).toHaveBeenCalledWith(project);
   expect(onClose).toHaveBeenCalledTimes(closes);
   const after = render();
