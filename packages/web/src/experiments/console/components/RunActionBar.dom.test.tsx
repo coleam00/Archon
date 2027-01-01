@@ -696,6 +696,43 @@ test.each([
   }
 );
 
+test.each([
+  ['could be resumed', null, null],
+  ['cannot be resumed', 'max_iterations', { lines: ['nothing is left'], restartable: false }],
+] as const)(
+  'a failed run with nothing left to do that %s says so once and offers no Resume',
+  async (_, resume_refusal, refused_resume) => {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar
+          run={toDetailRun(
+            detailRun({
+              id: 'failed-run',
+              workflow_name: 'deliver',
+              codebase_id: 'project-1',
+              status: 'failed',
+              resume_refusal,
+              refused_resume: refused_resume && {
+                ...refused_resume,
+                lines: [...refused_resume.lines],
+              },
+              failure_closed: 'nothing is left',
+            })
+          )}
+        />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const { container } = mounted;
+    expect(container.textContent?.match(/nothing is left/gi)).toHaveLength(1);
+    expect([...container.querySelectorAll('button')].map(button => button.textContent)).toEqual([
+      'Abandon',
+      'Continue with note',
+      'Re-run',
+    ]);
+  }
+);
+
 test('a run paused at a provider limit keeps Resume while a restart of it is open', async () => {
   const limited = pausedRun({
     attention: {

@@ -29073,6 +29073,8 @@ export interface components {
           lines: string[];
           restartable: boolean;
         } | null;
+        /** @description The sentence that nothing is left to do for a failed run, by the rule that keeps its failure out of attention, for an operator to read; a resume would do finished work again. Null while something is left to do, and for a run that is not failed. The `lines` of `refused_resume` hold it too. */
+        failure_closed: string | null;
         usage: {
           totals: {
             usd: number | null;

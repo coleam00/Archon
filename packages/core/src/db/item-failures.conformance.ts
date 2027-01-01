@@ -15,7 +15,11 @@ import {
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
-import { readFailedRunWayOn, refusedResume } from '@archon/workflows/failed-run-way-on';
+import {
+  failureClosed,
+  readFailedRunWayOn,
+  refusedResume,
+} from '@archon/workflows/failed-run-way-on';
 import { failedRunWayOnLines } from '@archon/workflows/run-failed-text';
 import {
   CONTINUATION_METADATA_KEY,
@@ -110,7 +114,7 @@ export async function listed(harness: Harness, key: string, scope?: Scope): Prom
 }
 
 /** What failed run `runId` says when it is read on its own, and whether its page restarts it. */
-async function saidBy({ store }: Harness, runId: string) {
+export async function saidBy({ store }: Harness, runId: string) {
   const run = await store.getWorkflowRun(runId);
   if (run === null) throw new Error(`no run ${runId}`);
   const events = (await store.listEventsForRuns([runId], FAILED_RUN_EVENT_TYPES)).get(runId) ?? [];
@@ -118,6 +122,9 @@ async function saidBy({ store }: Harness, runId: string) {
   return {
     lines: wayOn === null ? [] : failedRunWayOnLines(runId, wayOn),
     restartable: refusedResume(runId, wayOn, { page: true })?.restartable,
+    way: wayOn?.on,
+    /** What the console's page says in place of Resume, null while it offers one. */
+    closed: failureClosed(wayOn),
   };
 }
 

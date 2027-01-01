@@ -564,8 +564,9 @@ const queuedRestart = {
 } as const;
 
 /** The failed run as a read answers it, without events: the page reads provider events from here too. */
-const repairedBy = (repair: DetailRun['repair'], metadata: DetailRun['metadata'] = {}): Response =>
-  Response.json({ run: detailRun({ status: 'failed', repair, metadata }), events: [] });
+const failedAs = (over: Partial<DetailRun>): Response =>
+  Response.json({ run: detailRun({ status: 'failed', ...over }), events: [] });
+const closed = 'nothing is left to do for this failure';
 
 test.each([
   [
@@ -595,7 +596,7 @@ test.each([
     await askedWith(
       path => {
         paths.push(path);
-        return repairedBy(repair);
+        return failedAs({ repair });
       },
       async () => {
         await click(root, 'Resume');
@@ -609,6 +610,26 @@ test.each([
     expect(actions(root)).toEqual(['Abandon']);
   }
 );
+
+test('Resume on a page read before the work was finished elsewhere starts nothing and says why', async () => {
+  const root = await page({ status: 'failed' }, []);
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+  const paths: string[] = [];
+  await askedWith(
+    path => {
+      paths.push(path);
+      return failedAs({ failure_closed: closed });
+    },
+    async () => {
+      await click(root, 'Resume');
+      await settle();
+    }
+  );
+  expect(paths).toContain('/api/workflows/runs/run-1');
+  expect(paths).not.toContain('/api/run/resume');
+  expect(root.textContent).toContain(`Not resumed: ${closed}`);
+  expect(actions(root)).toEqual(['Abandon']);
+});
 
 test('Resume starts nothing when the console cannot check what does its work again', async () => {
   const root = await page({ status: 'failed' }, []);
@@ -626,6 +647,34 @@ test('Resume starts nothing when the console cannot check what does its work aga
   expect(root.textContent).toContain('database is locked');
 });
 
+/** What the page shows of a failed run that `repair` repaired, once its own heartbeat reads `next`. */
+async function afterRepair(
+  repair: DetailRun['repair'],
+  next: Partial<DetailRun>
+): Promise<Awaited<ReturnType<typeof page>>> {
+  // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
+  const beats: (() => void)[] = [];
+  const original = globalThis.setInterval;
+  globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
+    if (ms === 30000) beats.push(handler);
+    return original(() => undefined, 2 ** 30);
+  }, original) as typeof setInterval;
+  try {
+    const root = await page({ status: 'failed', repair }, []);
+    expect(actions(root)).toEqual(['Abandon']);
+    await askedWith(
+      () => failedAs(next),
+      async () => {
+        await act(async () => beats.forEach(beat => beat()));
+        await settle();
+      }
+    );
+    return root;
+  } finally {
+    globalThis.setInterval = original;
+  }
+}
+
 test.each([
   [
     'its restart is cancelled',
@@ -633,34 +682,21 @@ test.each([
     { run_failed: true },
   ],
   ['a superseding run is cancelled', { by: 'run', runId: 'run-3' }, { run_failed: true }],
-  // The failure is the superseding run's from then on, so this run's own is closed.
+  // This run's own failure ended with that, and its work is still to do.
   ['a superseding run fails', { by: 'run', runId: 'run-3' }, { run_failed: false }],
 ] as const)(
   "a failed run's page offers Resume again by itself once %s",
   async (_case, repair, metadata) => {
-    // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
-    const beats: (() => void)[] = [];
-    const original = globalThis.setInterval;
-    globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
-      if (ms === 30000) beats.push(handler);
-      return original(() => undefined, 2 ** 30);
-    }, original) as typeof setInterval;
-    try {
-      const root = await page({ status: 'failed', repair }, []);
-      expect(actions(root)).toEqual(['Abandon']);
-      await askedWith(
-        () => repairedBy(null, metadata),
-        async () => {
-          await act(async () => beats.forEach(beat => beat()));
-          await settle();
-        }
-      );
-      expect(actions(root)).toEqual(['Resume', 'Abandon']);
-    } finally {
-      globalThis.setInterval = original;
-    }
+    expect(actions(await afterRepair(repair, { metadata }))).toEqual(['Resume', 'Abandon']);
   }
 );
+
+test("a failed run's page says by itself that nothing is left once a superseding run completes", async () => {
+  const root = await afterRepair({ by: 'run', runId: 'run-3' }, { failure_closed: closed });
+  expect(root.textContent).toContain(closed);
+  expect(root.textContent).not.toContain('run-3');
+  expect(actions(root)).toEqual(['Abandon']);
+});
 
 test('abandon asks nothing about a run whose page was left before the server answered', async () => {
   cacheRun({ id: 'run-2', status: 'failed' });

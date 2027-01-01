@@ -496,6 +496,14 @@ mock.module('@archon/core/db/run-repairs', () => ({
   ...realRunRepairs,
   runsUnderRepair: mockRunsUnderRepair,
 }));
+const realItemFailures = { ...(await import('@archon/core/db/item-failures')) };
+export const mockReadFailureCarrier = mock<(typeof realItemFailures)['readFailureCarrier']>(
+  async () => null
+);
+mock.module('@archon/core/db/item-failures', () => ({
+  ...realItemFailures,
+  readFailureCarrier: mockReadFailureCarrier,
+}));
 // The item read reads the install hold; no hold is set here.
 const realHolds = { ...(await import('@archon/core/db/holds')) };
 mock.module('@archon/core/db/holds', () => ({

@@ -13,7 +13,7 @@ import {
   type RunTimer,
 } from '@archon/workflows/schemas/item-role';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
-import { getDatabaseType, getDialect } from './connection';
+import { getDatabase, getDatabaseType, getDialect } from './connection';
 import { recordedText, stepRun } from './item-step';
 import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
@@ -219,6 +219,32 @@ export async function endFailuresAfter(
   const timer = readRunTimer(metadata);
   if (timer !== undefined)
     await endTimerFailures(query, timer, `${unendedNoItemFailure(runs)} AND ${outcomeKnown(runs)}`);
+}
+
+/**
+ * See `IStartAcceptanceStore.readFailureCarrier`. A completed run that was created after run
+ * `runId` did its work again, and decides: one that failed with an unknown outcome stays open then,
+ * so an open failure alone does not show that work is left. One created before it is work that
+ * run `runId` was itself doing again, and says nothing.
+ */
+export async function readFailureCarrier(runId: string): Promise<string | null> {
+  const query: Query = (sql, params) => getDatabase().query(sql, params);
+  const same = (await runsOfOneFailure(query, [runId])).get(runId) ?? [];
+  const others = [...same].filter(id => id !== runId);
+  if (others.length === 0) return null;
+  const tie = getDialect().rowOrderTieBreaker;
+  const params: unknown[] = [runId];
+  const { rows } = await query<{ id: string; status: string }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
+       JOIN remote_agent_workflow_runs f ON f.id = $1
+      WHERE r.id IN (${sqlInList(params, others)})
+        AND ((r.status = 'completed'
+            AND (r.started_at > f.started_at OR (r.started_at = f.started_at AND r.${tie} > f.${tie})))
+          OR (r.status = 'failed' AND r.parent_run_id IS NULL AND NOT (${failureEnded('r')})))
+      ORDER BY r.completed_at DESC, r.${tie} DESC`,
+    params
+  );
+  return rows.some(row => row.status === 'completed') ? null : (rows[0]?.id ?? null);
 }
 
 interface EndedRunRow {
