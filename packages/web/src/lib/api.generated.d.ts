@@ -3759,7 +3759,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its fire-only bindings with the command that starts each; and the watchers that run them */
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its attention rules with their last start and how many entries no start was told of yet; its fire-only bindings with the command that starts each; and the watchers that run them */
     get: {
       parameters: {
         query?: {
@@ -14308,7 +14308,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
-    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
+    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /** @enum {string} */
       kind: 'no_waker';
@@ -14371,7 +14371,7 @@ export interface components {
       lastPass: string | null;
       wakeWith: string[];
     };
-    /** @description Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
+    /** @description Trigger files with `on`, `clock` or `attention` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
     AttentionQueueUnreadTriggerFilesItem: {
       /** @enum {string} */
       kind: 'unread_trigger_files';
@@ -16562,6 +16562,29 @@ export interface components {
             startId: string | null;
             receiptId: string | null;
           };
+        }[];
+        attention: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+            digest?: string;
+            applied?: boolean;
+            byHand?: boolean;
+          } | null;
+          minIntervalSeconds: number;
+          last: {
+            recordedAt: string;
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
+            receiptId: string;
+          } | null;
+          waiting: number;
         }[];
         fires: {
           bindingId: string;
@@ -30150,6 +30173,11 @@ export interface components {
             errors: string[];
           };
           observe?: {
+            at: string;
+            ok: boolean;
+            errors: string[];
+          };
+          attention?: {
             at: string;
             ok: boolean;
             errors: string[];

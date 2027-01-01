@@ -18,6 +18,7 @@ A rule says "when X happens, start this workflow on this item". Rules are JSON f
 | A run that ended, answers to a run's questions, or a command | `~/.archon/triggers/` | `archon trigger add <file>` |
 | A GitHub event or a signed webhook | `~/.archon/events/` | `archon event add <file>`, see [event sources](/guides/event-sources/) |
 | A [time of day](#at-a-time-of-day) | `~/.archon/triggers/`, with a `clock` | `archon trigger add <file>` |
+| [Something that needs someone](#when-something-needs-someone) | `~/.archon/triggers/`, with an `attention` | `archon trigger add <file>` |
 | A timer | Any trigger file with a `schedule` | `archon trigger schedule install --config <file>` |
 
 ## Register a pack's rules
@@ -121,9 +122,38 @@ archon event list                         # the next and the last time of every 
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
 - A time that has not started after five minutes is in `archon workflow attention` as `overdue_clock`. While the machine is off, nobody is told.
 
+### When something needs someone
+
+To start an agent when a project has something new in `archon workflow attention`, replace `schedule` with `attention`:
+
+```json
+"attention": { "minIntervalSeconds": 3600, "input": "changes" }
+```
+
+Register it like a `clock` rule. `archon event list` shows its last start and how many entries came since.
+
+**The gap is what the rule costs and how late it is.** `minIntervalSeconds` is the shortest time from one start to the next, and has no default. At `3600` it starts at most 24 runs a day, and a change can wait an hour, or longer while its run goes on.
+
+`input` is optional. It names the declared input that gets what changed:
+
+```json
+[{ "kind": "ask", "ref": "3dfa5f8d-...:6cf3b2be-...", "project": "acme/widgets", "item": "issue-42" }]
+```
+
+`item` can be null. The workflow reads the rest with `archon workflow attention --ref <ref>`.
+
+- **One start takes everything new that is still open.** A refused start's changes are in the next one, unless you retry or withdraw it.
+- **A new or changed rule starts with what opens from then on.** An entry without a time, such as a lost owner, counts as open before.
+- **An entry counts again when it opens again** or gets a new date, as when its timer fails again.
+- **The rule does not wake itself** for what its own runs need. A run that one of them fires is not its own, so two rules can start each other, once per gap.
+- Entries about the whole install, such as `no_waker`, never count.
+- A start whose process died holds the rule until someone acts.
+- Its waker reads the attention list whenever attention moves.
+- It needs the database store, and `launch.cwd` must be a registered project.
+
 ### Rules without a timer
 
-Leave out `schedule` and `clock`, and the rule starts only when something fires it. Such a rule can take its item from an input. With this beside `binding`, a fire with `--input number=42` runs on item `issue-42`:
+Leave out `schedule`, `clock` and `attention`, and the rule starts only when something fires it. Such a rule can take its item from an input. With this beside `binding`, a fire with `--input number=42` runs on item `issue-42`:
 
 ```json
 "item": { "field": "number", "prefix": "issue-" }
@@ -179,7 +209,7 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` does not check what the file says, except a `clock`. `trigger check` does: it finds a missing workflow, an input that is not declared, a `runAsUserId` that this install does not know, and a file that does not read. It also lists the outcomes that no rule follows.
+- `trigger add` does not check what the file says, except a `clock` or an `attention`. `trigger check` does: it finds a missing workflow, an input that is not declared, a `runAsUserId` that this install does not know, and a file that does not read. It also lists the outcomes that no rule follows.
 - A clean check does not prove that a start will be accepted. It does not test the forge access that a pack requires, for example, nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing that it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.

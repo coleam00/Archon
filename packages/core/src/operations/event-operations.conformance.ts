@@ -38,6 +38,7 @@ export function eventConformance(host: ConformanceHost): void {
       await rm(events(), { recursive: true, force: true });
       await rm(join(triggers(), 'by-hand.json'), { force: true });
       await rm(join(triggers(), 'daily.json'), { force: true });
+      await rm(join(triggers(), 'look.json'), { force: true });
     });
 
     test('lists each binding under its project with what starts it, and names what does not load', async () => {
@@ -91,6 +92,13 @@ export function eventConformance(host: ConformanceHost): void {
         cwd: host.home,
       });
 
+      const look = await placeClockFile(host.home, {
+        runAsUserId: 'operator',
+        name: 'look',
+        cwd: host.home,
+        attention: { minIntervalSeconds: 3600 },
+      });
+
       const outcome = await host.call('eventList', {});
       if (!outcome.ok) throw new Error(JSON.stringify(outcome.refusal));
       const read = outcome.result as EventsRead;
@@ -139,7 +147,22 @@ export function eventConformance(host: ConformanceHost): void {
           },
         },
       ]);
-      expect(own?.fires.map(({ bindingId }) => bindingId)).not.toContain('daily');
+      // So does an attention rule, with its gap, before any process has looked at it.
+      expect(own?.attention).toEqual([
+        {
+          bindingId: 'look',
+          file: look,
+          workflow: 'weekly',
+          cwd: host.home,
+          pack: null,
+          minIntervalSeconds: 3600,
+          last: null,
+          waiting: 0,
+        },
+      ]);
+      const fired = own?.fires.map(({ bindingId }) => bindingId);
+      expect(fired).not.toContain('daily');
+      expect(fired).not.toContain('look');
       const unplaced = read.projects.find(({ project }) => project === null)?.events ?? [];
       const listed = new Map(unplaced.map(event => [event.bindingId, event]));
       expect(listed.get('quiet')).toMatchObject({

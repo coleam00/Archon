@@ -2,6 +2,7 @@
 import type { eventOperationEntries } from '@archon/core/operations/event-operations';
 import type {
   EventsRead,
+  ListedAttentionRule,
   ListedClockRule,
   ListedEventBinding,
 } from '@archon/core/workflows/events-read';
@@ -70,6 +71,20 @@ const clockLines = ({ bindingId, workflow, timeZone, next, last, file }: ListedC
   `    file: ${file}`,
 ];
 
+const attentionLines = ({
+  bindingId,
+  workflow,
+  minIntervalSeconds,
+  last,
+  waiting,
+  file,
+}: ListedAttentionRule) => [
+  `  ${bindingId} starts ${workflow} when something new needs someone, at most once every ${String(minIntervalSeconds)}s:`,
+  `    ${last === null ? 'not started yet' : `last start recorded ${last.recordedAt} (${inspectStartCommand(last)})`}`,
+  `    ${String(waiting)} open ${waiting === 1 ? 'entry' : 'entries'} no start was told of yet`,
+  `    file: ${file}`,
+];
+
 /** Lines under their heading, or nothing. */
 const headed = (heading: string, lines: readonly string[]): string[] =>
   lines.length === 0 ? [] : [heading, ...lines];
@@ -95,10 +110,11 @@ export function eventsText(read: EventsRead): string {
               `  ${sourceInstanceId}: ${module}, ${everySeconds === null ? 'does not observe' : `polled every ${String(everySeconds)}s`}${loaded ? '' : ', does not load as it is'} (${file})`
           )
         )),
-    ...projects.flatMap(({ project, events, clocks, fires }) => [
+    ...projects.flatMap(({ project, events, clocks, attention, fires }) => [
       ...headed(`${project?.name ?? 'No registered project'}:`, [
         ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),
         ...clocks.flatMap(clockLines),
+        ...attention.flatMap(attentionLines),
         ...fires.flatMap(({ bindingId, workflow, command }) => [
           `  ${bindingId} starts ${workflow} when fired:`,
           `    ${command}`,

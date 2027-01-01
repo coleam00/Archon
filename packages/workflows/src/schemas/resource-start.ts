@@ -10,7 +10,7 @@ import {
   runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
-import { clockTriggerSchema, refineClock } from './clock-trigger';
+import { refineWatched, watchedTriggerShape } from './watched-trigger';
 import { itemLinkKindSchema } from './item-link';
 import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
@@ -75,8 +75,8 @@ export function readResourceStartReceiptId(
 export const RUN_SOURCE_ACTOR = 'archon-run';
 
 /**
- * `sourceActor.source` of a receipt a timer's tick or a rule's clock time caused: `id` is the binding id. A
- * binary from before it reads such a start as any other receipt's.
+ * `sourceActor.source` of a receipt a timer, a clock rule or an attention rule caused: `id` is the
+ * binding id. A binary from before it reads such a start as any other receipt's.
  */
 export const TIMER_SOURCE_ACTOR = 'archon-timer';
 
@@ -129,8 +129,8 @@ export function formOfSource(source: string | undefined): OnKind | undefined {
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, an operator's restart or start, a timer's tick, or
- * another source (a webhook, an operator's fire).
+ * run left settling, a node that fired, an operator's restart or start, a timer, clock or
+ * attention rule, or another source (a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -141,7 +141,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
-  /** A tick, or a clock time, of the rule `sourceInstanceId` and the start's binding name together. */
+  /** The timer, clock or attention rule `sourceInstanceId` and the start's binding name together. */
   z.object({ kind: z.literal('timer'), receiptId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
@@ -763,7 +763,7 @@ const triggerConfigShape = {
     .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
     .strict()
     .optional(),
-  clock: clockTriggerSchema.optional(),
+  ...watchedTriggerShape,
   on: onSchema
     .refine(on => ON_KINDS.filter(kind => on[kind] !== undefined).length === 1, {
       message: 'on has exactly one of runEnded, runFailed or asksSettled',
@@ -784,10 +784,10 @@ export function unknownTriggerKeys(value: unknown): string[] {
 
 /**
  * A trigger file: the binding, and what starts it. `schedule` fires it on an interval, `clock` at
- * times of day, and `on` when a run ends (`runEnded`), fails or has its asks settled: at most one of
- * the three. With none it is fire-only, and nothing but `trigger fire` starts it. One that is present
- * must be complete, so a half-written one is never fire-only. Unknown top-level keys are dropped
- * (`unknownTriggerKeys`); everything inside `binding`, `schedule`, `clock` and `on` stays strict,
+ * times of day, `attention` when something new needs someone, `on` when a run ends (`runEnded`),
+ * fails or has its asks settled: at most one. With none it is fire-only: only `trigger fire` starts
+ * it. One that is present must be complete, so a half-written one is never fire-only. Unknown
+ * top-level keys are dropped (`unknownTriggerKeys`); everything inside a known one stays strict,
  * because a key there may change what a start does.
  *
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`, beside `binding`
@@ -810,7 +810,7 @@ export const triggerConfigSchema = z
     path: ['item'],
   })
   .superRefine(refineOrder)
-  .superRefine(refineClock)
+  .superRefine(refineWatched)
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],

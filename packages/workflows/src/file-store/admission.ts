@@ -283,6 +283,14 @@ export function createFileAdmissionStore(
     acceptStartReceiptIfUnmoved: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    // Nor what an attention rule was told, so no such rule starts anything here.
+    readAttentionRule: async () => null,
+    saveAttentionRule: async () => {
+      throw new FileStoreUnsupportedError('attention rules');
+    },
+    acceptAttentionStart: async () => {
+      throw new FileStoreUnsupportedError('attention rules');
+    },
     // Nor start limits, so no start is refused at one for an operator to grant past.
     acceptGrantedRetry: async () => {
       throw new FileStoreUnsupportedError('start grant');

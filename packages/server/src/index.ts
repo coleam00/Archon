@@ -69,7 +69,7 @@ import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reade
 import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
-import { clockStarts } from './services/clock-starts';
+import { type RuleStarts, ruleStarts } from './services/rule-starts';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
@@ -322,15 +322,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits();
       resourceStarts.readPullRequests();
-      resourceStarts.startClockTimes();
+      resourceStarts.rules.tick();
       void searchLeftoversIfDue(wakeHost.deps.store);
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
-  const { eventWatcher } = resourceStarts;
-  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher }));
+  const { eventWatcher, rules } = resourceStarts;
+  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher, rules }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
@@ -589,7 +589,8 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   observeWaits: () => void;
   /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
   readPullRequests: () => void;
-  startClockTimes: () => void;
+  /** Starts the clock and attention rules. */
+  rules: RuleStarts;
   eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -656,7 +657,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
     drain: host.drain,
     observeWaits,
     readPullRequests,
-    startClockTimes: clockStarts(workflowHost, serverDrainedHosts(triggerHost), requestDrain),
+    rules: await ruleStarts(workflowHost, serverDrainedHosts(triggerHost), requestDrain),
     eventWatcher,
   };
 }
@@ -689,6 +690,7 @@ interface ServerServices {
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
   eventWatcher: EventWatcherRecorder;
+  rules: RuleStarts;
 }
 
 /** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
@@ -728,8 +730,10 @@ async function stopServices({
   chat,
   tracker,
   eventWatcher,
+  rules,
 }: ServerServices): Promise<void> {
   await eventWatcher.stop();
+  await rules.stop();
   try {
     await tracker?.stop();
   } catch (error) {

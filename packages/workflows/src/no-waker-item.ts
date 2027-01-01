@@ -58,10 +58,10 @@ export interface NoWakerSource {
   due(now: Date): Promise<WorkflowRun[]>;
   /**
    * Whether a process that watches events runs now. It reads the event rules, starts the
-   * clock rules' times and drains the waiting starts without being a waker, as a server started with `--no-wake` does.
+   * clock and attention rules and drains the waiting starts without being a waker, as a server started with `--no-wake` does.
    */
   eventsWatched(now: Date): Promise<boolean>;
-  /** The event rules a watcher would read, and the clock rules it would start. Read only once none runs, as `starts` is. */
+  /** The event rules a watcher would read, and the clock and attention rules it would start. Read only once none runs, as `starts` is. */
   rules(): Promise<NoWakerQueueItem['rules']>;
   /** The starts that wait for a drain nothing running makes. */
   starts(): Promise<NoWakerQueueItem['starts']>;
@@ -76,8 +76,8 @@ export interface NoWakerSource {
 export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
- * The due continuations no waker resumes, the event and clock rules nothing runs and the starts nothing
- * drains, as the install's one queue item, for `AttentionQueueSource.itemsWithoutRun`; none when
+ * The due continuations no waker resumes, the event, clock and attention rules nothing runs and the starts
+ * nothing drains, as the install's one queue item, for `AttentionQueueSource.itemsWithoutRun`; none when
  * all three are empty. Due is every continuation a wake pass would take, by the pass's own rule
  * (`NoWakerSource.due`), so the two cannot disagree. Everything is read only once no waker
  * passes. Once a waker passes, or none of it waits any more, the next read lists nothing.
@@ -141,8 +141,8 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       item.rules.map(
         ({ sourceInstanceId, bindingId }) => `${bindingId}  (source ${sourceInstanceId})`
       ),
-      'event or clock rule starts nothing, because no waker runs on this install',
-      'event or clock rules start nothing, because no waker runs on this install'
+      'event, clock or attention rule starts nothing, because no waker runs on this install',
+      'event, clock or attention rules start nothing, because no waker runs on this install'
     ),
     ...listedUnder(
       item.starts.map(start => {

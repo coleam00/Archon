@@ -11,6 +11,7 @@ import {
   startedWorkflowInputProblems,
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
+import { unregisteredCheckout } from '@archon/core/workflows/attention-rules';
 import { fireConfig } from '@archon/core/workflows/fire-binding';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
 import { readTriggerJson } from '@archon/core/workflows/trigger-files';
@@ -33,6 +34,7 @@ export interface CheckedFireBinding {
   cwd: string | null;
   schedule: TriggerConfig['schedule'] | null;
   clock: TriggerConfig['clock'] | null;
+  attention: TriggerConfig['attention'] | null;
   /**
    * The definition file of the installed job that fires this file, or null when none does. A job
    * that fires a file without `schedule` is named in an entry of its own, not in the file's.
@@ -69,7 +71,7 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
 /**
  * The files without `on` in the triggers directory, but those of `unread`, which `trigger check`
  * lists by themselves: a file that does not parse or cannot be opened, which may be of any form,
- * and one with `clock` that does not read.
+ * and one with `clock` or `attention` that does not read.
  */
 async function readDirectoryBindings(unread: ReadonlySet<string>): Promise<FireBindingFile[]> {
   return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) =>
@@ -123,7 +125,7 @@ function leftoverTimer(
   file: string,
   config: TriggerConfig
 ): FireBindingFile {
-  const form = config.clock ? 'clock' : config.on ? 'on' : undefined;
+  const form = (['clock', 'attention', 'on'] as const).find(key => config[key] !== undefined);
   return {
     file,
     timer: job.definition,
@@ -170,11 +172,15 @@ async function readFireBindingFiles(
 async function fireBindingCheck(
   deps: BindingDefinitionsDeps,
   file: OnBindingFile,
-  supplied: SuppliedAtStart
+  config: TriggerConfig
 ): Promise<BindingCheck> {
   const { launch } = file.binding;
   const missing = await missingCheckout(file, deps.isKnownUser);
   if (missing !== null) return missing;
+  if (config.attention !== undefined && (await deps.projectOf(launch.cwd)) === null) {
+    const { problem, fix } = unregisteredCheckout(launch.cwd);
+    return { problems: [problem], fix };
+  }
   // The definitions a start would read, as the run-ended and asks-settled checks judge them.
   const read = await discoverBindingWorkflows(file, deps);
   if ('refused' in read) return read.refused;
@@ -182,22 +188,23 @@ async function fireBindingCheck(
     problems: startedWorkflowInputProblems(
       selectStartedWorkflow(launch, read.discovered),
       launch.inputs,
-      supplied
+      suppliedAtStart(config)
     ),
   };
 }
 
 /** What a start of `config` brings beside its own inputs. */
-function suppliedAtStart({ clock, schedule }: TriggerConfig): SuppliedAtStart {
-  if (clock !== undefined) return { mapped: clock.input === undefined ? [] : [clock.input] };
+function suppliedAtStart({ clock, attention, schedule }: TriggerConfig): SuppliedAtStart {
+  const watched = clock ?? attention;
+  if (watched !== undefined) return { mapped: watched.input === undefined ? [] : [watched.input] };
   return schedule !== undefined ? { mapped: [] } : 'at-fire';
 }
 
 /**
  * Every binding without `on`, checked as a start of it would be. A timer's job runs
  * `trigger fire` alone, with no `--inputs`, so a file with `schedule` must supply every
- * required input itself, and so must one with `clock`, but for the input that receives the
- * scheduled time; a fire-only file may leave one to `--inputs`.
+ * required input itself, and so must one with `clock` or `attention`, but for the input
+ * that receives the scheduled time or the changes; a fire-only file may leave one to `--inputs`.
  * `readable` is each binding that could be read, for the reports that read what it starts.
  */
 export async function checkFireBindings(
@@ -218,6 +225,7 @@ export async function checkFireBindings(
       cwd: config?.binding.launch.cwd ?? null,
       schedule: config?.schedule ?? null,
       clock: config?.clock ?? null,
+      attention: config?.attention ?? null,
       timer: entry.timer,
     };
     const fixed = ({ problems, fix = entry.fix }: BindingCheck): BindingCheck =>
@@ -231,7 +239,7 @@ export async function checkFireBindings(
     readable.push(file);
     checked.push({
       ...listed,
-      ...fixed(await fireBindingCheck(deps, file, suppliedAtStart(entry.config))),
+      ...fixed(await fireBindingCheck(deps, file, entry.config)),
     });
   }
   return { checked, readable };

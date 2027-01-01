@@ -1,4 +1,7 @@
-/** The server's tick starts the clock times of the hosts it drains, and leaves the others owed. */
+/**
+ * The server's tick starts the clock times of the hosts it drains, and leaves the others owed. Its
+ * attention loop ends with it.
+ */
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +9,7 @@ import { join } from 'node:path';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
 import { minutesPastEight, placeClockFile } from '@archon/core/workflows/clock-rules.test-fixture';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { clockStarts } from './clock-starts';
+import { ruleStarts } from './rule-starts';
 
 const track = trackTempRoots();
 const saved = process.env.ARCHON_HOME;
@@ -28,7 +31,7 @@ test('ticks start a due time once and ask for a drain; a rule on another host wa
 
   const drains = Promise.withResolvers<void>();
   let asked = 0;
-  const tick = clockStarts(host, ['server'], () => {
+  const { tick, stop } = await ruleStarts(host, ['server'], () => {
     asked += 1;
     drains.resolve();
   });
@@ -39,4 +42,5 @@ test('ticks start a due time once and ask for a drain; a rule on another host wa
   const receipts = await host.deps.store.listStartReceipts(10);
   expect(receipts.map(({ sourceInstanceId }) => sourceInstanceId)).toEqual(['report']);
   expect(asked).toBe(1);
+  await stop();
 });

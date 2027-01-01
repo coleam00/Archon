@@ -645,8 +645,8 @@ const noWakerItemSchema = z
     ),
     /**
      * Every event binding a watcher would read (one without a fault, of a source with
-     * `observe`) and every trigger file with `clock` that reads. Empty while a process that
-     * watches events runs, such as `archon serve --no-wake`.
+     * `observe`) and every trigger file with `clock` or `attention` that reads. Empty while a
+     * process that watches events runs, such as `archon serve --no-wake`.
      */
     rules: z.array(
       z.object({ sourceInstanceId: z.string(), bindingId: z.string(), file: z.string() })
@@ -667,7 +667,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Work only a waker moves, while none runs on this install: `continuations` that are due, event and clock `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z
@@ -675,9 +675,8 @@ const unreadTriggerFilesItemSchema = z
     kind: z.literal('unread_trigger_files'),
     ...itemBase,
     /**
-     * Every trigger file with `on` or `clock` in `ARCHON_HOME/triggers` that does not read, or the
-     * directory itself when it cannot be listed: the file, why, and the command that fixes
-     * it. Each refuses only the starts it would make; a run whose end it may bind records it
+     * Every trigger file with `on`, `clock` or `attention` in `ARCHON_HOME/triggers` that does
+     * not read, or the directory itself when it cannot be listed: the file, why, and its fix. Each refuses only the starts it would make; a run whose end it may bind records it
      * on its stop (`handOffIncomplete`).
      */
     files: z.array(triggerFileReportSchema).min(1),
@@ -685,7 +684,7 @@ const unreadTriggerFilesItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadTriggerFilesItem',
     description:
-      'Trigger files with `on` or `clock` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
+      'Trigger files with `on`, `clock` or `attention` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
   });
 
 const overdueClockItemSchema = z

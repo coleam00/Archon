@@ -36,6 +36,7 @@ import { describeSqlItemAskStartConformance } from './item-ask-starts.conformanc
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
 import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
+import { describeSqlAttentionRuleConformance } from './attention-rules.conformance';
 import { describeSqlClockRuleConformance } from './clock-rules.conformance';
 import { describeSqlAttentionSequenceConformance } from './attention-sequence.conformance';
 import {
@@ -636,6 +637,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlAttentionClaimConformance(makeHarness);
   describeSqlAttentionObserverConformance(makeHarness);
   describeSqlClockRuleConformance(makeHarness);
+  describeSqlAttentionRuleConformance(makeHarness);
   describeSqlAttentionSequenceConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);

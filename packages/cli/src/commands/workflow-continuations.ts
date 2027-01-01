@@ -32,18 +32,17 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
-import { loadedEngine, movedEngine, reportEngineChanged } from './wake-engine';
+import { type WakeControl, wakeControl } from './wake-control';
+import { loadedEngine } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
   lastPassRecorder,
   recordWakeStartFailure,
-  wakeJobChange,
-  inputChange,
   watchedInputs,
-  type WatchedInput,
   type FollowedWakeJob,
 } from './wake-job';
+import { attentionLoop } from './wake-attention';
 import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
@@ -456,98 +455,6 @@ async function reportOwedDrain(
     console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
 }
 
-/** What the two loops of one `wake` share: whether it is stopping, and a sleep stop ends. */
-interface WakeControl {
-  stopped(): boolean;
-  sleep(ms: number): Promise<void>;
-  /**
-   * Whether the installed engine changed since the watch loaded it. Either loop checks it
-   * before each pass; the first to see a change reports it once and stops both, so no pass
-   * of either starts on old code.
-   */
-  engineMoved(): Promise<boolean>;
-  /** Whether `engineMoved` has seen a change, without checking again. */
-  moved(): boolean;
-  /**
-   * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
-   * or an env file or plugin it loaded changed; reported and stopped as above. The
-   * job starts a new watcher on its interval, which loads them again. A watch that
-   * follows no job is not restarted by anything, so it does not stop on such a change: it
-   * warns once per change, naming the path, and keeps what it loaded.
-   */
-  watchedChanged(): Promise<boolean>;
-}
-
-/** A stop flag for both loops, sleeps that a stop ends at once, and the engine check. */
-function wakeControl(
-  loaded: string | undefined,
-  job: FollowedWakeJob | undefined,
-  inputs: WatchedInput[],
-  json: boolean
-): { control: WakeControl; stop: () => void } {
-  let stopped = false;
-  let moved = false;
-  let changed = false;
-  const sleeps = new Set<() => void>();
-  const stop = (): void => {
-    stopped = true;
-    for (const done of [...sleeps]) done();
-  };
-  return {
-    control: {
-      engineMoved: async () => {
-        if (moved) return true;
-        const change = movedEngine(loaded);
-        if (loaded === undefined || change === undefined) return false;
-        moved = true;
-        stop();
-        await reportEngineChanged(loaded, change.current, job, json);
-        return true;
-      },
-      moved: () => moved,
-      watchedChanged: async () => {
-        if (changed) return true;
-        const input = inputChange(inputs);
-        const change = job && wakeJobChange(job, input);
-        if (change) {
-          changed = true;
-          stop();
-          if (json) await writeNdjsonLine({ ok: true, action: 'wake', ...change });
-          else console.log(`wake: ${change.stop} (${change.path}), stopping`);
-          return true;
-        }
-        if (input === undefined) return false;
-        // No job follows this watch to restart it. The changed input becomes the baseline
-        // before any await, so the two loops, which both check, warn once for this change, and
-        // its next change warns again.
-        inputs[inputs.findIndex(entry => entry.path === input.path)] = input;
-        if (json) {
-          const { stop: warning, path } = input;
-          await writeNdjsonLine({ ok: true, action: 'wake', warning, path });
-        } else
-          console.log(
-            input.stop === 'env_changed'
-              ? `wake: env changed (${input.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
-              : `wake: plugins changed (${input.path}); this watch keeps the ones it loaded at start, restart it to load the new ones`
-          );
-        return false;
-      },
-      stopped: () => stopped,
-      sleep: ms =>
-        new Promise<void>(resolve => {
-          const done = (): void => {
-            clearTimeout(timer);
-            sleeps.delete(done);
-            resolve();
-          };
-          const timer = setTimeout(done, ms);
-          sleeps.add(done);
-        }),
-    },
-    stop,
-  };
-}
-
 /** How often a watch makes an observation pass, and how often between them it asks for one. */
 const OBSERVE_PASS_SECONDS = 5;
 
@@ -726,10 +633,17 @@ async function wake(
   process.on('SIGTERM', stop);
   let ok = true;
   let observedOk = true;
+  let attentionOk = true;
   let retainedOk = true;
   const retaining =
     values.watch === true ? (await startRetentionLoop(host, json, control, record)).done : true;
   const observing = observeLoop(host, observation, values.watch === true, json, control, record);
+  const attending = attentionLoop(observation, observing, values.watch === true, json, {
+    control,
+    record,
+    drain: (owed, errors) =>
+      observation ? drainOwed(host, observation, owed, json, errors) : Promise.resolve(true),
+  });
   // The passes whose resumed runs have not all settled. The next pass does not wait for them: a
   // run that takes twenty minutes must not hold up one that waits for another resource.
   const unfinished = new Set<Promise<void>>();
@@ -758,16 +672,24 @@ async function wake(
       await control.sleep(WAKE_PASS_INTERVAL_MS);
     } while (!control.stopped() && failure === undefined);
   } finally {
-    // The observation loop ends with this one, after the pass it is in.
+    // The observation loop ends with this one, after the pass it is in. The one look of a one-shot
+    // wake is not stopped: it waits for that pass.
+    if (values.watch !== true) await attending;
     stop();
     await Promise.all(unfinished);
     observedOk = await observing;
+    attentionOk = await attending;
     retainedOk = await retaining;
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
   if (failure !== undefined) throw failure.error;
-  return wakeExitCode(values.watch === true, control.moved(), [ok, observedOk, retainedOk]);
+  return wakeExitCode(values.watch === true, control.moved(), [
+    ok,
+    observedOk,
+    attentionOk,
+    retainedOk,
+  ]);
 }
 
 /**

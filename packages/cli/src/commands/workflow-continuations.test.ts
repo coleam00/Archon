@@ -1430,11 +1430,19 @@ function observation(receipts: string[]) {
   };
   const stop = mock(async () => undefined);
   const readPullRequests = mock(async () => ({ merged: false, errors: [] }));
-  const startClockTimes = mock<WakeObservation['startClockTimes']>(async () => ({
-    started: [],
-    failures: [],
-    news: [],
-  }));
+  const nothing = { started: [], failures: [], news: [] };
+  const tick = mock<WakeObservation['rules']['tick']>(async () => nothing);
+  const look = mock<WakeObservation['rules']['attention']['look']>(async () => nothing);
+  // No look is due until the wake stops, as with no attention rule.
+  const due = mock<WakeObservation['rules']['attention']['due']>(
+    until =>
+      new Promise(resolve => {
+        if (until.aborted) resolve();
+        else until.addEventListener('abort', () => resolve(), { once: true });
+      })
+  );
+  const endAttention = mock(async () => undefined);
+  const attention = { follow: () => undefined, due, look, stop: endAttention };
   return {
     dispatch,
     pass,
@@ -1444,7 +1452,8 @@ function observation(receipts: string[]) {
     set,
     observing: sources,
     stop,
-    startClockTimes,
+    tick,
+    attention,
     value: {
       observer: { observing: sources, pass, rung },
       events: { current: set },
@@ -1452,7 +1461,7 @@ function observation(receipts: string[]) {
       stop,
       dispatch,
       readPullRequests,
-      startClockTimes,
+      rules: { tick, attention },
     },
   };
 }
@@ -1515,7 +1524,7 @@ test('a wake starts the clock times that came on their hosts, and fails on one i
     hostId: 'build-host',
   };
   const failure = { file: '/t/broken.json', error: 'did not start: unknown user' };
-  observed.startClockTimes.mockImplementation(async () => ({
+  observed.tick.mockImplementation(async () => ({
     started: [start],
     failures: [failure],
     news: [failure],
@@ -1526,6 +1535,54 @@ test('a wake starts the clock times that came on their hosts, and fails on one i
   expect(output).toContainEqual({ ok: true, action: 'observe', clock: [start] });
   expect(output).toContainEqual({ ok: false, action: 'observe', ...failure });
   expect(observedDrains()).toEqual(['build-host']);
+});
+
+const attentionStart = {
+  bindingId: 'look-after-it',
+  changes: 2,
+  startId: 'told',
+  receiptId: 'told-receipt',
+  hostId: 'build-host',
+};
+
+test('a one-shot wake looks at the attention rules once, after it read them, and drains what they start', async () => {
+  const observed = observation([]);
+  const calls: string[] = [];
+  observed.tick.mockImplementation(async () => {
+    calls.push('read');
+    return { started: [], failures: [], news: [] };
+  });
+  observed.attention.look.mockImplementation(async () => {
+    calls.push('look');
+    return { started: [attentionStart], failures: [], news: [] };
+  });
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(0);
+  expect(calls).toEqual(['read', 'look']);
+  expect(output).toContainEqual({ ok: true, action: 'observe', attention: [attentionStart] });
+  expect(observedDrains()).toEqual(['build-host']);
+  expect(observed.attention.stop).toHaveBeenCalledTimes(1);
+});
+
+test('a watch looks when a look is due, between its passes, and ends the subscription as it stops', async () => {
+  const observed = observation([]);
+  observed.attention.due.mockImplementationOnce(async () => undefined);
+  observed.attention.look.mockImplementation(async () => {
+    process.emit('SIGTERM');
+    return { started: [attentionStart], failures: [], news: [] };
+  });
+  expect(
+    await workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      async () => observed.value
+    )
+  ).toBe(0);
+  expect(observed.attention.look).toHaveBeenCalledTimes(1);
+  expect(observedDrains()).toEqual(['build-host']);
+  expect(observed.attention.stop).toHaveBeenCalledTimes(1);
 });
 
 test('a one-shot wake names the run its observation started as text, and exits 0', async () => {

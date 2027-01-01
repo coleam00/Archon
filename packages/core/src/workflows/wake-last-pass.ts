@@ -59,6 +59,8 @@ export const wakeLastPassSchema = z.object({
   parts: z.object({
     wake: partSchema.optional(),
     observe: partSchema.optional(),
+    /** The latest look at the attention rules. Absent while the watch has followed none. */
+    attention: partSchema.optional(),
     /** The run-file retention pass the watch runs every cleanup interval. */
     retention: retentionPartSchema.optional(),
   }),

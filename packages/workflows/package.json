@@ -42,6 +42,7 @@
     "./attention-queue": "./src/attention-queue.ts",
     "./stalled-streams": "./src/stalled-streams.ts",
     "./attention-query": "./src/attention-query.ts",
+    "./work-behind-item": "./src/work-behind-item.ts",
     "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",
     "./attention-brief": "./src/attention-brief.ts",

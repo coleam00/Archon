@@ -64,23 +64,6 @@ export const clockTriggerSchema = z
   .strict();
 export type ClockTrigger = z.infer<typeof clockTriggerSchema>;
 
-/** A clock time is about no run and no item, so `clock` stands with nothing that needs one. */
-export function refineClock(
-  config: Partial<Record<'clock' | 'schedule' | 'on' | 'item' | 'order', unknown>>,
-  context: z.RefinementCtx
-): void {
-  if (config.clock === undefined) return;
-  const refusals = {
-    schedule: 'A trigger has either a clock or a schedule, not both',
-    on: 'A trigger has either a clock or on, not both',
-    item: 'A clock binding maps no item: a time is about no item',
-    order: 'A clock binding takes no orders: the clock starts it',
-  } as const;
-  for (const key of ['schedule', 'on', 'item', 'order'] as const)
-    if (config[key] !== undefined)
-      context.addIssue({ code: 'custom', message: refusals[key], path: [key] });
-}
-
 /**
  * A clock rule whose last time passed more than five minutes ago and has no start, as attention
  * lists it. `scheduledFor` is that time on the clock of `timeZone`, with its offset. A time from

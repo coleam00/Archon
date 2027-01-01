@@ -1,11 +1,13 @@
 /** What a wake observes, and what it says of the event set it runs as that set changes. */
 import type { EventSet } from '@archon/core/workflows/event-set';
 import type { AwaitedPullRequestPass } from '@archon/core/workflows/awaited-pull-requests';
-import type { clockPass } from '@archon/core/workflows/clock-pass';
+import type { RulePass } from '@archon/core/workflows/clock-pass';
+import type { WatchedRules } from '@archon/core/workflows/watched-rules';
 import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { RecordedStart } from '@archon/workflows/recorded-starts';
 import { startText } from '@archon/workflows/start-commands';
 import { writeNdjsonLine } from '../utils/stdout';
 
@@ -23,8 +25,8 @@ export interface WakeObservation {
   /** Records that this watcher ended on its own. */
   stop(): Promise<void>;
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
-  /** Records the starts of the clock times that came (`clockPass`). */
-  startClockTimes: ReturnType<typeof clockPass>;
+  /** Starts the clock and attention rules. */
+  rules: WatchedRules;
   /** Asks the forge about the pull requests held items wait for (`readAwaitedPullRequests`). */
   readPullRequests(): Promise<AwaitedPullRequestPass>;
 }
@@ -59,39 +61,64 @@ async function oweMergedStarts(
 }
 
 /**
- * Record the start of each clock time that came, report it, and owe its host a drain. A failure
- * goes into every pass's `errors` while it lasts and is printed once. It never throws, so
- * observation goes on after it, and it needs no event source.
+ * Run `pass` over the rules of one form, report the starts it recorded and owe each one's host a
+ * drain. A failure goes into every pass's `errors` while it lasts and is printed once. It never
+ * throws, so the loop it runs in goes on after it.
  */
-async function oweClockStarts(
-  observation: Pick<WakeObservation, 'startClockTimes'>,
+async function oweRuleStarts<Start extends RecordedStart & { hostId: string }>(
+  {
+    form,
+    about,
+    why,
+  }: { form: 'clock' | 'attention'; about: string; why: (start: Start) => string },
+  pass: () => Promise<RulePass<Start>>,
   owed: Set<string>,
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
   const say = async (error: string, file?: string): Promise<void> => {
     if (json) await writeNdjsonLine({ ok: false, action: 'observe', file, error });
-    else console.error(`observe: ${file === undefined ? 'clock times' : file}: ${error}`);
+    else console.error(`observe: ${file ?? about}: ${error}`);
   };
   try {
-    const { started, failures, news } = await observation.startClockTimes(new Date());
+    const { started, failures, news } = await pass();
     for (const { hostId } of started) owed.add(hostId);
     errors.push(...failures.map(({ file, error }) => `${file}: ${error}`));
     if (json && started.length > 0)
-      await writeNdjsonLine({ ok: true, action: 'observe', clock: started });
+      await writeNdjsonLine({ ok: true, action: 'observe', [form]: started });
     else
       for (const start of started)
         console.log(
-          `observe: ${start.bindingId} is due (${start.scheduledFor}), recorded as ${startText(start)}`
+          `observe: ${start.bindingId} is due (${why(start)}), recorded as ${startText(start)}`
         );
     for (const { file, error } of news) await say(error, file);
     return failures.length === 0;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    errors.push(`clock times: ${reason}`);
+    errors.push(`${about}: ${reason}`);
     await say(reason);
     return false;
   }
+}
+
+/** Look at the attention rules once and owe the starts that recorded (`oweRuleStarts`). */
+export function oweAttentionStarts(
+  { rules }: Pick<WakeObservation, 'rules'>,
+  owed: Set<string>,
+  json: boolean,
+  errors: string[]
+): Promise<boolean> {
+  return oweRuleStarts(
+    {
+      form: 'attention',
+      about: 'attention rules',
+      why: ({ changes }) => `${String(changes)} new in attention`,
+    },
+    () => rules.attention.look(),
+    owed,
+    json,
+    errors
+  );
 }
 
 /**
@@ -100,12 +127,18 @@ async function oweClockStarts(
  */
 export async function oweOwnStarts(
   store: Parameters<typeof installHosts>[0],
-  observation: Pick<WakeObservation, 'startClockTimes' | 'readPullRequests'>,
+  observation: Pick<WakeObservation, 'rules' | 'readPullRequests'>,
   owed: Set<string>,
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
-  const clocks = await oweClockStarts(observation, owed, json, errors);
+  const clocks = await oweRuleStarts(
+    { form: 'clock', about: 'clock times', why: ({ scheduledFor }) => scheduledFor },
+    () => observation.rules.tick(new Date()),
+    owed,
+    json,
+    errors
+  );
   return (await oweMergedStarts(store, observation, owed, json, errors)) && clocks;
 }
 
