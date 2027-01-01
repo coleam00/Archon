@@ -605,8 +605,8 @@ describe('archon pack bindings', () => {
   it.each([
     [{ only: 'nope' }, "--only names 'nope'"],
     [{ repo: 'acme/widgets' }, '--repo must be <host>/<owner>/<name>'],
-    [{ repo: 'nas.example:0/acme/widgets' }, 'nas.example:0'],
-    [{ repo: 'nas.example:65536/acme/widgets' }, '65536'],
+    [{ repo: 'nas.example:0/acme/widgets', only: 'sweep' }, 'nas.example:0'],
+    [{ repo: 'nas.example:65536/acme/widgets', only: 'sweep' }, '65536'],
   ])('refuses %p', async (extra, reason) => {
     await writePack(DECLARATION);
     await expect(packCommand('bindings', ['fixture'], options(extra))).rejects.toThrow(reason);
