@@ -10,7 +10,6 @@ import { join, sep } from 'path';
 import { tmpdir } from 'os';
 import {
   readProjectPackSettings,
-  packSettingValue,
   validateProjectPackSettings,
   parsePackDeclaration,
   PackSettingsError,
@@ -20,6 +19,7 @@ import {
   misnamedPackSettingsFiles,
 } from './pack-settings';
 import { packSettingsKey } from './pack-key';
+import { packSettingValue } from './pack-setting-value';
 import type { PackSettingOrigin, PackSettingSpec } from './schemas/pack-settings';
 import type { ResolvedWorkflow } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
@@ -1077,6 +1077,34 @@ describe('discovery carries the pack', () => {
       expect(JSON.stringify(parent?.workflow.nodes)).toContain('1.10');
     });
   });
+
+  describe("a workflow's own default for a setting that does not fit its type", () => {
+    it.each([
+      ['tracker: { default: jira }', 'must be one of github, linear'],
+      ['strict: { default: "yes" }', 'must be true or false'],
+      ['areas: { default: [1, 2] }', 'must be a string'],
+      ['areas: { default: null }', 'must be a string'],
+    ])('%s is refused, but not for an admitted run', async (input, allowed) => {
+      await writeDeclaration(
+        'alpha',
+        'inputs:\n  tracker: { type: enum, values: [github, linear] }\n  strict: { type: bool }\n  areas: { type: list }\n'
+      );
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        `name: one\ndescription: d\ninputs:\n  ${input}\nnodes:\n  - id: a\n    bash: echo hi\n`
+      );
+      const { workflows, errors } = await discover();
+      expect(workflows).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ workflowName: 'one' });
+      expect(errors[0]?.error).toContain(`Input '${input.split(':')[0]}'`);
+      expect(errors[0]?.error).toContain(allowed);
+
+      const admitted = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows).toHaveLength(1);
+    });
+  });
 });
 
 describe('--input may set a pack setting for one run', () => {
@@ -1095,6 +1123,17 @@ describe('--input may set a pack setting for one run', () => {
 
   it('refuses a pack setting of the wrong type', () => {
     expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' }, '')).toThrow(
+      "pack setting 'strict' must be true or false"
+    );
+  });
+
+  it('holds a name that is also an input of the workflow to the type of the setting', () => {
+    const both = { ...workflow, inputs: { strict: {}, own: {} } };
+    expect(resolveTopLevelInputs(both, { strict: true, own: 1.1 }, '')).toEqual({
+      strict: 'true',
+      own: 1.1,
+    });
+    expect(() => resolveTopLevelInputs(both, { strict: 'yes' }, '')).toThrow(
       "pack setting 'strict' must be true or false"
     );
   });

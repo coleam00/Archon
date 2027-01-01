@@ -41,6 +41,7 @@ import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './re
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
+import { assertIncludeSettings } from './include-settings';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
 import { nodePackDir } from '../pack-dir';
@@ -279,6 +280,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
+  assertIncludeSettings(node, ctx);
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {

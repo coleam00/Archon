@@ -723,6 +723,82 @@ nodes:
     }
   });
 
+  describe('a value for a setting that only the run knows', () => {
+    beforeEach(async () => {
+      await writePackDeclaration(
+        'kit',
+        'inputs:\n  tracker: { type: enum, values: [github, linear], default: github }\n'
+      );
+      await writePackWorkflow(
+        'kit',
+        'kit-block',
+        'name: kit-block\ndescription: d\ninputs:\n  tracker: {}\nnodes:\n  - id: say\n    prompt: "t=$INPUTS.tracker"\n'
+      );
+    });
+
+    async function run(use: string): Promise<{
+      success: boolean;
+      prompts: string[];
+      errors: string[];
+      store: InMemoryStore;
+    }> {
+      await writeFile(
+        join(cwd, '.archon', 'workflows', 'host.yaml'),
+        `name: host\ndescription: d\nnodes:\n${use}`
+      );
+      const store = new InMemoryStore();
+      const { deps, prompts } = recordingDeps(store);
+      const { success } = await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('host'),
+        'goal',
+        { conversationId: 'conv-db' },
+        { baseBranch: 'main' }
+      );
+      const errors = store.events
+        .filter(e => e.event_type === 'node_failed')
+        .map(e => String(e.data?.error));
+      return { success, prompts, errors, store };
+    }
+
+    const uses: [string, (value: string) => string][] = [
+      [
+        'an include',
+        value =>
+          `  - id: p\n    bash: printf ${value}\n  - id: blk\n    include: kit-block\n    depends_on: [p]\n    with: { tracker: $p.output }\n`,
+      ],
+      [
+        'a fan-out include, as its item',
+        value =>
+          `  - id: blk\n    include: kit-block\n    fan_out: { items: '["github", "${value}"]', as: tracker }\n`,
+      ],
+      [
+        'a workflow: node',
+        value =>
+          `  - id: p\n    bash: printf ${value}\n  - id: blk\n    workflow: kit-block\n    depends_on: [p]\n    with: { tracker: $p.output }\n`,
+      ],
+    ];
+
+    it.each(uses)('%s refuses a wrong one before the block spends', async (_case, use) => {
+      const { success, prompts, errors, store } = await run(use('jira'));
+      expect(success).toBe(false);
+      expect(errors.some(e => e.includes("input 'tracker' must be one of github, linear"))).toBe(
+        true
+      );
+      expect(prompts).toEqual([]);
+      expect(runNamed(store, 'kit-block')).toBeUndefined();
+    });
+
+    it.each(uses)('%s takes a right one', async (_case, use) => {
+      const { success, prompts } = await run(use('linear'));
+      expect(success).toBe(true);
+      expect(prompts.some(p => p.includes('t=linear'))).toBe(true);
+    });
+  });
+
   it("refuses an included block's raw $INPUTS_<setting> read its includer does not pass", async () => {
     await writePackWorkflow(
       'beta',

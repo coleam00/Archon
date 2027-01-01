@@ -409,7 +409,7 @@ async function guardChildAncestry(
 // child run row exists: a contract violation must never leave an orphan worktree
 // or a doomed child row behind.
 function resolveChildInputs(
-  { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
+  { nodeId, inputs, input, childIndex, resumeChild }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
 ): ChildPhase<ReturnType<typeof resolveCallerInputs>> {
   try {
@@ -420,7 +420,9 @@ function resolveChildInputs(
         `Node '${nodeId}'`,
         `sub-run workflow '${childWorkflow.name}'`,
         // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-        { text: input, implied: childIndex !== undefined }
+        { text: input, implied: childIndex !== undefined },
+        // A child that resumes was admitted with its values: a refusal now would strand it.
+        () => resumeChild === undefined
       )
     );
   } catch (err) {

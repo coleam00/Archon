@@ -17,6 +17,7 @@ import {
   type PackIdentity,
 } from '../../../include/inline';
 import { buildInstanceSnapshots, type FanOutInstanceSnapshot } from '../../../fan-out-identity';
+import { checkSettingInputs, settingProblemsText } from '../../../pack-setting-value';
 import { getLog } from '../../log';
 import { type RunLayersContext } from '../../run-context';
 import { resolveFanOutStaticInputs } from '../fan-out-shared';
@@ -47,14 +48,16 @@ function snapshotsDiffer(
  * The instance set this pass executes. A fresh fan-out freezes every resolved binding
  * together with its item and persists the set before any instance starts, so a resumed
  * run never combines completed work from old bindings with a retried instance resolved
- * from changed upstream output. Once a set is persisted it owns the instances; the current
- * items only feed a drift warning.
+ * from changed upstream output. A value that a setting of the block's pack refuses fails the
+ * node here, before any instance spends. Once a set is persisted it owns the instances; the
+ * current items only feed a drift warning.
  */
 export async function planComposeInstances(
   node: ComposeFanOutNode,
   ctx: RunLayersContext,
   fanOut: ComposeFanOutNode['fan_out'],
   fanOutScopeName: string,
+  definition: ResolvedWorkflow,
   currentItems: { items: JsonValue[] } | { error: string },
   persistedSnapshots: readonly FanOutInstanceSnapshot[] | undefined
 ): Promise<{ snapshots: readonly FanOutInstanceSnapshot[] } | ComposeFanOutFailure> {
@@ -102,7 +105,21 @@ export async function planComposeInstances(
   if ('error' in currentItems) {
     throw new Error('unreachable: fresh composed fan-out has no resolved item list');
   }
-  const snapshots = buildInstanceSnapshots(currentItems.items, staticInputs.inputs, fanOut.as);
+  const snapshots: FanOutInstanceSnapshot[] = [];
+  for (const snapshot of buildInstanceSnapshots(
+    currentItems.items,
+    staticInputs.inputs,
+    fanOut.as
+  )) {
+    const { values, problems } = checkSettingInputs(snapshot.inputs, definition);
+    if (problems.length > 0) {
+      return {
+        error: `composed fan-out node '${node.id}', item ${String(snapshot.ordinal)}: the composed block '${definition.name}' reads settings of its pack: ${settingProblemsText(problems)}`,
+        failureKind: 'config',
+      };
+    }
+    snapshots.push({ ...snapshot, inputs: values });
+  }
   try {
     await ctx.deps.store.persistWorkflowEvent({
       workflow_run_id: parentRun.id,

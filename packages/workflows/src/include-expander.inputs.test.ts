@@ -855,6 +855,71 @@ describe('expandWorkflowIncludes — a block included from its own pack reads it
   });
 });
 
+describe('expandWorkflowIncludes — a with: value for a setting of the block', () => {
+  const pack: WorkflowPack = {
+    key: 'kit',
+    source: 'project',
+    settings: {
+      version: { type: 'string' },
+      tracker: { type: 'enum', values: ['github', 'linear'] },
+    },
+  };
+  const block = wf(
+    'block',
+    [{ id: 'say', prompt: '$INPUTS.version $INPUTS.tracker $INPUTS.own' }],
+    {
+      pack,
+    }
+  );
+  const errorOf = (...workflows: Parameters<typeof mapOf>) =>
+    expandWorkflowIncludes(mapOf(...workflows)).errors.find(error => error.filename === 'parent')
+      ?.error;
+  const include = (values: Record<string, unknown>, fields = {}) =>
+    wf('parent', [{ id: 'blk', include: 'block', with: values, ...fields }]);
+
+  test('refuses a number, and keeps the number of an input that is no setting', () => {
+    const own = 1.1;
+    const refused = errorOf(block, include({ version: 1.1, tracker: 'github', own }));
+    expect(refused).toContain("Node 'blk'");
+    expect(refused).toContain("input 'version' must be a string (quote it in YAML)");
+
+    const { workflows, errors } = expandWorkflowIncludes(
+      mapOf(block, include({ version: '1.10', tracker: 'github', own }))
+    );
+    expect(errors).toEqual([]);
+    const say = nodeById(workflows.get('parent')!, 'blk__say');
+    expect(composedInputs(say)).toEqual({ version: '1.10', tracker: 'github', own });
+  });
+
+  test('refuses a literal a fan-out include passes, and leaves the item to the run', () => {
+    const fanOut = { fan_out: { items: '["github"]', as: 'tracker' } };
+    expect(errorOf(block, include({ version: 1.1, own: 'x' }, fanOut))).toContain("'version'");
+    expect(errorOf(block, include({ version: '1.1', own: 'x' }, fanOut))).toBeUndefined();
+  });
+
+  test('refuses a value that reaches the setting through an include in between, in a loop too', () => {
+    const inner = {
+      id: 'inner',
+      include: 'block',
+      with: { version: '1', tracker: '$INPUTS.choice', own: 'x' },
+    };
+    const middles = [
+      wf('middle', [inner]),
+      wf('middle', [
+        { id: 'loop', loop_group: { max_iterations: 1, until_bash: 'true', nodes: [inner] } },
+      ]),
+    ];
+    const parent = (choice: string) =>
+      wf('parent', [{ id: 'mid', include: 'middle', with: { choice } }]);
+    for (const middle of middles) {
+      const refused = errorOf(block, middle, parent('jira'));
+      expect(refused).toContain("Node 'mid'");
+      expect(refused).toContain("input 'tracker' must be one of github, linear");
+      expect(errorOf(block, middle, parent('linear'))).toBeUndefined();
+    }
+  });
+});
+
 describe('expandWorkflowIncludes — a binding directive in with: (#5760)', () => {
   const directive = { from: '$a.output', if_skipped: null };
 

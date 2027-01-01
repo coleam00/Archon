@@ -94,7 +94,7 @@ inputs:
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. In `with:`, quote it. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 
@@ -121,6 +121,13 @@ settings:
 - A run settles its values once, when it starts. A resumed run keeps them.
 
 A block included from the **same** pack reads the settings by itself. A block from **another** pack gets none: pass each one with `with: { strict: $INPUTS.strict }`. A `workflow:` child reads its own pack's settings, and its parent cannot set them.
+
+Every value is held to the setting's type, wherever it comes from:
+
+- A name that is both a workflow's own input and a setting of its pack follows the setting's type, also for a value from `--input`, a rule or `with:`.
+- A wrong `default:` in a workflow is refused by `archon validate workflows` and at a start.
+- A wrong value in `with:`, on `include:` or `workflow:`, is refused too. Quote a number there: `with: { version: "1.10" }`. Without quotes it is refused, because `1.10` would arrive as `1.1`.
+- A value that only the run knows, such as `with: { tracker: $plan.output }`, is checked before the block's steps or the child run start. A wrong one fails there.
 
 Use a setting for a value that must be exact. An opinion, such as how strict a review is, works better as a document the agent reads.
 

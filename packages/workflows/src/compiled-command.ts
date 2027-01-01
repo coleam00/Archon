@@ -10,6 +10,7 @@ import { isIncludeDirective, isLoopGroupNode } from './schemas';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
 import type { WorkflowPack } from './schemas/pack-settings';
+import type { OpenSetting } from './pack-setting-value';
 import type { AskDeclaration } from './schemas/ask-option';
 
 const ENGINE_METADATA = Symbol('archon.engine-metadata');
@@ -275,6 +276,13 @@ interface ComposedBlockBoundaryBase {
   dependsOn: string[];
   entryTriggerRules: [TriggerRule, ...TriggerRule[]];
   when?: string;
+  /**
+   * The values this include gives to settings of the block's pack that were not known at load.
+   * Each node checks them before it runs, and an outer include that makes one known checks it
+   * then. They hold refs: both rewrite passes visit them through the template walker. Absent on
+   * a loop_group body, whose group was checked before it, in the scope the refs are written for.
+   */
+  settings?: Record<string, OpenSetting>;
 }
 
 export type ComposedBlockBoundary = ComposedBlockBoundaryBase &

@@ -91,6 +91,16 @@ describe('a check of a binding that maps a pack setting', () => {
     ).toEqual({ forge: 'gh' });
   });
 
+  test('leaves the type of a mapped setting to the start, also when the workflow declares it', () => {
+    const declares = { ...workflow, inputs: { forge: { required: true } } };
+    expect(
+      startedWorkflowInputProblems({ workflow: declares }, undefined, { mapped: ['forge'] })
+    ).toEqual([]);
+    expect(() =>
+      resolveBindingInputs({ launch: { inputs: {} }, eventInputs: { forge: 'svn' } }, declares)
+    ).toThrow("pack setting 'forge' must be one of gh, glab");
+  });
+
   test('still checks the literal of a setting nothing maps', () => {
     expect(startedWorkflowInputProblems({ workflow }, { forge: 'svn' }, { mapped: [] })).toEqual([
       expect.stringContaining("pack setting 'forge' must be one of gh, glab"),
