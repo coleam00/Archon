@@ -44,10 +44,11 @@ A node that uses `$BASE_BRANCH` fails when the run has no base branch: in a fold
 
 ### `$RUN_START_COMMIT`
 
-The commit the run's checkout stood at before the first node. It is the value `archon workflow get <run-id> --json` shows as `checkout.baseline.commit`, and it stays the same when nodes commit and when the run is resumed. A sub-run has its own. Use it to read everything the run changed:
+The commit the run's checkout stood at before the first node. It is the value `archon workflow get <run-id> --json` shows as `checkout.baseline.commit`, and it stays the same when nodes commit and when the run is resumed. A sub-run has its own. Use it to see what changed since then. `git diff` leaves out new files that were never added to Git, so list those too:
 
 ```bash
-git diff "$RUN_START_COMMIT"
+git diff "$RUN_START_COMMIT"               # committed or not, in files Git tracks
+git ls-files --others --exclude-standard   # new files not added to Git
 ```
 
 - **Some runs have no such commit:** the checkout is not a Git repository or has no commit yet, it is a Git checkout in a container, or Archon could not read it. A prompt or body that names `$RUN_START_COMMIT` then fails the node, and the environment variable is empty. To handle that case yourself, read the environment: `${RUN_START_COMMIT}` in `bash:`, `process.env.RUN_START_COMMIT` in a script.
