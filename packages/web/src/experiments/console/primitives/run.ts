@@ -487,6 +487,7 @@ export const CANNOT_CONTINUE_LABEL: Partial<
   requirement_unmet: 'GitHub not connected',
   checkout_unlinked: 'Worktree not linked',
   checkout_missing: 'Directory not found',
+  source_home_unknown: 'Workflow files not found',
   ai_not_ready: 'AI not ready',
 };
 

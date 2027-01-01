@@ -221,8 +221,9 @@ interface StartOptions {
 
 /**
  * `archon start inspect` and `archon start execute` from their route, on a workflow host of their
- * own. A `start execute` process was handed its run by a drain of the host it runs for, so the run
- * it ends admits that host's next start.
+ * own: `execute`'s runs workflows, `inspect`'s only reads the store. A `start execute` process was
+ * handed its run by a drain of the host it runs for, so the run it ends admits that host's next
+ * start.
  */
 export async function cliStartCommand(
   action: string | undefined,
@@ -231,8 +232,10 @@ export async function cliStartCommand(
   { forgeTrustedEnv }: { forgeTrustedEnv: NodeJS.ProcessEnv }
 ): Promise<PlainExit | void> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const executorHost = action === 'execute' ? options.host : undefined;
-  const host = await createCliWorkflowHost({ forgeTrustedEnv }, executorHost);
+  const host =
+    action === 'execute'
+      ? await createCliWorkflowHost({ forgeTrustedEnv }, options.host)
+      : await createCliWorkflowHost();
   return startCommand(host, action, args, options);
 }
 

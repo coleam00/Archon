@@ -1,14 +1,20 @@
 /**
  * Who continues a run whose pause an operator answered or whose event wait they signalled: one
- * host fact (does this host wake runs), one run fact (may a continuation host take it up) and
- * whether a waker passes on the install (`wakerStanding`, the rule attention reads). The one
- * place these become a result, so every surface says the same for the same state.
+ * host fact (does this host wake runs), two run facts (is it this Archon home's, may a
+ * continuation host take it up) and whether a waker passes on the install (`wakerStanding`, the rule
+ * attention reads). The one place these become a result, so every surface says the same for the
+ * same state.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { z } from 'zod';
 import type { AttentionItemDeps } from './attention-items';
 import { wakerStanding } from '../workflows/wake-last-pass';
 import { installWakerCommands } from './attention-queue';
+import { otherHome } from './workflow/run-actions';
+import { otherHomeShape } from '../workflows/continuation-outcome';
+import { locateRunSource } from '@archon/workflows/workflow-source';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
 
 /**
  * Whether this host wakes due runs. Host-owned: core never reads host configuration for it.
@@ -38,6 +44,8 @@ export interface AnswerDeps extends AttentionItemDeps, HostWakingDeps {}
  *   or a waker on another host), with the same commands for a run that stays paused.
  * - `not_continuable`: no continuation host takes the run up (a container run, for one), so
  *   only `resumeCommand` continues it.
+ * - `other_home`: the run belongs to another Archon home on the same database, so nothing on this
+ *   install continues it. `message` says where it goes on.
  * Each command is the CLI's, which every surface prints as it is.
  */
 export const runContinuationSchema = z.discriminatedUnion('kind', [
@@ -53,16 +61,23 @@ export const runContinuationSchema = z.discriminatedUnion('kind', [
     resumeCommand: z.string(),
   }),
   z.object({ kind: z.literal('not_continuable'), resumeCommand: z.string() }),
+  z.object(otherHomeShape),
 ]);
 export type RunContinuation = z.infer<typeof runContinuationSchema>;
 
-/** Who continues run `runId`, eligible for a continuation host when `continues`. */
+/** Who continues `run`, eligible for a continuation host when `continues`. */
 export async function runContinuation(
-  { hostWaking }: HostWakingDeps,
-  runId: string,
+  {
+    hostWaking,
+    queue: { store },
+  }: HostWakingDeps & { queue: { store: Pick<IWorkflowStore, 'canBeShared'> } },
+  run: Pick<WorkflowRun, 'id' | 'metadata'>,
   continues: boolean
 ): Promise<RunContinuation> {
-  const resumeCommand = spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId);
+  const source = await locateRunSource(store, run);
+  if (source.kind === 'other_home')
+    return { kind: 'other_home', ...otherHome(run.id, source.host) };
+  const resumeCommand = spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id);
   if (!continues) return { kind: 'not_continuable', resumeCommand };
   // A host that wakes runs is itself the waker, so it needs no record of one.
   if (hostWaking === 'wakes') return { kind: 'scheduled' };

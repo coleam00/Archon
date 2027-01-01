@@ -7,7 +7,14 @@ if (!root) throw new Error('credential fixture has no configuration directory');
 if (args[0] === 'auth') {
   appendFileSync(join(root, 'calls'), JSON.stringify(args) + '\n');
   const mode = readFileSync(join(root, 'mode'), 'utf8');
-  if (mode === 'error') {
+  if (args[1] === 'status') {
+    // What gh 2.106 answers: no login for the host, a login that fails, and a broken config.
+    if (mode === 'unreadable') process.exit(1);
+    const hosts = mode === 'no-login' ? {} : { 'github.com': [{ state: 'error', active: true }] };
+    console.log(JSON.stringify({ hosts }));
+    process.exit(0);
+  }
+  if (mode === 'error' || mode === 'no-login' || mode === 'unreadable') {
     console.error('secret-from-failing-gh');
     process.exit(4);
   }

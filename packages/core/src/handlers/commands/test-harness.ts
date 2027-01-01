@@ -551,7 +551,9 @@ export function setupSpies(): void {
   spyExecFileAsync = spyOn(gitUtils, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
   spyWorktreeExists = spyOn(gitUtils, 'worktreeExists').mockResolvedValue(false);
   spyListWorktrees = spyOn(gitUtils, 'listWorktrees').mockResolvedValue([]);
-  spyRemoveWorktree = spyOn(gitUtils, 'removeWorktree').mockResolvedValue();
+  spyRemoveWorktree = spyOn(gitUtils, 'removeWorktree').mockResolvedValue({
+    kind: 'removed',
+  });
   spyGetWorktreeBase = spyOn(gitUtils, 'getWorktreeBase').mockImplementation(repoPath => ({
     base: join(repoPath, 'worktrees'),
     layout: 'workspace-scoped',

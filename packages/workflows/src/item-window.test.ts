@@ -1,4 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import {
   ITEM_WINDOW_MAX_LIMIT,
   ItemWindowQueryError,
@@ -10,8 +15,10 @@ import { reportItemMetrics } from './item-metrics';
 import { ITEM_STANDING_STATES } from './item-standing';
 import { liveSourceRoots } from './workflow-source';
 import type { ItemLink } from './schemas/item-link';
+import type { ItemMetricResult } from './schemas/item-metric';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
+const track = trackTempRoots();
 const PROJECT = 'acme/web';
 const defaultItems: WorkflowItem[] = ['a', 'b', 'c'].map(key => ({
   id: `item-${key}`,
@@ -699,4 +706,85 @@ test('item metrics read a window of many items once, and no start receipt', asyn
   );
   expect([report.items, report.degraded_items]).toEqual([items.length, ['3']]);
   expect(reads).toEqual({ queue: 1, receipts: 0 });
+});
+
+test("a pack's item metrics read its own runs the same in the project and installed", async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-item-metrics-')));
+  const write = async (path: string, content: unknown): Promise<void> => {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify(content));
+  };
+  const pluginsDir = join(root, 'plugins');
+  const id = 'acme/packs/kit';
+  const commit = 'a'.repeat(40);
+  const manifest = {
+    schemaVersion: 1,
+    kind: 'workflow-pack',
+    name: 'kit',
+    description: 'fixture pack',
+    // Published under another name than the workflow's `name:`, which is `review`.
+    entrypoints: { check: 'review/review.yaml' },
+  };
+  const installedCopy = packTreePath(pluginsDir, id, commit);
+  await write(join(installedCopy, 'archon-plugin.json'), manifest);
+  await write(receiptPath(pluginsDir, id), {
+    schemaVersion: 1,
+    id,
+    manifest,
+    commit,
+    installedAt: new Date(0).toISOString(),
+  });
+  const project = join(root, 'project');
+  // The project folder has another name than the plugin, so neither copy can pass on the other's run.
+  for (const copy of [join(project, '.archon', 'workflows', 'local-kit'), installedCopy])
+    await write(join(copy, '.shared', 'item-metrics.json'), {
+      metrics: [
+        {
+          name: 'kit.reviews',
+          op: 'count',
+          of: 'runs',
+          runs: { workflow: ['review'] },
+          group_by: 'first_run.workflow',
+        },
+      ],
+    });
+
+  const dispatched = (pack: string) => ({
+    dispatch: { base_branch: 'dev', pack, pack_workflow: 'review' },
+  });
+  const report = await reportItemMetrics(
+    source({
+      // Item a has the project copy's run, item b the installed copy's.
+      runsByItem: new Map([
+        ['item-a', [run('a1', 'item-a', 'review', '2026-11-02T00:00:00.000Z')]],
+        ['item-b', [run('b1', 'item-b', 'acme/kit:check', '2026-11-03T00:00:00.000Z')]],
+      ]),
+      metadata: { a1: dispatched('local-kit'), b1: dispatched('acme.kit') },
+    }),
+    {
+      ...liveSourceRoots(project, { load_default_workflows: false, load_default_commands: false }),
+      globalWorkflows: join(root, 'global'),
+      installed: { kind: 'receipts', pluginsDir },
+    },
+    PROJECT,
+    NOVEMBER
+  );
+  const metrics: ItemMetricResult[] = [
+    {
+      name: 'kit.reviews',
+      op: 'count',
+      value: 0.5,
+      total: 1,
+      n: 2,
+      groups: [
+        { group: 'review', op: 'count', value: 1, total: 1, n: 1 },
+        { group: null, op: 'count', value: 0, total: 0, n: 1 },
+      ],
+    },
+  ];
+  expect(report.errors).toEqual([]);
+  expect(report.packs).toEqual([
+    { pack: 'local-kit', source: 'project', metrics },
+    { pack: 'acme/kit', source: 'installed', metrics },
+  ]);
 });
