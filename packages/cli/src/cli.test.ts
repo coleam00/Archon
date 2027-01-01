@@ -2467,6 +2467,7 @@ describe('a word the command does not read', () => {
     [['update', '1.2.3', '--json'], '1.2.3'],
     [['trigger', 'check', 'my-rule.json', '--json'], 'my-rule.json'],
     [['trigger', 'list', 'extra', '--json'], 'extra'],
+    [['workflow', 'runs', '3fa9c1d2', '--json'], '3fa9c1d2'],
     [['workflow', 'runs', '--item', 'x', 'extra', '--json'], 'extra'],
     [['workflow', 'event', 'emit', '--run-id', 'x', '--type', 'node_started', 'extra'], 'extra'],
   ])('%j is refused by name and does nothing else', async (argv, word) => {
@@ -2474,7 +2475,22 @@ describe('a word the command does not read', () => {
     expect(status).toBe(1);
     const says = expect.stringContaining(`'${word}'`);
     if (argv.includes('--json')) expect(JSON.parse(stdout)).toEqual({ ok: false, error: says });
-    else expect(stderr).toEqual(says);
+    else {
+      expect(stderr).toEqual(says);
+      // The command's help, and nothing the command itself prints.
+      expect(stdout.trimEnd()).toBe(renderHelpFor(argv).trimEnd());
+    }
+  });
+
+  it.each([
+    [['ai', 'key', 'set', 'openrouter', 'sk-fake-123', '--name', 'work']],
+    [['ai', 'login', 'anthropic', 'sk-fake-123', '--token', '--name', 'work']],
+    [['auth', 'github', 'sk-fake-123']],
+    [['setup', 'sk-fake-123']],
+  ])('%j is refused without repeating a word that may be a credential', async argv => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    expect(stdout + stderr).not.toContain('sk-fake-123');
   });
 });
 

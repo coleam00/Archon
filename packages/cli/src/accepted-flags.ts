@@ -599,3 +599,15 @@ export const WORD_HINTS: Readonly<Record<string, string>> = {
   'workflow status': 'To show a single run, use: archon workflow get <run-id>',
   'workflow try': 'Name the workflow with --workflow.',
 };
+
+/**
+ * The commands that store a credential, by mode path, each with how it takes the credential. A
+ * word too many there may be the credential itself, so its refusal never repeats the word.
+ */
+export const CREDENTIAL_COMMANDS: Readonly<Record<string, string>> = {
+  'ai key set': 'Pipe the key on stdin, or paste it at the prompt.',
+  'ai login':
+    'With --token, pipe the setup token on stdin or paste it at the prompt; without it, sign in at the address it prints.',
+  'auth github': 'Sign in at the address it prints.',
+  setup: 'It asks for each credential at a prompt.',
+};

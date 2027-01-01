@@ -13,6 +13,7 @@ import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
+  CREDENTIAL_COMMANDS,
   DID_YOU_MEAN,
   NO_JSON_REASONS,
   UNADVERTISED_PATHS,
@@ -143,6 +144,12 @@ function rejectSurplusWord(
   if (mode.kind === 'operation')
     return `'${word}' does not apply to this command.\n${operationUsage(mode.cli)}`;
   const command = hasOwnDocument(mode.path) ? positionals.slice(0, 2).join(' ') : mode.path;
+  const takesCredential = CREDENTIAL_COMMANDS[mode.path];
+  if (takesCredential !== undefined)
+    return (
+      `Error: archon ${command} does not take that many words. The extra one is not repeated here, as it may be a credential. ` +
+      `${takesCredential} If it was a credential, replace it: a command line can end up in a log.`
+    );
   const hint = WORD_HINTS[mode.path];
   return `Error: '${word}' does not apply to archon ${command}.${hint === undefined ? '' : ` ${hint}`}`;
 }
