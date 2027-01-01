@@ -11,6 +11,7 @@ import { dryRunResultSchema, formatDryRunTrace } from './dry-run';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
+import * as execution from './dry-run/execution';
 import { processHasExited } from '@archon/paths/test-utils';
 import { nodeArtifactsListingSchema } from './schemas/node-artifact';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
@@ -630,21 +631,33 @@ process.exit(9);`,
     });
 
     test('a wait in the same layer keeps checkout-guarded steps sequential', async () => {
-      const cwd = temporaryDirectory();
-      // `reads` copies the listing it was started with, which has the failure only in sequence.
-      const guarded = [{ id: 'fails', bash: 'exit 1' }, reads].map(step => ({
-        ...step,
+      const guarded = ['first', 'second'].map(id => ({
+        id,
+        bash: 'exit 1',
         mutates_checkout: false,
       }));
-      await dryRunWorkflow({
-        cwd,
-        execCode: true,
-        workflow: makeTestWorkflow({
-          name: 'mixed-guards',
-          nodes: [rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }])],
-        }),
-      });
-      expect(listingAt(cwd).first_failed_node).toBe('rounds.fails');
+      // Read as `second` is admitted, before anything is awaited: in parallel nothing has failed yet.
+      const failedBeforeSecond: (string | null)[] = [];
+      const original = execution.simulatedExecution;
+      const admitted = spyOn(execution, 'simulatedExecution').mockImplementation(
+        (node, ctx, invocation) => {
+          if (node.id === 'second') failedBeforeSecond.push(ctx.nodeOutcomes.firstFailedNode);
+          return original(node, ctx, invocation);
+        }
+      );
+      try {
+        await dryRunWorkflow({
+          cwd: temporaryDirectory(),
+          execCode: true,
+          workflow: makeTestWorkflow({
+            name: 'mixed-guards',
+            nodes: [rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }])],
+          }),
+        });
+      } finally {
+        admitted.mockRestore();
+      }
+      expect(failedBeforeSecond).toEqual(['rounds.first']);
     });
 
     test('keeps the first simulated failure after an all_done join accepts it', async () => {
