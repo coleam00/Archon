@@ -70,7 +70,7 @@ describe('the run list as text', () => {
   it('heads the list with how many match, and says when it fell back to the whole install', async () => {
     const listed = await text([run('run-1234-rest')], { total: 40 });
     expect(listed).toMatch(
-      /^\nRecent runs \(1 of 40\):\n\n {2}run-1234 {2}running {4}review {2}\([^\n]+\)\n$/
+      /^\nRecent runs \(1 of 40\):\n\n {2}run-1234-rest {2}running {4}review {2}\([^\n]+\)\n$/
     );
     const note = '(not a registered project — showing all runs)';
     expect(listed).not.toContain(note);
@@ -164,8 +164,8 @@ describe('the run list as text', () => {
       { input, total: 7 }
     );
     expect(listed).toStartWith('\nOpen work (1):\n\n');
-    expect(rowOf(listed, 'run-open')).toMatch(
-      /^ {2}run-open {2}review {2}\(.+\) {2}adopt: workflow run --workflow <name> --project <project> --adopt run-open-full-id$/
+    expect(rowOf(listed, 'run-open-full-id')).toMatch(
+      /^ {2}run-open-full-id {2}review {2}\(.+\) {2}adopt: workflow run --workflow <name> --project <project> --adopt run-open-full-id$/
     );
     expect(await text([], { input })).toBe(
       'No open workflow runs — nothing ended with work on the table.'

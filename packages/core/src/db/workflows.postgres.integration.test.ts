@@ -479,7 +479,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   });
 
-  test('a run is found by the short id shown in listings', async () => {
+  test('a run is found by the start of its id', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_codebases (name, default_cwd) VALUES ('prefix', '/tmp') RETURNING id`
     );
