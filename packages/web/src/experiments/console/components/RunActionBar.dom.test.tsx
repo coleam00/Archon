@@ -10,7 +10,7 @@ import { RunActionBar } from './RunActionBar';
 const { mount, settle } = await installDom();
 
 let answer: () => Response;
-// A resume reads the run before it is sent; `answer` is what the action itself gets.
+// A resume or a restart reads the run before it is sent; `answer` is what the action itself gets.
 globalThis.fetch = Object.assign(
   async (input: RequestInfo | URL): Promise<Response> =>
     String(input).startsWith('/api/workflows/runs/') ? Response.json(detailFixture) : answer(),
@@ -770,6 +770,11 @@ test('a failed run that cannot be resumed says why, and leads with the restart t
   const requests: { url: string; body: unknown }[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).startsWith('/api/workflows/runs/'))
+        return Response.json({
+          run: detailRun({ id: 'failed-run', status: 'failed' }),
+          events: [],
+        });
       requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
       return Response.json({ runs: [{ status: 'admitted', newRunId: 'run-22222' }] });
     },
