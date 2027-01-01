@@ -8,6 +8,7 @@ import * as fsPromises from 'node:fs/promises';
 import {
   assertCheckoutUntouched,
   checkoutSnapshotExcludes,
+  recordCheckoutViolation,
   snapshotCheckout,
   snapshotGuardedNode,
 } from './checkout-guard';
@@ -1093,7 +1094,8 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         node,
         [],
         before,
-        serializeNodeOutput(execution)
+        serializeNodeOutput(execution),
+        (violation, completed) => recordCheckoutViolation(ctx, node, violation, completed)
       );
       expect(result.state).toBe('failed');
       expect(result.state === 'failed' ? result.error : '').toContain('parallel layer (`reader`)');

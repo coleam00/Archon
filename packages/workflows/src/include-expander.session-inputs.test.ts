@@ -349,7 +349,7 @@ test('CHECK-6 CHECK-14 INTEG-1 discovers the same graph as its hand-inlined twin
     }
   };
   noSessionValues(caller.nodes);
-  expect(JSON.stringify(createDryRunStubScaffold(caller))).not.toContain('implementor');
+  expect(JSON.stringify(await createDryRunStubScaffold(caller))).not.toContain('implementor');
 });
 
 test('a session input across providers meets the one named-resume provider check', async () => {

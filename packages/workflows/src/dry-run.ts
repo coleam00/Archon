@@ -1,6 +1,6 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
 import { formatSkipCause } from './skip-cause';
-import { createLogger, getArchonTempPath } from '@archon/paths';
+import { createLogger, getArchonTempPath, getRunArtifactsDirForRoot } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
 import { validateNodeOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
@@ -32,7 +32,7 @@ import {
   type ResolvedWorkflow,
   type RunCompletedOutcome,
 } from './schemas';
-import { firstOperationalFailure, type DryRunContext } from './dry-run/context';
+import { DRY_RUN_ID, firstOperationalFailure, type DryRunContext } from './dry-run/context';
 import {
   dryRunResultSchema,
   type DryRunResult,
@@ -218,7 +218,9 @@ function createDryRunContext(
     nodeOutcomes: [],
     unlistedNodes: new Set(),
     generatedOutputs: new WeakSet(),
-    artifactsDir: join(tempRoot, 'artifacts'),
+    // Laid out as a run's own, so a pointer into it is checked by the run's check.
+    outputRoot: tempRoot,
+    artifactsDir: getRunArtifactsDirForRoot(tempRoot, DRY_RUN_ID),
     stateDir: join(tempRoot, 'state'),
     logDir: join(tempRoot, 'logs'),
     store: dryRunStore(join(tempRoot, 'store'), {
@@ -407,6 +409,7 @@ export function formatDryRunTrace(result: DryRunResult): string {
 /** The part of a trace entry its first line renders: identity, status and reason. */
 export type DryRunTraceSummary = Pick<DryRunTraceEntry, 'nodeId' | 'nodeType' | 'state'> & {
   readonly iteration?: number;
+  readonly attempts?: number;
   readonly reason?: string;
 };
 
@@ -422,6 +425,7 @@ export function summarizeTraceEntry(entry: DryRunTraceEntry): DryRunTraceSummary
     nodeType: entry.nodeType,
     state: entry.state,
     ...(entry.iteration ? { iteration: entry.iteration } : {}),
+    ...(entry.attempts ? { attempts: entry.attempts } : {}),
     ...(entry.state !== 'failed' && entry.reason ? { reason: entry.reason } : {}),
   };
 }
@@ -430,7 +434,10 @@ export function summarizeTraceEntry(entry: DryRunTraceEntry): DryRunTraceSummary
 export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const suffix = entry.reason ? ` — ${entry.reason}` : '';
   const iteration = entry.iteration ? ` [iteration ${String(entry.iteration)}]` : '';
-  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${suffix}`;
+  const attempts = entry.attempts
+    ? ` [${String(entry.attempts)} attempt${entry.attempts === 1 ? '' : 's'}]`
+    : '';
+  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${attempts}${suffix}`;
 }
 
 function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {

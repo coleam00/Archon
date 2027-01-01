@@ -11,7 +11,7 @@ import {
   withResolution,
   type DryRunContext,
 } from '../context';
-import { completionReason, unmetCompletionReason } from '../loop-completion';
+import { completionReason, exhaustedLoop } from '../loop-completion';
 import type { LoopCheck } from '../schemas';
 import { completedOutput, generatedStubFor } from '../stubs';
 import { evaluateLoopCompletion } from '../until-bash';
@@ -81,7 +81,12 @@ export async function simulateLoop(
     if (hydrated === undefined) return;
     if (!hasAuthoredStub(node, ctx)) ctx.generatedOutputs.add(hydrated);
     tolerated = stub === undefined;
-    const completion = await evaluateLoopCompletion(node, hydrated, outputs, ctx, last);
+    const completion = await evaluateLoopCompletion(
+      node,
+      { iteration: current, output: hydrated, previous: last },
+      outputs,
+      ctx
+    );
     last = hydrated;
     previous = hydrated.output;
     if (completion.kind !== 'incomplete') {
@@ -99,30 +104,22 @@ export async function simulateLoop(
     }
     lastCheck = completion.check;
   }
-  const unmet = unmetCompletionReason(node.loop, lastCheck);
-  if (node.loop.on_exhausted === 'complete' && last !== undefined) {
+  const { completes, reason } = exhaustedLoop(node, lastCheck);
+  if (completes && last !== undefined) {
     recordLoopCompletion(
       node,
       last,
       outputs,
       ctx,
       resolvedText,
-      `reached max iterations (${String(node.loop.max_iterations)}) ${unmet}; completed with the last output (on_exhausted: complete)`,
+      reason,
       tolerated,
       iteration,
       lastCheck
     );
     return;
   }
-  recordFailed(
-    node,
-    outputs,
-    ctx,
-    `Loop exceeded max iterations (${String(node.loop.max_iterations)}) ${unmet}`,
-    resolvedText,
-    iteration,
-    { lastCheck }
-  );
+  recordFailed(node, outputs, ctx, reason, resolvedText, iteration, { lastCheck });
 }
 
 function recordLoopCompletion(

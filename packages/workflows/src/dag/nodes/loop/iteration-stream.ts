@@ -9,7 +9,7 @@ import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
 import { nodeTemplateReferences } from '../../references';
-import { runAttemptsWithRetry, type RetriedAttempts } from '../../retry';
+import { runAttemptsWithRetry, runRetryBoundary, type RetriedAttempts } from '../../retry';
 import {
   createAttemptState,
   type AgentAttemptState,
@@ -75,20 +75,20 @@ export async function runIterationAttempts(
   let retried: RetriedAttempts<IterationAttempt>;
   try {
     retried = await runAttemptsWithRetry(
+      run.retryConfig,
       {
+        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
+        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
+      },
+      runRetryBoundary({
         node,
         platform: ctx.platform,
         conversationId: ctx.conversationId,
         workflowRun: ctx.workflowRun,
         store: ctx.deps.store,
         stepName: run.stepName,
-      },
-      run.retryConfig,
-      {
-        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
-        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
-      },
-      i
+        iteration: i,
+      })
     );
   } catch (error) {
     // A retry schedule that could not be written ends the node without a terminal row. The

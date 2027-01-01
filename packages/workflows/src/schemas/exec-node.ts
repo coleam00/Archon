@@ -20,9 +20,9 @@ import { nodeBindingsSchema } from './node-bindings';
  * `deps:` and named-script resolution with its config failure (script-only), the
  * budget and start-record ordering, and the Python bytecode flag.
  *
- * Everything after preparation is shared in dag/nodes/exec/exec-run.ts: the start
- * record, the subprocess call, stderr relay, output certification, failure
- * classification and the failure and success records (#7124). Two hand-synced
+ * Everything after preparation is shared. dag/nodes/exec/exec-attempt.ts has the
+ * subprocess call, output certification and failure classification, which a dry run
+ * uses too; exec-run.ts has a run's start, failure and success records (#7124). Two hand-synced
  * copies of that scaffolding drifted before (script output missed the truncation
  * cap bash had, #2726); with one copy, a bash node and a script node that see the
  * same subprocess result record the same outcome, differing only in their label.

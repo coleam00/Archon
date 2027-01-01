@@ -343,7 +343,11 @@ process.exit(9);`,
             script:
               "import { emit, input } from 'archon:script';\nemit({ length: input('big').length });",
           },
-          { id: 'literal', bash: 'echo "${#INPUTS_BIG}"' },
+          {
+            id: 'literal',
+            bash: 'echo "${#INPUTS_BIG}"',
+            retry: { max_attempts: 2, on_error: 'all' },
+          },
         ],
       }),
       inputs: { big },
@@ -351,7 +355,8 @@ process.exit(9);`,
     });
     const trace = (id: string) => result.trace.find(entry => entry.nodeId === id);
     expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
-    expect(trace('literal')).toMatchObject({ state: 'failed' });
+    // Refused before anything ran, so its `retry:` never sees it.
+    expect(trace('literal')).toMatchObject({ state: 'failed', attempts: 1 });
     expect(trace('literal')?.reason).toContain(
       "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
     );
@@ -767,7 +772,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: 'Bash source cannot contain NUL bytes',
+      reason: expect.stringContaining('Bash source cannot contain NUL bytes'),
     });
   });
 
@@ -1041,7 +1046,11 @@ process.exit(9);`,
         name: 'quoted-secret',
         nodes: [
           { id: 'say', bash: 'printf "%s" "$PROJECT_VALUE"' },
-          { id: 'code', bash: 'printf "flag=%s" "$FLAG"; exit 1' },
+          {
+            id: 'code',
+            bash: 'printf "flag=%s" "$FLAG"; exit 1',
+            retry: { max_attempts: 1, on_error: 'all' },
+          },
           { id: 'pause', depends_on: ['say'], wait: { until: '$say.output' } },
         ],
       }),
@@ -1054,6 +1063,7 @@ process.exit(9);`,
     });
     const reason = (id: string) => result.trace.find(({ nodeId }) => nodeId === id)?.reason;
     expect(reason('pause')).toContain("'[REDACTED]'");
+    expect(formatDryRunTrace(result)).toContain('code (bash) [2 attempts]');
     expect(reason('code')).toContain('[exit 1]');
     expect(reason('code')).toContain('flag=[REDACTED]');
     expect(JSON.stringify(result)).not.toContain(secret);
@@ -1148,6 +1158,49 @@ process.exit(9);`,
     const good = await run('{"ok":true}');
     expect(good.outcome).toBe('completed');
     expect(good.trace[0]).toMatchObject({ state: 'completed', reason: 'executed locally' });
+  });
+
+  test('an artifact pointer is checked as in a run', async () => {
+    const pointer = '{"type":"archon_artifact","run_id":"%s","path":"%s"}';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'pointers',
+        nodes: ['report.md', 'missing.md'].map(path => ({
+          id: path.replace('.md', ''),
+          bash: `echo text > "$ARTIFACTS_DIR/report.md"; printf '${pointer}' "$WORKFLOW_ID" ${path}`,
+          output_format: { type: 'object' },
+        })),
+      }),
+      execCode: true,
+    });
+    expect(result.trace.find(({ nodeId }) => nodeId === 'report')?.state).toBe('completed');
+    expect(result.trace.find(({ nodeId }) => nodeId === 'missing')?.reason).toContain(
+      'refers to a file that does not exist'
+    );
+  });
+
+  test('each attempt of a step is told its own attempt of one invocation', async () => {
+    const cwd = temporaryDirectory();
+    await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'attempts',
+        nodes: [
+          {
+            id: 'code',
+            bash: 'echo "$ARCHON_NODE_EXECUTION" >> told; exit 1',
+            retry: { max_attempts: 1, on_error: 'all' },
+          },
+        ],
+      }),
+      cwd,
+      execCode: true,
+    });
+    const [first, second] = readFileSync(join(cwd, 'told'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(second.invocation).toEqual(first.invocation);
+    expect(second.attempt.id).not.toBe(first.attempt.id);
   });
 
   test('exec-code writes land in an ephemeral ARCHON_HOME temp dir, not the repo', async () => {

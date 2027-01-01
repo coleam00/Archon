@@ -430,7 +430,7 @@ export function formatSubprocessFailure(
  * (trimmed, one budget shared by both streams); `exitCode` and `capturedOutput` are the
  * structured values a failed exec node persists.
  */
-interface SubprocessFailure {
+export interface SubprocessFailure {
   userMessage: string;
   logFields: Record<string, unknown>;
   /** The process's numeric exit status. Absent when it never produced one (spawn error). */

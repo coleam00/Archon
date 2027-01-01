@@ -111,6 +111,8 @@ export interface DryRunContext
    * and removed when the simulation ends. Disabled execution creates nothing.
    */
   artifactsDir: string;
+  /** The simulated run's output root, which `artifactsDir` lies under. */
+  outputRoot: string;
   stateDir: string;
   logDir: string;
   /** What executed code reads and writes instead of the install's store, beside those directories. */
@@ -304,7 +306,10 @@ export function recordFailed(
   reason: string,
   resolvedText?: string,
   iteration?: number,
-  details: Pick<Extract<DryRunTraceEntry, { state: 'failed' }>, 'kind' | 'lastCheck'> = {}
+  details: Pick<
+    Extract<DryRunTraceEntry, { state: 'failed' }>,
+    'kind' | 'lastCheck' | 'attempts'
+  > = {}
 ): void {
   // Masked before a later node can quote it, as a real run records it.
   const error = maskFailureText(reason);
