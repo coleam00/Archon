@@ -28,7 +28,12 @@ import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@arch
 import { getArchonTempPath } from '@archon/paths';
 import { redactKnownSecrets } from '@archon/paths/credential-redaction';
 import type { WorkflowDeps } from '@archon/workflows/deps';
-import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-definitions';
+import type {
+  BaseRunDefinitions,
+  DefinitionFiles,
+  RunDefinitions,
+} from '@archon/workflows/schemas/run-definitions';
+import type { CheckedVersion } from '@archon/workflows/schemas/validation-result';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
@@ -37,6 +42,7 @@ import {
   changedPaths,
   commitView,
   DefinitionViewError,
+  loadablePackFolder,
   PACK_SETTINGS_DIR,
   PROJECT_CONFIG_FILE,
   projectDefinitionPaths,
@@ -139,6 +145,77 @@ interface ComposedLayers extends LayerBase {
   localFiles: BaseRunDefinitions['local_files'];
 }
 
+/** The top of the repository `checkout` is in, and its path below it (empty at the top). */
+async function repositoryPlace(checkout: string): Promise<{ top: string; prefix: string }> {
+  // One line each; the prefix line is empty at the top of the repository.
+  const [top = '', prefix = ''] = (
+    await git(checkout, ['rev-parse', '--show-toplevel', '--show-prefix'])
+  )
+    .split('\n')
+    .map(line => line.trim());
+  return { top, prefix };
+}
+
+/**
+ * The files at `paths` that differ between the working tree at `top` and its HEAD, given the
+ * view of each: what is uncommitted there. An added file git ignores says so.
+ */
+async function uncommittedFiles(
+  top: string,
+  paths: readonly string[],
+  committed: DefinitionView,
+  worktree: DefinitionView
+): Promise<DefinitionFiles> {
+  const changed = changedPaths(committed, worktree);
+  if (changed.length === 0) return [];
+  const ignored = await ignoredFiles(top, paths);
+  return changed.map(({ path, change }) => ({
+    path,
+    change: change === 'added' && ignored.has(path) ? 'ignored' : change,
+  }));
+}
+
+/** `files`, relative to the repository's top, as paths relative to the project's root. */
+function belowPrefix(files: DefinitionFiles, prefix: string): DefinitionFiles {
+  return files.map(({ path, change }) => ({ path: path.slice(prefix.length), change }));
+}
+
+/**
+ * Which version of a project's files a reader of `checkout` as it is now sees: its commit, and
+ * the definition files uncommitted there, by the rule a start takes its local layer by. Nothing
+ * is fetched or written. What cannot be told is said in `problem` and never thrown: the reader
+ * has its answer either way.
+ */
+export async function readCheckedVersion(checkout: string): Promise<CheckedVersion> {
+  if (!(await insideGit(checkout))) return { checkout, commit: null, uncommitted: null };
+  let commit: string | null = null;
+  try {
+    commit = (await commitOf(toRepoPath(checkout), 'HEAD')) ?? null;
+    if (commit === null) return { checkout, commit, uncommitted: null };
+    if ((await loadablePackFolder(checkout)) !== null)
+      return {
+        checkout,
+        commit,
+        uncommitted: null,
+        problem: 'this folder is itself a workflow pack, whose uncommitted files are not listed',
+      };
+    const { top, prefix } = await repositoryPlace(checkout);
+    const paths = [
+      ...projectDefinitionPaths([await readCommandFolder(checkout)]),
+      PACK_SETTINGS_DIR,
+    ].map(path => `${prefix}${path}`);
+    const files = await uncommittedFiles(
+      top,
+      paths,
+      await commitView(top, commit, paths),
+      await worktreeView(top, paths)
+    );
+    return { checkout, commit, uncommitted: belowPrefix(files, prefix) };
+  } catch (error) {
+    return { checkout, commit, uncommitted: null, problem: (error as Error).message };
+  }
+}
+
 /**
  * Compose the base and local layers of the project-relative paths `pathsOf` names, hand the
  * result to `use`, then remove it.
@@ -154,12 +231,7 @@ async function composeLayers<T>(
   pathsOf: (base: LayerBase) => Promise<string[]>,
   use: (composed: ComposedLayers) => Promise<T>
 ): Promise<T> {
-  // One line each; the prefix line is empty at the top of the repository.
-  const [top = '', prefix = ''] = (
-    await git(input.checkout, ['rev-parse', '--show-toplevel', '--show-prefix'])
-  )
-    .split('\n')
-    .map(line => line.trim());
+  const { top, prefix } = await repositoryPlace(input.checkout);
   const { remote, branch, commit } = await fetchBase(input);
   const head = await readHead(top, input.checkout);
   const ref = baseRefName({ remote, branch });
@@ -188,7 +260,7 @@ async function composeLayers<T>(
     const base = await viewAt(commit);
     const worktree = await readView(() => worktreeView(top, paths));
     const committed = await viewAt(head);
-    const local = changedPaths(committed, worktree);
+    const local = await uncommittedFiles(top, paths, committed, worktree);
     if (local.length > 0) {
       const mergeBaseView = await viewAt(meetingPoint);
       refuseConflicts(
@@ -201,15 +273,11 @@ async function composeLayers<T>(
     }
     await writeView(base, tree);
     for (const { path } of local) await writeEntry(tree, path, worktree.get(path));
-    const ignored = local.length > 0 ? await ignoredFiles(top, paths) : new Set<string>();
     return await use({
       ...at,
       root: join(tree, prefix),
       mergeBase: meetingPoint,
-      localFiles: local.map(({ path, change }) => ({
-        path: path.slice(prefix.length),
-        change: change === 'added' && ignored.has(path) ? 'ignored' : change,
-      })),
+      localFiles: belowPrefix(local, prefix),
     });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });

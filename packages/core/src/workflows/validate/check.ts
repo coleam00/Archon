@@ -49,6 +49,7 @@ import {
 } from '@archon/workflows/validator';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import { readCheckedVersion } from '../definition-source';
 import { displayDeclarationIssues, withDisplayIssues } from './display';
 import { includeIssues } from './include';
 import { bindingInputIssues, loosePackFileResults, packBindingResults } from './pack-bindings';
@@ -97,12 +98,13 @@ function reportedSources(
   return name || all ? workflowSourceSchema.options : ['project', 'global'];
 }
 
-/** What a check answers: its report, or that there is nothing to report and why. */
+/**
+ * What a check answers: its report, or that there is nothing to report. That is a name none of
+ * the `available` workflows has, or an explicit source that holds none at all.
+ */
 export type WorkflowCheck =
   | { kind: 'checked'; report: WorkflowCheckReport }
-  /** The explicit source holds no workflows. */
-  | { kind: 'no_workflows' }
-  | { kind: 'unknown_workflow'; suggestions: string[]; available: string[] };
+  | { kind: 'nothing'; suggestions: string[]; available: string[] };
 
 /**
  * Check one workflow by name, or without a name the project's and the Archon home's own
@@ -116,9 +118,9 @@ export async function checkWorkflows(
 ): Promise<WorkflowCheck> {
   const { cwd, pluginRoot, source } = target;
   const discovery = await discoverForValidation(target, request, deps);
-  if (source !== undefined && reportsNothing(discovery)) return { kind: 'no_workflows' };
   const selected = selectReported(discovery, request.name);
-  if (request.name && reportsNothing(selected)) return unknownWorkflow(request.name, discovery);
+  if ((request.name || source !== undefined) && reportsNothing(selected))
+    return nothingToReport(request.name, discovery);
   const { workflowEntries, unreported } = discovery;
   let results = await collectWorkflowResults(cwd, selected, deps.discoverForgePlugins);
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
@@ -159,6 +161,7 @@ export async function checkWorkflows(
   return {
     kind: 'checked',
     report: {
+      checked: await readCheckedVersion(source ?? cwd),
       results,
       summary: {
         total: results.length,
@@ -204,11 +207,11 @@ function selectReported(
   };
 }
 
-/** What a check says of a name that matches none of the workflows it may report. */
-function unknownWorkflow(
-  name: string,
+/** The workflows a check may report, and those whose name comes close to `name`. */
+function nothingToReport(
+  name = '',
   { reported, loadErrors }: ValidationDiscovery
-): Extract<WorkflowCheck, { kind: 'unknown_workflow' }> {
+): Extract<WorkflowCheck, { kind: 'nothing' }> {
   const available = [
     ...loadErrors.map(workflowLoadErrorName),
     ...reported.map(({ workflow }) => workflow.name),
@@ -217,7 +220,7 @@ function unknownWorkflow(
     name,
     available.map(name => ({ name }))
   );
-  return { kind: 'unknown_workflow', suggestions, available };
+  return { kind: 'nothing', suggestions, available };
 }
 
 /**

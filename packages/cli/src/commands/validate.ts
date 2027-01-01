@@ -7,59 +7,25 @@
 
 import { loadConfig } from '@archon/core';
 import { checkWorkflows, type WorkflowCheck } from '@archon/core/workflows/validate/check';
-import type { WorkflowCheckReport } from '@archon/workflows/schemas/validation-result';
 import {
   validateCommand,
   validateScript,
   discoverAvailableCommands,
   discoverAvailableScripts,
 } from '@archon/workflows/validator';
-import type {
-  ValidationIssue,
-  WorkflowValidationResult,
-  ScriptValidationResult,
-  CommandValidationResult,
-} from '@archon/workflows/validator';
+import type { ScriptValidationResult, CommandValidationResult } from '@archon/workflows/validator';
 import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
 import type { PlainExit } from '../utils/exit-codes';
 import { type CommandRefused, refused } from '../utils/print-refusal';
 import { writeStdout } from '../utils/stdout';
 import type { ValidationInstall } from '../utils/validation-install';
 import { discoverInstalledForgePlugins } from './forge';
-
-// =============================================================================
-// Output formatting
-// =============================================================================
-
-function formatIssue(issue: ValidationIssue, indent = '    '): string {
-  const prefix = issue.level.toUpperCase();
-  const nodeStr = issue.nodeId ? ` Node '${issue.nodeId}':` : '';
-  let line = `${indent}${prefix} [${issue.field}]${nodeStr} ${issue.message}`;
-  if (issue.hint) {
-    line += `\n${indent}  ${issue.hint}`;
-  }
-  return line;
-}
-
-function formatValidationResult(displayName: string, issues: ValidationIssue[]): string {
-  const hasErrors = issues.some(i => i.level === 'error');
-  const hasWarnings = issues.some(i => i.level === 'warning');
-  const statusLabel = hasErrors ? 'ERRORS' : hasWarnings ? 'WARNINGS' : 'ok';
-
-  let output = `  ${displayName.padEnd(40, ' ')} ${statusLabel}`;
-  for (const issue of issues) {
-    output += '\n' + formatIssue(issue);
-  }
-  return output;
-}
-
-/** A load error is shown with its file, so the reader knows which file to fix. */
-function formatWorkflowResult(result: WorkflowValidationResult): string {
-  const displayName = result.filename
-    ? `${result.workflowName} (${result.filename})`
-    : result.workflowName;
-  return formatValidationResult(displayName, result.issues);
-}
+import {
+  formatIssue,
+  formatValidationResult,
+  unknownWorkflowText,
+  workflowReportText,
+} from './workflow-validate-text';
 
 // =============================================================================
 // Workflow validation command
@@ -120,58 +86,19 @@ function checkRefused(
   name: string | undefined,
   source: string | undefined
 ): CommandRefused {
-  if (check.kind === 'no_workflows')
+  const { suggestions, available } = check;
+  if (source !== undefined && available.length === 0)
     return refused(
       'validate workflows',
       {
         code: 'no_workflows',
-        message: `no workflows found in --workflow-source ${String(source)}`,
+        message: `no workflows found in --workflow-source ${source}`,
       },
       { beside: { source } }
     );
-  const { suggestions, available } = check;
   const message = `Workflow '${String(name)}' not found${source === undefined ? '' : ` in --workflow-source ${source}`}.`;
   const refusal = { code: 'unknown_workflow' as const, message, suggestions, available };
   return refused('validate workflows', refusal, { text: unknownWorkflowText(refusal) });
-}
-
-/** A name that matches no workflow, with the names that do. */
-export function unknownWorkflowText({
-  message,
-  suggestions,
-  available,
-}: {
-  message: string;
-  suggestions: readonly string[];
-  available: readonly string[];
-}): string {
-  return [
-    message,
-    ...(suggestions.length > 0
-      ? [`Did you mean: ${suggestions.map(s => `'${s}'`).join(', ')}?`]
-      : []),
-    `Available workflows: ${available.join(', ')}`,
-  ].join('\n');
-}
-
-/** A check's report as text. `uncheckedHint` says how to check the workflows it left out. */
-export function workflowReportText(
-  title: string,
-  { results, summary }: WorkflowCheckReport,
-  uncheckedHint: string
-): string {
-  const { valid, errors, warnings, unchecked } = summary;
-  return [
-    `\n${title}`,
-    '',
-    ...results.map(formatWorkflowResult),
-    `\nResults: ${valid} valid, ${errors} with errors${warnings > 0 ? `, ${warnings} with warnings` : ''}`,
-    ...(unchecked > 0
-      ? [
-          `Not checked: ${unchecked} bundled or installed workflow${unchecked === 1 ? '' : 's'}. ${uncheckedHint}`,
-        ]
-      : []),
-  ].join('\n');
 }
 
 // =============================================================================

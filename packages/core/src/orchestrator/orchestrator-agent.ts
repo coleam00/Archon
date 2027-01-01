@@ -47,6 +47,7 @@ import {
   projectWorkflow,
   reportWorkspaceSync,
 } from './chat-context';
+import { checkInConversation } from './check-in-conversation';
 import { startInConversation } from './dispatch/start';
 import { chatWriters } from './chat-writers';
 import { MODEL_SURFACES } from '../operations/model-surfaces';
@@ -455,7 +456,8 @@ async function handleDeterministicCommand(
  * Give providers with in-process tools one tool per operator operation a model may call
  * (attention, runs, holds, projects, worktrees, the install), run over the host's deps like the
  * CLI and the HTTP API run it. `runStart` starts for this conversation (`startInConversation`),
- * and each of its calls is added to `starts`.
+ * and each of its calls is added to `starts`. `workflowValidate` checks the folder the assistant
+ * works in (`checkInConversation`).
  */
 function attachNativeTools(
   chat: { platform: IPlatformAdapter; conversationId: string; conversation: Conversation },
@@ -488,6 +490,8 @@ function attachNativeTools(
         starts.push(start);
         return start;
       },
+      workflowValidate: raw =>
+        checkInConversation(chat.conversation, operatorDeps, raw, actor, MODEL_SURFACES.chat),
     }
   );
 }

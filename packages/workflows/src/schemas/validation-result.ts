@@ -1,5 +1,6 @@
 /** What checking a project's workflows finds: the shape the CLI prints and the operation returns. */
 import { z } from 'zod';
+import { definitionFilesSchema } from './run-definitions';
 
 /** One problem, with where it is and how to fix it. */
 export const validationIssueSchema = z.object({
@@ -23,8 +24,28 @@ export const workflowValidationResultSchema = z.object({
 });
 export type WorkflowValidationResult = z.infer<typeof workflowValidationResultSchema>;
 
+/**
+ * Which version of a project's files a check read: the checkout as it is now, said as the commit
+ * it is on and the definition files uncommitted there. Workflows of the Archon home, and bundled
+ * and installed ones, are not part of that commit.
+ */
+export const checkedVersionSchema = z.object({
+  checkout: z.string(),
+  /** Null outside git, and before the first commit. */
+  commit: z.string().nullable(),
+  /**
+   * The uncommitted files at the paths a run reads its definitions from: workflows, commands,
+   * scripts, pack settings and the project config. Null when there is no commit to compare with,
+   * or when they could not be compared; `problem` then says why.
+   */
+  uncommitted: definitionFilesSchema.nullable(),
+  problem: z.string().optional(),
+});
+export type CheckedVersion = z.infer<typeof checkedVersionSchema>;
+
 /** What one check of a project's workflows found. */
 export const workflowCheckReportSchema = z.object({
+  checked: checkedVersionSchema,
   /** Each workflow reported, and each pack file with a problem; the most errors come first. */
   results: z.array(workflowValidationResultSchema),
   summary: z.object({
