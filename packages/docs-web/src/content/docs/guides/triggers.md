@@ -130,11 +130,11 @@ To start an agent when a project has something new in `archon workflow attention
 "attention": { "minIntervalSeconds": 3600, "input": "changes" }
 ```
 
-Register it like a `clock` rule. `archon event list` shows its last start and how many entries came since.
+Register it like a `clock` rule. `archon event list` shows its last start and how many open entries wait, not counting any the last start was told of.
 
-**The gap is what the rule costs and how late it is.** `minIntervalSeconds` is the shortest time from one start to the next, and has no default. At `3600` it starts at most 24 runs a day, and a change can wait an hour, or longer while its run goes on.
+**The gap sets cost and delay.** `minIntervalSeconds` is the shortest time from one start to the next, and has no default. At `3600` it starts at most 24 runs a day, and a change can wait an hour, or longer while its run lasts.
 
-`input` is optional. It names the declared input that gets what changed:
+Optional `input` names the declared input that gets what changed:
 
 ```json
 [{ "kind": "ask", "ref": "3dfa5f8d-...:6cf3b2be-...", "project": "acme/widgets", "item": "issue-42" }]
@@ -144,7 +144,7 @@ Register it like a `clock` rule. `archon event list` shows its last start and ho
 
 - **One start takes everything new that is still open.** A refused start's changes are in the next one, unless you retry or withdraw it.
 - **A new or changed rule starts with what opens from then on.** An entry without a time, such as a lost owner, counts as open before.
-- **An entry counts again when it opens again** or gets a new date, as when its timer fails again.
+- **An entry counts again when reopened** or gets a new date, as when its timer fails again.
 - **The rule does not wake itself** for what its own runs need. A run that one of them fires is not its own, so two rules can start each other, once per gap.
 - Entries about the whole install, such as `no_waker`, never count.
 - A start whose process died holds the rule until someone acts.

@@ -2,9 +2,10 @@
  * The one read of an install's events, behind `archon event list`, its API route and
  * `archon trigger check`: every owned source and event binding by project, with the workflow
  * it starts, how it is served, when it was last read and what is wrong with it; the clock rules with
- * their next and last time; the attention rules with their last start and what waits for the next; the fire-only
- * trigger files with the command that starts each; and the watchers that run them. It loads
- * each source's plugin to ask what its bindings are, and starts and records nothing.
+ * their next and last time; the attention rules with their last start and how many open entries wait
+ * (`waiting`); the fire-only trigger files with the command that starts each; and the watchers that
+ * run them. It loads each source's plugin to ask what its bindings are, and starts and records
+ * nothing.
  */
 import { z } from 'zod';
 import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
@@ -140,7 +141,7 @@ const listedAttentionRuleSchema = z.object({
   last: z
     .object({ recordedAt: z.string(), startId: startIdSchema, receiptId: z.string() })
     .nullable(),
-  /** How many open attention entries wait for the rule's next start, as the last look left them. */
+  /** How many open entries wait, not counting any the last start was told of, as the last look left them. */
   waiting: z.number(),
 });
 export type ListedAttentionRule = z.infer<typeof listedAttentionRuleSchema>;

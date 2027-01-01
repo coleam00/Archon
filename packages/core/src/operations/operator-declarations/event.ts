@@ -20,7 +20,7 @@ export const eventDeclarations = declareOperations({
     http: {
       method: 'get',
       summary:
-        "List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its attention rules with their last start and how many entries no start was told of yet; its fire-only bindings with the command that starts each; and the watchers that run them",
+        "List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its attention rules with their last start and how many open entries wait, not counting any the last start was told of; its fire-only bindings with the command that starts each; and the watchers that run them",
       failure: 'Failed to list the event bindings',
     },
   },

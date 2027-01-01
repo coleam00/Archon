@@ -4,7 +4,7 @@
  * in its gap; none for the rule's own work, another project's or a removed rule; and nothing lost
  * when a start is refused. What one look makes of a list is `workflows/attention-rules.test.ts`.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -489,14 +489,25 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
   );
 
   attentionRule(
-    'a rule removed after the process read its file starts nothing',
-    async ({ addRule, rules, starts, leaveAsk }) => {
+    'a rule removed while a look at it is under way starts nothing',
+    async ({ harness: { store }, addRule, rules, starts, leaveAsk }) => {
       await addRule();
       const following = await rules();
       await following.look();
       await leaveAsk('one');
-      await rm(join(getTriggersPath(), 'look.json'));
-      expect(await following.look()).toEqual({ started: [], failures: [], news: [] });
+      // The look stores what waits before it decides on a start: the file goes right then.
+      const save = store.saveAttentionRule.bind(store);
+      const saving = spyOn(store, 'saveAttentionRule').mockImplementation(async (...args) => {
+        const saved = await save(...args);
+        await rm(join(getTriggersPath(), 'look.json'));
+        return saved;
+      });
+      try {
+        expect(await following.look()).toEqual({ started: [], failures: [], news: [] });
+        expect(saving).toHaveBeenCalledTimes(1);
+      } finally {
+        saving.mockRestore();
+      }
       expect(await starts()).toBe(0);
     }
   );
