@@ -5,8 +5,8 @@
  * `AttentionQueueSource.itemsWithoutRun`. A wait's deadline raises attention and wakes
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
  * it, or it is withdrawn by its `wait:` ref. A step that stopped its item, by the store's one
- * rule (`listStoppedItemRuns`), is listed while the item's end does not hold (`item-end.ts`) and
- * no merge is
+ * rule (`listStoppedItemRuns`), is listed while the item's end does not hold
+ * (`getHoldingItemEnd`) and no merge is
  * recorded on it (`getItemMerge`): a failure until a later step completes or the run is
  * abandoned, and any other stop (one recorded, asks or waits that all closed, or a cancel) while
  * it is the newest step. A stop that is no failure is also left out while an item
