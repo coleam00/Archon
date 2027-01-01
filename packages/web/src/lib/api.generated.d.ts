@@ -21285,16 +21285,21 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    RunArtifactsInput: {
-      /** @description The full id of the run; never a prefix */
-      run: string;
-      /** @description The file to read, relative to the run's artifacts, as the list names it. Left out, the files are listed */
-      path?: string;
-      /** @description The byte to start at, such as the next of the part before (default: 0) */
-      offset?: number;
-      /** @description The most bytes to read (default: the rest of the file; in chat and over MCP never more than 32768) */
-      limit?: number;
-    };
+    RunArtifactsInput:
+      | {
+          /** @description The full id of the run; never a prefix */
+          run: string;
+        }
+      | {
+          /** @description The full id of the run; never a prefix */
+          run: string;
+          /** @description The file to read, relative to the run's artifacts, as the list names it */
+          path: string;
+          /** @description The byte to start at, such as the next of the part before (default: 0) */
+          offset?: number;
+          /** @description The most bytes to read (default: the rest of the file; in chat and over MCP never more than 32768) */
+          limit?: number;
+        };
     RunLogResult: {
       runId: string;
       /** @description The size of the whole file in bytes */

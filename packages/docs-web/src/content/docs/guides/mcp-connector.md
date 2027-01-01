@@ -39,7 +39,7 @@ Two more open what a question refers to, also through `operate_read`:
 - `runArtifacts`: the files a run wrote, such as its plan or report. With `run` alone it lists them, with a `path` it reads one.
 - `runLog`: the run's log, with every prompt and command output.
 
-Both take the run's id, which the question gives. The files a question names are in its `artifacts`, each with the `run_id` and the `path` to pass. A long text comes in parts of 32 KiB: the agent passes `next` as `offset` to read on, or an `offset` near `size` to read the end. Of a file that is not text it gets the size only. Open such a file in the console.
+Both take the run's id, which the question gives. The files a question names are in its `artifacts`, each with the `run_id` and the `path` to pass. A long text comes in parts: the agent passes `next` as `offset` to read on, or an `offset` near `size` to read the end. Of a file that is not text it gets the size only. Open such a file in the console.
 
 The order is: list, work each entry (get, claim, answer or release), then wait with the cursor from the list. `attention_wait` lasts 30 seconds at most. When nothing changed, call it again with the cursor it returned; nothing is missed in between. A client that takes events [can be woken instead](#be-woken-by-events).
 

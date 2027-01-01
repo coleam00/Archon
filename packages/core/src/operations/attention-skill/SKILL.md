@@ -99,14 +99,13 @@ did. Read it before you answer, through `operate_read`. Both reads take the full
 - `runLog` reads the run's log, one JSON document per line: what its agents said and what its
   commands printed.
 
-A long text comes in parts of at most 32 KiB. While `next` is not null, pass it as `offset` for
-the following part. `size` is the whole file in bytes, so to read the end of a log, which is
-usually what you want, pass an `offset` a little below it; the first line is then cut.
-`encoding: "binary"` means the file is not text (it holds a NUL byte): you get its size and no
-content, so tell whoever you work for that a person has to open it. In text, a `�` stands for
-bytes that are not UTF-8, as at the end of a log cut inside a character. A list names at most
-200 files, and `omitted` counts the rest. The refusal `files_absent` means that the files are
-not there, never that the run wrote nothing.
+A long text comes in parts. While `next` is not null, pass it as `offset` for the following part.
+`size` is the whole file in bytes, so to read the end of a log, which is usually what you want,
+pass an `offset` a little below it; the first line is then cut. `encoding: "binary"` means the
+file is not text (it holds a NUL byte): you get its size and no content, so tell whoever you work
+for that a person has to open it. In text, a `�` stands for bytes that are not UTF-8, as at the
+end of a log cut inside a character. A long list is cut, and `omitted` counts the rest. The
+refusal `files_absent` means that the files are not there, never that the run wrote nothing.
 
 ## Naming a project
 

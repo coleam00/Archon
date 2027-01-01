@@ -5,6 +5,7 @@
  * owns how much of a file or a list one answer holds, and how its content is given.
  */
 import { isUtf8 } from 'node:buffer';
+import { createLogger } from '@archon/paths';
 import {
   isBinaryContent,
   listRunArtifactFiles,
@@ -18,6 +19,10 @@ import { readsIntoModel } from './model-surfaces';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { noRunFilesRefusal, runFilesRefusals } from './run-files-refusal';
+
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+const log = (): ReturnType<typeof createLogger> =>
+  (cachedLog ??= createLogger('operations.run-files'));
 
 /** The most of a file one answer holds where a model reads it: about 8,000 tokens of prose. */
 const MODEL_PART_BYTES = 32 * 1024;
@@ -155,23 +160,27 @@ async function readPart(
 /** Anyone may read a run's files, as they may read the run. */
 const runFilesOperation = operationOver<{ runFiles: RunFilesReader }>();
 
-const runArtifacts = runFilesOperation(operatorDeclarations.runArtifacts, {
-  input: z
-    .strictObject({
-      run: z.string().min(1).describe('The full id of the run; never a prefix'),
+const runInput = { run: z.string().min(1).describe('The full id of the run; never a prefix') };
+
+/** The list, or one file of it: only a file is read in parts. */
+const runArtifactsInputSchema = z.union(
+  [
+    z.strictObject(runInput),
+    z.strictObject({
+      ...runInput,
       path: z
         .string()
         .min(1)
         .refine(path => !path.includes('\0'), 'a path holds no NUL byte')
-        .optional()
-        .describe(
-          "The file to read, relative to the run's artifacts, as the list names it. Left out, the files are listed"
-        ),
+        .describe("The file to read, relative to the run's artifacts, as the list names it"),
       ...partInput,
-    })
-    .refine(({ path, offset, limit }) => path !== undefined || (offset ?? limit) === undefined, {
-      error: 'offset and limit read a part of one file: name it with path',
     }),
+  ],
+  { error: 'Name a run to list its files, or a run and a path to read one file.' }
+);
+
+const runArtifacts = runFilesOperation(operatorDeclarations.runArtifacts, {
+  input: runArtifactsInputSchema,
   result: z.discriminatedUnion('kind', [
     listingSchema,
     filePartSchema.extend({ kind: z.literal('file'), path: z.string() }),
@@ -180,13 +189,17 @@ const runArtifacts = runFilesOperation(operatorDeclarations.runArtifacts, {
     set: runFilesRefusals,
     codes: ['unknown_run', 'not_started', 'location_unknown', 'files_absent', 'unknown_artifact'],
   },
-  run: async ({ runFiles }, { run: id, path, ...part }, _actor, via) => {
+  run: async ({ runFiles }, input, _actor, via) => {
+    const id = input.run;
     const named = await runFiles.locate(id, 'artifacts');
     if (named.kind !== 'located') return runFilesRefusals.refuse(noRunFilesRefusal(id, named));
     const { dir } = named;
     const runId = named.run.id;
-    if (path === undefined) {
+    if (!('path' in input)) {
       const { files, unreadable } = await listRunArtifactFiles(dir);
+      // The answer names only the path.
+      for (const { path, error } of unreadable)
+        log().warn({ err: error, runId, path }, 'artifacts.entry_unreadable');
       const listed = readsIntoModel(via) ? files.slice(0, MODEL_LISTED_FILES) : files;
       return {
         ok: true,
@@ -200,9 +213,10 @@ const runArtifacts = runFilesOperation(operatorDeclarations.runArtifacts, {
         },
       };
     }
+    const { path } = input;
     const unknown = (message: string) =>
       runFilesRefusals.refuse({ code: 'unknown_artifact', message } as const);
-    const read = await readPart(dir, path, part, via);
+    const read = await readPart(dir, path, input, via);
     switch (read.kind) {
       case 'part':
         return { ok: true, result: { kind: 'file' as const, runId, path, ...read.part } };
@@ -220,7 +234,7 @@ const runArtifacts = runFilesOperation(operatorDeclarations.runArtifacts, {
 
 const runLog = runFilesOperation(operatorDeclarations.runLog, {
   input: z.strictObject({
-    run: z.string().min(1).describe('The full id of the run; never a prefix'),
+    ...runInput,
     ...partInput,
   }),
   result: filePartSchema,
