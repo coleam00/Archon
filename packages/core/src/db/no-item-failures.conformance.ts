@@ -313,6 +313,16 @@ export function describeSqlNoItemFailureConformance(makeHarness: () => Promise<H
         await expectClosed(failed);
       }
 
+      // A completed run that is itself done again did nothing of what failed after it.
+      for (const again of [supersede, (of: string) => restart(harness, of)]) {
+        const done = await complete(harness, await start(harness));
+        const failed = await fail(harness, await again(done));
+        const second = await fail(harness, await again(failed));
+        await expectCarriedOn(failed, second);
+        await complete(harness, await again(second));
+        await expectClosed(failed);
+      }
+
       // An unknown outcome stays open after a later run did the work, so that run decides.
       const unsure = await fail(harness, await start(harness));
       const unknown = await supersede(unsure);

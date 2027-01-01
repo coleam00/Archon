@@ -151,7 +151,8 @@ export interface IStartAcceptanceStore {
   /**
    * The run that carries the ended failure of run `runId` on: another run of the same failure that
    * failed in its turn and whose own failure has not ended. Null when there is none, when a run of
-   * the same failure completed, and in a store that ends no failure.
+   * the same failure that was created after run `runId` completed, and in a store that ends no
+   * failure.
    */
   readFailureCarrier(runId: string): Promise<string | null>;
   /**
