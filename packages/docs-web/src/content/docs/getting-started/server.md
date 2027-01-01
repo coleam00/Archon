@@ -48,7 +48,7 @@ Share it only with people you trust: runs act as one user of the machine, and ev
 | Plugins | What is installed, what an update would change, and the marketplace. It gives you the command to run and changes nothing |
 | Settings | Agents, credentials, model tiers, alerts |
 
-A project's variables for its runs are under **Environment variables** on its row. Put secrets there. Only the operator and admins can change them, and the install's credentials and model tiers.
+A project's variables for its runs are under **Environment variables** on its row. Put secrets there. **Base branch** in the row's menu shows which branch new worktrees start from and which setting names it, and changes or clears the one saved with the project. Only the operator and admins can change either, and the install's credentials and model tiers.
 
 ## Keep it running
 

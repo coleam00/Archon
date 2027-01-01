@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BaseBranchInspection } from './console/skills/projects';
-import type { AddedProject } from './console/skills/projects';
+import type { ProjectRegistration } from './console/skills/projects';
 
 const states: unknown[] = [];
 let cursor = 0;
@@ -32,16 +32,18 @@ const inspect = mock(
     reason: null,
   })
 );
-const addUrl = mock(async (): Promise<AddedProject> => {
+const addUrl = mock(async (): Promise<ProjectRegistration> => {
   throw new Error('stop after submission');
 });
-const addPath = mock(async (): Promise<AddedProject> => {
+const addPath = mock(async (): Promise<ProjectRegistration> => {
   throw new Error('stop after submission');
 });
 mock.module('./console/skills', () => ({
   inspectProjectBaseBranch: inspect,
   addProjectByUrl: addUrl,
   addProjectByPath: addPath,
+  getProjectConfig: mock(),
+  setProjectBaseBranch: mock(),
   getMetrics: mock(),
   getMetricViews: mock(),
   getProjectForge: mock(),
@@ -64,6 +66,8 @@ mock.module('./console/skills', () => ({
 const addProjectDialogComponent = (await import('./console/components/AddProjectDialog'))
   .AddProjectDialog;
 const noop = mock(() => undefined);
+const onClose = mock(() => undefined);
+const onAdded = mock(() => undefined);
 const originalWindow = globalThis.window;
 const timers: (() => void)[] = [];
 globalThis.window = {
@@ -83,11 +87,13 @@ afterEach(() => {
   timers.length = 0;
   addUrl.mockClear();
   addPath.mockClear();
+  onClose.mockClear();
+  onAdded.mockClear();
 });
 
 function render(): React.ReactElement | null {
   cursor = 0;
-  return addProjectDialogComponent({ open: true, onClose: noop, onAdded: noop });
+  return addProjectDialogComponent({ open: true, onClose, onAdded });
 }
 interface ControlProps {
   children?: React.ReactNode;
@@ -272,6 +278,46 @@ test('explicit folder selection submits a git root without inspection and ignore
   control(tree, el => el.type === 'form').onSubmit?.({ preventDefault: noop });
   await Promise.resolve();
   expect(addPath).toHaveBeenCalledWith('/git-root', null, true);
+});
+
+test.each([
+  ['stays open with the message when the base branch was not checked', 'could not be read', 0],
+  ['closes when it was checked', undefined, 1],
+])('an added project %s', async (_, message, closes) => {
+  const project = {
+    id: 'p',
+    name: 'acme/app',
+    kind: 'repo' as const,
+    key: 'acme/app',
+    path: '/app',
+    baseBranch: 'release',
+  };
+  addPath.mockResolvedValueOnce({
+    project,
+    registered: true,
+    ...(message ? { baseBranchUnchecked: { kind: 'remote_unavailable', message } } : {}),
+  });
+  let tree = render();
+  control(
+    tree,
+    el => el.type === 'button' && React.Children.toArray(el.props.children).includes('Local path')
+  ).onClick?.();
+  tree = render();
+  control(tree, el => el.type === 'input' && el.props.placeholder !== undefined).onChange?.({
+    target: { value: '/app' },
+  });
+  control(tree, el => el.props.type === 'checkbox').onChange?.({
+    target: { value: '', checked: true },
+  });
+  control(render(), el => el.type === 'form').onSubmit?.({ preventDefault: noop });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(onAdded).toHaveBeenCalledWith(project);
+  expect(onClose).toHaveBeenCalledTimes(closes);
+  const after = render();
+  if (message) {
+    expect(renderToStaticMarkup(after)).toContain(message);
+    expect(findControl(after, el => el.type === 'form')).toBeUndefined();
+  }
 });
 
 afterAll(() => {
