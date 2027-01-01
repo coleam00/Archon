@@ -455,6 +455,7 @@ describe('what one attention entry says about its item', () => {
       'continuation_given_up',
       'requirement_unmet',
       'checkout_unlinked',
+      'checkout_missing',
     ] as const) {
       expect(stands({ kind: 'unreadable', reason }, 'completed')).toBe('stopped');
       expect(stands({ kind: 'unreadable', reason }, 'running')).toBe('stopped');

@@ -717,10 +717,14 @@ const queuedRestart = {
   ],
 };
 
-/** Serve the restart route with `answer` and each attention read with what `listed` then is. */
+/**
+ * Serve the restart route with `answer`, each attention read with what `listed` then is, and the
+ * read at the click with a failed run that has what `found` says.
+ */
 function serveRestart(
   answer: Response | Promise<Response>,
-  listed: object = listedStop
+  listed: object = listedStop,
+  found: Partial<DetailRun> = {}
 ): { posted: unknown[]; listed: object | Promise<object>; restore: () => void } {
   const originalFetch = globalThis.fetch;
   const posted: unknown[] = [];
@@ -739,6 +743,8 @@ function serveRestart(
         return answer;
       }
       if (path.startsWith('/api/runs/attention')) return Response.json(await server.listed);
+      if (path.startsWith('/api/workflows/runs/'))
+        return Response.json({ run: detailRun({ status: 'failed', ...found }), events: [] });
       return Response.json({});
     },
     { preconnect: originalFetch.preconnect }
@@ -839,6 +845,50 @@ test.each([
     }
   }
 );
+
+const workDone = 'nothing is left to do for this failure';
+
+test.each([
+  ['a superseding run does its work', { repair: { by: 'run', runId: 'run-3' } }, 'run-3'],
+  ['its work was finished elsewhere', { failure_closed: workDone }, workDone],
+] satisfies [string, Partial<DetailRun>, string][])(
+  'Restart on a card drawn before %s starts nothing and says why once the card closes',
+  async (_case, found, says) => {
+    const server = serveRestart(Response.json(admittedRestart), nothingListed, found);
+    try {
+      const root = await mount('/console/needs-you', [], [observed]);
+      await restartOnlyCard(root);
+      expect(server.posted).toEqual([]);
+      expect(root.querySelector('[data-attention-entry]')).toBeNull();
+      expect(root.querySelector('[data-action-result]')?.textContent).toContain(says);
+    } finally {
+      server.restore();
+    }
+  }
+);
+
+test("Restart on a run whose own restart is open shows the server's answer, that restart", async () => {
+  const server = serveRestart(Response.json(admittedRestart), nothingListed, {
+    repair: {
+      by: 'restart',
+      of: 'run-1',
+      restart: {
+        startId: 'run-new-1',
+        receiptId: 'receipt-1',
+        status: 'admitted',
+        runId: 'run-new-1',
+      },
+    },
+  });
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await restartOnlyCard(root);
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-action-result]')?.textContent).toContain('Restarted as');
+  } finally {
+    server.restore();
+  }
+});
 
 test('a restart answered after its card closed still shows its result', async () => {
   const answer = Promise.withResolvers<Response>();

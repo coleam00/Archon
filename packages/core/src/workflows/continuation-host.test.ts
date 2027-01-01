@@ -468,25 +468,43 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
   });
 
+  const scheduled_resume = {
+    reason: 'quota',
+    resumeAt: '2026-08-24T11:00:00.000Z',
+    deadlineAt: '2026-08-25T11:00:00.000Z',
+    attempt: 1,
+    maxAttempts: 2,
+    error: 'usage limit reached',
+  };
   // No record says which host's disk holds a checkout: another host may still own the run.
-  test('a run whose working path is missing on this host is left as it is and retried', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([
-      run('elsewhere', 'paused', { wait: timeWait }),
-    ]);
-    const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
-      kind: 'refused',
-      refusal: {
+  test.each([
+    ['paused', { wait: timeWait }],
+    ['failed', { scheduled_resume }],
+  ] as const)(
+    'a %s run whose directory is missing on this host is retried, and says why',
+    async (status, metadata) => {
+      mockListDueWorkflowContinuations.mockResolvedValue([run('elsewhere', status, metadata)]);
+      const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
+        kind: 'refused',
+        refusal: {
+          kind: 'checkout_missing',
+          path: '/tmp/worktree',
+          message: 'gone',
+          restartCommand: 'archon workflow restart --run elsewhere',
+        },
+      }));
+      expect(outcome).toMatchObject({
+        runId: 'elsewhere',
         kind: 'checkout_missing',
-        path: '/tmp/worktree',
         message: 'gone',
-        restartCommand: 'archon workflow restart --run elsewhere',
-      },
-    }));
-    expect(outcome).toMatchObject({ runId: 'elsewhere', kind: 'unavailable', reason: 'gone' });
-    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
-    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
-  });
+      });
+      expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+      expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+      expect(mockDeferWorkflowContinuation.mock.calls).toMatchObject([
+        ['elsewhere', expect.any(String), {}, { reason: 'checkout_missing', message: 'gone' }],
+      ]);
+    }
+  );
 });
 
 test('a row waiting for capacity is deferred and keeps its outcome', async () => {

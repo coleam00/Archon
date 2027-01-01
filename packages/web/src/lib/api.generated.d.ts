@@ -3759,7 +3759,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its attention rules with their last start and how many entries no start was told of yet; its fire-only bindings with the command that starts each; and the watchers that run them */
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its clock rules with their next and last time; its attention rules with their last start and how many open entries wait, not counting any the last start was told of; its fire-only bindings with the command that starts each; and the watchers that run them */
     get: {
       parameters: {
         query?: {
@@ -12060,7 +12060,8 @@ export interface components {
             | 'source_release_not_continued'
             | 'continuation_given_up'
             | 'requirement_unmet'
-            | 'checkout_unlinked';
+            | 'checkout_unlinked'
+            | 'checkout_missing';
           detail: string;
         }
       | {
@@ -13483,7 +13484,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13533,7 +13534,8 @@ export interface components {
         | 'source_release_not_continued'
         | 'continuation_given_up'
         | 'requirement_unmet'
-        | 'checkout_unlinked';
+        | 'checkout_unlinked'
+        | 'checkout_missing';
       detail: string;
       cause?: string;
       moves?: components['schemas']['RunMove'][];
@@ -15388,14 +15390,7 @@ export interface components {
             runId: string;
             deferError?: string;
             /** @enum {string} */
-            kind: 'requirement_unmet';
-            message: string;
-          }
-        | {
-            runId: string;
-            deferError?: string;
-            /** @enum {string} */
-            kind: 'checkout_unlinked';
+            kind: 'requirement_unmet' | 'checkout_unlinked' | 'checkout_missing';
             message: string;
           }
         | {

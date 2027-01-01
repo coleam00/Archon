@@ -336,7 +336,7 @@ describe('continueResumedRun', () => {
     findRepoRoot.mockClear();
 
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
-      'its working path no longer exists'
+      'its working directory does not exist on host'
     );
     expect(findRepoRoot).not.toHaveBeenCalled();
   });

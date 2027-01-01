@@ -1,9 +1,9 @@
 /**
- * Why the last automatic continuation of a paused run was refused, when only an operator can
- * clear the cause. Recorded on the run, so attention shows it although nobody typed a command
- * that could print it. Unlike a give-up (`./continuation-give-up`) it does not stop wake passes: a
- * later one, or a resume, continues the run once the cause is gone. A parent that waited on its
- * sub-runs needs the resume, because no wake pass takes one.
+ * Why the last automatic continuation of a paused run was refused, when the cause is outside the
+ * run and an operator may have to clear it. Recorded on the run, so attention shows it although
+ * nobody typed a command that could print it. Unlike a give-up (`./continuation-give-up`) it does
+ * not stop wake passes: a later one, or a resume, continues the run once the cause is gone. A
+ * parent that waited on its sub-runs needs the resume, because no wake pass takes one.
  *
  * It names the execution claim the run had. Every resume renews that claim, in binaries that do
  * not know this key too, so a record that outlived a resume is ignored, not shown.
@@ -14,17 +14,23 @@ import { executionClaim } from './execution-claim';
 export const CONTINUATION_REFUSED_METADATA_KEY = 'continuation_refused';
 
 /**
- * The refusals only an operator can clear: the run's user lacks a connection its workflow
- * requires, or git does not link the run's worktree to its project's repository.
+ * The refusals an operator is shown: the run's user lacks a connection its workflow requires, git
+ * does not link the run's worktree to its project's repository, or the run's directory was not
+ * found on the host that tried. That directory can also come back without the operator (another
+ * host has it, a disk is mounted again), so like the others it is retried, never given up on.
  */
-export const continuationRefusalReasonSchema = z.enum(['requirement_unmet', 'checkout_unlinked']);
+export const continuationRefusalReasonSchema = z.enum([
+  'requirement_unmet',
+  'checkout_unlinked',
+  'checkout_missing',
+]);
 export type ContinuationRefusalReason = z.infer<typeof continuationRefusalReasonSchema>;
 
 export const isContinuationRefusalReason = (
   reason: string | undefined
 ): reason is ContinuationRefusalReason => continuationRefusalReasonSchema.safeParse(reason).success;
 
-/** Whether a resume's refusal, or a wake pass's outcome, is one only an operator can clear. */
+/** Whether a resume's refusal, or a wake pass's outcome, is one an operator is shown. */
 export const needsOperator = <Outcome extends { kind: string }>(
   outcome: Outcome
 ): outcome is Extract<Outcome, { kind: ContinuationRefusalReason }> =>

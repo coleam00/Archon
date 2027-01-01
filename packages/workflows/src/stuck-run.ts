@@ -20,6 +20,7 @@ import {
 import { isContainerRun } from './schemas/run-metadata';
 import type { RunMove } from './schemas/run-move';
 import type { WorkflowRun } from './schemas/workflow-run';
+import { CHECKOUT_MAY_BE_ELSEWHERE, checkoutGoneAdvice } from './store/errors';
 import { executeStartCommand } from './start-commands';
 import { connectForResumeText } from './utils/workflow-requirements';
 
@@ -43,6 +44,10 @@ function unreadableMoves(
   switch (reason) {
     // The run is running and nothing proves its process gone, so a resume is refused.
     case 'malformed_tool_call_attention':
+      return ['abandon'];
+    // A resume is refused for as long as the directory is missing. Once it is back, a wake pass
+    // continues the run.
+    case 'checkout_missing':
       return ['abandon'];
     case 'continuation_given_up':
       return checkoutGone ? ['abandon'] : ['resume', 'abandon'];
@@ -97,11 +102,13 @@ function unreadableCause(
 ): string {
   if (isRemovedPauseReason(reason)) return removedPauseText(detail);
   switch (reason) {
-    // The details of these two name commands.
+    // The details of these name commands.
     case 'continuation_given_up':
       return givenUpCause(run) ?? detail;
     case 'requirement_unmet':
       return connectForResumeText(run.user_id);
+    case 'checkout_missing':
+      return `its working directory (${run.working_path ?? 'not recorded'}) was not found on the host that last tried to continue it. ${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run, { commands: false })}`;
     default:
       return detail;
   }

@@ -266,6 +266,14 @@ function pastRetry(f: Fixture): void {
   setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
 }
 
+/** What `workflow attention` lists for the fixture's run. */
+async function attention(f: Fixture): Promise<unknown[]> {
+  const env = { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home };
+  const { stdout } = await captureCli(['workflow', 'attention', '--all', '--json'], env);
+  const { items } = JSON.parse(stdout) as { items: { run?: { id: string } }[] };
+  return items.filter(item => item.run?.id === row(f).id);
+}
+
 /** The structured output node `nodeId` of the fixture's run completed with. */
 function nodeOutput(f: Fixture, nodeId: string): unknown {
   return readArchonDb(f.home, db => {
@@ -388,7 +396,9 @@ describe('cold CLI continuation host', () => {
     makeDue(f);
     const checkout = await moveToCheckout(f, join(f.root, 'removed-worktree'));
 
-    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'unavailable' }]);
+    const first = await wake(f);
+    expect(first.exitCode).toBe(0);
+    expect(first.doc.outcomes).toMatchObject([{ kind: 'checkout_missing' }]);
     expect(metadata(f).continuation_given_up).toBeUndefined();
 
     await inStore(f, () =>
@@ -441,19 +451,12 @@ describe('cold CLI continuation host', () => {
     const worktree = linkedWorktree(f);
     await moveToCheckout(f, worktree);
     rmSync(join(worktree, '.git'));
-    const attention = async (): Promise<unknown[]> => {
-      const env = { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home };
-      const { stdout } = await captureCli(['workflow', 'attention', '--all', '--json'], env);
-      const { items } = JSON.parse(stdout) as { items: { run?: { id: string } }[] };
-      return items.filter(item => item.run?.id === row(f).id);
-    };
-
     const repair = expect.stringContaining(`git worktree repair ${worktree}`);
     expect((await wake(f)).doc.outcomes).toMatchObject([
       { kind: 'checkout_unlinked', message: repair },
     ]);
     expect(row(f).status).toBe('paused');
-    expect(await attention()).toMatchObject([
+    expect(await attention(f)).toMatchObject([
       {
         kind: 'unreadable',
         reason: 'checkout_unlinked',
@@ -467,7 +470,33 @@ describe('cold CLI continuation host', () => {
     pastRetry(f);
     expect((await wake(f)).doc.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
-    expect(await attention()).toEqual([]);
+    expect(await attention(f)).toEqual([]);
+  }, 30_000);
+
+  test('a run whose directory is missing is listed in attention, and a later pass continues it once the directory is back', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const worktree = linkedWorktree(f);
+    await moveToCheckout(f, worktree);
+    renameSync(worktree, `${worktree}-away`);
+
+    await wake(f);
+    expect(row(f).status).toBe('paused');
+    expect(await attention(f)).toMatchObject([
+      {
+        kind: 'unreadable',
+        reason: 'checkout_missing',
+        detail: expect.stringContaining(worktree),
+        cause: expect.stringContaining(worktree),
+        moves: [{ action: 'abandon' }],
+      },
+    ]);
+
+    renameSync(`${worktree}-away`, worktree);
+    pastRetry(f);
+    expect((await wake(f)).doc.accepted).toBe(1);
+    expect(row(f).status).toBe('completed');
+    expect(await attention(f)).toEqual([]);
   }, 30_000);
 
   test.each(['paused', 'failed'] as const)(
