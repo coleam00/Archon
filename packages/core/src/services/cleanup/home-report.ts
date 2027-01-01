@@ -10,7 +10,8 @@
  * - files no recorded run owns are `findOrphanRunFiles`'s;
  * - every size is `pathBytes`, the walk removal measures with; the paths the dry run counted
  *   keep the size it gave them and are not read again, since it can look into a folder that
- *   an ended run locked and the other reads cannot;
+ *   an ended run locked and the other reads cannot. A path this report's own walks cannot
+ *   read is listed in `failed` and the rest is counted, where removal's walk fails;
  * - whether a path is where its name says is `containment`'s answer, the one discovery, the
  *   orphan scan and retention read; a path that is not is listed and never measured;
  * - whether a path may be removed is `removalCandidate`'s answer, which every removal, the
@@ -200,19 +201,11 @@ export async function readHomeReport(
   const home = getArchonHome();
   const globalWorktreesPath = getArchonWorktreesPath();
   const storeInHome = storage.paths.filter(path => isPathInside(home, path));
-  const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
+  const { bytes: globalWorktrees } = await measure(globalWorktreesPath);
   const measured = projects.map(project => project.root);
-  const other =
-    (await measure(home, {
-      // A directory discovery could not list is already in `failed`; walking it again would
-      // fail the whole home's walk and lose every readable byte beside it.
-      skip: new Set([
-        ...measured,
-        globalWorktreesPath,
-        ...storeInHome,
-        ...workspace.unread.map(entry => entry.path),
-      ]),
-    })) ?? 0;
+  const { bytes: other } = await measure(home, {
+    skip: new Set([...measured, globalWorktreesPath, ...storeInHome]),
+  });
   const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
@@ -241,17 +234,26 @@ export async function readHomeReport(
   };
 }
 
-/** `pathBytes` that records a failure in `failed` and returns undefined, rather than throw. */
+/** What could be read of a path, and whether that was all of it. */
+interface Measured {
+  bytes: number;
+  complete: boolean;
+}
+
+/**
+ * `pathBytes` that counts what it can read and lists each path it cannot in `failed`, once:
+ * discovery or a project's own read may have listed the same path already.
+ */
 function measurer(
   failed: RetentionReport['failed']
-): (path: string, walk?: Parameters<typeof pathBytes>[1]) => Promise<number | undefined> {
+): (path: string, walk?: { links?: string[]; skip?: ReadonlySet<string> }) => Promise<Measured> {
   return async (path, walk) => {
-    try {
-      return await pathBytes(path, walk);
-    } catch (error) {
-      failed.push({ path, error: `not measured: ${describeError(error)}` });
-      return undefined;
-    }
+    const unread = new Map<string, unknown>();
+    const bytes = await pathBytes(path, { ...walk, unread });
+    for (const [at, error] of unread)
+      if (!failed.some(entry => entry.path === at))
+        failed.push({ path: at, error: `not measured: ${describeError(error)}` });
+    return { bytes, complete: unread.size === 0 };
   };
 }
 
@@ -259,7 +261,7 @@ function measurer(
 type MeasureInProject = (
   path: string,
   walk: { links: string[]; skip: ReadonlySet<string> }
-) => Promise<number | undefined>;
+) => Promise<Measured>;
 
 /** What the pass's dry run found it can free of a project. */
 type FreedByPass = Omit<RetentionReport['projects'][number], 'root' | 'bytes'>;
@@ -449,9 +451,9 @@ async function measureProject(
       // Measured all the same: a link counts as the link, never what it names.
       if (where !== 'contained') outside.push({ path, linksTo: where.linksTo });
     }
-    const bytes = await measure(path, { links, skip: counted });
-    if (bytes === undefined) categories[category].complete = false;
-    else categories[category].total += bytes;
+    const { bytes, complete } = await measure(path, { links, skip: counted });
+    categories[category].total += bytes;
+    categories[category].complete &&= complete;
   }
   try {
     for (const link of await linksOutOfWorkspace(links))

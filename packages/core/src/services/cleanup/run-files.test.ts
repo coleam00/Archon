@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import {
   chmod,
   lstat,
@@ -29,6 +30,7 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  removeRunPaths,
 } from './run-files';
 
 const roots = trackTempRoots();
@@ -169,6 +171,25 @@ test('a failed removal is reported with its path and the other paths are still r
   expect(report.failed).toEqual([{ path: artifacts ?? '', error: 'EACCES: permission denied' }]);
   expect(existsSync(artifacts ?? '')).toBe(true);
   for (const path of [...paths.slice(1), ...other]) expect(existsSync(path)).toBe(false);
+});
+
+test('removal refuses a tree it cannot fully read and reports the run path', async () => {
+  const [artifacts = ''] = await writeRunFiles(projectRoot, id(1));
+  const removed: string[] = [];
+  // Not a refused access, which removal answers by opening the run's locked folders.
+  const list = spyOn(fsPromises, 'readdir').mockRejectedValueOnce(
+    Object.assign(new Error('i/o error'), { code: 'EIO' })
+  );
+  try {
+    const report = await removeRunPaths([artifacts], async path => {
+      removed.push(path);
+    });
+    expect(removed).toEqual([]);
+    expect(report.failed).toEqual([{ path: artifacts, error: 'EIO: i/o error' }]);
+    expect(report.removedBytes).toBe(0);
+  } finally {
+    list.mockRestore();
+  }
 });
 
 test('the orphan sweep lists only old run-id paths without a row, and removes only those', async () => {

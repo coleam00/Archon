@@ -402,12 +402,52 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       inspectionOf([...runs, { n: 2, root: repo, ended: 1 }]).inspection
     );
     expect(later.failed.map(({ path }) => path).sort()).toEqual([
-      join(repo, 'artifacts'),
       getRunArtifactsDirForRoot(repo, id(2)),
+      locked(id(2)),
     ]);
     expect(later.totals.artifacts).toMatchObject({ eligible: due, complete: false });
   }
 );
+
+for (const mode of [0o600, 0o000])
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    `a folder of mode ${mode.toString(8)} in a kept run or a worktree costs the report only its own files`,
+    async () => {
+      await file(join(getRunArtifactsDirForRoot(repo, id(1)), 'large.bin'), 50_000);
+      await file(join(repo, 'worktrees', 'large', 'large.bin'), 30_000);
+      const inRun = join(getRunArtifactsDirForRoot(repo, id(2)), 'locked');
+      const inWorktree = join(repo, 'worktrees', 'task', 'locked');
+      for (const name of ['a', 'b', 'c']) {
+        await file(join(inRun, name), 10);
+        await file(join(inWorktree, name), 20);
+      }
+      const artifacts = await lstatSum(join(repo, 'artifacts'));
+      const worktrees = await lstatSum(join(repo, 'worktrees'));
+      const { inspection } = inspectionOf([
+        { n: 1, root: repo, ended: 1 },
+        { n: 2, root: repo, ended: 1 },
+      ]);
+      const before = await readHomeReport(inspection);
+      expect(before.complete).toBe(true);
+
+      for (const folder of [inRun, inWorktree]) await chmod(folder, mode);
+      try {
+        const report = await readHomeReport(inspection);
+        expect(report.totals.artifacts).toMatchObject({ total: artifacts - 30, complete: false });
+        expect(report.totals.worktrees).toMatchObject({ total: worktrees - 60, complete: false });
+        expect(report.total).toBe(before.total - 90);
+        expect(report.complete).toBe(false);
+        for (const folder of [inRun, inWorktree]) {
+          expect(report.failed.filter(({ path }) => path === folder)).toEqual([
+            { path: folder, error: expect.stringContaining('EACCES') },
+          ]);
+          expect((await lstat(folder)).mode & 0o777).toBe(mode);
+        }
+      } finally {
+        for (const folder of [inRun, inWorktree]) await chmod(folder, 0o755);
+      }
+    }
+  );
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'a directory that cannot be read leaves the rest of the report, marked incomplete where it belongs',
@@ -437,24 +477,27 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
 );
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-  'an owner directory that cannot be listed is reported, and the readable owners are still measured',
+  'an owner directory and a project root that cannot be listed are each reported once, and the rest is still measured',
   async () => {
     await file(getRunLogPathForRoot(repo, id(1)), 200);
     const locked = join(getArchonWorkspacesPath(), 'locked');
     await mkdir(join(locked, 'project'), { recursive: true });
     // A file of the home's own, measured in `other` whatever discovery could not read.
     await file(join(home, 'notes.bin'), 1_000_000);
+    await mkdir(other, { recursive: true });
     await chmod(locked, 0o000);
+    await chmod(other, 0o000);
     try {
       const { inspection } = inspectionOf([{ n: 1, root: repo, ended: 30 }]);
       const report = await readHomeReport(inspection);
       expect(report.complete).toBe(false);
-      expect(report.failed.map(failure => failure.path)).toEqual([locked]);
+      expect(report.failed.map(failure => failure.path)).toEqual([locked, other]);
       expect(report.projects.map(project => project.key)).toContain('owner/repo');
       expect(report.totals.logs.eligible).toBe(200);
       expect(report.other).toBeGreaterThan(1_000_000);
     } finally {
       await chmod(locked, 0o755);
+      await chmod(other, 0o755);
     }
   }
 );
