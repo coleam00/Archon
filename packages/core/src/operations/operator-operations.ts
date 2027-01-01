@@ -32,6 +32,7 @@ import { nodeSessionOperationEntries } from './node-session-operations';
 import { operatorTokenOperationEntries } from './operator-token-operations';
 import { oauthGrantOperationEntries } from './oauth-grant-operations';
 import { whoamiOperationEntries } from './whoami-operation';
+import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import type { WorkflowOperations } from './workflow-operations';
@@ -99,10 +100,11 @@ export const operatorOperations = operatorTable({
 });
 export type OperatorOperations = typeof operatorOperations;
 /**
- * What a host hands the table and the chat commands: what the table's operations read, all
- * together, and the one thing `/reset` reads that is no operation of its own, abandoning a
- * conversation's runs.
+ * What a host hands the table and chat: what the table's operations read, all together, and
+ * two things chat reads that are no operation of their own. `/reset` abandons a conversation's
+ * runs, and a turn resolves its GitHub access with `turnGithub`, as the host's runs do.
  */
 export type OperatorDeps = TableDeps<OperatorOperations> & {
   operations: Pick<WorkflowOperations, 'abandonResumableRunsForConversation'>;
+  turnGithub: WorkflowGithubDeps;
 };

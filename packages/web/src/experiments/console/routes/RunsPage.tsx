@@ -19,6 +19,7 @@ import { useKeymap, type Binding } from '../lib/keymap';
 import * as skill from '../skills';
 import { runDetailPath, type Run, type RunsTab, type RunsTabQuery } from '../primitives/run';
 import type { Project } from '../primitives/project';
+import { NO_STARTS } from '../primitives/start';
 
 export function RunsPage(): ReactElement {
   const { projectId } = useParams<{ projectId?: string }>();
@@ -122,8 +123,22 @@ export function RunsPage(): ReactElement {
   );
 }
 
-type RunsPlace = Pick<RunsTabQuery, 'offset' | 'finishedOffset'>;
-const FIRST_PAGES: RunsPlace = { offset: 0, finishedOffset: 0 };
+type RunsPlace = Pick<RunsTabQuery, 'offset' | 'finishedOffset' | 'refusedOffset'>;
+const FIRST_PAGES: RunsPlace = { offset: 0, finishedOffset: 0, refusedOffset: 0 };
+
+/** `place` moved back to the last page of each list that got shorter; null when all still exist. */
+function withinPages(place: RunsPlace, tab: RunsTab): RunsPlace | null {
+  const within = {
+    offset: Math.min(place.offset, lastPage(tab.total)),
+    finishedOffset: Math.min(place.finishedOffset, lastPage(tab.finished?.total ?? 0)),
+    refusedOffset: Math.min(place.refusedOffset, lastPage(tab.starts.refused.total)),
+  };
+  const moved =
+    within.offset < place.offset ||
+    within.finishedOffset < place.finishedOffset ||
+    within.refusedOffset < place.refusedOffset;
+  return moved ? within : null;
+}
 
 /**
  * The tab's page of runs as the server lists them. `data` is the answer to exactly what is asked
@@ -150,21 +165,24 @@ function useRunsTab(
   // Another project, tab or search starts at its first page.
   if (paged.scope !== scope || paged.filter !== filter || paged.search !== search)
     setPaged({ scope, filter, search, ...FIRST_PAGES });
-  const { offset, finishedOffset } = paged;
+  const { offset, finishedOffset, refusedOffset } = paged;
 
-  const query: RunsTabQuery = { filter, search, offset, finishedOffset, watchingSince };
+  const query: RunsTabQuery = {
+    filter,
+    search,
+    offset,
+    finishedOffset,
+    refusedOffset,
+    watchingSince,
+  };
   const { data, error, refetch } = useEntity(K.runsTab(scope, query), () =>
     skill.listRunsTab(scope === 'all' ? undefined : scope, query)
   );
   const moveTo = (place: Partial<RunsPlace>): void => {
     setPaged(prev => ({ ...prev, ...place }));
   };
-  // The list can get shorter while its last page is open.
-  if (data !== undefined) {
-    if (offset > lastPage(data.total)) moveTo({ offset: lastPage(data.total) });
-    const finishedLast = lastPage(data.finished?.total ?? 0);
-    if (finishedOffset > finishedLast) moveTo({ finishedOffset: finishedLast });
-  }
+  const within = data === undefined ? null : withinPages(paged, data);
+  if (within !== null) moveTo(within);
 
   const [last, setLast] = useState<{ scope: Scope; filter: Filter; tab: RunsTab }>();
   if (data !== undefined && data !== last?.tab) setLast({ scope, filter, tab: data });
@@ -218,7 +236,9 @@ function SearchElsewhereHint({
   if (search === '' || filter === 'all' || answer === undefined) return null;
   // The counts follow the search and not the tab, so with no match here all of them are elsewhere.
   const elsewhere = answer.counts.all;
-  if (answer.total > 0 || (answer.finished?.total ?? 0) > 0 || elsewhere === 0) return null;
+  const { waiting, refused } = answer.starts;
+  const here = answer.total + (answer.finished?.total ?? 0) + waiting.length + refused.total;
+  if (here > 0 || elsewhere === 0) return null;
   return (
     <p className="mb-4 text-console-12 text-text-secondary">
       No {filter} run matches "{search}". {elsewhere} in other tabs.{' '}
@@ -431,7 +451,15 @@ function WaitingLink(): ReactElement {
 interface RunsFeedBodyProps
   extends Omit<
     RunsFeedProps,
-    'showProject' | 'recentLabel' | 'notice' | 'keep' | 'afterActive' | 'afterRecent'
+    | 'showProject'
+    | 'recentLabel'
+    | 'notice'
+    | 'keep'
+    | 'waiting'
+    | 'refused'
+    | 'afterActive'
+    | 'afterRefused'
+    | 'afterRecent'
   > {
   /** The answer `runs` comes from; undefined while nothing of this tab is known. */
   shown: RunsTab | undefined;
@@ -439,9 +467,9 @@ interface RunsFeedBodyProps
   feedError: Error | undefined;
   /** Reads the feed again after a failure. */
   retryFeed: () => void;
-  /** Which page of the tab's runs is open, and which of those that just finished. */
+  /** Which page of the tab's runs is open, of those that just finished, and of the refused starts. */
   place: RunsPlace;
-  /** Opens another page of the tab's runs, or of those that just finished. */
+  /** Opens another page of one of them. */
   moveTo: (place: Partial<RunsPlace>) => void;
   filter: Filter;
   scope: Scope;
@@ -485,6 +513,13 @@ function RunsFeedBody(body: RunsFeedBodyProps): ReactElement {
   );
 }
 
+/** What the feed counts while nothing of its tab is known. */
+const NOTHING_SHOWN: Pick<RunsTab, 'total' | 'finished' | 'starts'> = {
+  total: 0,
+  finished: null,
+  starts: NO_STARTS,
+};
+
 function RunsFeedContent({
   shown,
   feedError,
@@ -509,7 +544,9 @@ function RunsFeedContent({
   // A scoped project's draft card stays mounted beside the notice: unmounting it would
   // drop a re-run it has already read from the URL and stripped.
   if (notice !== null && draftProject === null) return notice;
-  if (runs.length === 0 && draftProject === null) {
+  const { total, finished, starts } = shown ?? NOTHING_SHOWN;
+  const { waiting, refused } = starts;
+  if (runs.length + waiting.length + refused.total === 0 && draftProject === null) {
     return (
       <EmptyState
         title={emptyFeedTitle(filter)}
@@ -521,7 +558,7 @@ function RunsFeedContent({
     <RunsPager
       label={filter === 'running' ? 'Pages of active runs' : 'Pages of runs'}
       offset={place.offset}
-      total={shown?.total ?? 0}
+      total={total}
       onMove={next => {
         moveTo({ offset: next });
       }}
@@ -530,6 +567,8 @@ function RunsFeedContent({
   return (
     <RunsFeed
       runs={runs}
+      waiting={waiting}
+      refused={refused.starts}
       showProject={scope === 'all'}
       draftProject={draftProject}
       selectedRunId={selectedRunId}
@@ -539,12 +578,22 @@ function RunsFeedContent({
       notice={notice}
       keep={keep}
       afterActive={filter === 'running' ? pager : null}
+      afterRefused={
+        <RunsPager
+          label="Pages of refused starts"
+          offset={place.refusedOffset}
+          total={refused.total}
+          onMove={next => {
+            moveTo({ refusedOffset: next });
+          }}
+        />
+      }
       afterRecent={
         filter === 'running' ? (
           <RunsPager
             label="Pages of finished runs"
             offset={place.finishedOffset}
-            total={shown?.finished?.total ?? 0}
+            total={finished?.total ?? 0}
             onMove={next => {
               moveTo({ finishedOffset: next });
             }}

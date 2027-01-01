@@ -180,6 +180,7 @@ total counts them, next is not null, and the rest, with the same project or --al
           description:
             'Stream what needs someone until stopped: open items first, then items that\n' +
             'open, change or close, and runs that fail or lose their owner\n' +
+            'Prints one line per change; --ref <ref> reads the entry it names in full\n' +
             'It says when it cannot read, and when it reads again. Any other degraded\n' +
             'warning means coverage may have gaps:\n' +
             'https://archon.diy/getting-started/operate/#stream-the-queue',
@@ -228,7 +229,9 @@ total counts them, next is not null, and the rest, with the same project or --al
           description:
             'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
             'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
-            'watch you ran by hand stays stopped until you start it',
+            'watch you ran by hand stays stopped until you start it.\n' +
+            'With ARCHON_WEBHOOK_PORT and ARCHON_WEBHOOK_KEY set, also listen for signed\n' +
+            'webhooks that only make it read at once',
         },
         {
           spec: '--sources <file>',
@@ -377,7 +380,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
+      "Record the branch an item's change lands on. Fresh runs on the item, and on an item\npart_of it that records none, get it as $BASE_BRANCH, and their worktrees are cut from it.\nA run in the project's own checkout is refused, unless its workflow declares\nmutates_checkout: false; the files it reads are then that checkout's, not the branch's.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',

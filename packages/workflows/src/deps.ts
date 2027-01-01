@@ -99,6 +99,14 @@ export type PlatformStructuredEvent =
   | { type: 'system_status'; content: string }
   | { type: 'workflow_dispatch'; workerConversationId: string; workflowName: string };
 
+/** A worktree the end of a run decides about: the run's own, or a completed child's. */
+export interface CompletedWorktree {
+  path: string;
+  disposition: WorktreeDisposition;
+  /** Remove what the disposition releases; only after the run's completion write. */
+  release(): Promise<void>;
+}
+
 export interface IWorkflowPlatform {
   sendMessage(
     conversationId: string,
@@ -404,10 +412,17 @@ export interface WorkflowDeps {
    * `check_failed` retention instead of throwing. `release` runs only after the
    * completion write commits and only for a `release` disposition; it re-checks under
    * the worktree lock and throws when it refuses, which the engine logs and ignores.
+   * `assessChildren` judges the run's completed children again, now that the run's own branch
+   * may hold their commits, under the same order: before the write, each `release` after it.
+   * It lists only children with something left to remove or report.
    */
   completedRunWorktree?: {
     assess(run: WorkflowRun): Promise<WorktreeDisposition | null>;
     release(run: WorkflowRun): Promise<void>;
+    assessChildren(
+      parent: WorkflowRun,
+      children: readonly WorkflowRun[]
+    ): Promise<CompletedWorktree[]>;
   };
   getAgentProvider: AgentProviderFactory;
   loadConfig: (cwd: string) => Promise<WorkflowConfig>;

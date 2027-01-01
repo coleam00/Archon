@@ -16,9 +16,11 @@ export async function takeTurn(
 
 /**
  * Take the turn of item `itemId`. A write that ends a run on an item, or the item's failures, can
- * lock several of the item's run rows, so it takes this first: before any run row, any other turn
- * and the admission lock. Two such writes on one item then wait for each other whole instead of
- * deadlocking part-way, and the later one reads what the earlier one committed.
+ * lock several of the item's run rows. A resume locks one, then the admission lock and the item's
+ * refused starts, which those writes lock in another order. So each takes this first: before any
+ * run row, any other turn and the admission lock. Two such writes on one item then wait for each
+ * other whole instead of deadlocking part-way, and the later one reads what the earlier one
+ * committed.
  */
 export async function takeItemTurn(query: TransactionQuery, itemId: string): Promise<void> {
   await takeTurn(query, ['item-runs', itemId]);

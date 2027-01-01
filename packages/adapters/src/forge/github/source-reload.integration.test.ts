@@ -118,12 +118,14 @@ async function watching(bindings: ConfiguredBinding[], waits: Partial<StoredItem
       },
     }),
     store: {
+      recordItemWaitReason: async () => undefined,
       listOpenItemWaits: async () =>
         waits.map((wait, index) => ({
           ...{ id: `wait-${String(index)}`, itemId: 'item', runId: 'run', position: index },
           ...{ workflowName: 'host', event: 'checks', about: HEAD, closed: null },
           subject: { kind: 'pr' as const, number: 7 },
           sinceCommit: null,
+          cannotEndReason: null,
           openedAt: new Date(START).toISOString(),
           deadlineAt: new Date(START - 60_000).toISOString(),
           ...wait,

@@ -23,6 +23,7 @@ import { messageInput } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import type { Codebase } from '../schemas/codebase';
 import type { AttachedFile } from '../types';
+import { StartRefusedError } from './start-refused-error';
 
 const log = createLogger('start-files');
 
@@ -117,7 +118,7 @@ async function readyFiles(
       await access(join(folder, name));
     } catch (error) {
       if (!isMissingPathError(error)) throw error;
-      throw new Error(
+      throw new StartRefusedError(
         `The file '${name}' sent with the message is gone. Send the message with its files again.`,
         { cause: error }
       );

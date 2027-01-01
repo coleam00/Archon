@@ -260,6 +260,15 @@ function closeChange(request: OpRequest<'pr.close'>, value: OpValue<'pr.close'>)
   );
 }
 
+function matchesPush(request: OpRequest<'pr.push'>, value: OpValue<'pr.push'>): boolean {
+  return (
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.state === 'open' &&
+    value.pr.head_revision === request.commit
+  );
+}
+
 function matchesPrView(request: OpRequest<'pr.view'>, value: OpValue<'pr.view'>): boolean {
   const selector = request.selector;
   // Only a head selector may find nothing; an explicit number must resolve.
@@ -513,6 +522,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
+  'pr.push': matchesPush,
   'pr.thread.reply': (request, value) =>
     sameTarget(value.target, request.ref) &&
     value.thread === request.thread &&

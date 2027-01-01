@@ -11,10 +11,11 @@ import {
   type PreparedWorkflowLaunch,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
-import { prepareLaunchBase } from './launch-base';
+import { refuseInPlaceLanding, resolveRunLanding } from './item-landing';
 import { type RemoteReadIdentity, remoteReadIdentity } from './remote-read';
 
 type Lane = PreparedWorkflowLaunch['execution']['isolation'];
@@ -45,8 +46,11 @@ export function operatorBase(
  * own user. That covers a launch prepared with no record (an older binary, or a branch it
  * could not read) and an item whose branch changed while the start waited in the queue.
  * The second case is then refused by `definitionsStartCommit` rather than run on
- * definitions read from another branch. A missing branch, or an in-place or container start
- * on an item that has one, refuses the start here.
+ * definitions read from another branch. A missing branch refuses the start here.
+ *
+ * A start in place is cut from nothing. On an item with a landing branch it is refused here
+ * unless its workflow declares `mutates_checkout: false`: that run makes no commits for the
+ * landing branch in that checkout, so it takes the branch as `baseOverride` only.
  *
  * `remoteIdentity` reads the remote as the run's own user, for every remote read before the first
  * node: the landing check, `definitionsStartCommit` and the worktree cut. It is resolved at
@@ -57,7 +61,8 @@ export async function landingLane(
   host: WorkflowHost,
   codebase: Codebase,
   run: Pick<WorkflowRun, 'item_id' | 'user_id' | 'metadata'>,
-  prepared: Lane
+  prepared: Lane,
+  workflow: Pick<ResolvedWorkflow, 'mutates_checkout'>
 ): Promise<{
   lane: Lane;
   baseOverride?: string;
@@ -70,23 +75,28 @@ export async function landingLane(
   const explicit = operatorBase(readResourceStartOrigin(run.metadata)?.bindingId, prepared);
   if (explicit)
     return { lane: prepared, baseOverride: explicit, landing: undefined, remoteIdentity };
-  let landing: string | undefined;
+  let landing: BranchName | undefined;
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);
     if (!item) throw new Error(`The run's item '${run.item_id}' is missing from the store.`);
-    const base = await prepareLaunchBase(host.deps.store, codebase, {
-      item,
-      // A hand-off lane is a worktree lane, so only an in-place or container start is refused.
-      inPlace: prepared.kind !== 'worktree',
+    const resolved = await resolveRunLanding(host.deps.store, codebase, item, {
       checkedLanding: prepared.landing,
       remoteIdentity,
     });
-    landing = base?.branch;
+    // A hand-off lane is a worktree lane, so it is never refused here.
+    if (resolved && prepared.kind !== 'worktree' && workflow.mutates_checkout !== false)
+      refuseInPlaceLanding(item, resolved);
+    if (resolved) landing = toBranchName(resolved.branch);
   }
-  if (prepared.kind !== 'worktree') return { lane: prepared, landing: undefined, remoteIdentity };
+  if (prepared.kind !== 'worktree')
+    return {
+      lane: prepared,
+      ...(landing ? { baseOverride: landing } : {}),
+      landing: undefined,
+      remoteIdentity,
+    };
   const { baseOverride, ...lane } = prepared;
-  if (landing)
-    return { lane, baseOverride: landing, landing: toBranchName(landing), remoteIdentity };
+  if (landing) return { lane, baseOverride: landing, landing, remoteIdentity };
   return {
     lane: prepared,
     ...(baseOverride ? { baseOverride } : {}),

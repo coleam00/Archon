@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
+import { formatClock } from './format';
 import {
   itemStartWait,
   knownStartWait,
@@ -113,6 +114,19 @@ test('a queued start says what keeps it, most specific first', () => {
   );
 });
 
+test('a start whose preparation failed says when it is tried again and why, after any hold', () => {
+  const retry = { attempts: 1, at: '2026-12-07T00:00:15.000Z' };
+  const held = [{ problem: 'git fetch failed', retry }];
+  const text = itemStartWait(read({ held }))?.text;
+  expect(text).toContain(formatClock(retry.at));
+  expect(text).toContain('git fetch failed');
+  const holds = [{ target: { scope: 'install' }, setBy: 'ops' }];
+  expect(itemStartWait(read({ held, holds }))?.text).toContain('the install hold (set by ops)');
+  expect(itemStartWait(read({ held: [{ problem: null, retry: null }] }))?.text).toBe(
+    "Waits for its host's next pass to prepare it"
+  );
+});
+
 test("an observer's queued start is not what the item waits for", () => {
   const start = (extra: Record<string, unknown>) => ({
     requestId: 'q1',
@@ -139,7 +153,7 @@ test("an observer's pending run is not what the item waits for", () => {
   expect(itemStartWait(alone)).toBeNull();
   // The observer's own wait still reads where that run is named.
   expect(runStartWait(alone, 'o1')?.holderRunId).toBe(HOLDER);
-  const step = pending({ id: 's1', awaitingExecution: { hostId: 'mini' } });
+  const step = pending({ id: 's1', awaitingExecution: { state: 'unowned', hostId: 'mini' } });
   expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
     'Admitted; waits for a process on host mini to start it'
   );

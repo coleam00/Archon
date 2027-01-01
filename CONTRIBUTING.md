@@ -136,6 +136,7 @@ is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
 bun run check:changed                       # changed packages and their dependents
+bun run check:changed --static              # only lint and the ratchet for that scope
 bun run check:changed --list                # print that scope without running it
 bun run validate                            # optional local checks
 bun run validate --only generated-files     # generated artifacts
@@ -328,7 +329,7 @@ drop; never run destructive verification against a configured live database.
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
-| `docs-build` | Node (Astro's CLI does not run under Bun); runs on the pull request paths listed in [`docs-build.yml`](.github/workflows/docs-build.yml) | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
+| `docs-build` | Node (Astro's CLI does not run under Bun); runs on the pull request paths listed in [`docs-build.yml`](.github/workflows/docs-build.yml) | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`). The job also runs `bun run --cwd packages/cli test src/documented-commands.docs.test.ts`, which fails when a page names an `archon` command or flag the CLI does not accept; write a placeholder for a command word as `<...>` or `...` |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group, process table and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
 The `serve-binary` CI job builds the release binaries (CLI, server and plugins) on Linux
@@ -387,6 +388,13 @@ isolation) are reached only through the operator table, `operatorOperations` in
   - chat: the orchestrator (`packages/core/src/orchestrator`) and the chat commands
     (`handlers/commands/`, `handlers/command-handler.ts`) may not import the SQL composition or
     the file store's host; their writes are `chatWriters` (`orchestrator/chat-writers.ts`);
+- a reader module reaches any other function of `packages/core/src/db` that writes, other than
+  through its surface's named writers. Nobody registers a write: `scripts/database-writes.ts`
+  derives them. A function writes when its SQL inserts, updates or deletes, or when it refers to
+  one in `packages/core/src/db` that writes; what runs in a read-only transaction
+  (`withTransaction(..., { readOnly: true })`) counts as a read. Reading stays allowed. The
+  check covers writes in `packages/core/src/db` and no more: not SQL a surface runs itself, a
+  write in or behind a function declared elsewhere, or the connection adapters (`db/adapters/`);
 - a reader module reaches a function an operation runs through its deps, such as
   `deleteProject`. These are the functions a module on the table types a member of its deps as
   (`deleteProject: typeof deleteProject`), for the host to fill in;

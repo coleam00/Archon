@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { runStartOriginSchema, type RunStartOrigin, type StartCause } from './resource-start';
 
 /**
- * What caused a start, in words. A run is referenced by its first 8 characters, as every
- * CLI run reference is. Every kind has its own arm and there is no default, so a new kind
- * fails the type-check here until it is worded.
+ * What caused a start, in words. It mentions another run in passing, so it gives only the
+ * first 8 characters of that run's id. Every kind has its own arm and there is no
+ * default, so a new kind fails the type-check here until it is worded.
  */
 export function startCauseText(cause: StartCause): string {
   switch (cause.kind) {
