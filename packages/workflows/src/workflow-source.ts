@@ -64,6 +64,7 @@ export {
   type WorkflowSourceRoots,
 } from './workflow-source/roots';
 export {
+  capturedPackRecord,
   installedPackKey,
   installedWorkflowName,
   isPublishedAs,
@@ -86,6 +87,7 @@ export {
 export type { WorkflowSourceCapture, WorkflowSourceManifest } from './workflow-source/manifest';
 export {
   AmbiguousSourcePackError,
+  explicitSourceRoots,
   loadablePackFolder,
   sourcePackFolder,
   type SourcePackFolder,

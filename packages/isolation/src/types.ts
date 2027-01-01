@@ -267,6 +267,19 @@ export function readWorktreeBaseBranch(metadata: Record<string, unknown>): strin
   return typeof base === 'string' && base ? base : undefined;
 }
 
+/**
+ * Metadata key for the commit a run's local branch was at when Archon removed the branch
+ * because other refs held its commits. Without it a missing branch reads as one that never
+ * held work.
+ */
+export const WORKTREE_BRANCH_REMOVED_AT = 'worktree_branch_removed_at';
+
+/** The commit to bring a removed branch back at; undefined when it was not removed this way. */
+export function readWorktreeBranchRemovedAt(metadata: Record<string, unknown>): string | undefined {
+  const commit = metadata[WORKTREE_BRANCH_REMOVED_AT];
+  return typeof commit === 'string' && commit ? commit : undefined;
+}
+
 /** Read the creation proof that worktreeRegistrationMetadata persisted. */
 export function readWorktreeCreationId(metadata: Record<string, unknown>): string | null {
   const id = (metadata as Partial<WorktreeRegistrationMetadata>).worktree_creation_id;

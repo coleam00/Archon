@@ -16,6 +16,8 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { installedPackRecordSchema } from './installed-pack-record';
+import { readEntries } from './read-entries';
 import { runDefinitionsSchema, runPackSettingsSchema } from './run-definitions';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import { recordedRouteSchema } from './refusal-route';
@@ -298,7 +300,7 @@ export const storedRefusalReasonSchema = z.string().min(1);
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
  * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
  * that reads but cannot start, such as one naming a workflow its project no longer has
- * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ * (`binding` on a refusal). `trigger-files.ts` and `trigger-fixes.ts` in core write every one.
  */
 export const triggerFileReportSchema = z.object({
   file: z.string(),
@@ -308,8 +310,8 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
- * The file that made a start and the command that fixes it: a refusal of that start reports
- * this file and never another.
+ * The file that made a start, and its fix for a start whose workflow is not there: that refusal
+ * reports this file and never another.
  */
 export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
 export type BindingSource = z.infer<typeof bindingSourceSchema>;
@@ -398,14 +400,6 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
     ...(readRefused.length > 0 ? { refused: readRefused } : {}),
     ...(readUnread.length > 0 ? { handOffIncomplete: readUnread } : {}),
   };
-}
-
-/** The entries of `value` that read as `schema`; anything else is dropped. */
-function readEntries<T>(value: unknown, schema: z.ZodType<T>): T[] {
-  return (Array.isArray(value) ? value : []).flatMap(entry => {
-    const read = schema.safeParse(entry);
-    return read.success ? [read.data] : [];
-  });
 }
 
 export const CANCELLED_REASON_METADATA_KEY = 'cancelled_reason';
@@ -765,6 +759,11 @@ export const workflowSourceMetadataSchema = z.object({
    * of a folder project, and one prepared before settings were captured.
    */
   pack_settings: runPackSettingsSchema.optional(),
+  /**
+   * The installed pack the run's workflow came from; absent for any other, and on older runs.
+   * One this build cannot read is dropped: an unreadable source record refuses a resume.
+   */
+  installed_pack: installedPackRecordSchema.optional().catch(undefined),
 });
 
 export type WorkflowSourceMetadata = z.infer<typeof workflowSourceMetadataSchema>;

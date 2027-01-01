@@ -13,7 +13,6 @@ import {
   type ReceiptDocument,
   type StoredReceipt,
 } from './admission-documents';
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
@@ -51,6 +50,7 @@ import {
 } from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
+import { newStartIds } from '../start-ids';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
 
 export type AdmissionWrite = <T>(
@@ -285,6 +285,7 @@ export function createReceiptOperations(
         const replay = await replayed(tx, input, deliveryPath);
         if (replay) return replay;
         await assertRefusalNotWithdrawn(tx, input);
+        const startIds = newStartIds(input);
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,
@@ -294,7 +295,7 @@ export function createReceiptOperations(
             [
               ...input.bindings,
               ...(input.evaluatedBindings ?? []).filter(({ status }) => status === 'rejected'),
-            ].map(({ bindingId }) => [bindingId, randomUUID()])
+            ].map(({ bindingId }) => [bindingId, startIds(bindingId)])
           ),
           bindings: [
             ...input.bindings.map(intent => {

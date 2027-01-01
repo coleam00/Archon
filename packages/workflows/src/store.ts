@@ -442,10 +442,15 @@ export interface IWorkflowStore
    */
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
+   * Record why open wait `waitId` cannot end at the moment (`StoredItemWait.cannotEndReason`), or
+   * null when it can. Changes nothing on a wait that closed meanwhile.
+   */
+  recordItemWaitReason(waitId: string, reason: string | null): Promise<void>;
+  /**
    * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
    * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
-   * while the item stands at it and nothing moves the item. And every run that failed with stop reason
-   * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
+   * while the item stands at it and nothing moves it. And every `outcome_unknown` failure until resumed
+   * or abandoned. `scope` keeps those it covers, in order; without it, a merged item may list failures only.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**

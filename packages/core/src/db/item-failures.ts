@@ -110,6 +110,13 @@ function unendedFailure(alias: string, item: 'IS NULL' | 'IS NOT NULL'): string 
 export const stopReason = (alias: string): string =>
   recordedText(`${alias}.metadata`, `${RUN_STOP_REASON_METADATA_KEY}.reason`);
 
+/**
+ * SQL true when run `alias` failed with an unknown outcome. The predicate of
+ * `idx_workflow_runs_outcome_unknown`, term for term, as for `unendedItemFailure`.
+ */
+export const unknownOutcome = (alias: string): string =>
+  `${alias}.status = 'failed' AND ${stopReason(alias)} = 'outcome_unknown'`;
+
 /** SQL true when run `alias` failed at launch, before its first node. */
 export const failedAtLaunch = (alias: string): string =>
   `COALESCE(${stopReason(alias)}, '') = 'launch_failed'`;

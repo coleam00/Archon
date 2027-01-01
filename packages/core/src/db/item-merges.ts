@@ -60,6 +60,12 @@ export function getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegra
   return readMerge(pool.query, itemId);
 }
 
+/** The items whose merge row does not read, which hides nothing on them. */
+export async function listItemsWithUnreadableMerge(): Promise<string[]> {
+  const { rows } = await pool.query<MergeRow>('SELECT * FROM remote_agent_item_merges');
+  return rows.filter(row => 'type' in mergeRead(row)).map(row => row.item_id);
+}
+
 /** Null when the project has no item under the key: a merge never creates an item. */
 export async function recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null> {
   return getDatabase().withTransaction(async query => {

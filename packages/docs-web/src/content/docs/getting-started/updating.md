@@ -98,6 +98,6 @@ archon trigger check
 - `--run-as` is your id from `archon trigger whoami`.
 - A file you edited is kept, and the output prints the command that drops your edit. `--force` takes over files you wrote by hand. Read the file first.
 - New timers start only with `--schedule`.
-- A pack that you use as a folder (`--workflow-source`) is read as it is. Update the folder yourself, and compare `compatibility.archon` in its `archon-plugin.json` with `archon version`.
+- A pack that you use as a folder (`--workflow-source`) is not updated for you. Update the folder yourself, and compare `compatibility.archon` in its `archon-plugin.json` with `archon version`.
 
 A paused run keeps the pack version it started with.
