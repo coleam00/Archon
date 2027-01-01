@@ -1,4 +1,9 @@
-import { canonicalValueText, parseWholeInputsRef, type JsonValue } from '../output-ref';
+import {
+  canonicalValueText,
+  parseWholeInputsRef,
+  resolveInputValue,
+  type InputScope,
+} from '../output-ref';
 import type { WaitCondition, WorkflowNodeWaitContext } from '../schemas';
 import { isoTime } from '@archon/provider-contract/iso-time';
 import { isAttentionExpiry } from '../schemas/run-wait';
@@ -20,7 +25,7 @@ export function armTimedWait(
   condition: TimedWaitCondition,
   now: Date,
   sources: TemplateSources,
-  inputs: Record<string, JsonValue> | undefined
+  inputs: InputScope
 ) {
   const waitingSince = now.toISOString();
   switch (condition.kind) {
@@ -58,15 +63,16 @@ function renderUntil(
   nodeId: string,
   timestamp: string,
   sources: TemplateSources,
-  inputs: Record<string, JsonValue> | undefined
+  inputs: InputScope
 ): string {
   const inputsName = parseWholeInputsRef(timestamp);
   let rendered: string;
   if (inputsName !== undefined) {
-    if (!inputs || !Object.hasOwn(inputs, inputsName)) {
-      throw new Error(`Wait node '${nodeId}' references unknown input '$INPUTS.${inputsName}'`);
+    try {
+      rendered = canonicalValueText(resolveInputValue(inputsName, inputs));
+    } catch (error) {
+      throw new Error(`Wait node '${nodeId}': ${(error as Error).message}`, { cause: error });
     }
-    rendered = canonicalValueText(inputs[inputsName]);
   } else {
     rendered = substituteNodeOutputRefs(timestamp, sources.nodeOutputs, sources.loopBodyScopes);
   }

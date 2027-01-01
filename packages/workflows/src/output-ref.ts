@@ -214,14 +214,14 @@ export function parseWholeInputsRef(text: string): string | undefined {
 export function isAbsentInputForward(
   name: string,
   value: JsonValue,
-  runInputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope,
   forwarded: readonly string[]
 ): boolean {
   return (
     forwarded.includes(name) &&
     typeof value === 'string' &&
     parseWholeInputsRef(value) === name &&
-    !Object.hasOwn(runInputs ?? {}, name)
+    !Object.hasOwn(inputs.values, name)
   );
 }
 
@@ -267,31 +267,66 @@ export function substituteTemplate(template: string, tokens: readonly TemplateTo
   return result + template.slice(copied);
 }
 
-/** The runtime `$INPUTS.<name>` reference. An unknown name throws with a did-you-mean. */
-export function inputRefToken(inputs: Record<string, JsonValue> | undefined): TemplateToken {
+/** Which input names a workflow declares; `inputDeclaration` (workflow-inputs.ts) builds it. */
+export interface InputDeclaration {
+  readonly names: readonly string[];
+  /** The workflow has no `inputs:`, so a name it does not declare is accepted too. */
+  readonly open: boolean;
+}
+
+/** What `$INPUTS.<name>` reads in a run: the values, and the declaration they came from. */
+export interface InputScope {
+  readonly values: Readonly<Record<string, JsonValue>>;
+  readonly declaration: InputDeclaration;
+}
+
+/** The runtime `$INPUTS.<name>` reference. A name without a value throws. */
+export function inputRefToken(inputs: InputScope | undefined): TemplateToken {
   return templateToken(INPUT_REF_SOURCE, match =>
     canonicalValueText(resolveInputValue(match[1], inputs))
   );
 }
 
-export function resolveInputValue(
-  name: string,
-  inputs: Record<string, JsonValue> | undefined
-): JsonValue {
-  if (inputs && Object.hasOwn(inputs, name)) return inputs[name];
-  throw new Error(unknownInputMessage(name, inputs ? Object.keys(inputs) : []));
+/** The scope a node's own `with:` values are read in. They win over the run's inputs. */
+export function withBoundInputs(
+  inputs: InputScope,
+  bound: Readonly<Record<string, JsonValue>> | undefined
+): InputScope {
+  return bound === undefined ? inputs : { ...inputs, values: { ...inputs.values, ...bound } };
 }
 
-/** Why `$INPUTS.<name>` has no value in a run whose inputs are `known`. */
-export function unknownInputMessage(name: string, known: readonly string[]): string {
-  const hint = similarNodeIds(name, known);
-  const suffix =
-    hint.length > 0
-      ? ` Did you mean ${hint.map(candidate => `$INPUTS.${candidate}`).join(', ')}?`
-      : known.length > 0
-        ? ` Available inputs: ${known.map(candidate => `$INPUTS.${candidate}`).join(', ')}.`
-        : ' This run has no declared inputs.';
-  return `Unknown input '$INPUTS.${name}'.${suffix}`;
+/** The value of `$INPUTS.<name>`. Without a scope, nothing is declared and nothing has a value. */
+export function resolveInputValue(
+  name: string,
+  inputs: InputScope = { values: {}, declaration: { names: [], open: true } }
+): JsonValue {
+  if (Object.hasOwn(inputs.values, name)) return inputs.values[name];
+  throw new Error(missingInputMessage(name, inputs.declaration, Object.keys(inputs.values)));
+}
+
+/**
+ * Why `$INPUTS.<name>` cannot be read, at load and in a run. `readable` are the names that
+ * have a value where it is read, such as a node's own `with:` names.
+ */
+export function missingInputMessage(
+  name: string,
+  declaration: InputDeclaration,
+  readable: readonly string[]
+): string {
+  if (declaration.names.includes(name))
+    return (
+      `Input '$INPUTS.${name}' is declared but has no value in this run. ` +
+      "Pass a value when the run starts, or give the input a 'default:'."
+    );
+  const written = (names: readonly string[]): string =>
+    names.map(candidate => `$INPUTS.${candidate}`).join(', ');
+  const similar = similarNodeIds(name, new Set([...declaration.names, ...readable]));
+  let hint = 'This run has no declared inputs.';
+  if (similar.length > 0) hint = `Did you mean ${written(similar)}?`;
+  else if (!declaration.open) hint = `Declared inputs: ${written(declaration.names) || 'none'}.`;
+  else if (readable.length > 0) hint = `Available inputs: ${written(readable)}.`;
+  const fix = declaration.open ? '' : " Correct the name, or declare it under 'inputs:'.";
+  return `Unknown input '$INPUTS.${name}'. ${hint}${fix}`;
 }
 
 /** Anchored whole-value form: the ENTIRE (trimmed) string is one `$id.output[.path]` ref. */

@@ -29,6 +29,7 @@ import {
   assertSupportedOutputRefs,
   substituteTemplate,
   inputRefToken,
+  type InputScope,
   isAbsentInputForward,
   resolveInputValue,
 } from '../output-ref';
@@ -58,8 +59,7 @@ import { shellQuoteOrFile } from './shell-quote';
  * Resolve this run's named inputs (#2470) from its row's `metadata.inputs`. A fresh run
  * writes its complete `$INPUTS` there when it starts (pack settings, declared defaults,
  * supplied values); a `workflow:` child's parent first stamps its `with:` map there at
- * spawn. Threaded into every AI/prompt substitution so `$INPUTS.<name>`
- * resolves, and mangled to `INPUTS_<UPPER_SNAKE>` env vars for bash/script nodes.
+ * spawn. Nodes read it as `RunDerived.inputs`, never from the row.
  * Values are logical JSON values (#2637): `readSubrunMetadata` prefers the
  * `inputs_values` sibling key and degrades to the legacy text map.
  */
@@ -76,7 +76,9 @@ export function resolveRunInputs(
  * their full run unchanged.
  */
 export interface ShellInputContext {
-  workflowRun: Pick<WorkflowRun, 'id' | 'user_message' | 'metadata'>;
+  workflowRun: Pick<WorkflowRun, 'id' | 'user_message'>;
+  /** The run's `$INPUTS`. */
+  inputs: InputScope;
   artifactsDir: string;
   stateDir: string;
   baseBranch: string;
@@ -104,22 +106,17 @@ export interface ShellInputContext {
  * the env bag is itself the injection-safe channel (#2115), which is why they never touch
  * the script source.
  *
- * `runInputs` is explicit for the same reason as in {@link resolveNodeBindings}: the
- * dry-run simulator builds the bag with this function and passes its effective input map,
- * so the preview cannot drift from the real run.
+ * The dry-run simulator builds the bag with this function too, so the preview cannot drift
+ * from the real run.
  */
-export function inputEnvVars(
-  node: DagNode,
-  ctx: ShellInputContext,
-  runInputs: Record<string, JsonValue> | undefined = resolveRunInputs(ctx.workflowRun)
-): NodeInputEnvironment {
+export function inputEnvVars(node: DagNode, ctx: ShellInputContext): NodeInputEnvironment {
   const env: NodeJS.ProcessEnv = {};
   const names = new Map<string, string>();
   const set = (name: string, text: string): void => {
     env[inputEnvKey(name)] = text;
     names.set(inputEnvKey(name), name);
   };
-  for (const [name, value] of Object.entries(runInputs ?? {})) {
+  for (const [name, value] of Object.entries(ctx.inputs.values)) {
     // Canonical text (#2637): env vars are text, so a typed input rides its one
     // deterministic representation (strings raw, everything else JSON text).
     set(name, canonicalValueText(value));
@@ -131,19 +128,14 @@ export function inputEnvVars(
     // Overridden by the node's own binding below, so never resolved (it could fail the node).
     if (
       !Object.hasOwn(ownWith ?? {}, name) &&
-      !isAbsentInputForward(name, value, runInputs, composed?.forwarded ?? [])
+      !isAbsentInputForward(name, value, ctx.inputs, composed?.forwarded ?? [])
     )
-      set(
-        name,
-        canonicalValueText(resolveWorkflowValue(node.id, name, value, ctx, runInputs, false))
-      );
+      set(name, canonicalValueText(resolveWorkflowValue(node.id, name, value, ctx, false)));
   }
   // Node-local bindings (#2637): a script node's own `with:` map, the NEAREST source, so it
   // wins over composed and run inputs. Resolution failures throw and fail the node.
   if (ownWith !== undefined) {
-    for (const [name, value] of Object.entries(
-      resolveNodeBindings(node.id, ownWith, ctx, runInputs)
-    )) {
+    for (const [name, value] of Object.entries(resolveNodeBindings(node.id, ownWith, ctx))) {
       set(name, canonicalValueText(value));
     }
   }
@@ -206,14 +198,13 @@ export function resolveWorkflowValue(
   name: string,
   rawValue: JsonValue,
   ctx: ShellInputContext,
-  runInputs: Record<string, JsonValue> | undefined,
   strictWholeRef: boolean
 ): JsonValue {
   if (isBindingDirectiveShape(rawValue))
     return resolveBindingDirective(consumerId, name, rawValue, ctx);
   if (typeof rawValue !== 'string') return rawValue;
   const inputsName = parseWholeInputsRef(rawValue);
-  if (inputsName !== undefined) return resolveInputValue(inputsName, runInputs);
+  if (inputsName !== undefined) return resolveInputValue(inputsName, ctx.inputs);
   const wholeRef = parseWholeOutputRef(rawValue);
   if (wholeRef !== undefined) {
     if (ctx.nodeOutputs.has(wholeRef.nodeId)) {
@@ -239,7 +230,7 @@ export function resolveWorkflowValue(
     // Lenient surface: fall through to the template path, which resolves the unknown
     // whole-text ref to '' with a warn.
   }
-  return resolveValueTemplate(rawValue, ctx, runInputs);
+  return resolveValueTemplate(rawValue, ctx);
 }
 
 /**
@@ -248,11 +239,7 @@ export function resolveWorkflowValue(
  * shell-safe, a value is delivered as data, not shell source — and `$node.output`
  * references, in one pass.
  */
-export function resolveValueTemplate(
-  template: string,
-  ctx: ShellInputContext,
-  runInputs: Record<string, JsonValue> | undefined
-): string {
+export function resolveValueTemplate(template: string, ctx: ShellInputContext): string {
   return substituteWorkflowVariables(
     template,
     ctx.workflowRun.id,
@@ -263,7 +250,7 @@ export function resolveValueTemplate(
     undefined,
     {
       stateDir: ctx.stateDir,
-      inputs: runInputs,
+      inputs: ctx.inputs,
       references: nodeTemplateReferences(template, ctx),
     }
   );
@@ -283,16 +270,13 @@ export function resolveValueTemplate(
  * The loader guarantees bound producers are upstream `depends_on`, so resolution
  * here is a per-node pre-step with no new scheduling.
  *
- * `runInputs` is explicit (not derived from ctx) so the dry-run simulator can pass
- * its effective input map — its synthetic context carries no run metadata. Exported
- * for that simulator only; it must resolve bindings with THIS function so preview
- * and execution cannot drift (#2637 R2).
+ * Exported for the dry-run simulator, which must resolve bindings with THIS function so
+ * preview and execution cannot drift (#2637 R2).
  */
 export function resolveNodeBindings(
   consumerId: string,
   withMap: Record<string, JsonValue | BindingDirective>,
-  ctx: ShellInputContext,
-  runInputs: Record<string, JsonValue> | undefined
+  ctx: ShellInputContext
 ): Record<string, JsonValue> {
   const resolved: Record<string, JsonValue> = {};
   for (const [name, rawValue] of Object.entries(withMap)) {
@@ -322,7 +306,7 @@ export function resolveNodeBindings(
     resolved[name] =
       checkoutProducer !== undefined
         ? resolveExecutionCheckoutStart(ctx.nodeOutputs.get(checkoutProducer), checkoutProducer)
-        : resolveWorkflowValue(consumerId, name, rawValue, ctx, runInputs, true);
+        : resolveWorkflowValue(consumerId, name, rawValue, ctx, true);
   }
   return resolved;
 }
@@ -636,7 +620,7 @@ export function substituteNodeOutputRefs(
 export function substituteWaitMessage(
   text: string,
   sources: TemplateSources,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope,
   values?: WaitQuestionValues
 ): string {
   const { before, after } = nodeTemplateReferences(text, sources);
@@ -758,6 +742,7 @@ export function aiConfigTextResolver(
     | 'stateDir'
     | 'nodeOutputs'
     | 'loopBodyScopes'
+    | 'inputs'
   >,
   listings: InvocationListings
 ): (text: string) => string {
@@ -772,7 +757,7 @@ export function aiConfigTextResolver(
       undefined,
       {
         stateDir: ctx.stateDir,
-        inputs: resolveRunInputs(ctx.workflowRun),
+        inputs: ctx.inputs,
         ...listings,
         references: nodeTemplateReferences(text, ctx),
       }

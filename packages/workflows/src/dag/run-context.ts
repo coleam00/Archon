@@ -34,6 +34,7 @@ import type {
   WorkflowNodeSession,
   WorkflowRun,
 } from '../schemas';
+import type { InputScope } from '../output-ref';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { ReplayPlan } from './replay-plan';
 import type { RunBudgetLedger } from '../run-budget';
@@ -158,6 +159,8 @@ export interface RunDerived {
    * internal path does not.
    */
   workflowSourceRoots: WorkflowSourceRoots;
+  /** The run's `$INPUTS`: its values and what its workflow declares. */
+  inputs: InputScope;
   /** Where nodes in these layers execute (host, or the container in Phase B). Threaded
    *  into every AI turn's SendQueryOptions and every deterministic subprocess. */
   execContext: ExecutionContext;

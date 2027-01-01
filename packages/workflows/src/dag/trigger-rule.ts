@@ -1,5 +1,5 @@
 import type { NodeSkipReason, SkipCause, NodeOutput, DagNode, TriggerRule } from '../schemas';
-import type { JsonValue } from '../output-ref';
+import type { InputScope } from '../output-ref';
 import { readComposedMeta, type ComposedBlockBoundary } from '../compiled-command';
 import type { LoopBodyScope } from './loop-scope';
 import { evaluateCondition } from '../condition-evaluator';
@@ -96,7 +96,7 @@ export function checkTriggerRuleForDependencies(
 export function checkComposedBlockBoundaries(
   node: DagNode,
   nodeOutputs: Map<string, NodeOutput>,
-  inputs?: Record<string, JsonValue>,
+  inputs?: InputScope,
   options: {
     loopBodyScopes?: readonly LoopBodyScope[];
   } = {}
@@ -129,7 +129,7 @@ export function checkComposedBlockBoundaries(
 function checkBoundaryCondition(
   boundary: ComposedBlockBoundary,
   nodeOutputs: Map<string, NodeOutput>,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope | undefined,
   loopBodyScopes: readonly LoopBodyScope[] | undefined
 ): TriggerRuleDecision {
   if (boundary.when === undefined) return { decision: 'run' };

@@ -12,7 +12,7 @@ import type { InvocationListings } from '../invocation-listings';
 import type { NodeOutcome } from '../schemas/node-outcomes';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { resolveIncludeOutputAliases } from '../compiled-command';
-import type { JsonValue } from '../output-ref';
+import type { InputScope, JsonValue } from '../output-ref';
 import type { NodeArtifactLoopFrame } from '../schemas/node-artifact';
 import type { RecordedTypedOutput } from '../typed-output-bindings';
 import { loadCommandPrompt } from '../load-command-prompt';
@@ -67,12 +67,13 @@ export interface DryRunContext
   /** Nodes whose execution record some binding reads (`$<node>.execution.checkoutStart`). */
   checkoutProducers: ReadonlySet<string>;
   /**
-   * The run's EFFECTIVE `$INPUTS` map — pack defaults, then declared defaults, then the
-   * project's pack settings file, then caller-supplied values: the same merge a real run performs at start
-   * (`resolveRunStartInputs` in pack-settings.ts). Undefined when that merge is empty.
-   * Values are logical JSON values (#2637 — a typed declared default stays typed).
+   * The run's EFFECTIVE `$INPUTS` and what its workflow declares. The values are pack
+   * defaults, then declared defaults, then the project's pack settings file, then
+   * caller-supplied values: the same merge a real run performs at start
+   * (`resolveRunStartInputs` in pack-settings.ts). They are logical JSON values (#2637 — a
+   * typed declared default stays typed).
    */
-  inputs?: Record<string, JsonValue>;
+  inputs: InputScope;
   /**
    * The enclosing loop_group's previous-iteration outputs, the snapshot a body `when:`
    * resolves `$LOOP_PREV.*` against. Empty on the first iteration; undefined outside a
@@ -177,7 +178,7 @@ export function resolveText(
   // The `$INPUTS` bag for this text — run-level inputs unless the node carries
   // node-local `with:` bindings, which merge OVER them (#2637; nearest wins,
   // matching the executor's command-prompt path).
-  inputs: Record<string, JsonValue> | undefined = ctx.inputs,
+  inputs: InputScope = ctx.inputs,
   probe?: {
     listings: InvocationListings;
     requiredContext: RequiredOutputRefContext;
@@ -198,7 +199,7 @@ export function resolveText(
       stateDir: ctx.stateDir,
       typedArtifactsFile: probe?.listings.typedArtifactsFile ?? '',
       nodeOutcomesFile: probe?.listings.nodeOutcomesFile ?? '',
-      ...(inputs ? { inputs } : {}),
+      inputs,
       references: nodeTemplateReferences(
         text,
         { nodeOutputs: outputs, loopBodyScopes: probe?.loopBodyScopes ?? ctx.loopBodyScopes },
@@ -212,16 +213,15 @@ export function resolveText(
 /**
  * A minimal executor `ShellInputContext` over the simulation's state, so node-local
  * `with:` bindings resolve through the executor's OWN `resolveNodeBindings` — the
- * preview and the real run share one resolver and cannot drift (#2637). The
- * simulation has no WorkflowRun row; run inputs are passed explicitly instead of
- * riding metadata.
+ * preview and the real run share one resolver and cannot drift (#2637).
  */
 export function bindingShellContext(
   ctx: DryRunContext,
   outputs: Map<string, NodeOutput>
 ): ShellInputContext {
   return {
-    workflowRun: { id: DRY_RUN_ID, user_message: ctx.userMessage, metadata: {} },
+    workflowRun: { id: DRY_RUN_ID, user_message: ctx.userMessage },
+    inputs: ctx.inputs,
     artifactsDir: ctx.artifactsDir,
     stateDir: ctx.stateDir,
     baseBranch: 'dry-run-base',
