@@ -13,12 +13,9 @@ import {
 } from '@archon/workflows/run-source';
 import { baseRefName } from '@archon/workflows/workflow-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import type { RunRecord } from '@archon/workflows/schemas/restart-from';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
-import {
-  readWorkflowSourceState,
-  type WorkflowItem,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import { readWorkflowSourceState, type WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import {
   bindingDefinitionsPlan,
@@ -209,7 +206,7 @@ export class BaseChangedRefusedError extends RunPreflightRefusedError {
  * run's user (`remoteIdentity`).
  */
 export async function definitionsStartCommit(
-  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>,
+  run: RunRecord,
   codebase: Pick<Codebase, 'default_cwd' | 'default_branch'>,
   {
     baseOverride,

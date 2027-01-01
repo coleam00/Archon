@@ -8,8 +8,12 @@ import { isSubrun, type WorkflowRun } from './workflow-run';
 export const restartFromSchema = z.enum(['record', 'binding', 'operator']);
 export type RestartFrom = z.infer<typeof restartFromSchema>;
 
-/** What `startAgainOf` reads of a run. */
-export type RunRecord = Pick<WorkflowRun, 'parent_run_id' | 'metadata'>;
+/** What the advice to start a run again reads of it: what decides the way on, and its names. */
+export type RunRecord = Pick<
+  WorkflowRun,
+  'id' | 'workflow_name' | 'codebase_id' | 'parent_run_id' | 'metadata'
+>;
+type DecidingRecord = Pick<RunRecord, 'parent_run_id' | 'metadata'>;
 
 /** What starts the work of a run again; see `startAgainOf`. */
 export type StartAgain =
@@ -33,7 +37,7 @@ export type StartAgain =
  *   not known. A new run of its workflow reads the definitions as they are now.
  * - `record`: any other run (`workflow restart`).
  */
-export function startAgainOf(run: RunRecord): StartAgain {
+export function startAgainOf(run: DecidingRecord): StartAgain {
   if (isSubrun(run)) return { from: 'parent', parentRunId: run.parent_run_id };
   if (run.metadata[PR_HEAD_METADATA_KEY] !== undefined)
     return {
@@ -49,7 +53,7 @@ export function startAgainOf(run: RunRecord): StartAgain {
 }
 
 /** `startAgainOf` as an attention item's `restart` says it: absent when it has no value for it. */
-export function restartValueOf(run: RunRecord): RestartFrom | undefined {
+export function restartValueOf(run: DecidingRecord): RestartFrom | undefined {
   const { from } = startAgainOf(run);
   return from === 'parent' || from === 'superseding_run' ? undefined : from;
 }

@@ -22,6 +22,7 @@ import {
   RESTART_REPEATS,
   runFailedLines,
   unknownOutcomeAdvice,
+  supersedeCommand,
 } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -480,6 +481,7 @@ function stoppedItemLines(item: StoppedItem): string[] {
 function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
   const { error, outcomeUnknown } = failure;
   const { runId, workflow } = item.stoppedIn;
+  const supersede = supersedeCommand(runId, workflow, projectFlag(item));
   // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
@@ -498,12 +500,10 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ];
   return [
     ...failed,
-    ...failedRunAdvice(runId, failure, item.restart, [
+    ...failedRunAdvice(runId, failure, item.restart ?? { supersede }, [
       // A start by hand does not read the pull request's head the run was on.
       ...(item.restart !== 'binding' && item.restart !== 'operator'
-        ? [
-            `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} ${projectFlag(item)} --supersedes ${runId} --input <name>=<value>`)}`,
-          ]
+        ? [`start over with other inputs, ${RESTART_REPEATS}: ${supersede} --input <name>=<value>`]
         : []),
       ...(item.item
         ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]

@@ -173,7 +173,7 @@ export const runRestartRefusals = refusalSet({
     },
     source_unreadable: {
       kind: 'conflict',
-      meaning: `The run's record of its workflow source cannot be read, so where it was meant to start is not known. Start its work again with ${START_AGAIN_WITH.superseding_run}.`,
+      meaning: `The run's record of its workflow source cannot be read, so where it was meant to start is not known. Start its work again with ${START_AGAIN_WITH.superseding_run} (runStart with supersedes).`,
     },
     source_missing: {
       kind: 'conflict',

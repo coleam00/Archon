@@ -264,16 +264,18 @@ export const notContinuableOnCli = (
   run: Parameters<typeof startAgainAdvice>[0],
   parent: RunRecord | undefined,
   { reason, sourceError }: Omit<Extract<ContinuationAdmission, { kind: 'unavailable' }>, 'kind'>
-): RunResumeStateRefusal =>
-  notContinuableHere(
+): RunResumeStateRefusal => {
+  const { text, restartCommand } = startAgainAdvice(run, parent, 'If it cannot be fixed');
+  return notContinuableHere(
     reason,
     cause =>
       `Run ${run.id} cannot resume: ${cause}. It stays ${run.status}. ` +
-      `Once that is fixed, resume it again. ${startAgainAdvice(run, parent, 'If it cannot be fixed').text}.` +
-      (sourceError === undefined
+      `Once that is fixed, resume it again. ${text}.` +
+      (sourceError === undefined || restartCommand === undefined
         ? ''
         : " A restart can be refused for the same cause while the project's definitions are unchanged.")
   );
+};
 
 /** `message` gets the reason without its full stop, which some reasons carry. */
 const notContinuableHere = (

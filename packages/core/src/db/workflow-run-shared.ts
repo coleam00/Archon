@@ -221,11 +221,13 @@ export async function checkoutRefusal(
 ): Promise<ResumeCheckoutReleasedError | undefined> {
   const { rows } = await query<{
     status: string;
+    workflow_name: string;
+    codebase_id: string | null;
     parent_run_id: string | null;
     metadata: unknown;
     released: 'gone' | 'removing' | null;
   }>(
-    `SELECT status, parent_run_id, metadata, ${checkoutRelease()} AS released
+    `SELECT status, workflow_name, codebase_id, parent_run_id, metadata, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, fallbackPath]
   );
@@ -235,6 +237,8 @@ export async function checkoutRefusal(
     {
       id,
       status: readWorkflowRunStatus(id, row.status),
+      workflow_name: row.workflow_name,
+      codebase_id: row.codebase_id,
       parent_run_id: row.parent_run_id,
       metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
     },
@@ -245,17 +249,12 @@ export async function checkoutRefusal(
 
 /** The record of run `id`, read without a lock: it only words a refusal. */
 async function readRunRecord(query: TransactionQuery, id: string): Promise<RunRecord | undefined> {
-  const { rows } = await query<{ parent_run_id: string | null; metadata: unknown }>(
-    'SELECT parent_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
+  const { rows } = await query<Omit<RunRecord, 'metadata'> & { metadata: unknown }>(
+    'SELECT id, workflow_name, codebase_id, parent_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
     [id]
   );
   const row = rows[0];
-  return (
-    row && {
-      parent_run_id: row.parent_run_id,
-      metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
-    }
-  );
+  return row && { ...row, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) };
 }
 
 /**

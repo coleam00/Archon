@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { JsonValue } from '@archon/workflows/output-ref';
-import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
+import { START_AGAIN_WITH, supersedingStart } from '@archon/workflows/run-failed-text';
 import {
   type CheckoutHandoffRunMetadata,
   readCheckoutHandoff,
@@ -67,7 +67,7 @@ export interface RunRestart {
  * decides how the parent is started again, never the code.
  */
 export function restartRefusalOf(
-  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>,
+  run: RunRecord,
   parent: RunRecord | undefined
 ): RestartRefusal | undefined {
   const again = startAgainOf(run);
@@ -98,7 +98,7 @@ export function restartRefusalOf(
         code: 'source_unreadable',
         message:
           `Run ${run.id}'s recorded workflow source cannot be read (${again.detail}), so where it was meant to start is not known. ` +
-          `Start its work again with ${START_AGAIN_WITH[again.from]}.`,
+          `Start its work again with ${supersedingStart(run)}.`,
       };
   }
 }

@@ -223,7 +223,7 @@ const restartStep = (runId: string): string =>
   `runRestart (on the CLI: \`${restartRunCommand(runId)}\`)`;
 
 /** What the advice for a run that cannot resume reads of it. */
-type StartAgainRun = Pick<WorkflowRun, 'id' | 'status' | 'parent_run_id' | 'metadata'>;
+type StartAgainRun = RunRecord & Pick<WorkflowRun, 'status'>;
 
 /** How work is started again, and the restart command the text names, if any. */
 export interface StartAgainAdvice {
@@ -275,7 +275,9 @@ export function startAgainAdvice(
     case 'binding':
     case 'operator':
     case 'superseding_run':
-      return { text: `${condition}, ${end}${startWorkAgainWith(again.from)}` };
+      return {
+        text: `${condition}, ${end}${startWorkAgainWith(again.from, commands ? run : undefined)}`,
+      };
   }
 }
 
@@ -316,7 +318,9 @@ export function parentStartAgain(
     case 'binding':
     case 'operator':
     case 'superseding_run':
-      return { text: `${end}, unless it has ended, then ${startWorkAgainWith(again.from)}` };
+      return {
+        text: `${end}, unless it has ended, then ${startWorkAgainWith(again.from, commands ? parent : undefined)}`,
+      };
     case 'parent':
       return {
         text: `end the top run and start its work again, since the parent (run ${parentRunId}) is a sub-run too`,

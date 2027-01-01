@@ -209,7 +209,10 @@ describe('the advice names a restart exactly when the record of the named run al
   const PARENT_ID = '2d30a0fc-1111-2222-3333-444455556666';
   const HEAD = { pr_head: { pr: { number: 7 } } };
   const BY_OPERATOR = {
-    resource_start: { receiptId: RUN_ID, bindingId: OPERATOR_START_BINDING_ID },
+    resource_start: {
+      receiptId: '0b6f3c1e-4a5d-4f6e-9a7b-1c2d3e4f5a6b',
+      bindingId: OPERATOR_START_BINDING_ID,
+    },
   };
   const UNREADABLE = { workflow_source: 'not a record' };
   const SUB_RUN = { parent_node_id: 'build' };
