@@ -582,9 +582,33 @@ describe('workflowWaitCommand', () => {
       return start;
     }
 
-    it('describes a queued start as get does, with the limit and the holds that keep it', async () => {
+    it('describes a start queued behind a usage limit as get does, with that limit', async () => {
+      // Admission stores the paused run that waits for the limit as what the start queued behind.
+      const { host } = queueStart(createTestWorkflowHost(), {
+        resource: `start:${id}`,
+        blocker: { kind: 'run', id: 'limited' },
+        blockerRunStatus: 'paused',
+      });
+      const resumeAt = '2027-01-01T10:00:00.000Z';
+      const usageLimit = { provider: 'claude', resumeAt, runId: 'limited' };
+      Object.assign(host.deps.store, {
+        listResourceSlots: async () => [],
+        listUsageLimitedStarts: async () => [{ requestId: id, usageLimit }],
+      });
+
+      expect(await announcedStart(host)).toMatchObject({
+        status: 'queued',
+        project: { id: 'project', name: 'acme' },
+        slot: null,
+        blocker: { kind: 'run', id: 'limited', runStatus: 'paused' },
+        holds: [],
+        runHolds: [],
+        usageLimit: { provider: 'claude', resetAt: resumeAt, runId: 'limited' },
+      });
+    });
+
+    it('describes a held queued start as get does, with each hold that keeps it', async () => {
       const { host } = queueStart(createTestWorkflowHost());
-      const { store } = host.deps;
       const set = { setBy: 'cli', setAt: '2026-12-22T10:00:00.000Z', setId: 's', until: null };
       const hold = { ...set, id: 'h1', target: { scope: 'install' as const }, reason: 'upkeep' };
       const runHold = {
@@ -593,22 +617,12 @@ describe('workflowWaitCommand', () => {
         target: { scope: 'run' as const, runId: 'holder' },
         reason: 'pid 7 was left running',
       };
-      const held = { requestId: id, kind: 'queued', holds: [hold] };
-      const resumeAt = '2027-01-01T10:00:00.000Z';
-      const usageLimit = { provider: 'claude', resumeAt, runId: 'limited' };
-      Object.assign(store, {
-        listHeldStarts: async () => [held],
+      Object.assign(host.deps.store, {
+        listHeldStarts: async () => [{ requestId: id, kind: 'queued', holds: [hold] }],
         listHolds: async () => ({ holds: [hold, runHold], allows: [] }),
-        listUsageLimitedStarts: async () => [{ requestId: id, usageLimit }],
       });
 
-      expect(await announcedStart(host)).toMatchObject({
-        status: 'queued',
-        project: { id: 'project', name: 'acme' },
-        usageLimit: { provider: 'claude', resetAt: resumeAt, runId: 'limited' },
-        holds: [hold],
-        runHolds: [runHold],
-      });
+      expect(await announcedStart(host)).toMatchObject({ holds: [hold], runHolds: [runHold] });
     });
 
     it('describes a start still to be prepared as get does', async () => {
