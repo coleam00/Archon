@@ -2,8 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { HttpError } from '../lib/http';
-import type { ArtifactFile, RunArtifacts } from '../skills/runs';
+import type { RunArtifacts } from '../skills/runs';
 import { ArtifactViewer } from './ArtifactViewer';
 
 interface ArtifactPanelProps {
@@ -12,7 +11,7 @@ interface ArtifactPanelProps {
 
 /**
  * Full-width artifact browser: sidebar of files on the left, rendered file
- * on the right. Sourced from `/api/runs/:runId/artifacts` (walks the on-disk
+ * on the right. Sourced from the `runArtifacts` operation (walks the on-disk
  * artifact dir) rather than `workflow_artifact` events — bash/script nodes
  * typically write straight to $ARTIFACTS_DIR without emitting an event.
  */
@@ -33,36 +32,21 @@ export function ArtifactPanel({ runId }: ArtifactPanelProps): ReactElement {
     }
   }, [files, selected]);
 
-  if (loading) {
-    return <div className="p-6 text-console-12 text-text-tertiary">Loading artifacts…</div>;
-  }
+  // Before `loading`, which is still true when an error lands (`useEntity`).
   if (listError !== undefined) {
-    // A 404 means the server could not resolve WHERE this run's output lives
-    // (or the run is gone) — an error state, deliberately distinct from the
-    // empty-list case below, which means "resolved fine, produced nothing".
-    // The route used to return an empty 200 for both, making them
-    // indistinguishable (#2200).
-    if (listError instanceof HttpError && listError.status === 404) {
-      return (
-        <div className="flex h-full items-center justify-center p-6">
-          <div className="max-w-md text-center text-console-13 text-text-tertiary">
-            <p className="text-error">Artifacts unavailable for this run.</p>
-            <p className="mt-2">
-              Archon could not resolve where this run&apos;s output was written — the run record may
-              have been deleted, or its project may no longer be registered.
-            </p>
-            <p className="mt-2 font-mono text-console-11">
-              This is not the same as &ldquo;the run produced nothing&rdquo;.
-            </p>
-          </div>
-        </div>
-      );
-    }
+    // Deliberately distinct from the empty list below, which means the run wrote nothing: the
+    // server refuses when it does not know where the files are or they are gone, and says so (#2200).
     return (
-      <div className="p-6 font-mono text-console-12 text-error">
-        Could not list artifacts: {listError.message}
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="max-w-md text-center text-console-13 text-text-tertiary">
+          <p className="text-error">Artifacts unavailable for this run.</p>
+          <p className="mt-2">{listError.message}</p>
+        </div>
       </div>
     );
+  }
+  if (loading) {
+    return <div className="p-6 text-console-12 text-text-tertiary">Loading artifacts…</div>;
   }
   if (artifacts === undefined || (artifacts.files.length === 0 && !artifacts.unreadable.length)) {
     return (
@@ -118,7 +102,7 @@ function UnreadableNotice({ paths }: { paths: string[] }): ReactElement | null {
 }
 
 interface SidebarProps {
-  files: ArtifactFile[];
+  files: RunArtifacts['files'];
   selected: string | null;
   onSelect: (path: string) => void;
 }

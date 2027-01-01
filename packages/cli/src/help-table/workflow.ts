@@ -123,23 +123,23 @@ total counts them, next is not null, and the rest, with the same project or --al
         'with --json, { ok, runId, events }: every event row as stored;\nwithout it, what workflow get prints',
       scopedFlags: [{ spec: '--events', description: "With --json: the run's raw event rows" }],
     },
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'artifacts',
-      spec: 'workflow artifacts <run-id> [path] [--json]',
-      description: "List a run's artifact files, or print one",
-      prints:
-        "the paths of the files, or with a path the file's content as it is;\nwith --json, { runId, artifactsDir, files, internalFiles, unreadable }, or { runId, path, content }\nfor a text file",
-    },
+    operationEntry(
+      'runArtifacts',
+      "List the files a run wrote as its artifacts, or print one as its exact bytes. In the run's\nproject its short id works too"
+    ),
+    operationEntry(
+      'runLog',
+      "Print a run's log as its exact JSONL, one document per line: its transcript. In the run's\nproject its short id works too"
+    ),
     {
       kind: 'command',
       command: 'workflow',
       subcommand: 'logs',
-      spec: 'workflow logs <run-id>',
-      description: "Print or follow a run's JSONL transcript",
+      spec: 'workflow logs <run-id> --follow|--format <jsonl|text>',
+      description:
+        "Follow a run's log until the run ends, or print it as text; the two go together",
       prints:
-        'the transcript, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr',
+        'the log, one JSON document per line, or text with --format text; what the follower\nitself says goes to stderr',
     },
     {
       kind: 'command',

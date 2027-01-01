@@ -1,7 +1,5 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { dirname } from 'path';
-import { resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
-import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
@@ -12,6 +10,7 @@ import {
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { listedStartsSchema, readListedStarts } from '@archon/core/workflows/listed-starts';
+import { locateRunFiles } from '@archon/core/workflows/run-files-read';
 import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
@@ -164,16 +163,16 @@ type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][n
  * location is unknown gets none of them rather than a guessed path.
  */
 async function runKnownPaths(
+  codebases: RouteStores['records']['codebases'],
   run: Pick<WorkflowRun, 'id' | 'working_path' | 'output_root' | 'codebase_id' | 'metadata'>
 ): Promise<KnownPath[]> {
   const paths: KnownPath[] = [];
   if (run.working_path) paths.push({ kind: 'worktree', path: run.working_path });
-  const codebase = run.codebase_id ? await codebaseDb.getCodebase(run.codebase_id) : null;
-  const artifacts = resolveRunArtifactsDir(run, codebase);
-  if (artifacts !== null) {
+  const located = await locateRunFiles(codebases, run);
+  if (located !== null) {
     paths.push(
-      { kind: 'run_artifacts', path: artifacts },
-      { kind: 'artifact_runs', path: dirname(artifacts) }
+      { kind: 'run_artifacts', path: located.artifactsDir },
+      { kind: 'artifact_runs', path: dirname(located.artifactsDir) }
     );
   }
   const source = readWorkflowSourceState(run.metadata);
@@ -454,7 +453,7 @@ export function registerWorkflowRunReadRoutes(
           // record saved under an older rule keeps what that rule said.
           nodes: buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
-          known_paths: await runKnownPaths(run),
+          known_paths: await runKnownPaths(records.codebases, run),
         },
         // The console renders each cost's scope from here and keeps no copy of the rule.
         events: events.map(event =>

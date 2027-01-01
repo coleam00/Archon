@@ -2,47 +2,10 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { normalize, join } from 'path';
 import { isPathInside } from '@archon/paths';
-import {
-  listRunArtifacts,
-  readRunArtifact,
-  resolveRunArtifact,
-  resolveRunArtifactsDir,
-} from '@archon/paths/run-artifacts';
-import * as codebaseDb from '@archon/core/db/codebases';
-import * as workflowDb from '@archon/core/db/workflows';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
-import { listArtifactsResponseSchema } from './schemas/workflow.schemas';
-
-const listRunArtifactsRoute = createRoute({
-  method: 'get',
-  path: '/api/runs/{runId}/artifacts',
-  tags: ['Workflows'],
-  summary: "List a run's artifact files",
-  description:
-    "Walks the run's artifact directory and returns relative file paths with size + " +
-    "mtime. Drives the console Artifacts tab. Leaves out the engine's own " +
-    '`.archon` child at the root, the same rule `archon workflow get` applies; a ' +
-    "workflow's own dotfiles are listed. Resolves for every project kind — " +
-    "`owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's " +
-    'persisted `output_root` and re-deriving from the codebase when it is absent or ' +
-    'no longer inside ARCHON_HOME. A link is listed when it names a file inside the ' +
-    'directory; one that points out, at a directory or at nothing is left out. What ' +
-    'could not be read is named in `unreadable` and the rest is still listed, so a run ' +
-    'wrote nothing only when both lists are empty. Returns 404 when the output location ' +
-    'cannot be resolved at all.',
-  request: {
-    params: z.object({ runId: z.string() }),
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: listArtifactsResponseSchema } },
-      description: 'OK',
-    },
-    400: jsonError('Bad request'),
-    404: jsonError('Not found'),
-    500: jsonError('Server error'),
-  },
-});
+import { isBinaryContent, readRunArtifact } from '@archon/paths/run-artifacts';
+import { noRunFilesRefusal } from '@archon/core/operations/run-files-refusal';
+import type { NamedRunFiles, RunFilesReader } from '@archon/core/workflows/run-files-read';
+import { apiError, getLog, jsonError } from './api-route-kit';
 
 const getArtifactContentRoute = createRoute({
   method: 'get',
@@ -77,90 +40,38 @@ const getArtifactContentRoute = createRoute({
   },
 });
 
-type FileEntry = z.infer<typeof listArtifactsResponseSchema>['files'][number];
-
-/** The run's artifacts directory, or the one answer both artifact routes give when there is none. */
-async function locateRunArtifacts(c: Context, runId: string): Promise<string | Response> {
-  if (!/^[A-Za-z0-9_-]+$/.test(runId)) return apiError(c, 400, 'Invalid run id');
-
-  let run: Awaited<ReturnType<typeof workflowDb.getWorkflowRun>>;
+/** The run's artifacts directory, or the 404 that says why there is none to read. */
+async function locateArtifacts(
+  c: Context,
+  runFiles: RunFilesReader,
+  runId: string
+): Promise<string | Response> {
+  let named: NamedRunFiles;
   try {
-    run = await workflowDb.getWorkflowRun(runId);
+    named = await runFiles.locate(runId, 'artifacts');
   } catch (error) {
     getLog().error({ err: error, runId }, 'artifacts.run_lookup_failed');
     return apiError(c, 500, 'Failed to look up workflow run');
   }
-  if (!run) return apiError(c, 404, 'Workflow run not found');
-
-  let codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>> = null;
-  if (run.codebase_id) {
-    try {
-      codebase = await codebaseDb.getCodebase(run.codebase_id);
-    } catch (error) {
-      getLog().error(
-        { err: error, runId, codebaseId: run.codebase_id },
-        'artifacts.codebase_lookup_failed'
-      );
-      return apiError(c, 500, 'Failed to look up codebase');
-    }
-  }
-
-  const artifactsDir = resolveRunArtifactsDir(run, codebase);
-  if (artifactsDir === null) {
-    getLog().warn({ runId, codebaseId: run.codebase_id }, 'artifacts.output_location_unresolved');
-    return apiError(
-      c,
-      404,
-      'Artifacts not available: could not resolve this run’s output location'
-    );
-  }
-  return artifactsDir;
+  return named.kind === 'located'
+    ? named.dir
+    : apiError(c, 404, noRunFilesRefusal(runId, named).message);
 }
 
 /**
  * The type a browser is told. A workflow wrote the file, so nothing it can run is named as
- * such, and `nosniff` keeps it from deciding otherwise. Only a NUL byte makes a file binary:
- * a log cut in the middle of a character is still text a person can read.
+ * such, and `nosniff` keeps it from deciding otherwise.
  */
 function artifactContentType(filename: string, bytes: Buffer): string {
-  if (bytes.includes(0)) return 'application/octet-stream';
+  if (isBinaryContent(bytes)) return 'application/octet-stream';
   return filename.endsWith('.md') ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8';
 }
 
-export function registerArtifactRoutes(app: OpenAPIHono): void {
-  const registerOpenApiRoute = openApiRouteRegistrar(app);
-
-  // GET /api/runs/:runId/artifacts - List artifact files for a run.
-  // Walks the run's artifact directory and returns relative file paths with
-  // size + mtime. Used by the console's Artifacts tab; the existing
-  // `workflow_artifact` event stream is too sparse (bash/script nodes write
-  // straight to $ARTIFACTS_DIR without emitting an event) to drive a file
-  // browser on its own.
-  registerOpenApiRoute(listRunArtifactsRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    const artifactsDir = await locateRunArtifacts(c, runId);
-    if (typeof artifactsDir !== 'string') return artifactsDir;
-
-    const listing = await listRunArtifacts(artifactsDir, { engineFiles: 'skip' });
-    const files: FileEntry[] = [];
-    const unreadable = [...listing.unreadable];
-    for (const path of listing.paths) {
-      // The content route below refuses anything that is not a file inside.
-      const artifact = await resolveRunArtifact(artifactsDir, path);
-      if (artifact.kind === 'file') {
-        files.push({ path, size: artifact.size, modifiedAt: artifact.modifiedAt.toISOString() });
-      } else if (artifact.kind === 'unreadable') {
-        unreadable.push({ path, error: artifact.error });
-      }
-    }
-    for (const { path, error } of unreadable) {
-      getLog().warn({ err: error, runId, path }, 'artifacts.entry_unreadable');
-    }
-
-    files.sort((a, b) => a.path.localeCompare(b.path));
-    return c.json({ files, unreadable: unreadable.map(({ path }) => path) });
-  });
-
+/**
+ * One artifact as raw bytes, for the browser. Everything else that reads a run's files calls the
+ * `runArtifacts` operation, which also lists them.
+ */
+export function registerArtifactRoutes(app: OpenAPIHono, runFiles: RunFilesReader): void {
   // GET /api/artifacts/:runId/* - Serve workflow artifact file contents
   // The wildcard captures the filename (e.g. "plan.md", "subdir/report.md").
   // Path traversal is blocked: any segment containing ".." is rejected.
@@ -169,7 +80,7 @@ export function registerArtifactRoutes(app: OpenAPIHono): void {
   app.openAPIRegistry.registerPath(getArtifactContentRoute);
   app.get('/api/artifacts/:runId/*', async c => {
     const runId = c.req.param('runId');
-    const artifactsDir = await locateRunArtifacts(c, runId);
+    const artifactsDir = await locateArtifacts(c, runFiles, runId);
     if (typeof artifactsDir !== 'string') return artifactsDir;
 
     // Hono wildcards match but don't capture — extract filename from the URL path.

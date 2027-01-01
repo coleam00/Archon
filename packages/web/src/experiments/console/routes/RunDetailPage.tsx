@@ -193,12 +193,9 @@ function useRunDetailData(runId: string | undefined) {
 
   // Surface the artifact count on the tab even when the user hasn't visited
   // the panel yet. Cheap call — the server walks one directory.
-  const { data: artifacts } = useEntity<RunArtifacts>(
+  const { data: artifacts } = useEntity<RunArtifacts | null>(
     runId !== undefined ? K.artifacts(runId) : 'noop:no-run-id',
-    () =>
-      runId !== undefined
-        ? skill.listRunArtifacts(runId)
-        : Promise.resolve({ files: [], unreadable: [] })
+    () => (runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve(null))
   );
 
   const stuck = useStuckRun(detail?.run);

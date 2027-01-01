@@ -24,6 +24,7 @@ import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
+import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { runReader } from '@archon/core/workflows/run-read';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { CloneOptions } from '@archon/core/handlers/clone';
@@ -148,6 +149,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     drainQueuedStarts,
     capacity: { store },
     runReads: runReader({ store, ...records }),
+    runFiles: runFilesReader({ store, codebases: records.codebases }),
     runLists: { store },
     runCleanup: { store },
     startRepairs: { store },

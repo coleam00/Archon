@@ -43,6 +43,7 @@ import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
 import { runEndProcessesOperationEntries } from './run-end-processes-operation';
 import { runGetOperationEntries } from './run-get-operation';
+import { runFilesOperationEntries } from './run-files-operations';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
 import { runListLimitWaitsOperationEntries } from './run-list-limit-waits-operation';
 import { runListOperationEntries } from './run-list-operation';
@@ -75,6 +76,7 @@ export const operatorOperations = operatorTable({
   ...runOperationEntries,
   ...runEndProcessesOperationEntries,
   ...runGetOperationEntries,
+  ...runFilesOperationEntries,
   ...runListOperationEntries,
   ...runListEndedOperationEntries,
   ...runListLimitWaitsOperationEntries,

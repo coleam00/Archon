@@ -38,6 +38,7 @@ import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator
 import { routeStores } from '../services/route-stores';
 import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
 import { registerApiGate } from './api-gate';
+import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -202,7 +203,10 @@ export function registerApiRoutes(
     change: (change, plugin) => changePlugin(change, plugin, pluginEnvironment()),
     marketplace: keptMarketplace(() => marketplacePlugins(pluginEnvironment())),
   });
-  registerArtifactRoutes(app);
+  registerArtifactRoutes(
+    app,
+    runFilesReader({ store: stores.store, codebases: stores.records.codebases })
+  );
   registerConfigRoutes(app);
   registerProviderRoutes(app);
   registerCodebaseEnvironmentRoute(app);

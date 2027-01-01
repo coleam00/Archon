@@ -21,10 +21,10 @@ run failed or was cancelled still exits 1.
 | `workflow get <id>`, whose start ended without a run | the same, with `message` and `start` | `unknown_run`, whose message says how the start ended, with `refusal.start`. No fields: `runId` is gone |
 | `workflow attention <id>`, unknown | `{ ok, runId, action, error: "not_found" }` | `unknown_run`. Fields: `runId`, `action` |
 | `workflow wait <id>`, unknown | `{ ok, runId, action, error: "not_found" }`, with `message` and `start` when a start had the id | `unknown_run`. Fields: `runId`, `action`, and `start` when a start had the id |
-| `workflow artifacts <id>`, unknown | `{ ok, runId, error: <text> }` | `unknown_run`. Fields: `runId` |
-| `workflow artifacts <id>`, a start that still waits | `{ ok, runId, error: <text> }` | `not_started`. Fields: `runId` |
-| `workflow artifacts <id> <path>`, no such file, a directory, or outside the run's files | `{ ok, runId, error: <text> }` | `unknown_artifact`. Fields: `runId` |
-| `workflow get`, `attention`, `wait`, `artifacts` with a short id of several runs | `{ ok, runId, error: <text> }`, with `action` on `attention` and `wait` | `run_ambiguous`, with the full ids in `refusal.candidates`. The same fields, but none on `get` |
+| `workflow artifacts <id>`, unknown | `{ ok, runId, error: <text> }` | `unknown_run`. No fields: `runId` is gone |
+| `workflow artifacts <id>`, a start that still waits | `{ ok, runId, error: <text> }` | `not_started`. No fields: `runId` is gone |
+| `workflow artifacts <id> <path>`, no such file, a directory, or outside the run's files | `{ ok, runId, error: <text> }` | `unknown_artifact`. No fields: `runId` is gone |
+| `workflow get`, `attention`, `wait`, `artifacts` with a short id of several runs | `{ ok, runId, error: <text> }`, with `action` on `attention` and `wait` | `run_ambiguous`, with the full ids in `refusal.candidates`. The same fields, but none on `get` and `artifacts` |
 | `workflow result`, either run unknown | `{ ok, runId, error: "not_found" }` | `unknown_run`. Fields: `runId` |
 | `workflow result`, the `--project-of` run is in no project | `error: "no_project"` | `no_project`. Fields: `runId` |
 | `workflow result`, a run of another project | `error: "other_project"` | `other_project`. Fields: `runId` |

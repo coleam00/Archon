@@ -166,7 +166,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'validate commands': ['json'],
   'validate workflows': ['all', 'workflow-source', 'json'],
   version: [],
-  'workflow artifacts': [CHAT, 'json'],
   'workflow dry-run': [
     'message',
     'input',
@@ -196,7 +195,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow event emit': [CHAT, 'run-id', 'type', 'data'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after', 'json'],
   'workflow list': ['full', 'json'],
-  'workflow logs': [CHAT, 'follow', 'format'],
   'workflow notice': ['label', 'json'],
   'workflow result': [CHAT, 'project-of', 'json'],
   'workflow status': [CHAT, 'all', 'lost', 'json'],
@@ -232,6 +230,7 @@ export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-s
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
  * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
+ * `logs --follow` and `--format` follow or render the log that plain `logs` (`runLog`) reads.
  * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
  * one item, where `workflow runs` lists runs (`runList`).
  */
@@ -244,6 +243,10 @@ const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags:
   ],
   'state get': [{ selectedBy: 'raw', flags: STATE_FLAGS }],
   'workflow get': [{ selectedBy: 'events', flags: ['events', 'throughput', 'json'] }],
+  'workflow logs': [
+    { selectedBy: 'follow', flags: ['follow', 'format'] },
+    { selectedBy: 'format', flags: ['format'] },
+  ],
   'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] }],
   'workflow runs': [
     { selectedBy: 'item', flags: ['item', 'json'] },
@@ -291,13 +294,13 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'trigger schedule status',
   'trigger whoami',
   'user list',
-  'workflow artifacts',
   'workflow attention',
   'workflow attention --watch',
   'workflow get --events',
   'workflow items',
   'workflow list',
-  'workflow logs',
+  'workflow logs --follow',
+  'workflow logs --format',
   'workflow result',
   'workflow runs --item',
   'workflow runs --item-of',
@@ -336,7 +339,6 @@ export const MEMBER_OPEN_READS: readonly string[] = [
   'workflow logs',
   'workflow wait',
   'workflow attention',
-  'workflow artifacts',
   'workflow result',
   'workflow items',
   'workflow list',
@@ -522,10 +524,4 @@ export const DID_YOU_MEAN: Partial<Record<CliFlag, Flags>> = {
   inputs: ['input', 'input-file'],
   'input-file': ['inputs'],
   'base-branch': ['base'],
-};
-
-/** Why a command path refuses `--json`, where it has more to say than that it has no JSON output. */
-export const NO_JSON_REASONS: Readonly<Record<string, string>> = {
-  'workflow logs':
-    'It already prints JSON, one document per line; --format text prints it as text.',
 };

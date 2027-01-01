@@ -551,26 +551,6 @@ export const itemWindowQuerySchema = z.object({
   }),
 });
 
-/** A single artifact file listed by GET /api/runs/:runId/artifacts. */
-export const artifactFileSchema = z
-  .object({
-    path: z.string(),
-    size: z.number().int().nonnegative(),
-    modifiedAt: z.string(),
-  })
-  .openapi('ArtifactFile');
-
-/** GET /api/runs/:runId/artifacts response. */
-export const listArtifactsResponseSchema = z
-  .object({
-    files: z.array(artifactFileSchema),
-    unreadable: z.array(z.string()).openapi({
-      description:
-        'Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself.',
-    }),
-  })
-  .openapi('ListArtifactsResponse');
-
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
   status: z

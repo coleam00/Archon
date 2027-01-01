@@ -52,6 +52,7 @@ import {
   type RunStarted,
   type RunStartRefusal,
 } from '@archon/core/operations/run-start-operation';
+import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -67,7 +68,7 @@ import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStdout } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
@@ -84,6 +85,7 @@ import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost, runListText } from './run-list-text';
 import { type KeptRunReader, keptRunReader, runGetHost, runGetText } from './workflow-get';
+import { RUN_FILES_TEXT, runArtifactsHost, runLogHost } from './run-files-text';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { LIMIT_WAITS_TEXT } from './limit-waits-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
@@ -138,7 +140,12 @@ export interface OperationCall<Op extends AnyOperation> {
  * codes `OPERATION_EXITS` declares for it.
  */
 export interface OperationCallText<Op extends AnyOperation, N = never> {
-  text(result: ResultOf<Op>, store: OperationTextStore, call: OperationCall<Op>): Promise<string>;
+  /** A string is printed as lines; bytes exactly as they are and whole, also into a pipe. */
+  text(
+    result: ResultOf<Op>,
+    store: OperationTextStore,
+    call: OperationCall<Op>
+  ): Promise<string | Uint8Array>;
   /** A refusal's text, when it says more than `Error: <message>`. */
   refusal?(refusal: RefusalOf<Op>): string;
   /** The exit code of a result, when one is not 0, such as a wait whose deadline came first. */
@@ -202,6 +209,7 @@ export const OPERATOR_TEXT: Omit<OperationTexts<OperatorOperations>, 'runGet'> =
   ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   runList: { text: runListText },
+  ...RUN_FILES_TEXT,
   ...RUN_LIST_ENDED_TEXT,
   ...LIMIT_WAITS_TEXT,
   ...RUN_CLEANUP_OPERATION_TEXT,
@@ -321,7 +329,11 @@ async function finish<Op extends AnyOperation, N extends string>(
 ): Promise<CliExit> {
   const { json, text, host, store, call } = context;
   if (json) await writeJsonLine({ ok: true, ...result });
-  else console.log(await text.text(result, store, call));
+  else {
+    const shown = await text.text(result, store, call);
+    if (typeof shown === 'string') console.log(shown);
+    else await writeStdout(shown);
+  }
   if (host?.follow !== undefined)
     return operationExit(name, await host.follow(result, call.flags, json));
   return text.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
@@ -435,6 +447,8 @@ function cliHosts(
         ),
     },
     runGet: runGetHost(host, cwd, reads),
+    runArtifacts: runArtifactsHost(host, cwd),
+    runLog: runLogHost(host, cwd),
     runList: runListHost(host, cwd, flags, json),
     runListEnded: {
       input: input =>
@@ -604,6 +618,7 @@ export async function cliOperatorDeps(
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runReads: runReader({ store: host.deps.store, ...host.records }),
+    runFiles: runFilesReader({ store: host.deps.store, codebases: host.records.codebases }),
     runLists: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     startRepairs: { store: host.deps.store },

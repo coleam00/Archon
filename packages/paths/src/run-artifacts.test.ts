@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { listRunArtifacts, readRunArtifact, resolveRunArtifact } from './run-artifacts';
+import {
+  listRunArtifactFiles,
+  listRunArtifacts,
+  readRunArtifact,
+  resolveRunArtifact,
+} from './run-artifacts';
 import { removeTempTree } from './test-utils';
 
 const isWin = process.platform === 'win32';
@@ -64,6 +69,23 @@ describe('listRunArtifacts', () => {
   });
 });
 
+test.skipIf(isWin)(
+  'listRunArtifactFiles leaves out a link that names no file of the run',
+  async () => {
+    symlinkSync('plan.md', join(dir, 'link.md'));
+    symlinkSync(join(home, 'secret.txt'), join(dir, 'outward.txt'));
+    symlinkSync('review', join(dir, 'to-directory'));
+    symlinkSync('gone.md', join(dir, 'broken.md'));
+    const { files, unreadable } = await listRunArtifactFiles(dir);
+    expect(files.map(({ path, size }) => [path, size])).toEqual([
+      ['link.md', 6],
+      ['plan.md', 6],
+      ['review/a.md', 1],
+    ]);
+    expect(unreadable).toEqual([]);
+  }
+);
+
 describe('resolveRunArtifact', () => {
   test('says what each path is', async () => {
     expect(await resolveRunArtifact(dir, 'plan.md')).toMatchObject({ kind: 'file', size: 6 });
@@ -94,6 +116,24 @@ describe('resolveRunArtifact', () => {
 test('readRunArtifact returns the bytes unchanged', async () => {
   const bytes = Buffer.from('89504e47fffe00', 'hex');
   writeFileSync(join(dir, 'report.png'), bytes);
-  expect(await readRunArtifact(dir, 'report.png')).toEqual({ kind: 'file', bytes });
+  expect(await readRunArtifact(dir, 'report.png')).toEqual({
+    kind: 'file',
+    bytes,
+    size: 7,
+    modifiedAt: expect.any(Date),
+  });
+  // One part of it, with the size of the whole.
+  expect(await readRunArtifact(dir, 'report.png', { offset: 2, length: 3 })).toEqual({
+    kind: 'file',
+    bytes: bytes.subarray(2, 5),
+    size: 7,
+    modifiedAt: expect.any(Date),
+  });
+  expect(await readRunArtifact(dir, 'report.png', { offset: 9 })).toEqual({
+    kind: 'file',
+    bytes: Buffer.alloc(0),
+    size: 7,
+    modifiedAt: expect.any(Date),
+  });
   expect(await readRunArtifact(dir, '../secret.txt')).toEqual({ kind: 'outside' });
 });

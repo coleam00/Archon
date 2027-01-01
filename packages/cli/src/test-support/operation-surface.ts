@@ -44,14 +44,20 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
   return undefined;
 }
 
-/** The input `cli` takes as its command's word, and those its flags carry. */
-function splitWord(
-  { word }: CliAddress,
+/** The inputs `cli` takes as the words after its command, and those its flags carry. */
+function splitWords(
+  { words = [] }: CliAddress,
   input: Record<string, unknown>
-): { word: string[]; flagged: Record<string, unknown> } {
-  if (word === undefined) return { word: [], flagged: input };
-  const { [word]: given, ...flagged } = input;
-  return typeof given === 'string' ? { word: [given], flagged } : { word: [], flagged: input };
+): { words: string[]; flagged: Record<string, unknown> } {
+  const given = words.map(key => input[key]);
+  const end = given.findIndex(value => typeof value !== 'string');
+  const typed = end === -1 ? words : words.slice(0, end);
+  return {
+    words: typed.map(key => String(input[key])),
+    flagged: Object.fromEntries(
+      Object.entries(input).filter(([key]) => !(typed as readonly string[]).includes(key))
+    ),
+  };
 }
 
 /**
@@ -63,8 +69,8 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
   if (cli.selectedBy !== undefined && input[cli.selectedBy] === undefined) return undefined;
   const argv: string[] = [...cli.command];
   if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
-  const { word, flagged } = splitWord(cli, input);
-  argv.push(...word);
+  const { words, flagged } = splitWords(cli, input);
+  argv.push(...words);
   for (const key of Object.keys(flagged)) {
     if (input[key] === undefined) continue;
     const flag = cli.input[key];

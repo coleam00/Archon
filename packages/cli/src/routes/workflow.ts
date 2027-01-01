@@ -102,14 +102,7 @@ export async function runWorkflowGetEvents(route: WorkflowRoute): Promise<CliExi
   return await runOperation(route, operatorCliOperations, 'runGet');
 }
 
-export async function runWorkflowArtifacts(route: WorkflowRoute): Promise<PlainExit> {
-  const { workflowArtifactsCommand } = await import('../commands/workflow-artifacts');
-  return await workflowArtifactsCommand(route.host, route.positionals.slice(2), {
-    json: route.json,
-    cwd: route.effectiveCwd,
-  });
-}
-
+/** `workflow logs --follow` and `--format`; plain `workflow logs` is an operator operation. */
 export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, effectiveCwd } = route;
   const logsRunId = positionals[2];

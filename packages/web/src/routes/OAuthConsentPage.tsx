@@ -3,14 +3,17 @@ import { useLocation } from 'react-router';
 import { authClient } from '@/lib/auth-client';
 import { oauthContinuation } from '@/lib/auth-navigation';
 
+/** What reading covers that a person may not expect of it. */
+const READS_FILES_AND_LOGS =
+  'That includes the files and the full log of every run, whoever started it. A log can hold a secret that an agent repeated.';
+
 /**
  * What each scope an MCP client can ask for lets it do, in the words the person reads.
  * `operator:write` covers reading too (`mcpScopesCover` on the server), so its line says both.
  */
 const SCOPE_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  'operator:read': 'See runs, attention and state on this install as you.',
-  'operator:write':
-    'See runs, attention and state on this install, and act on it as you: answer, approve, start and cancel.',
+  'operator:read': `See runs, attention and state on this install as you. ${READS_FILES_AND_LOGS}`,
+  'operator:write': `See runs, attention and state on this install. ${READS_FILES_AND_LOGS} And act on the install as you: answer, approve, start and cancel.`,
   offline_access: 'Stay signed in until you revoke it.',
 };
 

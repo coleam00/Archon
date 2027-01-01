@@ -14,7 +14,6 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
   DID_YOU_MEAN,
-  NO_JSON_REASONS,
   UNADVERTISED_PATHS,
   declaredCommand,
   hasOwnDocument,
@@ -27,10 +26,9 @@ import { type Declarations, operationFlags, operationUsage } from './routes/oper
 
 /**
  * Refuses the first flag, in argv order, that the mode argv selects does not read (`modeOf`).
- * A command mode names its path and the related flags it does read, or why it has no `--json`;
- * an operation shows its
- * usage, and says why the chat project scope does not apply to it. Words that name no command
- * are left to `rejectWords`.
+ * A command mode names its path and the related flags it does read; an operation shows its usage,
+ * and says why the chat project scope does not apply to it. Words that name no command are left
+ * to `rejectWords`.
  */
 export function rejectUndeclaredFlag(
   positionals: readonly string[],
@@ -52,8 +50,7 @@ export function rejectUndeclaredFlag(
     return `--${stray} does not apply to this command.${goesWith === '' ? `\n${usage}` : goesWith}`;
   }
   const refusal = `Error: --${stray} does not apply to archon ${mode.path}.`;
-  if (stray === 'json')
-    return `${refusal} ${NO_JSON_REASONS[mode.path] ?? 'It has no JSON output.'}`;
+  if (stray === 'json') return `${refusal} It has no JSON output.`;
   const meant = (DID_YOU_MEAN[stray as CliFlag] ?? []).filter(flag => mode.flags.has(flag));
   const hint =
     meant.length === 0 ? '' : ` Did you mean ${meant.map(flag => `--${flag}`).join(' or ')}?`;

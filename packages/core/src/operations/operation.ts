@@ -179,7 +179,7 @@ type InputValue<I, K extends string> = I extends unknown
     : never
   : never;
 
-/** The keys of input `I` that take any text: those one word can give. */
+/** The keys of input `I` that take any text: those a word can give. */
 type TextKey<I> = {
   [K in InputKey<I>]: string extends InputValue<I, K> ? K : never;
 }[InputKey<I>];
@@ -215,10 +215,10 @@ export interface CliAddress<Input = FlaggedInput> {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
   };
   /**
-   * The input the word after the command gives (`workflow get <run-id>`), so it has no flag. Its
-   * entry in `input` still says its placeholder and help.
+   * The inputs the words after the command give, in order (`workflow artifacts <run-id> [path]`),
+   * so they have no flag. Their entries in `input` still say their placeholder and help.
    */
-  word?: TextKey<Input>;
+  words?: readonly TextKey<Input>[];
   /**
    * When the command has another mode, the input flag that selects this operation. `--data-file`
    * does too, unless the command has a default operation, one without this field, whose it is.
@@ -350,7 +350,7 @@ export interface Operation<
    * `input_invalid` comes before `run`, from `parseOperationInput`.
    */
   refusals: { set: RefusalSet<R>; codes: readonly Code[] };
-  cli: CliAddress<NoInfer<Input>>;
+  cli: CliAddress<Input>;
   http: OperationHttp;
   /**
    * Whether `actor` may use the operation, checked before its input is read: the
@@ -487,9 +487,9 @@ export function operationOver<Deps>() {
   >(
     // A generic `D` gets no excess-property check, so a flag that is not an input key is
     // refused explicitly. `Input` is bare here: wrapped in `NoInfer`, a union input's keys
-    // do not distribute, and every flag would be refused.
+    // do not distribute, and every flag or word that only some variants take would be refused.
     declaration: D & {
-      cli: CliAddress<NoInfer<Input>> & {
+      cli: CliAddress<Input> & {
         input: {
           readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
         } & {

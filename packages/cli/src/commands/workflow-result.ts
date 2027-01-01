@@ -36,7 +36,7 @@ export async function workflowResultCommand(
     throw refuse('no_project', `${projectOf}: the run --project-of names belongs to no project`);
   const run = await store.getWorkflowRun(runId);
   if (!run) throw refuse('unknown_run', `${runId}: no run has this id`);
-  // A selected chat project (`--chat-project-id`) holds both runs, as it holds `workflow artifacts`.
+  // A selected chat project (`--chat-project-id`) holds both runs, as it holds `workflow wait`.
   await assertInheritedWorkflowCodebase(host, caller.codebase_id);
   await assertInheritedWorkflowCodebase(host, run.codebase_id);
   // Nothing about a run of another project is printed, not even its status.

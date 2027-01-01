@@ -31,7 +31,7 @@ export const workflowDeclarations = declareOperations({
         },
       },
       selectedBy: 'project',
-      word: 'workflow',
+      words: ['workflow'],
     },
     http: {
       method: 'get',

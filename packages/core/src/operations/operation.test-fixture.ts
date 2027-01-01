@@ -94,7 +94,7 @@ const declared = declareOperations({
     permission: 'anyone',
     readOnly: true,
     cli: {
-      word: 'value',
+      words: ['value'],
       input: {
         whole: { kind: 'boolean', description: 'Show all of it' },
         value: {

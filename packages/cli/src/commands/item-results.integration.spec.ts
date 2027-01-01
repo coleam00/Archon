@@ -362,7 +362,7 @@ test("a script reads another run's result and outcome by id, only in its own pro
     });
   }
 
-  // A selected chat project holds the read, as it holds `workflow artifacts`: another project's
+  // A selected chat project holds the read, as it holds `workflow wait`: another project's
   // run is refused even when `--project-of` names a run of that same project.
   const ownProject = readArchonDb(
     fixture.home,

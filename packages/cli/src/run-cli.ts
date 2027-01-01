@@ -195,16 +195,11 @@ async function parseCliArgs(
  * command's own output, even on stderr. `serve` is the exception: its logs are
  * its output, so they stay at info on stdout, as when the server runs directly.
  */
-function applyOutputPolicy(
-  values: Record<string, unknown>,
-  command: string | undefined,
-  subcommand: string | undefined
-): void {
+function applyOutputPolicy(values: Record<string, unknown>, command: string | undefined): void {
   const isServe = command === 'serve';
   if (isServe) setLogDestination('stdout');
   const suppressByDefault = !isServe && !values.verbose && !isVerboseBoot();
-  const rawTranscriptCommand = command === 'workflow' && subcommand === 'logs';
-  if (values.json || rawTranscriptCommand) {
+  if (values.json) {
     setLogLevel('silent');
   } else if (values.quiet || suppressByDefault) {
     // Only ever quieter: an explicit LOG_LEVEL of error, fatal, or silent stays.
@@ -249,7 +244,7 @@ async function runParsedCommand(
   const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
-  applyOutputPolicy(values, command, subcommand);
+  applyOutputPolicy(values, command);
   refreshInstallManifest(args);
 
   // Before help, so `--help` on a word that names no command does not answer as if it did.
@@ -525,7 +520,7 @@ const ITEM_OF_SUBCOMMANDS = ['runs'];
  * lists from the same directory, and is refused with a request for the full id where the
  * gate finds no project. `wait --item` resolves its item in the project, so it is not one.
  */
-const BY_ID_READS = ['get', 'logs', 'artifacts', 'wait'];
+const BY_ID_READS = ['get', 'logs', 'wait'];
 function isByIdRead({ command, subcommand, values }: CliRouteContext): boolean {
   return (
     command === 'workflow' && BY_ID_READS.includes(subcommand ?? '') && values.item === undefined
@@ -684,8 +679,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowStatus(route);
         case 'get':
           return await workflowRoutes.runWorkflowGetEvents(route);
-        case 'artifacts':
-          return await workflowRoutes.runWorkflowArtifacts(route);
         case 'logs':
           return await workflowRoutes.runWorkflowLogs(route);
         case 'wait':

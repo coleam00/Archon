@@ -476,6 +476,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 - \`${operatorDeclarations.itemList.name}\`: the work in flight on items, with where each item stands.
 - \`${operatorDeclarations.runList.name}\`: the runs, on an item or not, with their full ids. Use it for "what is running?" (\`status\`: ${LIVE_WORKFLOW_STATUSES.join(', ')}) and to find the run an operation needs. Pass \`project\`; without it, it lists every project.
 - \`${operatorDeclarations.runGet.name}\`: one run by its full id, or the id of a start that still waits. Use it for why a run failed and at which step, what it waits for or needs, and what it returned. \`verbose\` adds each node's output.
+- \`${operatorDeclarations.runArtifacts.name}\` and \`${operatorDeclarations.runLog.name}\`: the files a run wrote, such as the plan or report a question is about, and its log. Long text comes in parts: pass \`next\` as \`offset\` to read on.
 - \`${operatorDeclarations.attentionFeed.name}\`: what needs someone, such as a question a run asks.
 
 ## Project Setup

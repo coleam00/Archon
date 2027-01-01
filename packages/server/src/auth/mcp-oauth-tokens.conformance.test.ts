@@ -7,7 +7,7 @@
  * adapter; how a client registers is mcp-oauth-registration.conformance.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -67,6 +67,7 @@ let flow: ReturnType<typeof oauth.mcpOAuthFlow>;
 /** A second hosted client, to show one client cannot revoke another's token. */
 let otherFlow: ReturnType<typeof oauth.mcpOAuthFlow>;
 let users: typeof import('@archon/core/db/users');
+let store: ReturnType<typeof import('@archon/core/workflows/store-adapter').createWorkflowStore>;
 let operatorTokens: typeof import('@archon/core/db/operator-tokens');
 let operatorOperations: typeof import('@archon/core/operations/operator-operations').operatorOperations;
 let modelOperationNames: typeof import('@archon/core/orchestrator/operation-tools').modelOperationNames;
@@ -103,11 +104,18 @@ beforeAll(async () => {
   const auth = getAuth();
   if (!auth) throw new Error('auth was not built');
 
-  // What whoami, the admin-only operatorTokenList and an event stream read; anything else throws.
+  const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
+  const { runFilesReader } = await import('@archon/core/workflows/run-files-read');
+  const codebases = await import('@archon/core/db/codebases');
+  store = createWorkflowStore();
+
+  // What whoami, the admin-only operatorTokenList, the reads of a run's files and an event
+  // stream read; anything else throws.
   const deps = operatorDepsWith({
     queue: install.queue,
     userOf: users.getUserById,
     operatorTokens,
+    runFiles: runFilesReader({ store, codebases }),
   });
   app = new OpenAPIHono();
   mountWebAuth(app);
@@ -435,6 +443,81 @@ describe('an OAuth access token on /mcp', () => {
       input: { id },
     });
     expect(revoked).toMatchObject({ status: 200, content: { ok: true } });
+  });
+});
+
+describe("a run's files with web login on", () => {
+  /** A run someone else started, its report and its log, as both reads name them. */
+  async function runOfSomeoneElse() {
+    const starter = await users.findOrCreateUserByPlatformIdentity('web', 'starter');
+    const { id } = await store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: 'Write a report',
+      origin: { userId: starter.id },
+    });
+    const root = join(home, 'workspaces', 'acme', 'web');
+    await store.updateWorkflowRun(id, { output_root: root });
+    await mkdir(join(root, 'artifacts', 'runs', id), { recursive: true });
+    await mkdir(join(root, 'logs'), { recursive: true });
+    await writeFile(join(root, 'artifacts', 'runs', id, 'report.md'), '# Report');
+    await writeFile(join(root, 'logs', `${id}.jsonl`), '{"type":"assistant"}\n');
+    return [
+      ['runArtifacts', '/api/run/artifacts', { run: id }, { files: [{ path: 'report.md' }] }],
+      [
+        'runArtifacts',
+        '/api/run/artifacts',
+        { run: id, path: 'report.md' },
+        { content: '# Report' },
+      ],
+      ['runLog', '/api/run/log', { run: id }, { content: '{"type":"assistant"}\n' }],
+    ] as const;
+  }
+  const post = (path: string, input: object, token?: string): Promise<Response> =>
+    flow.fetch(path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+      },
+      body: JSON.stringify(input),
+    });
+
+  test('an operator token reads them over HTTP and /mcp until it is revoked', async () => {
+    const reads = await runOfSomeoneElse();
+    const { id, token } = await operatorTokens.createOperatorToken('elsewhere');
+    for (const [name, path, input, result] of reads) {
+      const response = await post(path, input, token);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject(result);
+      expect(await flow.callTool(token, 'operate_read', { name, input })).toMatchObject({
+        status: 200,
+        content: { ok: true, ...result },
+      });
+    }
+    await operatorTokens.revokeOperatorToken(id);
+    for (const [name, path, input] of reads) {
+      expect((await post(path, input)).status).toBe(401);
+      expect((await post(path, input, token)).status).toBe(401);
+      expect((await flow.callTool(token, 'operate_read', { name, input })).status).toBe(401);
+      const unnamed = await mcp.mcpRequest(
+        app,
+        'tools/call',
+        { name: 'operate_read', arguments: { name, input } },
+        {}
+      );
+      expect(unnamed.status).toBe(401);
+    }
+  });
+
+  // The maintainer's ruling of 2027-01-01 (issue 9188): reading is open to whoever gets in.
+  test("a member's client with only operator:read reads them over /mcp", async () => {
+    const reads = await runOfSomeoneElse();
+    const access = await accessFor('file-reader@example.test', 'operator:read offline_access');
+    for (const [name, , input, result] of reads)
+      expect((await flow.callTool(access, 'operate_read', { name, input })).content).toMatchObject({
+        ok: true,
+        ...result,
+      });
   });
 });
 

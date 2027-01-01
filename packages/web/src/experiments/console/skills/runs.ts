@@ -298,18 +298,16 @@ export async function abandonRun(id: string): Promise<string | null> {
   return left.length === 0 ? null : left.join(' ');
 }
 
-/**
- * Re-exported from the generated OpenAPI types so the console doesn't drift
- * from the server contract. Schema lives in
- * packages/server/src/routes/schemas/workflow.schemas.ts.
- */
-export type ArtifactFile = components['schemas']['ArtifactFile'];
-
 /** A run's artifact files, and the paths the server could not read. */
-export type RunArtifacts = components['schemas']['ListArtifactsResponse'];
+export type RunArtifacts = Extract<
+  components['schemas']['RunArtifactsResult'],
+  { kind: 'listing' }
+>;
 
-export function listRunArtifacts(runId: string): Promise<RunArtifacts> {
-  return requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
+export async function listRunArtifacts(runId: string): Promise<RunArtifacts> {
+  const read = await requestJson('/api/run/artifacts', 'post', { body: { run: runId } });
+  if (read.kind !== 'listing') throw new Error('The server answered with a file, not the list');
+  return read;
 }
 
 /** Reads one artifact file. The server says which are not text; their bytes are not read here. */

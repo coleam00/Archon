@@ -112,7 +112,7 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
     { argv: ['workflow', 'runs', '--item-of', runs.ended] },
   ],
   'workflow get': () => [{ argv: ['workflow', 'get', runs.ended] }],
-  'workflow artifacts': () => [{ argv: ['workflow', 'artifacts', runs.ended] }],
+  'workflow logs': () => [{ argv: ['workflow', 'logs', runs.ended] }],
   'workflow wait': () => [{ argv: ['workflow', 'wait', runs.ended] }],
   'workflow attention': () => [{ argv: ['workflow', 'attention'] }],
   'workflow wake': () => [
@@ -268,6 +268,8 @@ nodes:
   };
   runs.ended = await create();
   await store.completeWorkflowRun(runs.ended, { duration_ms: 1 });
+  mkdirSync(join(output, 'logs'), { recursive: true });
+  writeFileSync(join(output, 'logs', `${runs.ended}.jsonl`), '{}\n');
   runs.going = await create();
   await closeDatabase();
 });

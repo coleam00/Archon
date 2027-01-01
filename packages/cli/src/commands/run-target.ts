@@ -1,11 +1,14 @@
 /**
- * What the run id given to a by-id read names, for `workflow artifacts`, `logs` and `wait`.
- * Which run or start a full id names is core's to say (`readNamedRun`), and `workflow get` asks it
- * too, so an id that one of them knows is never missing to another. This adds the short id, which
- * `workflow get` resolves in `workflow-get.ts`, and the `--chat-project-id` scope, which it lacks.
+ * What the run id given to a by-id read names. Which run or start a full id names is core's to say
+ * (`readNamedRun`), and every read asks it, so an id that one of them knows is never missing to
+ * another. This adds the short id: `fullRunId` for the operations that read a run (`workflow get`,
+ * `artifacts` and `logs`), and `readRunTarget` for the commands, `workflow wait` and a followed or
+ * rendered `workflow logs`, with the `--chat-project-id` scope of the wait.
  */
 import type { CliReaders } from '../utils/command-host';
-import { resolveProjectRun } from '@archon/core/workflows/run-id';
+import { refused } from '../utils/print-refusal';
+import { runsProject } from './cwd-project-scope';
+import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { endedStartText, type NamedRun, readNamedRun } from '@archon/core/workflows/start-state';
 import { chatProjectScope, resolveRunIdArg, RunIdRefusedError } from './workflow-shared';
 import { TRANSCRIPT_POLL_INTERVAL_MS } from './workflow-transcript';
@@ -14,6 +17,28 @@ import { TRANSCRIPT_POLL_INTERVAL_MS } from './workflow-transcript';
 export type RunTarget = NamedRun;
 export type WaitingTarget = Extract<RunTarget, { kind: 'queued' | 'pending' }>;
 export type MissingTarget = Extract<RunTarget, { kind: 'missing' }>;
+
+/**
+ * The full id of `runId`, which may be a short one: the start of the id of a run in `cwd`'s project.
+ * A short id that names no one run is refused as `command`'s.
+ */
+export async function fullRunId(
+  host: CliReaders,
+  command: 'workflow get' | 'workflow artifacts' | 'workflow logs',
+  runId: string,
+  cwd: string
+): Promise<string> {
+  if (isFullRunId(runId)) return runId;
+  const project = (await runsProject(host, cwd)) ?? undefined;
+  try {
+    return await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project', project);
+  } catch (error) {
+    if (!(error instanceof RunIdRefusedError)) throw error;
+    throw refused(command, error.refusal, {
+      text: `Error: Failed to get workflow run: ${error.message}`,
+    });
+  }
+}
 
 /**
  * Read what `runId`, as typed, names: a run, or else a start. Under `--chat-project-id` the run or

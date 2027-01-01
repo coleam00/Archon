@@ -54,7 +54,7 @@ import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { followRunTranscript } from './workflow-query';
 import { runNeeds, waitedRunNeedsText } from './workflow-run-needs';
 import { printRefusedStart } from './workflow-run-output';
-import { resolveRunTranscriptPath } from './workflow-shared';
+import { locateRunFiles } from '@archon/core/workflows/run-files-read';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -299,11 +299,12 @@ async function followRun(
   signal: AbortSignal
 ): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
-  const transcriptPath = started && (await resolveRunTranscriptPath(host, started));
-  if (!transcriptPath) {
+  const located = started && (await locateRunFiles(host.records.codebases, started));
+  if (!located) {
     await writeStderr(`Transcript path is unavailable for workflow run ${runId}.\n`);
     return 1;
   }
+  const { logPath: transcriptPath } = located;
   const state: TranscriptReadState = {
     offset: 0,
     decoder: new TextDecoder(),

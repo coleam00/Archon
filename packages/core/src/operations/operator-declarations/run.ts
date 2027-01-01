@@ -9,6 +9,22 @@ const YES = {
   description: 'Remove what is listed; without it, nothing is removed',
 } as const;
 
+const RUN_BY_ID_SCOPE = 'this command: it reads the run its id names, in any project.';
+
+/** The part of a file to read, in bytes. */
+const FILE_PART = {
+  offset: {
+    kind: 'integer',
+    value: '<bytes>',
+    description: 'Where in the file to start reading (default: 0)',
+  },
+  limit: {
+    kind: 'integer',
+    value: '<bytes>',
+    description: 'How much of the file to read at most, 4 or more (default: all of it)',
+  },
+} as const;
+
 export const runDeclarations = declareOperations({
   runStart: {
     resource: 'run',
@@ -287,7 +303,7 @@ export const runDeclarations = declareOperations({
     readOnly: true,
     cli: {
       command: ['workflow', 'get'],
-      word: 'run',
+      words: ['run'],
       input: {
         run: {
           kind: 'string',
@@ -305,7 +321,7 @@ export const runDeclarations = declareOperations({
           description: 'Also the effective output tok/s per recorded agent attempt and run',
         },
       },
-      noProjectScope: 'this command: it reads the run its id names, in any project.',
+      noProjectScope: RUN_BY_ID_SCOPE,
     },
     // A read despite the POST: a query string carries no boolean.
     http: {
@@ -313,6 +329,63 @@ export const runDeclarations = declareOperations({
       summary:
         'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is',
       failure: 'Failed to read the run',
+    },
+  },
+  runArtifacts: {
+    resource: 'run',
+    action: 'artifacts',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'artifacts'],
+      words: ['run', 'path'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: "The run's id",
+          required: true,
+        },
+        path: {
+          kind: 'string',
+          value: '<path>',
+          description: 'The file to read, as the list names it; left out, the files are listed',
+        },
+        ...FILE_PART,
+      },
+      noProjectScope: RUN_BY_ID_SCOPE,
+    },
+    // A read despite the POST, as `runGet`: a query string carries no number.
+    http: {
+      method: 'post',
+      summary: 'List the files a run wrote as its artifacts, or read one of them',
+      failure: "Failed to read the run's artifacts",
+    },
+  },
+  runLog: {
+    resource: 'run',
+    action: 'log',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'logs'],
+      words: ['run'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: "The run's id",
+          required: true,
+        },
+        ...FILE_PART,
+      },
+      noProjectScope: RUN_BY_ID_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Read a run's log, its transcript as one JSON document per line: what its agents said and what its commands printed",
+      failure: "Failed to read the run's log",
     },
   },
   runList: {

@@ -1,31 +1,15 @@
 /**
- * One run's artifacts directory: where it is, which files it holds, what one path names, and its
- * bytes. Every surface that shows a run's files to a person or their agent reads them here, so
- * no two of them disagree about what a run left behind.
+ * One run's artifacts directory: which files it holds, what one path names, and its bytes. Every
+ * surface that shows a run's files to a person or their agent reads them here, so no two of them
+ * disagree about what a run left behind. Where the directory is, `locateRunFiles` in
+ * `@archon/core/workflows/run-files-read` says.
  */
 
-import { readdir, readFile, realpath, stat } from 'fs/promises';
+import { open, readdir, realpath, stat } from 'fs/promises';
 import type { Dirent } from 'fs';
 import { join } from 'path';
 import { isPathInside } from './home-paths';
-import type { ProjectStorageIdentity } from './project-paths';
-import {
-  getRunArtifactsDirForRoot,
-  isRunArtifactsEngineEntry,
-  resolveRunStorageRoot,
-} from './run-paths';
-
-/**
- * A persisted run's `$ARTIFACTS_DIR`, or null when its location is unknown. A reader reports null
- * as such: an empty list must mean the run wrote nothing (#2200).
- */
-export function resolveRunArtifactsDir(
-  run: { id: string; output_root?: string | null },
-  codebase: ProjectStorageIdentity | null | undefined
-): string | null {
-  const root = resolveRunStorageRoot(run, codebase);
-  return root === null ? null : getRunArtifactsDirForRoot(root, run.id);
-}
+import { isRunArtifactsEngineEntry } from './run-paths';
 
 export interface RunArtifactListing {
   /** Every entry that is not a directory, links included, relative and `/`-separated. */
@@ -81,6 +65,32 @@ export async function listRunArtifacts(
   return listing;
 }
 
+/** A file a run left, as a listing shows it. */
+export interface RunArtifactFile {
+  path: string;
+  size: number;
+  modifiedAt: Date;
+}
+
+/**
+ * Every file of a run's artifacts directory that {@link readRunArtifact} would read, in the order
+ * of {@link listRunArtifacts}, without the engine's own. A link that leads out, or to no file, is
+ * left out.
+ */
+export async function listRunArtifactFiles(
+  dir: string
+): Promise<{ files: RunArtifactFile[]; unreadable: RunArtifactListing['unreadable'] }> {
+  const { paths, unreadable } = await listRunArtifacts(dir, { engineFiles: 'skip' });
+  const files: RunArtifactFile[] = [];
+  for (const path of paths) {
+    const artifact = await resolveRunArtifact(dir, path);
+    if (artifact.kind === 'file')
+      files.push({ path, size: artifact.size, modifiedAt: artifact.modifiedAt });
+    else if (artifact.kind === 'unreadable') unreadable.push({ path, error: artifact.error });
+  }
+  return { files, unreadable };
+}
+
 type NoRunArtifactFile =
   | { kind: 'directory' }
   /** The path leads out of the directory. Where to is not said, so no caller can show it. */
@@ -91,7 +101,15 @@ type NoRunArtifactFile =
 export type ResolvedRunArtifact =
   { kind: 'file'; realPath: string; size: number; modifiedAt: Date } | NoRunArtifactFile;
 
-export type RunArtifactContent = { kind: 'file'; bytes: Buffer } | NoRunArtifactFile;
+export type RunArtifactContent =
+  | {
+      kind: 'file';
+      bytes: Buffer;
+      /** The size of the whole file, also when only a part of it was read. */
+      size: number;
+      modifiedAt: Date;
+    }
+  | NoRunArtifactFile;
 
 /**
  * What `path` names in a run's artifacts directory, with links followed. Both sides are resolved
@@ -114,15 +132,44 @@ export async function resolveRunArtifact(dir: string, path: string): Promise<Res
   }
 }
 
-/** The exact bytes of the file `path` names, under the same rules as {@link resolveRunArtifact}. */
-export async function readRunArtifact(dir: string, path: string): Promise<RunArtifactContent> {
+/**
+ * The exact bytes of the file `path` names, under the same rules as {@link resolveRunArtifact}:
+ * all of them, or up to `length` of them from `offset`. A file that grows while it is read is
+ * read up to the size it had.
+ */
+export async function readRunArtifact(
+  dir: string,
+  path: string,
+  { offset = 0, length = Number.POSITIVE_INFINITY }: { offset?: number; length?: number } = {}
+): Promise<RunArtifactContent> {
   const resolved = await resolveRunArtifact(dir, path);
   if (resolved.kind !== 'file') return resolved;
+  const { realPath, size, modifiedAt } = resolved;
   try {
-    return { kind: 'file', bytes: await readFile(resolved.realPath) };
+    const file = await open(realPath, 'r');
+    try {
+      const bytes = Buffer.alloc(Math.max(0, Math.min(length, size - offset)));
+      let read = 0;
+      while (read < bytes.length) {
+        const { bytesRead } = await file.read(bytes, read, bytes.length - read, offset + read);
+        if (bytesRead === 0) break;
+        read += bytesRead;
+      }
+      return { kind: 'file', bytes: bytes.subarray(0, read), size, modifiedAt };
+    } finally {
+      await file.close();
+    }
   } catch (error) {
     return notRead(error as NodeJS.ErrnoException);
   }
+}
+
+/**
+ * Whether `bytes` are no text to show a reader. Only a NUL byte makes them binary: a log cut in the
+ * middle of a character is still text a person or an agent can read.
+ */
+export function isBinaryContent(bytes: Uint8Array): boolean {
+  return bytes.includes(0);
 }
 
 function notRead(error: NodeJS.ErrnoException): NoRunArtifactFile {

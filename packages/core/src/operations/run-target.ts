@@ -29,7 +29,12 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { readNamedRun } from '../workflows/start-state';
+import {
+  endedStartText,
+  missingStartField,
+  type NamedRun,
+  readNamedRun,
+} from '../workflows/start-state';
 import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
@@ -349,6 +354,37 @@ export const unknownRunMessage = (id: string): string =>
   `No run has id '${id}'. Give the run's full id, not a prefix: ` +
   `${operatorDeclarations.runList.name} lists each run with it ` +
   '(on the CLI: `archon workflow runs`).';
+
+/** The refusal of a read by an id that names no run, with how a start that had the id ended. */
+export const unknownRunRefusalSchema = z.object({
+  code: z.literal('unknown_run'),
+  message: z.string(),
+  /** How the start with this id ended, when one had it. */
+  start: z.object({ status: z.string(), receiptId: z.string().nullable() }).optional(),
+});
+
+export const unknownRunRefusals = {
+  unknown_run: {
+    kind: 'unknown',
+    meaning:
+      'No run has this id. When a start had it, start and the message say how that start ended.',
+  },
+} as const satisfies Record<string, DeclaredRefusal>;
+
+/** {@link unknownRunRefusalSchema} for `id`, which `named` found no run for. */
+export function unknownRunRefusal(
+  id: string,
+  named: Extract<NamedRun, { kind: 'missing' }>
+): z.infer<typeof unknownRunRefusalSchema> {
+  return {
+    code: 'unknown_run',
+    message:
+      named.start === undefined
+        ? unknownRunMessage(id)
+        : `No run has id '${id}'. ${endedStartText(named.start.state)}`,
+    ...missingStartField(named),
+  };
+}
 
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what

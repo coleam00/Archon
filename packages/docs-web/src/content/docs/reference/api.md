@@ -45,7 +45,7 @@ curl -s -H "Authorization: Bearer archon_op_..." http://localhost:3090/api/opera
 
 - A token acts as the operator, and there is no read-only one. Keep it on your server and never in a web page. Everything it writes carries its name.
 - An unknown or revoked token gets 401 on every install, also where no login is needed.
-- **With web login on, a token reaches only the operator operations and the attention routes.** Conversations, credentials, a run's record (`/api/workflows/runs/...`), its files and `openapi.json` need the session of a signed-in person. Your program then learns how a run ended from the attention stream.
+- **With web login on, a token reaches only the operator operations and the attention routes.** Conversations, credentials, a run's record (`/api/workflows/runs/...`) and `openapi.json` need the session of a signed-in person. A run's files and log are operations: `POST /api/run/artifacts` and `POST /api/run/log`. Only the raw download under `/api/artifacts/` needs the session too. Your program then learns how a run ended from the attention stream.
 - `ARCHON_WEB_AUTH_HEADER` lets a proxy name the person. Read [public URL](/deployment/public-url/) before you use it.
 
 Do not open the port to others to make a call work. See [security](/reference/security/).

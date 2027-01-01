@@ -258,7 +258,7 @@ const NO_OPERATION_INVOCATIONS = [
   ['help', 'workflow'],
   ['workflow', '--help'],
   ['isolation', '--help'],
-  ['workflow', 'artifacts', '--help'],
+  ['workflow', 'status', '--help'],
   ['workflow', 'abandon', '--days', '3'],
   ['version', '--json=oops'],
   ['trigger', 'list'],

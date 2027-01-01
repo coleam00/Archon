@@ -2,7 +2,7 @@ import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-sto
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import { runThroughputLines } from './workflow-throughput';
 import * as archonPaths from '@archon/paths';
-import { listRunArtifacts, resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
+import { listRunArtifacts } from '@archon/paths/run-artifacts';
 import type { CliReaders } from '../utils/command-host';
 import {
   activeNodeLabels,
@@ -52,6 +52,7 @@ import {
   missingRunLines,
   missingRunRefusal,
 } from './run-target';
+import { locateRunFiles } from '@archon/core/workflows/run-files-read';
 import { missingStartField, type StartInWait } from '@archon/core/workflows/start-state';
 import { readListedProject } from '@archon/core/operations/listed-projects';
 import { readWaitingStart, waitingStartDocument } from '@archon/core/workflows/waiting-start-read';
@@ -407,17 +408,6 @@ export interface LeftArtifacts {
   unreadable: string[];
 }
 
-/** The run's `$ARTIFACTS_DIR`, or null when its output location cannot be resolved. */
-export async function findRunArtifactsDir(
-  host: CliReaders,
-  run: WorkflowRun
-): Promise<string | null> {
-  const codebase = run.codebase_id
-    ? await host.records.codebases.getCodebase(run.codebase_id)
-    : null;
-  return resolveRunArtifactsDir(run, codebase);
-}
-
 /** How many artifact files `workflow get` lists; the rest are reported as truncated (#2747). */
 const LEAVE_BEHIND_FILE_CAP = 200;
 
@@ -425,9 +415,9 @@ export async function readLeftArtifacts(
   host: CliReaders,
   run: WorkflowRun
 ): Promise<LeftArtifacts> {
-  const artifactsDir = await findRunArtifactsDir(host, run);
-  if (!artifactsDir) return { files: [], internalFiles: 0, truncated: false, unreadable: [] };
-  const listing = await listRunArtifacts(artifactsDir, { engineFiles: 'count' });
+  const located = await locateRunFiles(host.records.codebases, run);
+  if (located === null) return { files: [], internalFiles: 0, truncated: false, unreadable: [] };
+  const listing = await listRunArtifacts(located.artifactsDir, { engineFiles: 'count' });
   return {
     files: listing.paths.slice(0, LEAVE_BEHIND_FILE_CAP),
     internalFiles: listing.engineFiles,

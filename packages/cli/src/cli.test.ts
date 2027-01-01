@@ -2208,8 +2208,8 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     });
 
     // The caller's own directory, which the gate resolves the same from --cwd as from
-    // the process cwd. `logs` takes no --json: it prints the transcript on stdout and a
-    // refusal on stderr.
+    // the process cwd. `logs` is read as text here: it prints the exact transcript on stdout and
+    // a refusal on stderr.
     async function read(cwd: string, args: string[]) {
       const json = args[0] !== 'logs';
       const result = await captureCli(
@@ -2243,7 +2243,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       const artifacts = await read(dirs.bare, ['artifacts', runId]);
       expect({ status: artifacts.status, files: artifacts.answer?.files }).toEqual({
         status: 0,
-        files: ['report.md'],
+        files: [expect.objectContaining({ path: 'report.md' })],
       });
       const logs = await read(dirs.bare, ['logs', runId]);
       expect({ status: logs.status, stdout: logs.stdout }).toEqual({
@@ -2294,7 +2294,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     it('resolves a short prefix in the selected chat project, even from a bare repository', () => {
       const result = spawnSync(
         process.execPath,
-        [CLI_ENTRY, 'workflow', 'artifacts', prefix, '--chat-project-id', 'codebase', '--json'],
+        [CLI_ENTRY, 'workflow', 'wait', prefix, '--chat-project-id', 'codebase', '--json'],
         {
           cwd: dirs.bare,
           encoding: 'utf8',
@@ -2311,6 +2311,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       const refused = { status: 2, answer: { ok: false, refusal: { code: 'unknown_run' } } };
       for (const command of ['get', 'wait', 'artifacts'])
         expect(await read(dirs.plain, [command, missing]), command).toMatchObject(refused);
+      expect(await read(dirs.plain, ['logs', missing])).toMatchObject({ status: 2, stdout: '' });
     });
 
     it('keeps the project gate for wait --item', async () => {
@@ -2410,13 +2411,11 @@ const WRONG_USES: readonly (readonly [command: string, args: string[], says?: st
   ['user link', ['x']],
   ['user list', ['x']],
   ['user role', ['x']],
-  ['workflow artifacts', []],
   ['workflow attention', ['a', 'b']],
   ['workflow dry-run', [], '--input-file'],
   ['workflow event emit', ['--run-id', 'x'], '--type is required'],
   ['workflow items', ['x'], '--after'],
   ['workflow list', ['a', 'b']],
-  ['workflow logs', []],
   ['workflow notice', []],
   ['workflow result', ['x']],
   ['workflow status', ['x'], 'archon workflow get <run-id>'],
@@ -2489,11 +2488,7 @@ describe('--json on a command that prints only text', () => {
     [['plugin', 'add', 'x/y'], 'plugin add', NO_OUTPUT],
     [['start', 'execute', 'x', '--host', 'h'], 'start execute', NO_OUTPUT],
     [['state', 'get', 'x', '--raw'], 'state get --raw', NO_OUTPUT],
-    [
-      ['workflow', 'logs', 'x'],
-      'workflow logs',
-      'It already prints JSON, one document per line; --format text prints it as text.',
-    ],
+    [['workflow', 'logs', 'x', '--follow'], 'workflow logs --follow', NO_OUTPUT],
   ])('refuses %j in JSON and does nothing else', async (argv, path, reason) => {
     const home = mkdtempSync(join(tmpdir(), 'archon-no-json-'));
     const store = spyOn(routeLoader, 'usesDatabaseStore');
