@@ -2715,6 +2715,24 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  it('refuses a binding to a workflow Git ignores, which a run of the folder leaves out', async () => {
+    const source = await writePackFolder();
+    const ignored = join('fixture-sweep', 'fixture-sweep.yaml');
+    await writeWorkflow(
+      source,
+      'fixture-other',
+      'name: fixture-other\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
+    );
+    await writeFile(join(source, '.gitignore'), 'fixture-sweep/\n');
+    git(source, 'init', '-q');
+    await mkdir(cwd, { recursive: true });
+
+    await expect(
+      packCommand('bindings', ['fixture'], options({ workflowSource: source, only: 'sweep' }))
+    ).rejects.toThrow(join(source, ignored));
+    expect(existsSync(out)).toBe(false);
+  });
+
   /**
    * The pack folder also installed as acme/fixture, the way `archon plugin add` leaves it,
    * and a checkout whose discovery sees only that installed copy.

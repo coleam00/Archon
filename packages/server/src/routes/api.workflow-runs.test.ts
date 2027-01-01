@@ -1454,6 +1454,22 @@ describe('GET /api/dashboard/runs', () => {
     expect(body.counts).toEqual(result.counts);
   });
 
+  test('serves what failed a run that could not launch, and null for any other failure', async () => {
+    const failed = (reason: string) =>
+      makeDashboardWorkflowRun({
+        ...MOCK_COMPLETED_RUN,
+        status: 'failed',
+        metadata: { error: 'postCreate exited 3', stop_reason: { reason } },
+      });
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({ runs: [failed('launch_failed'), failed('outcome_unknown')] })
+    );
+    const body = z
+      .object({ runs: z.array(listedWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(run => run.launch_error)).toEqual(['postCreate exited 3', null]);
+  });
+
   test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {
     const run = makeDashboardWorkflowRun(MOCK_RUNNING_RUN);
     const origins = [

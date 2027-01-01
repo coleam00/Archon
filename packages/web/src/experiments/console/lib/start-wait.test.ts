@@ -153,7 +153,7 @@ test("an observer's pending run is not what the item waits for", () => {
   expect(itemStartWait(alone)).toBeNull();
   // The observer's own wait still reads where that run is named.
   expect(runStartWait(alone, 'o1')?.holderRunId).toBe(HOLDER);
-  const step = pending({ id: 's1', awaitingExecution: { hostId: 'mini' } });
+  const step = pending({ id: 's1', awaitingExecution: { state: 'unowned', hostId: 'mini' } });
   expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
     'Admitted; waits for a process on host mini to start it'
   );

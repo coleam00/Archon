@@ -54,3 +54,12 @@ export const workflowStepSseEventSchema = z
   });
 
 export type WorkflowStepSseEvent = z.infer<typeof workflowStepSseEventSchema>;
+
+export const startsChangedSseEventSchema = z
+  .object({ type: z.literal('starts_changed'), timestamp: z.number() })
+  .openapi('StartsChangedSseEvent', {
+    description:
+      'A start, a hold or a run row may have changed, in any process: read the lists of runs and starts again. It names nothing, and it also comes for writes that changed neither.',
+  });
+
+export type StartsChangedSseEvent = z.infer<typeof startsChangedSseEventSchema>;

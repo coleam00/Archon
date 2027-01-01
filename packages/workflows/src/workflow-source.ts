@@ -87,6 +87,7 @@ export type { WorkflowSourceCapture, WorkflowSourceManifest } from './workflow-s
 export {
   AmbiguousSourcePackError,
   InvalidSourcePackError,
+  explicitSourceRoots,
   loadablePackFolder,
   sourcePackFolder,
   type SourcePackFolder,
