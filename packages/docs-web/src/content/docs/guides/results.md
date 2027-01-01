@@ -86,7 +86,7 @@ A schema cannot tell whether an answer is true. When it matters, let the agent q
 - A field that the schema does not declare is an error, when the workflow loads or at the latest when the node runs.
 - A declared field that the output leaves out reads as empty text.
 - Without an `output_format`, Archon reads the output as JSON when you ask for a field, and fails the reader if it is not JSON or lacks the field.
-- A `loop_group` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. An `outcome` cannot come from it. For that, add a `script` node after it.
+- A `loop:` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. When one node ends the round, the loop has that node's `output_format`, so an `outcome` can come from the loop too.
 
 ## Give the workflow a result
 

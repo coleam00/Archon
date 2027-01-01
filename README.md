@@ -52,10 +52,12 @@ nodes:
   - id: implement
     depends_on: [plan]
     loop:
-      prompt: "Implement the next step of the plan."
-      until_bash: "bun run test"          # your test command; code decides when it is done
       max_iterations: 10
-      fresh_context: true
+      until_bash: "bun run test"          # your test command; code decides when it is done
+      nodes:
+        - id: step
+          context: fresh
+          prompt: "Implement the next step of the plan."
 
   - id: approve
     depends_on: [implement]

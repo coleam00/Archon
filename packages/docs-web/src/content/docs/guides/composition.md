@@ -36,7 +36,7 @@ Here `review-change` is another workflow of yours, with an input `style` and a r
 | Questions and pauses | On your run | On the child, answered there |
 | Files, cost, log | Together | The child's own. Its cost also counts in yours |
 | Worktree | Yours | Yours, or its own with `isolation: worktree` |
-| Inside a `loop_group` | Yes | No |
+| Inside a `loop` | Yes | No |
 | Inputs | `with:` | `with:`, or one text in `input:` |
 
 **Use `include:` unless you need a separate run.** Use `workflow:` when the part must be answered, stopped or inspected by itself, needs its own worktree, or may pause while others go on.
@@ -152,7 +152,7 @@ inputs:
   changes: { required: true, description: "JSON list of texts" }
 nodes:
   - id: each
-    loop_group:
+    loop:
       max_iterations: 20
       until_bash: 'left=$pick.output.left; [ "$left" = 0 ]'
       nodes:

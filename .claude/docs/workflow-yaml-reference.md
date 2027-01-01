@@ -8,7 +8,7 @@
 
 ## Overview
 
-Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus bundled defaults. Each must have exactly one execution mode: `steps:`, `loop:` + `prompt:`, or `nodes:`. Parsed by `parseWorkflow()` in `packages/workflows/src/loader.ts:448`.
+Workflows are YAML files discovered from `.archon/workflows/` (recursively) plus bundled defaults. Each must have exactly one execution mode: `steps:` or `nodes:`. Parsed by `parseWorkflow()` in `packages/workflows/src/loader.ts:448`.
 
 ---
 
@@ -90,34 +90,6 @@ steps:
 ```
 
 All steps in a parallel block run concurrently via `Promise.all()`. Each gets a fresh AI session (no session sharing). Nested parallel blocks are rejected.
-
----
-
-## Loop Mode
-
-```yaml
-name: my-loop
-description: Iterative autonomous execution
-loop:
-  until: COMPLETE
-  max_iterations: 10
-  fresh_context: false
-prompt: |
-  Work on the task. Signal <promise>COMPLETE</promise> when done.
-```
-
-### Loop Fields
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `loop.until` | string | required | Completion signal string |
-| `loop.max_iterations` | number | required | Max iterations (>= 1) |
-| `loop.fresh_context` | boolean | `false` | `true` = new session each iteration |
-| `prompt` | string | required | Prompt template (supports `$VARIABLE` substitution) |
-
-**Signal detection** supports two formats:
-- `<promise>SIGNAL</promise>` (recommended, case-insensitive)
-- Plain signal only as the trimmed final line of the output, with nothing else on it
 
 ---
 

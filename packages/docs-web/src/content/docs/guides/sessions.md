@@ -50,7 +50,7 @@ Details of the default: the node must run on the same provider as the one before
 
 `context: { resume: build }` copies the session `build` ended with. The original stays as it is, so several nodes can resume the same one.
 
-- The named node must be an agent node or a `loop` that runs before this one. It may also be an `include`, which stands for the node that it returns.
+- The named node must be an agent node that runs before this one. It may also be an `include`, which stands for the node that it returns, or a `loop` whose rounds end in one agent node, which stands for that node in the last round.
 - Both nodes must run on the same provider.
 - **It never falls back to a new session.** If the session is gone, the node fails.
 - When two nodes in a row resume `build`, the second continues what the first left. When they run in parallel, each gets its own copy, and a later node that resumes `build` sees neither of them.
@@ -64,7 +64,7 @@ name: until-ready
 description: Build, check, and let the builder correct its own work
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 4
       until_bash: 'result=$check.output; [ "$result" = PASS ]'
       nodes:
@@ -82,7 +82,9 @@ The node continues, in this order: its session from the round before; else the l
 
 If the node now runs on another provider or model, it starts new and the run says so. Do not use `same` for a reviewer: it tends to defend what it said before.
 
-A `loop` with one prompt continues its own session from round to round. Set `fresh_context: true` in the loop to start each round new.
+Without `context:`, the first agent of a round continues the last session of the round before. Set `fresh_context: true` in the loop to start each round new.
+
+A node after the loop does not continue a session from inside it, unless it names the loop: `context: { resume: rounds }`.
 
 ## Remember across the runs of a chat
 

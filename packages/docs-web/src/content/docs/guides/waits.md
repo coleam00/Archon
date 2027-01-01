@@ -269,7 +269,7 @@ While the question is open, a second `release` queues and a `hotfix` goes throug
 ## Where a wait is not allowed
 
 - In a [container run](/guides/container-isolation/). The run is refused before it starts.
-- In the middle of a `loop_group`. It must be the one last node.
+- In the middle of a `loop`. It must be the one last node.
 - In a block that `include:` runs once per item with `fan_out`. Use a `workflow:` child per item.
 
 A wait takes no `output_format`, `retry` or `always_run`.

@@ -24,7 +24,7 @@ definitions: `WorkflowDefinition`, `WorkflowStep`, `WorkflowNode` (DAG), `LoopCo
 ### 3. Understand the Executor
 
 Read `packages/workflows/src/executor.ts` first 80 lines — `executeWorkflow()` entry point,
-the three mutually exclusive execution modes (steps, loop, nodes/DAG), artifact directory setup,
+the two mutually exclusive execution modes (steps, nodes/DAG), artifact directory setup,
 variable substitution via `$ARTIFACTS_DIR` / `$WORKFLOW_ID`.
 
 Read `packages/workflows/src/dag-executor.ts` first 80 lines — topological sort, concurrent
@@ -72,7 +72,6 @@ Summarize (under 250 words):
 
 ### Execution Modes
 - `steps:` — sequential steps, each step is a command or inline prompt
-- `loop:` — iterative execution with `max_iterations` and `exit_condition`
 - `nodes:` (DAG) — explicit `depends_on` edges, concurrent independent nodes per layer
 
 ### DAG Node Types
