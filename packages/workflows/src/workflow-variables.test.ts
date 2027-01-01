@@ -7,6 +7,7 @@ import {
   runWithPackDir,
   runWithRunScope,
   type RunScope,
+  type TextSurface,
 } from './workflow-variables';
 import { OUTPUT_REF_SOURCE, templateToken } from './output-ref';
 import { makeInputScope } from './test-utils';
@@ -22,6 +23,9 @@ const runScope = (values: Partial<RunScope>): RunScope => ({
   startCommit: null,
   ...values,
 });
+
+/** The options of a template on `surface` that references no node. */
+const on = (surface: TextSurface) => ({ references: { surface, before: [], after: [] } });
 
 describe('user-controlled runtime variable delivery', () => {
   for (const populated of [true, false]) {
@@ -40,6 +44,7 @@ describe('user-controlled runtime variable delivery', () => {
         logDir: '/logs',
         workflowId: 'run-1',
         baseBranch: 'dev',
+        docsDir: 'docs/',
         ...values,
         loopPrevOutput: values.loopPrevOutput ?? '',
         typedArtifactsFile: '/listing.json',
@@ -49,7 +54,7 @@ describe('user-controlled runtime variable delivery', () => {
       });
       const names = USER_CONTROLLED_VARIABLES.flatMap(group => group.names);
       const template = names.map(name => `$${name}`).join(' | ');
-      const substitute = (shellSafe: boolean) =>
+      const substitute = (surface: TextSurface) =>
         substituteWorkflowVariables(
           template,
           'run-1',
@@ -58,7 +63,7 @@ describe('user-controlled runtime variable delivery', () => {
           'dev',
           'docs/',
           values.loopPrevOutput,
-          { shellSafe }
+          on(surface)
         );
 
       for (const group of USER_CONTROLLED_VARIABLES) {
@@ -67,8 +72,8 @@ describe('user-controlled runtime variable delivery', () => {
           expect(EXEC_NODE_ENVIRONMENT_NAMES.has(name)).toBe(true);
         }
       }
-      expect(substitute(false)).toBe(names.map(name => env[name]).join(' | '));
-      expect(substitute(true)).toBe(template);
+      expect(substitute('prompt')).toBe(names.map(name => env[name]).join(' | '));
+      expect(substitute('shell')).toBe(template);
       expect(env).toEqual({
         ARTIFACTS_DIR: '/artifacts',
         STATE_DIR: '/state',
@@ -79,6 +84,7 @@ describe('user-controlled runtime variable delivery', () => {
         WORKFLOW_ID: 'run-1',
         BASE_BRANCH: 'dev',
         RUN_START_COMMIT: '',
+        DOCS_DIR: 'docs/',
         USER_MESSAGE: value('message'),
         ARGUMENTS: value('message'),
         LOOP_PREV_OUTPUT: value('previous'),
@@ -160,20 +166,6 @@ describe('substituteWorkflowVariables', () => {
     expect(prompt).toBe('Read /home/u/.archon/workspaces/acme/widget/state/triage-state.json');
   });
 
-  it('replaces $STATE_DIR even under shellSafe (engine-controlled, like $ARTIFACTS_DIR)', () => {
-    const prompt = substituteWorkflowVariables(
-      'cat "$STATE_DIR/pr-state.json"',
-      'run-1',
-      'msg',
-      '/tmp/artifacts',
-      'main',
-      'docs/',
-      undefined,
-      { shellSafe: true, stateDir: '/state/root' }
-    );
-    expect(prompt).toBe('cat "/state/root/pr-state.json"');
-  });
-
   // $ADOPTED_RUN_DIR (#2747): resolves only under an explicit adoption; a run
   // that references it without one throws instead of substituting empty.
   it('replaces $ADOPTED_RUN_DIR with the adopted run artifact directory', async () => {
@@ -204,7 +196,7 @@ describe('substituteWorkflowVariables', () => {
         'main',
         'docs/',
         undefined,
-        { shellSafe: true }
+        on('shell')
       );
     expect(substitute).toThrow(/not loaded from a pack/);
     await runWithPackDir({ kind: 'none' }, async () => {
@@ -222,7 +214,7 @@ describe('substituteWorkflowVariables', () => {
     await runWithPackDir(
       { kind: 'dir', dir: '/packs/alpha', pack: { source: 'project', key: 'alpha' } },
       async () => {
-        expect(substitute()).toBe('cat /packs/alpha/x');
+        expect(substitute()).toBe('cat ${PACK_DIR+"$PACK_DIR"}/x');
       }
     );
   });
@@ -241,7 +233,7 @@ describe('substituteWorkflowVariables', () => {
   });
 
   it("delivers the run's start commit to prompts, shell bodies and the exec environment", async () => {
-    const substitute = (shellSafe: boolean): string =>
+    const substitute = (surface: TextSurface): string =>
       substituteWorkflowVariables(
         'git diff "$RUN_START_COMMIT"',
         'run-1',
@@ -250,7 +242,7 @@ describe('substituteWorkflowVariables', () => {
         'main',
         'docs/',
         undefined,
-        { shellSafe }
+        on(surface)
       );
     const envValue = (): string | undefined =>
       buildExecNodeEnvironment({
@@ -259,6 +251,7 @@ describe('substituteWorkflowVariables', () => {
         logDir: '',
         workflowId: '',
         baseBranch: '',
+        docsDir: '',
         userMessage: '',
         loopPrevOutput: '',
         typedArtifactsFile: '',
@@ -269,13 +262,13 @@ describe('substituteWorkflowVariables', () => {
     const startCommit = 'a'.repeat(40);
 
     await runWithRunScope(runScope({ startCommit }), async () => {
-      expect(substitute(false)).toBe(`git diff "${startCommit}"`);
-      expect(substitute(true)).toBe(`git diff "${startCommit}"`);
+      expect(substitute('prompt')).toBe(`git diff "${startCommit}"`);
+      expect(substitute('shell')).toBe('git diff "${RUN_START_COMMIT+"$RUN_START_COMMIT"}"');
       expect(envValue()).toBe(startCommit);
     });
     await runWithRunScope(runScope({ startCommit: null }), async () => {
-      expect(() => substitute(false)).toThrow();
-      expect(() => substitute(true)).toThrow();
+      expect(() => substitute('prompt')).toThrow();
+      expect(() => substitute('shell')).toThrow();
       expect(envValue()).toBe('');
     });
   });
@@ -292,20 +285,6 @@ describe('substituteWorkflowVariables', () => {
       { typedArtifactsFile: '/tmp/artifacts/.archon/typed-artifacts/list.json' }
     );
     expect(prompt).toBe('Read /tmp/artifacts/.archon/typed-artifacts/list.json');
-  });
-
-  it('replaces $TYPED_ARTIFACTS_FILE even under shellSafe (engine-controlled)', () => {
-    const prompt = substituteWorkflowVariables(
-      'cat "$TYPED_ARTIFACTS_FILE"',
-      'run-1',
-      'msg',
-      '/tmp/artifacts',
-      'main',
-      'docs/',
-      undefined,
-      { shellSafe: true, typedArtifactsFile: '/listings/l.json' }
-    );
-    expect(prompt).toBe('cat "/listings/l.json"');
   });
 
   it('throws when $TYPED_ARTIFACTS_FILE is referenced without a materialized listing', () => {
@@ -430,7 +409,7 @@ describe('substituteWorkflowVariables', () => {
     ).toThrow('$INPUTS.plan');
   });
 
-  it('does NOT substitute $INPUTS under shellSafe — env delivery is the shell path (#2470/#2115)', () => {
+  it('does NOT substitute $INPUTS in executable text — env delivery is the shell path (#2470/#2115)', () => {
     const prompt = substituteWorkflowVariables(
       'echo "$INPUTS.plan"',
       'run-1',
@@ -439,7 +418,7 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       undefined,
-      { shellSafe: true, inputs: makeInputScope({ plan: 'x' }) }
+      { ...on('shell'), inputs: makeInputScope({ plan: 'x' }) }
     );
     expect(prompt).toBe('echo "$INPUTS.plan"');
   });
@@ -498,18 +477,6 @@ describe('substituteWorkflowVariables', () => {
     expect(prompt).toBe('Check packages/docs-web/src/content/docs for changes');
   });
 
-  it('falls back to docs/ when docsDir is empty string', () => {
-    const prompt = substituteWorkflowVariables(
-      'Check $DOCS_DIR for changes',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      ''
-    );
-    expect(prompt).toBe('Check docs/ for changes');
-  });
-
   describe('names Archon no longer fills', () => {
     const fill = (template: string, options?: Parameters<typeof substituteWorkflowVariables>[7]) =>
       substituteWorkflowVariables(template, 'r', 'msg', '/a', 'main', 'docs/', undefined, options);
@@ -520,7 +487,7 @@ describe('substituteWorkflowVariables', () => {
       );
       // A run admitted before the refusal still gets empty text.
       expect(fill(`Fix this: $${name}.`)).toBe('Fix this: .');
-      expect(fill(`echo "$${name}"`, { shellSafe: true })).toBe(`echo "$${name}"`);
+      expect(fill(`echo "$${name}"`, on('shell'))).toBe(`echo "$${name}"`);
     });
 
     it('leaves longer names, and the output of a node of that name, alone', () => {
@@ -528,9 +495,9 @@ describe('substituteWorkflowVariables', () => {
       expect(retiredVariableProblem(`${longer} $CONTEXT.output`)).toBeUndefined();
       expect(fill(longer)).toBe(longer);
       const output = templateToken(OUTPUT_REF_SOURCE, () => 'node text');
-      expect(fill('$CONTEXT.output', { references: { before: [], after: [output] } })).toBe(
-        'node text'
-      );
+      expect(
+        fill('$CONTEXT.output', { references: { ...on('prompt').references, after: [output] } })
+      ).toBe('node text');
     });
   });
 
@@ -572,7 +539,7 @@ describe('substituteWorkflowVariables', () => {
     expect(prompt).toBe('Plain prompt with no loop variable.');
   });
 
-  it('skips user-controlled variables when shellSafe is true', () => {
+  it('skips user-controlled variables in executable text', () => {
     const prompt = substituteWorkflowVariables(
       'echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT',
       'run-1',
@@ -581,23 +548,27 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       'prev-output',
-      { shellSafe: true }
+      on('shell')
     );
     expect(prompt).toBe('echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT');
   });
 
-  it('still replaces system-controlled variables when shellSafe is true', () => {
-    const prompt = substituteWorkflowVariables(
-      'cd $ARTIFACTS_DIR && git checkout $BASE_BRANCH # $WORKFLOW_ID $DOCS_DIR',
-      'run-1',
-      'msg',
-      '/tmp/artifacts',
-      'main',
-      'docs/',
-      undefined,
-      { shellSafe: true }
+  it('pastes engine variables into a script, and reads them from the environment in bash', () => {
+    const fill = (surface: TextSurface): string =>
+      substituteWorkflowVariables(
+        'cd $ARTIFACTS_DIR && cat "$STATE_DIR/s" \\$DOCS_DIR # $WORKFLOW_ID',
+        'run-1',
+        'msg',
+        '/tmp/artifacts',
+        'main',
+        'docs/',
+        undefined,
+        { stateDir: '/state', ...on(surface) }
+      );
+    expect(fill('script')).toBe('cd /tmp/artifacts && cat "/state/s" \\docs/ # run-1');
+    expect(fill('shell')).toBe(
+      'cd ${ARTIFACTS_DIR+"$ARTIFACTS_DIR"} && cat "${STATE_DIR+"$STATE_DIR"}/s" \\$DOCS_DIR # $WORKFLOW_ID'
     );
-    expect(prompt).toBe('cd /tmp/artifacts && git checkout main # run-1 docs/');
   });
 
   it('inserts every value verbatim, never reading it as a variable or a replacement pattern', () => {

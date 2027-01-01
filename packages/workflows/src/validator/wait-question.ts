@@ -1,7 +1,8 @@
 import { isWaitNode, type DagNode } from '../schemas';
 import { waitCondition } from '../schemas/wait-node';
 import { USER_CONTROLLED_VARIABLES } from '../user-controlled-variables';
-import { ENGINE_CONTROLLED_VARIABLES, WAIT_QUESTION_VARIABLES } from '../workflow-variables';
+import { ENGINE_CONTROLLED_VARIABLES } from '../engine-controlled-variables';
+import { WAIT_QUESTION_VARIABLES } from '../workflow-variables';
 import type { ResourceValidation } from './context';
 
 const FILLED: ReadonlySet<string> = new Set(WAIT_QUESTION_VARIABLES);

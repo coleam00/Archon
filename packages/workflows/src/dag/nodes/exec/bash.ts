@@ -36,7 +36,6 @@ export async function executeBashNode(
     docsDir,
     undefined,
     {
-      shellSafe: true,
       stateDir,
       ...listings,
       references: nodeTemplateReferences(node.script, ctx, 'shell', { artifactsDir }),
@@ -52,6 +51,7 @@ export async function executeBashNode(
       logDir: ctx.logDir,
       workflowId: workflowRun.id,
       baseBranch,
+      docsDir,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
       ...listings,

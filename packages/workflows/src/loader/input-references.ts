@@ -5,7 +5,7 @@
  */
 import { commandFileUses } from '../command-file';
 import type { IncludeCommandContent } from '../compiled-command';
-import { execInputReferences, lineAt } from '../exec-input-references';
+import { execInputReferences, lineAt } from '../exec-references';
 import { INPUTS_REF, missingInputMessage, type InputDeclaration } from '../output-ref';
 import {
   isIncludeDirective,
@@ -88,10 +88,10 @@ function inputReads(
 ): readonly { name: string; offset: number }[] {
   switch (surface) {
     case 'shell':
-      // A reference bash cannot deliver has its own refusal (`refusedInputReferences`).
+      // A reference bash cannot deliver has its own refusal (`refusedReferences`).
       return execInputReferences({ text, runtime: 'sh' }).filter(({ delivered }) => delivered);
     case 'script':
-      // `refusedInputReferences` refuses every reference in a script, declared or not.
+      // `refusedReferences` refuses every reference in a script, declared or not.
       return [];
     default:
       return [...text.matchAll(INPUTS_REF)].map(({ index, 1: name = '' }) => ({

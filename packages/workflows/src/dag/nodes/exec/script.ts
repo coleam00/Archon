@@ -96,7 +96,6 @@ function substituteScript(
     ctx.docsDir,
     undefined,
     {
-      shellSafe: true,
       stateDir: ctx.stateDir,
       ...listings,
       references: nodeTemplateReferences(node.script, ctx, 'script'),
@@ -125,6 +124,7 @@ async function scriptEnvironment(
       logDir: ctx.logDir,
       workflowId: workflowRun.id,
       baseBranch: ctx.baseBranch,
+      docsDir: ctx.docsDir,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
       ...listings,

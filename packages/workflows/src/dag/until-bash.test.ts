@@ -65,3 +65,49 @@ describe('until_bash ended by a signal', () => {
     }
   );
 });
+
+describe('until_bash with a path variable', () => {
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = await mkdtemp(join(tmpdir(), 'until-bash-'));
+  });
+
+  afterEach(async () => {
+    await removeTempTree(testDir);
+  });
+
+  it('reads the exact path without quotes', async () => {
+    const store = createMockStore();
+    const workflow = workflowDefinitionSchema.parse({
+      name: 'path-check',
+      description: 'The check of a loop group names a path variable',
+      nodes: [
+        {
+          id: 'poll',
+          loop_group: {
+            nodes: [{ id: 'work', bash: 'echo working' }],
+            until_bash: "test $DOCS_DIR/out.md = 'C:\\a  b\\docs/out.md'",
+            max_iterations: 1,
+          },
+        },
+      ],
+    });
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        docsDir: 'C:\\a  b\\docs',
+        workflow: ready(workflow),
+        workflowRun: makeWorkflowRun('path-check'),
+      })
+    );
+
+    const ended = store.createWorkflowEvent.mock.calls
+      .map(([event]) => event)
+      .filter(event => event.step_name === 'poll')
+      .map(event => event.event_type);
+    expect(ended).toContain('node_completed');
+  });
+});

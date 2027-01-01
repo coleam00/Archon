@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
   nodeTemplateReferences,
   type ShellInputContext,
-  type TextSurface,
   type RequiredOutputRefContext,
 } from '../dag/references';
 import type { InvocationListings } from '../invocation-listings';
@@ -18,7 +17,7 @@ import type { InputScope, JsonValue } from '../output-ref';
 import type { NodeArtifactLoopFrame } from '../schemas/node-artifact';
 import type { RecordedTypedOutput } from '../typed-output-bindings';
 import { loadCommandPrompt } from '../load-command-prompt';
-import { substituteWorkflowVariables } from '../workflow-variables';
+import { substituteWorkflowVariables, type TextSurface } from '../workflow-variables';
 import { resolveNodeModelScope, type WorkflowModelScope } from '../node-model-resolution';
 import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
@@ -197,6 +196,11 @@ export async function loadDryRunCommand(
   return resolveIncludeOutputAliases(node, result.content);
 }
 
+/** `$DOCS_DIR`: in the workspace for code the dry run executes, else in the project. */
+export function dryRunDocsDir(ctx: DryRunContext, surface: TextSurface): string {
+  return join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
+}
+
 export function resolveText(
   text: string,
   ctx: DryRunContext,
@@ -214,17 +218,15 @@ export function resolveText(
     loopBodyScopes?: readonly LoopBodyScope[];
   }
 ): string {
-  const docsDir = join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
   return substituteWorkflowVariables(
     text,
     DRY_RUN_ID,
     ctx.userMessage,
     ctx.artifactsDir,
     'dry-run-base',
-    docsDir,
+    dryRunDocsDir(ctx, surface),
     loopPrevOutput,
     {
-      shellSafe: surface !== 'prompt',
       stateDir: ctx.stateDir,
       typedArtifactsFile: executed?.listings.typedArtifactsFile ?? '',
       nodeOutcomesFile: executed?.listings.nodeOutcomesFile ?? '',
@@ -256,7 +258,7 @@ export function bindingShellContext(
     artifactsDir: ctx.artifactsDir,
     stateDir: ctx.stateDir,
     baseBranch: 'dry-run-base',
-    docsDir: join(ctx.execCode ? ctx.execWorkspace : ctx.cwd, 'docs'),
+    docsDir: dryRunDocsDir(ctx, 'shell'),
     nodeOutputs: outputs,
     loopBodyScopes: ctx.loopBodyScopes,
   };

@@ -1,4 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import {
+  ENGINE_VARIABLE_REF_SOURCE,
+  type EngineControlledVariable,
+} from './engine-controlled-variables';
+import { shellEngineVariableToken } from './exec-references';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
 import {
   USER_CONTROLLED_VARIABLES,
@@ -79,25 +84,6 @@ export function currentNodeScratchDir(): string | undefined {
 export const PACK_DIR_REFERENCE = /\$PACK_DIR/;
 
 /**
- * The variables the engine alone sets, in the order a template tries them. User and model
- * text is `USER_CONTROLLED_VARIABLES`. `substituteWorkflowVariables` documents each.
- */
-export const ENGINE_CONTROLLED_VARIABLES = [
-  'WORKFLOW_ID',
-  'ARTIFACTS_DIR',
-  'STATE_DIR',
-  'ADOPTED_RUN_DIR',
-  'PACK_DIR',
-  'NODE_SCRATCH_DIR',
-  'TYPED_ARTIFACTS_FILE',
-  'NODE_OUTCOMES_FILE',
-  'BASE_BRANCH',
-  'RUN_START_COMMIT',
-  'DOCS_DIR',
-] as const;
-type EngineControlledVariable = (typeof ENGINE_CONTROLLED_VARIABLES)[number];
-
-/**
  * The variables a wait's question fills: every run has them, and a resume keeps them, so
  * filling one can neither fail a run nor change the question while it waits for its answer.
  */
@@ -125,11 +111,9 @@ function waitQuestionResolvers({
   return {
     WORKFLOW_ID: () => workflowId,
     ARTIFACTS_DIR: () => artifactsDir,
-    // Engine-controlled like $ARTIFACTS_DIR — substituted even under shellSafe,
-    // or `bash:`/`script:` bodies would never see it. The state directory is threaded
-    // from the executor to every substitution site; a site that forgot to pass it would
-    // otherwise leave the variable literal (AI nodes) or empty (shell nodes), silently
-    // writing state to the wrong place. Loud beats silent.
+    // The state directory is threaded from the executor to every substitution site; a site
+    // that forgot to pass it would otherwise leave the variable literal (AI nodes) or empty
+    // (shell nodes), silently writing state to the wrong place. Loud beats silent.
     STATE_DIR: () => {
       if (!stateDir) {
         throw new Error(
@@ -176,18 +160,29 @@ export function retiredVariableProblem(text: string): string | undefined {
 }
 
 /**
+ * How a template's resolved values are embedded. `prompt`: raw. `shell`, for bash bodies and
+ * `until_bash`: a node's output shell-quoted, and the engine's variables and inputs as reads
+ * of the environment (exec-references.ts). `script`: raw. In `shell` and `script`,
+ * user-controlled free text is left to env delivery (#2115).
+ */
+export type TextSurface = 'prompt' | 'shell' | 'script';
+
+/**
  * Reference grammars resolved in the same pass as the workflow variables, so nothing a
  * variable inserts is scanned again (#4046). `before` wins a `$` a workflow variable could
  * also match; `after`
  * loses it (`$node.output` references).
  */
 export interface TemplateReferences {
+  /** What the template is, which decides how its workflow variables resolve too. */
+  surface: TextSurface;
   before: readonly TemplateToken[];
   after: readonly TemplateToken[];
 }
 
 /**
- * Substitute workflow variables in a prompt.
+ * Substitute workflow variables in a prompt, or in the executable text that
+ * `options.references.surface` names.
  *
  * Supported variables:
  * - $WORKFLOW_ID - The workflow run ID
@@ -216,8 +211,8 @@ export interface TemplateReferences {
  *   first iteration (no prior output exists). Useful for fresh_context loops that need
  *   to reference what the previous pass produced or why it failed.
  * - $INPUTS.<name> - Named sub-run inputs (#2470), supplied by a caller's `with:` on a
- *   `workflow:` node. Resolved from `options.inputs` in the non-shell branch only; a
- *   name without a value THROWS. In a shell or script body, exec-input-references.ts owns it.
+ *   `workflow:` node. Resolved from `options.inputs` in a prompt only; a name without a
+ *   value THROWS. In a shell or script body, exec-references.ts owns it.
  *
  * Every variable and every `options.references` grammar resolves in one scan of the
  * template: a substituted value is inserted verbatim and never read as template syntax.
@@ -231,7 +226,6 @@ export function substituteWorkflowVariables(
   docsDir: string,
   loopPrevOutput?: string,
   options?: {
-    shellSafe?: boolean;
     stateDir?: string;
     inputs?: InputScope;
     /**
@@ -263,12 +257,10 @@ export function substituteWorkflowVariables(
       }
       return dir;
     },
-    // Engine-controlled like $ARTIFACTS_DIR, so substituted under shellSafe too. A node
-    // with no pack directory fails: an empty path would point a read at the checkout.
+    // A node with no pack directory fails: an empty path would point a read at the checkout.
     PACK_DIR: () => packDirOrThrow(currentPackDir()),
-    // Engine-controlled, so substituted under shellSafe too. Outside node dispatch there
-    // is no invocation to own the directory, and an empty path would point writes at the
-    // checkout.
+    // Outside node dispatch there is no invocation to own the directory, and an empty path
+    // would point writes at the checkout.
     NODE_SCRATCH_DIR: () => {
       const dir = currentNodeScratchDir();
       if (dir === undefined) {
@@ -332,14 +324,21 @@ export function substituteWorkflowVariables(
       }
       return commit;
     },
-    // Defensive: ensure docsDir always has a value (callers should resolve, but guard here)
-    DOCS_DIR: () => docsDir || 'docs/',
+    DOCS_DIR: () => docsDir,
   };
-  const tokens = ENGINE_CONTROLLED_VARIABLES.map(name => variableToken(name, engine[name]));
+  const references = options?.references;
+  const surface = references?.surface ?? 'prompt';
+  // The pattern captures only the names of the record.
+  const engineValue = (name: string): string => engine[name as EngineControlledVariable]();
+  const tokens = [
+    surface === 'shell'
+      ? shellEngineVariableToken(prompt, engineValue)
+      : templateToken(ENGINE_VARIABLE_REF_SOURCE, match => engineValue(match[1])),
+  ];
 
-  // When shellSafe is true, user-controlled variables stay literal — they are passed via
+  // In executable text, user-controlled variables stay literal: they are passed via
   // subprocess environment variables instead to prevent shell injection (#2115).
-  if (!options?.shellSafe) {
+  if (surface === 'prompt') {
     const values: UserControlledVariableContext = {
       userMessage,
       loopPrevOutput,
@@ -350,9 +349,9 @@ export function substituteWorkflowVariables(
       )
     );
     tokens.push(
-      // $INPUTS.<name> — named sub-run inputs (#2470). Non-shell branch ONLY: a sub-run's
-      // input value can derive from AI output (e.g. `with: {plan: $plan.output}`), the
-      // exact user-controlled class shellSafe keeps out of shell source (#2115): a bash
+      // $INPUTS.<name> — named sub-run inputs (#2470). Prompts ONLY: a sub-run's input
+      // value can derive from AI output (e.g. `with: {plan: $plan.output}`), the exact
+      // user-controlled class that is kept out of executable text (#2115): a bash
       // body's reference is rendered as an environment read by `references.before`. A
       // name without a value THROWS (mirrors $node.output.field strictness) rather than
       // substituting ''.
@@ -360,13 +359,12 @@ export function substituteWorkflowVariables(
     );
   }
 
-  const references = options?.references;
   return substituteTemplate(prompt, [
     ...(references?.before ?? []),
     ...tokens,
     ...(references?.after ?? []),
     // After the node references, so `$CONTEXT.output` reads a node of that name. Shell and
     // script text keeps the name: there it can only be the author's own variable.
-    ...(options?.shellSafe ? [] : [retiredVariableToken(() => '')]),
+    ...(surface === 'prompt' ? [retiredVariableToken(() => '')] : []),
   ]);
 }

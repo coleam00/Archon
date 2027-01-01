@@ -126,7 +126,7 @@ describe('$INPUTS.<name> in bash', () => {
   });
 });
 
-describe('$INPUTS.<name> where it cannot get its value', () => {
+describe('a reference where it cannot get its value', () => {
   const loop = { prompt: 'go', max_iterations: 1 };
   const nodes = [{ id: 'b', bash: 'echo x' }];
   const quoted = "test '$INPUTS.v' = x";
@@ -174,6 +174,25 @@ describe('$INPUTS.<name> where it cannot get its value', () => {
       expect(errorOf(name)).toContain(`${where}) uses '$INPUTS.v'`);
       expect(errorOf(name)).toContain(fix);
     }
+  });
+
+  test.each<[string, Node, string]>([
+    ['single quotes', { bash: "echo ok\ncat '$DOCS_DIR/x'" }, 'bash line 2'],
+    ['a quoted heredoc', { bash: "cat <<'E'\n$DOCS_DIR\nE" }, 'bash line 2'],
+    [
+      'until_bash',
+      { loop_group: { max_iterations: 1, until_bash: "test -f '$DOCS_DIR/x'", nodes } },
+      'loop_group.until_bash line 1',
+    ],
+  ])('an engine variable in %s does not load', async (_, node, where) => {
+    const { errorOf } = await load(project([{ id: 'p', ...node }], {}));
+    expect(errorOf('block')).toContain(`Node 'p' (${where}) uses '$DOCS_DIR'`);
+  });
+
+  test('a later shell reads an engine variable written with braces', async () => {
+    const cwd = project([{ id: 'p', bash: 'bash -c \'echo "${WORKFLOW_ID}"\'' }], {});
+    const result = await run(cwd, 'block');
+    expect(result.trace[0]).toMatchObject({ state: 'completed', output: 'dry-run' });
   });
 
   test('a run admitted before the refusal loads, and the node fails before it starts', async () => {

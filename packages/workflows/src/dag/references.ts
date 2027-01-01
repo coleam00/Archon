@@ -33,12 +33,13 @@ import {
   isAbsentInputForward,
   resolveInputValue,
 } from '../output-ref';
-import { shellInputRefToken } from '../exec-input-references';
+import { shellInputRefToken } from '../exec-references';
 import { readComposedMeta } from '../compiled-command';
 import {
   substituteWorkflowVariables,
   waitQuestionTokens,
   type TemplateReferences,
+  type TextSurface,
   type WaitQuestionValues,
 } from '../workflow-variables';
 import {
@@ -96,7 +97,7 @@ export interface ShellInputContext {
  *     this node was authored in, stamped at expansion when it arrived through `include:`.
  *     These win: a node's own file is the nearer contract. This bag is their only channel
  *     into a shell or script: `$INPUTS.<name>` in a bash body is rendered as a read of it
- *     (exec-input-references.ts), and a script body that names one is refused (#2115).
+ *     (exec-references.ts), and a script body that names one is refused (#2115).
  *   - node-local `with:` bindings on script nodes (#2637), the nearest contract.
  *
  * A composed value resolves like a `workflow:` node's `with:` value, through
@@ -553,13 +554,6 @@ export interface TemplateSources {
 }
 
 /**
- * How a template's resolved values are embedded: `prompt` raw; `shell` shell-quoted, for
- * bash bodies and `until_bash`; `script` raw, with user-controlled free text left to env
- * delivery (#2115).
- */
-export type TextSurface = 'prompt' | 'shell' | 'script';
-
-/**
  * The reference grammars a node's own template resolves in the same pass as its workflow
  * variables (#4046): every enclosing loop_group scope, outermost first, then `$node.output`.
  * A shell template's `$INPUTS.<name>` comes first, as a read of the environment. Unsupported
@@ -573,6 +567,7 @@ export function nodeTemplateReferences(
 ): TemplateReferences {
   assertSupportedOutputRefs(template);
   return {
+    surface,
     before: [
       ...(surface === 'shell' ? [shellInputRefToken(template)] : []),
       ...sources.loopBodyScopes.flatMap(scope => loopScopeTokens(scope, surface)),

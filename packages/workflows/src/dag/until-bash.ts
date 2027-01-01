@@ -94,7 +94,6 @@ export async function runUntilBash(
       ctx.docsDir,
       undefined,
       {
-        shellSafe: true,
         stateDir,
         ...listings,
         references: nodeTemplateReferences(check.script, check.references, 'shell', {
@@ -134,6 +133,7 @@ export async function runUntilBash(
             logDir,
             workflowId: workflowRun.id,
             baseBranch,
+            docsDir: ctx.docsDir,
             userMessage: workflowRun.user_message,
             loopPrevOutput: check.loopPrevOutput,
             ...listings,
