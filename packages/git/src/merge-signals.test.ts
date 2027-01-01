@@ -5,6 +5,7 @@
  * worktree, and both answers depend on git behavior no mock can assert: a squash merge
  * of more than one commit looks unmerged to both, and `git cherry` refuses a branch ref
  * that no longer exists. Cleanup's decision order is built on those two facts (#3471).
+ * `readContentLanding` is the one that sees such a squash, by its content.
  */
 import { describe, expect, mock, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -33,6 +34,7 @@ import {
   localBranchExists,
 } from './branch';
 import { commitOf, isAncestor } from './commits';
+import { type ContentLanding, readContentLanding } from './content-landing';
 import { GitFailure } from './errors';
 import { toBranchName, toRepoPath, toWorktreePath } from './types';
 
@@ -77,8 +79,15 @@ function repoWithSquashMergedFeature(): string {
   return repo;
 }
 
+/** Runs `work` with `feature` checked out, then returns to `main`. */
+function onFeature(repo: string, work: () => void): void {
+  git(repo, 'checkout', '-q', 'feature');
+  work();
+  git(repo, 'checkout', '-q', 'main');
+}
+
 describe('merge signals against real git', () => {
-  test('a multi-commit squash merge is invisible to both git signals', async () => {
+  test('a multi-commit squash merge is invisible to both commit signals', async () => {
     const repo = toRepoPath(repoWithSquashMergedFeature());
     const feature = toBranchName('feature');
     const main = toBranchName('main');
@@ -118,6 +127,64 @@ describe('merge signals against real git', () => {
       expect(await isPatchEquivalent(repo, toBranchName('feature'), 'main')).toBe(
         mode === 'integrated'
       );
+    }
+  );
+
+  // Cleanup deletes the branch on `landed`, so each refusal here is work it would lose.
+  test.each<{ name: string; then?: (repo: string) => void; landing: ContentLanding }>([
+    { name: 'a squash of two commits', landing: 'landed' },
+    {
+      name: 'a base that moved on elsewhere',
+      then: repo => commit(repo, 'other.txt', 'other\n'),
+      landing: 'landed',
+    },
+    {
+      name: 'one more commit on the branch',
+      then: repo => onFeature(repo, () => commit(repo, 'three.txt', 'three\n')),
+      landing: 'not_landed',
+    },
+    {
+      name: 'a later commit that deletes a landed file',
+      then: repo =>
+        onFeature(repo, () => {
+          git(repo, 'rm', '-q', 'two.txt');
+          git(repo, 'commit', '-q', '-m', 'drop two');
+        }),
+      landing: 'not_landed',
+    },
+    {
+      name: 'landed lines that changed again on the base',
+      then: repo => commit(repo, 'two.txt', 'changed\n'),
+      landing: 'conflict',
+    },
+  ])('readContentLanding after a squash merge: $name', async ({ then, landing }) => {
+    const repo = repoWithSquashMergedFeature();
+    then?.(repo);
+    expect(await readContentLanding(toRepoPath(repo), 'refs/heads/feature', 'main')).toBe(landing);
+  });
+
+  test('readContentLanding does not call a branch that undid itself landed', async () => {
+    const repo = repoOnMain();
+    git(repo, 'checkout', '-q', '-b', 'feature');
+    commit(repo, 'one.txt', 'one\n');
+    git(repo, 'revert', '--no-edit', 'HEAD');
+    git(repo, 'checkout', '-q', 'main');
+    commit(repo, 'other.txt', 'other\n');
+    expect(await readContentLanding(toRepoPath(repo), 'feature', 'main')).toBe('not_landed');
+  });
+
+  test.each(['ours', 'union'])(
+    'readContentLanding is not fooled by a merge=%s driver that drops the branch side',
+    async driver => {
+      const repo = repoOnMain();
+      if (driver === 'ours') git(repo, 'config', 'merge.ours.driver', 'true');
+      commit(repo, '.gitattributes', `*.txt merge=${driver}\n`);
+      commit(repo, 'base.txt', 'base\nlast\n');
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      commit(repo, 'base.txt', 'base\n');
+      git(repo, 'checkout', '-q', 'main');
+      commit(repo, 'base.txt', 'base\nlast\nmore\n');
+      expect(await readContentLanding(toRepoPath(repo), 'feature', 'main')).toBe('conflict');
     }
   );
 

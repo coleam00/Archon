@@ -228,6 +228,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_cannot_end_reason_column_failed',
+    apply: addItemWaitCannotEndReasonColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_item_change_columns_failed',
     apply: addItemChangeColumns,
   },
@@ -667,9 +673,14 @@ function addReceiptBindingColumns(db: Database): void {
     'replaced_by',
     'start_id',
     'codebase_id',
+    'preparation_retry_at',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
+  if (!columns.has('preparation_attempts'))
+    db.run(
+      'ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN preparation_attempts INTEGER'
+    );
   // Set by the refusal's write, with the runs it saw; see migrations/000_combined.sql.
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
@@ -970,6 +981,12 @@ function addItemWaitAboutKindColumn(db: Database): void {
 function addItemWaitSinceCommitColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
+}
+
+// Why an open wait cannot end at the moment; see migrations/000_combined.sql.
+function addItemWaitCannotEndReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('cannot_end_reason'))
+    db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN cannot_end_reason TEXT');
 }
 
 // The forge's number for an item's change, the change it belongs to, and the change that merged; see

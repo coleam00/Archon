@@ -120,6 +120,13 @@ export async function checkConnectedProviders(
 export async function loadProviderDeps(): Promise<ProviderDeps> {
   // Lazy imports so doctor doesn't pull the full @archon/core graph for an
   // unrelated check.
-  const { listCredentials, getCredentialStatus, selectCredential } = await import('@archon/core');
-  return { listCredentials, getCredentialStatus, selectCredential };
+  const [{ listCredentials, selectCredential }, { cliWriters }] = await Promise.all([
+    import('@archon/core'),
+    import('../utils/cli-writers'),
+  ]);
+  return {
+    listCredentials,
+    getCredentialStatus: cliWriters.getCredentialStatus,
+    selectCredential,
+  };
 }

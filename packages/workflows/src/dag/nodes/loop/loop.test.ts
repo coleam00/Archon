@@ -1351,8 +1351,8 @@ describe('loop node execution', () => {
   });
 
   it('omits model_usage on node_completed when the provider reports no resolved model (#2314)', async () => {
-    // Codex cannot report a concrete model — absence must stay absent rather
-    // than being back-filled with the requested alias.
+    // A provider may report no model. Absence must stay absent rather than being
+    // back-filled with the requested alias.
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'Did the task.' };
       yield { type: 'result', sessionId: 'loop-no-model-sid' };

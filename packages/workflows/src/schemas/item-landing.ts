@@ -1,6 +1,6 @@
 /**
- * The branch an item's change lands on: a fresh run on the item is cut from it and
- * proposes against it, as `--base` makes a run do. An item that records none lands where
+ * The branch an item's change lands on. A fresh run on the item proposes against it, and its
+ * worktree is cut from it, as `--base` makes a run do. An item that records none lands where
  * the item it is `part_of` lands (`resolveItemLanding`).
  */
 import { z } from 'zod';

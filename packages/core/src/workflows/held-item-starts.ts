@@ -66,7 +66,18 @@ export function heldStartReads(sources: HeldStartSources): {
     for (const start of await sources.listWaiting(naming)) {
       const { startId, receiptId, bindingId, hostId, workflow, receivedAt, itemKey, cwd } = start;
       if (itemKey === null) continue;
-      const fields = { startId, receiptId, bindingId, hostId, workflow, receivedAt, itemKey };
+      const { problem, retry } = start;
+      const listed = {
+        startId,
+        receiptId,
+        bindingId,
+        hostId,
+        workflow,
+        receivedAt,
+        problem,
+        retry,
+      };
+      const fields = { ...listed, itemKey };
       let projectKey: string | null;
       try {
         projectKey = await projectKeyOf(start);

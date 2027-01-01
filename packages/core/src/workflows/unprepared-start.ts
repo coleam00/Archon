@@ -1,8 +1,10 @@
 /**
  * How a start whose preparation a fault stopped goes back to pending: with the reason stored on
  * its binding (`preparation_error`), so the command that made it, `start inspect` and
- * attention all read the same one. A later try that gets past the fault clears it. A preparation
- * that refuses its start stores the refusal instead and never comes here.
+ * attention all read the same one. A later try that gets past the fault clears it. One whose
+ * preparation failed in a way that may pass has the time of its next try stored too
+ * (`putBackForRetry`). A preparation that refuses its start stores the refusal instead and never
+ * comes here.
  */
 import { createLogger } from '@archon/paths';
 import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
@@ -10,6 +12,8 @@ import type {
   IResourceStartStore,
   StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
+import type { PreparationRetry, RetryingStart } from '@archon/workflows/schemas/preparation-retry';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { storedFault } from './host-drain-record';
 import { preparationFailureText } from './preparation-refusal';
 import { UnrecordedFaultError } from './resource-start-drain-error';
@@ -35,13 +39,49 @@ type PutBackStore = Pick<IResourceStartStore, 'resetStartBindingPreparation'>;
 async function putBackUnprepared(
   store: PutBackStore,
   identity: BindingIdentity,
-  fault: unknown
+  fault: unknown,
+  retry?: PreparationRetry
 ): Promise<boolean> {
   try {
-    return await store.resetStartBindingPreparation({ ...identity, problem: storedFault(fault) });
+    return await store.resetStartBindingPreparation({
+      ...identity,
+      problem: storedFault(fault),
+      ...(retry === undefined ? {} : { retry }),
+    });
   } catch (error) {
     throw new UnrecordedFaultError(UNSTORED, fault, error);
   }
+}
+
+/** A start put back to be prepared again by itself, at `start.retry.at`. */
+export interface RetryingPreparation {
+  status: 'retrying';
+  start: RetryingStart;
+}
+
+/**
+ * Put back a start whose preparation failed with `error` and may pass later (`mayPassOnRetry`),
+ * to be prepared again at `retry.at` by whichever pass of its host comes then. A start this
+ * preparation no longer owns, such as one that was admitted after all, rethrows the original
+ * error.
+ */
+export async function putBackForRetry(
+  store: PutBackStore,
+  identity: BindingIdentity,
+  { startId, intent }: { startId: string | null; intent: ResourceStartBindingIntent },
+  error: unknown,
+  retry: PreparationRetry
+): Promise<RetryingPreparation> {
+  if (!(await putBackUnprepared(store, identity, error, retry))) throw error;
+  const { receiptId, bindingId } = identity;
+  const problem = storedFault(error);
+  log.info({ receiptId, bindingId, ...retry, reason: problem }, 'resource_start.preparation_retry');
+  const { hostId, launch } = intent;
+  const workflow = launch.workflowName;
+  return {
+    status: 'retrying',
+    start: { startId, receiptId, bindingId, hostId, workflow, problem, retry },
+  };
 }
 
 /**

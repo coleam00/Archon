@@ -51,7 +51,7 @@ These runs read their files as they are on disk instead: one with `--no-worktree
 
 `archon validate workflows` and `archon workflow test` read the folder you are in as it is, so they can pass on a file that a run would not use. `archon workflow dry-run` reads the two layers, with the uncommitted files of the folder you are in. It does not find a workflow that is committed only on your branch.
 
-`archon workflow get <run-id>` prints the commit and the local files a run took its workflow from.
+`archon workflow get <run-id>` prints the commit and the local files a run took its workflow from. It also prints each Archon version that ran the run.
 
 ## Give a new worktree what git does not have
 
@@ -222,8 +222,11 @@ The workflow that needs a row calls it:
 | Worktree of | What happens |
 |---|---|
 | A completed run on its own generated branch | Removed at the end if it is clean and every commit is on the remote. Otherwise it stays, and the run says why |
+| A completed [child run](/guides/composition/#which-checkout-the-child-works-in), when the run that started it completes | Removed with its local branch if it is clean and every commit is on the remote or on the branch of the run that started it. Otherwise it stays, and that run says why |
 | A failed run | Stays, so that you can resume |
 | `--branch`, a chat or an issue | Stays until cleanup |
+
+A squash or a cherry-pick of a child's commits does not count: the commits themselves are then not on your run's branch, and the child stays.
 
 A running server also cleans up on a schedule: merged worktrees, and those unused for 14 days. Without a server, `archon isolation cleanup schedule install` does the merged part. Do not install it beside a server.
 
@@ -240,7 +243,8 @@ archon isolation complete --branch fix/login  # one branch, with its local branc
 - **An open pull request keeps its worktree** from the server's schedule, `--merged`, `--days` and `isolation complete`. They ask the [forge plugin](/reference/forge/) that serves the host, with the credential of the install.
 - When the lookup fails, they keep the worktree and say why; the schedule says it in the server's log. A GitHub project without the GitHub plugin is kept too. On another host that no plugin serves, only Git is asked, so an open pull request there keeps nothing.
 - **For `--days <n>`, unused means** that the worktree is at least `<n>` days old and had no commit and no conversation in the last `<n>` days.
-- A squash merge is recognised by its pull request, when the plugin can say which pull requests contain a commit. An older plugin cannot: then only Git proves a merge, and an open pull request is found only by the name of the branch. The reason names the update.
+- **Work that has landed may go**, and `isolation complete` and the cleanups judge that the same way: a merged pull request has every commit, or the work is on the base that the worktree was cut from or on the project's base. Without a merged pull request, a squash merge is recognised by its content. That needs Git 2.38 or newer, and no later change to the same lines. When Git cannot tell, the worktree stays and the reason says why.
+- An older forge plugin cannot say which pull requests contain a commit: then only Git proves a merge, and an open pull request is found only by the name of the branch. The reason names the update.
 - Cleanup can remove a failed run's worktree. That run can no longer be resumed; `archon workflow restart --run <run-id>` starts it again in a new one.
 - **`isolation complete --force` can delete the only copy of your commits**, because it skips the checks.
 - **`archon workflow abandon --run <run-id>` deletes the uncommitted files in the run's worktree.** It keeps branches that have commits.

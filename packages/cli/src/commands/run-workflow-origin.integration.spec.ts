@@ -15,6 +15,7 @@ import {
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readBundleIndex } from '../../../workflows/src/defaults/bundle-inventory';
 import { route } from '../test-support/cli-route';
+import { withoutClaudeLogin } from '../test-support/file-store-scratch';
 import { type Fixture, makeFixture, runOf } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -99,15 +100,7 @@ test('a run started by the CLI or a trigger records its workflow source, and tel
 test('a run that fails before the engine claims it still reports its workflow source', async () => {
   const { fixture, events, shippedFile } = await originFixture('origin-unclaimed');
   writeFileSync(shippedFile, workflowOf('shipped', 'prompt: Judge.\n    provider: claude'));
-  const signedOut = {
-    CLAUDE_CONFIG_DIR: join(fixture.root, 'no-claude-sign-in'),
-    ANTHROPIC_API_KEY: '',
-    ANTHROPIC_AUTH_TOKEN: '',
-    CLAUDE_API_KEY: '',
-    CLAUDE_CODE_OAUTH_TOKEN: '',
-    CLAUDE_CODE_USE_BEDROCK: '',
-    CLAUDE_CODE_USE_VERTEX: '',
-  };
+  const signedOut = withoutClaudeLogin(join(fixture.root, 'no-claude-sign-in'));
   await fixture.cli(route.run, runOf('shipped'), signedOut);
   await fixture.settleOutputs(signedOut);
 
