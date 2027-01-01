@@ -168,11 +168,11 @@ const registeredProjectKey = async (codebaseId: string): Promise<string | null> 
 const startProjectKeys = () =>
   startProject(oncePerCheckout(registeredProjectKey), oncePerCheckout(launchProjectKeyOf));
 
-const listHeldStarts = (projectKeyOf = startProjectKeys()) =>
-  installHold.listHeldStarts(heldStartProjectKey(projectKeyOf));
-
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
-const heldStarts = heldStartReads({ listHeldStarts, projectKeys: startProjectKeys });
+const heldStarts = heldStartReads({
+  listWaiting: itemKey => installHold.listWaitingBindings({ itemKey }),
+  projectKeys: startProjectKeys,
+});
 
 /** The held binding starts on item `itemId`: those naming its key in its project. */
 async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
@@ -212,12 +212,12 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 
 /**
  * The bindings a process is preparing, each placed in its project (`startProject`) and on its
- * item when that exists.
+ * item when that exists; with `itemKey`, those naming it.
  */
-async function listPreparingStarts(): Promise<PreparingStart[]> {
+async function listPreparingStarts(itemKey?: string): Promise<PreparingStart[]> {
   const starts: PreparingStart[] = [];
   const projectOf = startProjects();
-  for (const stored of await installHold.listPreparingBindings()) {
+  for (const stored of await installHold.listPreparingBindings(itemKey)) {
     const { cwd: _cwd, codebaseId: _codebaseId, ...start } = stored;
     const codebase = await projectOf(stored);
     starts.push({ ...start, codebase, item: await itemIn(codebase, start.itemKey) });
@@ -269,12 +269,12 @@ async function itemIn(
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
  * listed, not one later work replaced, one that work on the item holds, or one an end holds
  * over. One whose item does not resolve has no standing and is listed, as is one that names no
- * item, which `listStoredRefusedStarts` alone decides.
+ * item, which `listStoredRefusedStarts` alone decides. With `itemKey`, those naming it.
  */
-async function listRefusedStarts(): Promise<RefusedStart[]> {
+async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
   const projectOf = startProjects();
-  for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
+  for (const stored of await refusedStartsDb.listStoredRefusedStarts(itemKey)) {
     const { cwd: _cwd, codebaseId: _codebaseId, causeCodebaseId: _cause, ...start } = stored;
     const { codebase, item } = await placeRefusedStart(stored, projectOf);
     const standing =
@@ -390,7 +390,7 @@ export function createWorkflowStore(): IWorkflowStore {
     subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
     ...sqlHoldStore,
-    listHeldStarts: () => listHeldStarts(),
+    listHeldStarts: () => installHold.listHeldStarts(heldStartProjectKey(startProjectKeys())),
     listStartsNotPrepared: () =>
       installHold.listStartsNotPrepared(heldStartProjectKey(startProjectKeys())),
     listHeldItemStarts,
@@ -548,7 +548,7 @@ export function createWorkflowStore(): IWorkflowStore {
     answerAttentionWait: workflowDb.answerAttentionWait,
     expireAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
-    listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
+    listAttentionQueueRows: runIds => workflowDb.listAttentionQueueRows(undefined, runIds),
     listAttentionWaitStarts,
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,

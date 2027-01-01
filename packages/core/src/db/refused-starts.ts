@@ -49,11 +49,13 @@ import {
   laterStartOf,
   laterWorkOn,
   OPEN_REFUSAL,
+  REFUSAL_COLUMNS,
   REFUSAL_SELECT,
   type RefusedStartRow,
   standsAlone,
   storedRefusal,
 } from './replaced-starts';
+import { startBindingsFrom } from './start-bindings-sql';
 import { workOrderStore } from './work-order-store';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -101,19 +103,24 @@ export interface StoredRefusedStart {
  * takes the refusal off the causing run's stop as it is accepted (`dropAnsweredRefusal`). One that
  * was withdrawn, or that later work replaced, is `complete`, no longer `rejected`, so it is not
  * here. On no item, a restart is not listed, and an operator's start only while its caller is owed
- * the answer (`answer_owed`): one refused while its caller waited was told.
+ * the answer (`answer_owed`): one refused while its caller waited was told. With `itemKey`, only
+ * those naming it.
  */
-export const refusedStartBindingsSql = `${REFUSAL_SELECT}
-      WHERE ${OPEN_REFUSAL}
+export const refusedStartBindingsSql = (
+  params: unknown[],
+  itemKey?: string
+): string => `SELECT ${REFUSAL_COLUMNS}
+       ${startBindingsFrom(params, itemKey)} ${OPEN_REFUSAL}
         AND (COALESCE(b.item_key, r.item_key) IS NOT NULL
           OR r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}')
           OR (r.source_instance_id = '${OPERATOR_START_SOURCE_ACTOR}' AND r.answer_owed = TRUE))
       ORDER BY b.updated_at, b.binding_id`;
 
-export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
+export async function listStoredRefusedStarts(itemKey?: string): Promise<StoredRefusedStart[]> {
   const query = databaseQuery();
   const starts: StoredRefusedStart[] = [];
-  const rows = (await query<RefusedStartRow>(refusedStartBindingsSql)).rows;
+  const params: unknown[] = [];
+  const { rows } = await query<RefusedStartRow>(refusedStartBindingsSql(params, itemKey), params);
   const entries = await messageEntries(query, rows);
   // A message its source refused on no item shows only as its entry.
   const shown = rows.filter(

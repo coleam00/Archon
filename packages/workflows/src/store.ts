@@ -400,9 +400,10 @@ export interface IWorkflowStore
   ): Promise<import('./schemas/item-link').ItemLink>;
   /**
    * Every open ask, oldest first. An ask whose stored value does not read is reported in
-   * its place as its run's unreadable entry, not thrown. A store without items has none.
+   * its place as its run's unreadable entry, not thrown. With `itemId`, those on that item
+   * only. A store without items has none.
    */
-  listOpenItemAsks(): Promise<AttentionRead<StoredItemAsk>[]>;
+  listOpenItemAsks(itemId?: string): Promise<AttentionRead<StoredItemAsk>[]>;
   /**
    * Every ask left on the item, open or closed, oldest set first. The rows are the item's
    * record of its asks: they outlive the run that left them, so its answers and settled
@@ -451,8 +452,11 @@ export interface IWorkflowStore
    * outcome is a stop, not listed here. With `scope`, only those it covers. A store without items has none.
    */
   listRunFailures(scope?: StoppedItemRunsScope): Promise<AttentionRead<RunFailure>[]>;
-  /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
-  listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
+  /**
+   * `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`.
+   * With `runIds`, those it names.
+   */
+  listUnfinishedRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
   listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
@@ -614,10 +618,10 @@ export interface IWorkflowStore
   subscribeAttention?: AttentionSignal;
   /**
    * Every row the attention queue reads (`isAttentionQueueRow`), most recently started
-   * first, with a degraded report for each unreadable row.
-   * `@archon/workflows/attention-queue` builds items from readable rows.
+   * first, with a degraded report for each unreadable row; with `runIds`, those of the runs it
+   * names. `@archon/workflows/attention-queue` builds items from readable rows.
    */
-  listAttentionQueueRows(): Promise<AttentionRead<WorkflowRun>[]>;
+  listAttentionQueueRows(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /**
    * The `wait_started` row of every attention wait on the install, open or answered,
    * oldest first, for runs that still exist. Rows are raw: `countAttentionWaitStarts`

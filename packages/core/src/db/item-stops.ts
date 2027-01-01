@@ -57,6 +57,7 @@ import {
   normalizeWorkflowRun,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { runsById, scopedRuns } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
@@ -122,26 +123,9 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
   return runs;
 }
 
-/**
- * The runs a scoped read decides on, as `FROM` text that reads them as `r`: those `candidates`
- * select as `scoped_id`. The read costs what the named runs and items cost, not what the run
- * history does. The candidates come first in a CROSS JOIN, which SQLite never reorders: given
- * `r.id IN (...)` beside the rule's OR of statuses, its planner chose the status index past a
- * handful of ids and read the history.
- */
-function scopedRuns(candidates: readonly string[]): string {
-  return `(${candidates.join(' UNION ')}) c
-     CROSS JOIN remote_agent_workflow_runs r`;
-}
-
 /** The runs `scope` names, when it names any. */
 function namedRuns(params: unknown[], { runs }: StoppedItemRunsScope): string[] {
-  return runs.length === 0
-    ? []
-    : [
-        `SELECT id AS scoped_id FROM remote_agent_workflow_runs
-            WHERE id IN (${sqlInList(params, runs)})`,
-      ];
+  return runs.length === 0 ? [] : [runsById(params, runs)];
 }
 
 /**
@@ -209,7 +193,7 @@ export function stoppedItemRunsSql(params: unknown[], scope?: StoppedItemRunsSco
     scope === undefined
       ? 'remote_agent_workflow_runs r'
       : scopedRuns([...namedRunsAndItemFailures(params, scope), ...itemSteps(params, scope)]);
-  const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
+  const where = scope === undefined ? '' : 'r.id = scoped.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from}
      WHERE ${where}((r.status = 'failed' AND ${stopReason('r')} = 'outcome_unknown')
@@ -311,7 +295,7 @@ export function runFailuresSql(
   const from = (candidates: readonly string[] | undefined, index: string): string =>
     candidates === undefined
       ? `remote_agent_workflow_runs r${getDialect().indexedBy(index)} WHERE`
-      : `${scopedRuns(candidates)} WHERE r.id = c.scoped_id AND`;
+      : `${scopedRuns(candidates)} WHERE r.id = scoped.scoped_id AND`;
   const unheld = (): string =>
     held.length === 0 ? '' : `AND r.id NOT IN (${sqlInList(params, held)})`;
   const [source, binding] = timerColumns('r');

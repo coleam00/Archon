@@ -183,10 +183,16 @@ function readAsks(rows: readonly AskRow[]): AttentionRead<StoredItemAsk>[] {
   });
 }
 
-export async function listOpenItemAsks(): Promise<AttentionRead<StoredItemAsk>[]> {
+/** The read behind `listOpenItemAsks`, named so a test can explain it. */
+export const openItemAsksSql = (
+  itemId?: string
+): string => `SELECT * FROM remote_agent_item_asks WHERE closed_as IS NULL${itemId === undefined ? '' : ' AND item_id = $1'}
+     ORDER BY created_at, run_id, position`;
+
+export async function listOpenItemAsks(itemId?: string): Promise<AttentionRead<StoredItemAsk>[]> {
   const result = await pool.query<AskRow>(
-    `SELECT * FROM remote_agent_item_asks WHERE closed_as IS NULL
-     ORDER BY created_at, run_id, position`
+    openItemAsksSql(itemId),
+    itemId === undefined ? [] : [itemId]
   );
   return readAsks(result.rows);
 }

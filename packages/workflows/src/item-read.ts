@@ -13,7 +13,6 @@ import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemSchema,
   isHeldByRun,
-  listAttentionQueue,
   type AttentionQueueSource,
 } from './attention-queue';
 import { compareAge } from './attention-query';
@@ -91,6 +90,7 @@ import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema, runRowSpend, runRowSpendSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
+import { openInInstall, openPerItem, type OpenOn } from './item-open';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import {
@@ -471,9 +471,9 @@ export async function readItem(
   projectKey: string,
   key: string
 ): Promise<ItemRead | null> {
-  const resolved = await readItemRuns(source.store, projectKey, key);
-  if (resolved === null) return null;
-  const placed = await placeItem(source, resolved.item, await readInstallFacts(source));
+  const found = await readItemRuns(source.store, projectKey, key);
+  if (found === null) return null;
+  const placed = await placeItem(source, found.item, await readOneItemFacts(source));
   if (placed === null) return null;
   const read = await placed.read();
   const usage = await readItemUsage(
@@ -493,40 +493,31 @@ export async function readItem(
 }
 
 /**
- * What an item read takes from the install as a whole, read once for any number of items:
- * the holds and allows set, the unprepared and preparing binding starts, the run limit and the
- * attention queue.
+ * What placing items takes from the install, for any number of items: the holds and allows set,
+ * the run limit and what is open, as `open` reads it.
  */
-export async function readInstallFacts(source: ItemReadSource) {
-  // Held starts before any item's queued starts and runs, the order a start moves through:
-  // one that moves on between two reads shows twice, never in neither.
-  const holds = await source.store.listHolds();
-  const held = await source.store.listAllHeldItemStarts();
-  const preparing = await source.store.listPreparingStarts();
-  const { itemsWithoutRun } = source;
+async function installFacts(source: ItemReadSource, open: () => OpenOn | Promise<OpenOn>) {
   return {
-    holds,
-    held,
-    preparing,
+    holds: await source.store.listHolds(),
     runLimit: await source.store.getRunLimit(),
-    // The one queue reader, so a question here reads as `workflow attention` lists it,
-    // `owner_lost` included: a run whose owner is gone is the item's to decide on. Its lost
-    // preparations come from the same read of the preparing starts as `preparing`.
-    queue: splitAttentionRead(
-      await listAttentionQueue({
-        ...source,
-        ...(itemsWithoutRun === undefined
-          ? {}
-          : { itemsWithoutRun: scope => itemsWithoutRun(scope, { preparing }) }),
-      })
-    ),
+    openOn: await open(),
     // Shared by every placement of this read, so a part is placed once (`readParts`).
     partsDone: new Map<string, boolean>(),
     // By item id, so an item placed as a row and again as a linked item is read once.
     itemReads: new Map<string, ReturnType<typeof readPlacementFacts>>(),
   };
 }
-type InstallFacts = Awaited<ReturnType<typeof readInstallFacts>>;
+type InstallFacts = Awaited<ReturnType<typeof installFacts>>;
+
+/** The facts a read of many items places them by. */
+export const readInstallFacts = (source: ItemReadSource): Promise<InstallFacts> =>
+  installFacts(source, () => openInInstall(source));
+
+/** The facts one item is placed by. */
+const readOneItemFacts = (source: ItemReadSource): Promise<InstallFacts> =>
+  installFacts(source, () =>
+    openPerItem(source, item => readItemRuns(source.store, item.projectKey, item.key))
+  );
 
 /**
  * The reads that place an item and do not depend on how it was reached: its runs, queued
@@ -658,9 +649,10 @@ export async function placeItem(
     install.holds.holds.length === 0
       ? []
       : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
-  const held = heldStartsOn(install.held, item);
-  const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  const preparing = preparingStartsOn(install.preparing, item);
+  const open = await install.openOn(item);
+  const held = heldStartsOn(open.held, item);
+  const unplacedHeld = unplacedHeldStarts(open.held, item.key);
+  const preparing = preparingStartsOn(open.preparing, item);
   const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
   install.itemReads.set(item.id, reading);
   const placing = await reading;
@@ -668,7 +660,7 @@ export async function placeItem(
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
   const tree = new Set(itemRunTree(found));
-  const { values, degraded } = install.queue;
+  const { values, degraded } = open.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
     .filter(question =>
@@ -836,7 +828,7 @@ export async function readWindowItemOfRun(
 ): Promise<WindowItem | null> {
   const item = await itemOfRun(source, runId);
   const placed =
-    item === null ? null : await placeItem(source, item, await readInstallFacts(source));
+    item === null ? null : await placeItem(source, item, await readOneItemFacts(source));
   return placed === null ? null : placed.read();
 }
 

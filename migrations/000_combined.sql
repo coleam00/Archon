@@ -1725,6 +1725,9 @@ CREATE INDEX IF NOT EXISTS idx_item_waits_open
   ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
 CREATE INDEX IF NOT EXISTS idx_item_waits_run_id
   ON remote_agent_item_waits(run_id);
+-- One item's open waits (the item read); the index above leads with the workflow.
+CREATE INDEX IF NOT EXISTS idx_item_waits_open_item
+  ON remote_agent_item_waits(item_id) WHERE closed_as IS NULL;
 
 -- Codebase env vars
 CREATE INDEX IF NOT EXISTS idx_codebase_env_vars_codebase_id
@@ -1998,6 +2001,12 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
 -- way. One index is enough.
 CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
   ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id);
+-- The starts that name one item, by the binding's own key or its receipt's (the item read,
+-- start-bindings-sql.ts).
+CREATE INDEX IF NOT EXISTS idx_start_binding_item_key
+  ON remote_agent_start_receipt_bindings(item_key) WHERE item_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_start_receipts_item_key
+  ON remote_agent_start_receipts(item_key) WHERE item_key IS NOT NULL;
 -- The starts handed one run's checkout (the checkout holder read).
 CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
   ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))

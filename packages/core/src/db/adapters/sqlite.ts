@@ -810,6 +810,7 @@ export class SqliteAdapter implements IDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
+      CREATE INDEX IF NOT EXISTS idx_item_waits_open_item ON remote_agent_item_waits(item_id) WHERE closed_as IS NULL;
       -- What a delivery says to read now; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
         source_instance_id TEXT NOT NULL,

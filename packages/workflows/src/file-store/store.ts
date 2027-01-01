@@ -588,9 +588,9 @@ export async function createFileWorkflowStore(
       write([id], view => view.expireAttentionWait(id, pauseId, now)),
     labelAttentionWait: (id, labelWrite) =>
       write([id], view => view.labelAttentionWait(id, labelWrite)),
-    listAttentionQueueRows: () => query('all', view => view.listAttentionQueueRows()),
+    listAttentionQueueRows: runIds => query('all', view => view.listAttentionQueueRows(runIds)),
     listEndedRuns: ended => query('all', view => view.listEndedRuns(ended)),
-    listUnfinishedRuns: () => query('all', view => view.listUnfinishedRuns()),
+    listUnfinishedRuns: runIds => query('all', view => view.listUnfinishedRuns(runIds)),
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),
     // Cleanup archives logs without hydrating current-state events.

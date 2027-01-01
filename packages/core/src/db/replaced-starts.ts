@@ -64,10 +64,13 @@ export interface RefusedStartRow {
   received_at: string | Date;
 }
 
-/** A refused start's row, whatever its status is now: a closed one keeps its refusal. */
-export const REFUSAL_SELECT = `SELECT b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.refusal,
+/** The columns of a `RefusedStartRow`, of binding `b` and its receipt `r`. */
+export const REFUSAL_COLUMNS = `b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.refusal,
             b.runs_seen_recorded, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
-            r.source_instance_id, r.source_actor, r.delivery_id, r.fired_source, r.received_at
+            r.source_instance_id, r.source_actor, r.delivery_id, r.fired_source, r.received_at`;
+
+/** A refused start's row, whatever its status is now: a closed one keeps its refusal. */
+export const REFUSAL_SELECT = `SELECT ${REFUSAL_COLUMNS}
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id`;
 

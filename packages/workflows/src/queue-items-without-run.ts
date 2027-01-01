@@ -72,7 +72,7 @@ import {
   readFailedResume,
 } from './failed-run-resume';
 import { readOwnClose } from './work-order';
-import { stoppedRunsScope, type AttentionScope } from './attention-scope';
+import { stoppedRunsScope, type AttentionScope, type ItemAttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { runFailureReason } from './run-failure-reason';
 import {
@@ -163,15 +163,16 @@ export async function askQueueItem(
 
 /**
  * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`, but for those on
- * an item whose end holds (`readHoldingItemEnd`).
+ * an item whose end holds (`readHoldingItemEnd`); with `itemId`, those on that item.
  */
 export async function openAskItems(
-  store: AskItemStore & ItemEndStore
+  store: AskItemStore & ItemEndStore,
+  itemId?: string
 ): Promise<AttentionRead<AskQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const ended = holdingEndOn(store);
   const items: AttentionRead<AskQueueItem>[] = [];
-  for (const ask of await store.listOpenItemAsks()) {
+  for (const ask of await store.listOpenItemAsks(itemId)) {
     if (isAttentionDegraded(ask)) items.push(ask);
     else if (!(await ended(ask.itemId))) items.push(await askQueueItem(store, ask, codebases));
   }
@@ -211,20 +212,21 @@ export async function waitQueueItem(
 }
 
 /**
- * The sets of open waits past their deadline at `now`, as queue items, for
+ * The sets of open waits past their deadline now, as queue items, for
  * `AttentionQueueSource.itemsWithoutRun`, but for those on an item whose end holds. A wait's
  * deadline raises attention and wakes nothing: the set stays open, and a later event still
- * meets it.
+ * meets it. With `itemId`, those on that item.
  */
 export async function overdueWaitItems(
   store: WaitItemStore & ItemEndStore,
-  now: Date = new Date()
+  itemId?: string
 ): Promise<AttentionQueueItemWithoutRun[]> {
   const codebases: CodebaseCache = new Map();
   const ended = holdingEndOn(store);
   const items: AttentionQueueItemWithoutRun[] = [];
-  for (const set of waitSets(await store.listOpenItemWaits()))
-    if (Date.parse(waitSetDeadline(set)) <= now.getTime() && !(await ended(set[0].itemId)))
+  const now = Date.now();
+  for (const set of waitSets(await store.listOpenItemWaits(itemId)))
+    if (Date.parse(waitSetDeadline(set)) <= now && !(await ended(set[0].itemId)))
       items.push(await waitQueueItem(store, set, codebases));
   return items;
 }
@@ -333,11 +335,11 @@ async function failedStop(
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
  * a run that failed after the merge leaves the item done. A step that failed at launch is
- * listed by `runFailedItems` instead. With `scope`, only the stops it covers (`AttentionScope`).
+ * listed by `runFailedItems` instead. With `scope`, only the stops it covers (`stoppedRunsScope`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,
-  scope?: AttentionScope
+  scope?: AttentionScope | ItemAttentionScope
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
@@ -447,7 +449,7 @@ export type RunFailedItemStore = ItemDoneStore &
  */
 export async function runFailedItems(
   store: RunFailedItemStore,
-  scope?: AttentionScope
+  scope?: AttentionScope | ItemAttentionScope
 ): Promise<AttentionRead<RunFailedQueueItem>[]> {
   const failures = await store.listRunFailures(await stoppedRunsScope(store, scope));
   const ids = failures.flatMap(failure => (isAttentionDegraded(failure) ? [] : [failure.run.id]));
@@ -503,10 +505,11 @@ export type PreparingItemStore = Pick<
 export async function preparationLostItems(
   store: PreparingItemStore,
   /** The preparing starts a caller already read, so it and this list see one snapshot. */
-  preparing?: readonly PreparingStart[]
+  preparing?: readonly PreparingStart[],
+  itemKey?: string
 ): Promise<PreparationLostQueueItem[]> {
   const items: PreparationLostQueueItem[] = [];
-  for (const start of preparing ?? (await store.listPreparingStarts())) {
+  for (const start of preparing ?? (await store.listPreparingStarts(itemKey))) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
     const { startId, receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
     const receipt = await store.getStartReceipt(receiptId);
@@ -541,13 +544,15 @@ export type UnreadableStartItemStore = Pick<
  * withdrawal moves it. On its item, and in that item's project, when its item reads. Such a
  * request fails every drain of its host, so when its host is among `failed` the item carries
  * that failure (`drainFailed`) and stands for the host's `drain_failed` (`drainFailedItems`).
+ * With `itemId`, those on that item.
  */
 export async function unreadableStartItems(
   store: UnreadableStartItemStore,
-  failed: readonly FailedHostDrain[]
+  failed: readonly FailedHostDrain[],
+  itemId?: string
 ): Promise<UnreadableStartQueueItem[]> {
   const items: UnreadableStartQueueItem[] = [];
-  for (const start of await store.listUnreadableQueuedStarts()) {
+  for (const start of await store.listUnreadableQueuedStarts(itemId)) {
     const { item, priority } = await queueItemOf(store, start.itemId);
     const drain = failed.find(host => host.hostId === start.hostId);
     items.push({
@@ -587,13 +592,15 @@ export type UsageLimitedStartItemStore = Pick<
  * The queued starts a usage limit holds (`listUsageLimitedStarts`), as queue items for
  * `AttentionQueueSource.itemsWithoutRun`: each names its request, the limit (`limitFields`),
  * the reset and the paused run that waits for it. On its item and that item's project when its
- * item reads; otherwise in the project of the codebase its launch runs in.
+ * item reads; otherwise in the project of the codebase its launch runs in. With `itemId`, those on
+ * that item.
  */
 export async function usageLimitedStartItems(
-  store: UsageLimitedStartItemStore
+  store: UsageLimitedStartItemStore,
+  itemId?: string
 ): Promise<Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[]> {
   const items: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[] = [];
-  for (const start of await store.listUsageLimitedStarts()) {
+  for (const start of await store.listUsageLimitedStarts(itemId)) {
     const { item, priority } = await queueItemOf(store, start.itemId);
     const codebase = item === null ? await store.getProjectIdentity(start.codebaseId) : null;
     items.push({
@@ -626,12 +633,14 @@ export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | '
  * The refused starts the store lists (`listRefusedStarts`), on an item or none, as queue items,
  * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end that
  * holds on the item included, and which messages one entry stands for; nothing here changes them.
+ * With `itemKey`, those naming that key, in any project.
  */
 export async function refusedStartItems(
-  store: RefusedStartItemStore
+  store: RefusedStartItemStore,
+  itemKey?: string
 ): Promise<RefusedStartQueueItem[]> {
   const items: RefusedStartQueueItem[] = [];
-  for (const start of await store.listRefusedStarts()) {
+  for (const start of await store.listRefusedStarts(itemKey)) {
     const { receiptId, bindingId, codebase, messages } = start;
     items.push({
       kind: 'refused_start',

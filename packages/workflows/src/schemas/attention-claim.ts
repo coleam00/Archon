@@ -85,8 +85,8 @@ export type AttentionClaimRelease =
  * of the item they answer in their own transaction, so an answer and a claim never both pass.
  */
 export interface IAttentionClaimStore {
-  /** The claims whose lease runs now, by ref. */
-  listAttentionClaims(): Promise<ReadonlyMap<string, AttentionClaim>>;
+  /** The claims whose lease runs now, by ref; with `refs`, those on the items it names. */
+  listAttentionClaims(refs?: readonly string[]): Promise<ReadonlyMap<string, AttentionClaim>>;
   /**
    * Claim `ref` for `by` until `leaseMs` from now. A claim nobody holds, or whose lease ended,
    * is taken; the holder claiming again renews it from now; anyone else gets `held`.

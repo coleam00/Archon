@@ -164,10 +164,15 @@ export async function openItemWaitsForCompletedRun(
   }
 }
 
+/** The read behind `listOpenItemWaits`, named so a test can explain it. */
+export const openItemWaitsSql = (
+  itemId?: string
+): string => `SELECT * FROM remote_agent_item_waits WHERE closed_as IS NULL${itemId === undefined ? '' : ' AND item_id = $1'}
+     ORDER BY created_at, run_id, position`;
+
 export async function listOpenItemWaits(itemId?: string): Promise<StoredItemWait[]> {
   const result = await pool.query<WaitRow>(
-    `SELECT * FROM remote_agent_item_waits WHERE closed_as IS NULL${itemId === undefined ? '' : ' AND item_id = $1'}
-     ORDER BY created_at, run_id, position`,
+    openItemWaitsSql(itemId),
     itemId === undefined ? [] : [itemId]
   );
   return result.rows.map(readWait);

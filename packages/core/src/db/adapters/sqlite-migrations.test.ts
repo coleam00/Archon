@@ -25,6 +25,7 @@ import { disposableEventBatchSql } from '../workflow-run-writes';
 import { startHoldersSql } from '../isolation-env-users';
 import { runFailuresSql, stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
+import { itemScopedReads } from '../item-scoped-reads.test-fixture';
 import { itemPrioritySql } from '../item-priorities';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
@@ -906,12 +907,12 @@ describe('start ledger indexes', () => {
       (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
         .map(row => row.detail)
         .join('\n');
-    for (const sql of [receiptBindingsSql, refusedStartBindingsSql]) {
+    for (const sql of [receiptBindingsSql, refusedStartBindingsSql([])]) {
       expect(plan(sql)).toContain(
         'SEARCH rr USING INDEX idx_start_receipts_retries_receipt_id (retries_receipt_id=?)'
       );
     }
-    for (const sql of [preparingBindingsSql, refusedStartBindingsSql]) {
+    for (const sql of [preparingBindingsSql([]), refusedStartBindingsSql([])]) {
       expect(plan(sql)).toContain(
         'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
       );
@@ -968,13 +969,43 @@ describe('start ledger indexes', () => {
       const read = (sql: string, params: string[] = []): string[] =>
         (raw.query(sql).all(...params) as { binding_id: string }[]).map(row => row.binding_id);
       const held = heldStartsQuery();
-      expect(read(preparingBindingsSql)).toEqual(['c', 'a', 'b']);
+      expect(read(preparingBindingsSql([]))).toEqual(['c', 'a', 'b']);
       expect(read(held.sql, held.params)).toEqual(['h4', 'h2', 'h3', 'h1']);
-      expect(read(refusedStartBindingsSql)).toEqual(['x3', 'x1', 'x2']);
+      expect(read(refusedStartBindingsSql([]))).toEqual(['x3', 'x1', 'x2']);
     } finally {
       raw.close();
     }
   });
+});
+
+describe("one item's read of the attention queue", () => {
+  test.each(['fresh', 'upgraded'])(
+    'is answered from the indexes on its item and runs, on a %s database',
+    async database => {
+      const path = await upgradeFixturePath();
+      await new SqliteAdapter(path).close();
+      if (database === 'upgraded') {
+        const raw = new Database(path);
+        try {
+          for (const index of new Set(itemScopedReads().flatMap(({ seeks }) => Object.keys(seeks))))
+            raw.run(`DROP INDEX ${index}`);
+        } finally {
+          raw.close();
+        }
+        await new SqliteAdapter(path).close();
+      }
+      for (const { sql, seeks } of itemScopedReads()) {
+        const plan = (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
+          .map(row => row.detail)
+          .join('\n');
+        for (const [index, column] of Object.entries(seeks))
+          expect(plan).toContain(`USING INDEX ${index} (${column}=?`);
+        // Nothing of the install is walked: no status index, and no table read whole.
+        expect(plan).not.toMatch(/\((preparation_)?status=\?/);
+        expect(plan).not.toMatch(/^SCAN (?!k\b|scoped\b)/m);
+      }
+    }
+  );
 });
 
 describe('item start indexes', () => {

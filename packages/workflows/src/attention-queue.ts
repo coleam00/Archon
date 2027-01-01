@@ -50,7 +50,7 @@ import { stateProjectKeySchema } from './state-document-store';
 import type { RunOwnerObservation } from './schemas/workflow-run-listing';
 import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
-import type { AttentionScope } from './attention-scope';
+import type { AttentionScope, ItemAttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { readRunLimit } from './node-record-reader';
 import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
@@ -172,14 +172,15 @@ export interface AttentionQueueSource {
   /**
    * The open items no run holds, such as the asks completed runs left, their overdue waits and
    * the items they stopped (the readers in `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place. With `scope`, stopped items and failed runs
-   * that stopped no item only where it covers them (`AttentionScope`); one outside it is absent, open
-   * or not.
+   * that does not read is reported in its place. With a watch's `scope`, stopped items and failed
+   * runs that stopped no item only where it covers them (`AttentionScope`); one outside it is
+   * absent, open or not. With an item's (`ItemAttentionScope`), only what can name that item, each
+   * kind read for it alone; a kind that never names an item is not read.
    * With `reads`, the host uses the reads a caller already made instead of reading again, so
-   * an item read and its questions see one snapshot (`readInstallFacts`).
+   * an item read and its questions see one snapshot (`readOpenEntries` in `item-open.ts`).
    */
   itemsWithoutRun?(
-    scope?: AttentionScope,
+    scope?: AttentionScope | ItemAttentionScope,
     reads?: { preparing: readonly PreparingStart[] }
   ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /**
@@ -192,13 +193,17 @@ export interface AttentionQueueSource {
 /**
  * `items` with the claim each question's operator holds now: the one place a queue read
  * attaches claims, so every list, read and feed shows the same holder. Other kinds take no
- * claim.
+ * claim, so only the questions' are read.
  */
 export async function withAttentionClaims<T extends AttentionRead<AttentionQueueItem>>(
   source: Pick<AttentionQueueSource, 'store'>,
   items: readonly T[]
 ): Promise<T[]> {
-  const claims = await source.store.listAttentionClaims();
+  const refs = items.flatMap(item =>
+    isAttentionDegraded(item) || item.kind !== 'ask' ? [] : [item.ref]
+  );
+  if (refs.length === 0) return [...items];
+  const claims = await source.store.listAttentionClaims(refs);
   return items.map(item => withClaim(claims, item));
 }
 
@@ -207,7 +212,8 @@ export async function withAttentionClaim<T extends AttentionQueueItem>(
   source: Pick<AttentionQueueSource, 'store'>,
   item: T
 ): Promise<T> {
-  return withClaim(await source.store.listAttentionClaims(), item);
+  const [claimed = item] = await withAttentionClaims(source, [item]);
+  return claimed;
 }
 
 function withClaim<T extends AttentionRead<AttentionQueueItem>>(
@@ -510,13 +516,13 @@ async function runAttentionQueueItems(
   const batchSource: AttentionQueueSource = {
     ...source,
     store: {
-      listAttentionQueueRows: () => source.store.listAttentionQueueRows(),
+      listAttentionQueueRows: runIds => source.store.listAttentionQueueRows(runIds),
       getWorkflowRunForAttention: id => source.store.getWorkflowRunForAttention(id),
       getProjectIdentity: id => source.store.getProjectIdentity(id),
       getItem: id => source.store.getItem(id),
       getItemPriority: id => source.store.getItemPriority(id),
       listEventsForRuns: (...args) => source.store.listEventsForRuns(...args),
-      listAttentionClaims: () => source.store.listAttentionClaims(),
+      listAttentionClaims: refs => source.store.listAttentionClaims(refs),
       getWorkflowRun: async id => {
         // The batch already reports this row. Rereading it could log stored parser text;
         // treating it as missing would instead invent a missing-child queue item.
@@ -550,14 +556,16 @@ async function runAttentionQueueItems(
  * paused and stalled runs hold come first, in the store's order (most recently started run first),
  * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first,
  * then the sub-runs whose process is on another host (`owner_elsewhere`), then the items no run holds. A host that also needs the queue rows passes the ones it
- * read as `runs`, so both come from one read.
+ * read as `runs`, so both come from one read. With `item`, the same list read for one item
+ * (`ItemAttentionScope`): every entry of the item is in it, by the same rules and in the same
+ * order, and little of the rest of the install.
  */
 export async function listAttentionQueue(
   source: AttentionQueueSource,
-  runs?: readonly AttentionRead<WorkflowRun>[]
+  { runs, item }: { runs?: readonly AttentionRead<WorkflowRun>[]; item?: ItemAttentionScope } = {}
 ): Promise<AttentionRead<AttentionQueueItem>[]> {
-  const rows = runs ?? (await source.store.listAttentionQueueRows());
-  const unfinished = splitAttentionRead((await source.ownerLost?.runs()) ?? []);
+  const rows = runs ?? (await source.store.listAttentionQueueRows(item?.runs));
+  const unfinished = splitAttentionRead((await source.ownerLost?.runs(item?.runs)) ?? []);
   const lost = await lostOwnersOf(source, unfinished.values);
   // The rows are the paused and stalled runs; a run asked to stop is often neither.
   const listed = new Set(splitAttentionRead(rows).values.map(run => run.id));
@@ -581,7 +589,7 @@ export async function listAttentionQueue(
     ...unfinished.degraded.filter(report => !reported.has(report.runId)),
     ...ownerLost,
     ...elsewhere,
-    ...((await source.itemsWithoutRun?.()) ?? []),
+    ...((await source.itemsWithoutRun?.(item)) ?? []),
   ]);
 }
 
@@ -607,7 +615,7 @@ export async function readAttentionList(
   query: AttentionQueueQuery & { order: AttentionQueueOrder },
   runs?: readonly AttentionRead<WorkflowRun>[]
 ): Promise<AttentionList> {
-  const { values, degraded } = splitAttentionRead(await listAttentionQueue(source, runs));
+  const { values, degraded } = splitAttentionRead(await listAttentionQueue(source, { runs }));
   return {
     items: selectAttentionQueue(values, query),
     degraded: scopeAttentionDegraded(degraded, query.scope).degraded ?? [],

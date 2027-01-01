@@ -9,6 +9,7 @@ import {
   type RefusedStartQueueItem,
   type StoppedQueueItem,
 } from '@archon/workflows/attention-queue';
+import type { AttentionScope, ItemAttentionScope } from '@archon/workflows/attention-scope';
 import { stopCause } from '@archon/workflows/attention-text';
 import {
   isAttentionDegraded,
@@ -78,6 +79,7 @@ import {
   awaitingExecution,
   type StartExecutorObserver,
 } from '@archon/workflows/resource-start-store';
+import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { overdueClockRules } from '../workflows/clock-rules';
@@ -129,6 +131,11 @@ type HostQueueSource<Store> = AttentionQueueSource & {
   limitBindings: LimitBindingsReader;
 };
 
+/** The item `scope` reads the queue for, or undefined when it reads for no one item. */
+const scopedItem = (
+  scope: AttentionScope | ItemAttentionScope | undefined
+): WorkflowItem | undefined => (scope !== undefined && 'item' in scope ? scope.item : undefined);
+
 /**
  * The queue's source on a host, keeping the store's type so a reader that needs more of
  * the store (`readItem`) takes the same source. A run's branch is the newest isolation record for its
@@ -146,29 +153,36 @@ export function attentionQueueSource<Store extends QueueStore>(
   return {
     store,
     itemsWithoutRun: async (scope, reads) => {
+      const item = scopedItem(scope);
       // One read of the failed drains: an unreadable start carries its host's, and
       // `drainFailedItems` lists only the hosts no such item carries.
       const failedDrains = await store.listFailedHostDrains();
-      const unreadable = await unreadableStartItems(store, failedDrains);
+      const unreadable = await unreadableStartItems(store, failedDrains, item?.id);
       // A refused start shows on its item's stop while one is listed.
       const { stops, refused } = foldRefusedStartsOntoStops(
         await stoppedItems(store, scope),
-        await refusedStartItems(store)
+        await refusedStartItems(store, item?.key)
       );
       const drained = await knownDrainedHosts(store);
-      return [
-        ...(await openAskItems(store)),
-        ...(await overdueWaitItems(store)),
+      // Each kind here can name an item, so with an item's scope each is read for it alone.
+      const onItems = [
+        ...(await openAskItems(store, item?.id)),
+        ...(await overdueWaitItems(store, item?.id)),
         ...stops,
         ...(await runFailedItems(store, scope)),
         ...refused,
-        ...(await preparationLostItems(store, reads?.preparing)),
+        ...(await preparationLostItems(store, reads?.preparing, item?.key)),
         ...unreadable,
         // While the trigger files cannot be listed, any other host may be one they name.
-        ...(drained.complete ? await undrainedStartItems(store, drained.hostIds) : []),
-        ...(await unmetHoldItems(store)),
+        ...(drained.complete ? await undrainedStartItems(store, drained.hostIds, item?.id) : []),
+        ...(await unmetHoldItems(store, item?.id)),
+        ...(await usageLimitedStartItems(store, item?.id)),
+      ];
+      if (item !== undefined) return onItems;
+      // None of these ever names an item.
+      return [
+        ...onItems,
         ...(await drainFailedItems(store, failedDrains, unreadable)),
-        ...(await usageLimitedStartItems(store)),
         ...unreadTriggerFilesItems(await unreadTriggerFiles()),
         ...(await installOverdueClockItems(store)),
         ...eventSourcesItems(await eventSourceReports()),
@@ -258,7 +272,7 @@ export function hostOwnerObserver(
     RunExecutorReadStore
 ): OwnerObserver {
   return {
-    runs: () => store.listUnfinishedRuns(),
+    runs: runIds => store.listUnfinishedRuns(runIds),
     observe: run => observeRunOwner(store, run),
     awaitingExecution: async run =>
       awaitingExecution(await store.getResourceStartRequest(run.id), run, {
@@ -352,7 +366,8 @@ export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await installNoWakerItems(store, hostWaking)),
+      // It names no item, so an item's scope leaves it out.
+      ...(scopedItem(scope) === undefined ? await installNoWakerItems(store, hostWaking) : []),
     ],
   };
 }

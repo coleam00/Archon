@@ -362,8 +362,8 @@ async function readItemCommand(
   );
   if (read === null) {
     // Nothing has written the item; a start refused before it was accepted may have been for it.
-    const refusedStarts = (await refusedStartItems(host.deps.store)).filter(
-      start => start.project?.codebaseId === codebase.id && start.start.itemKey === item
+    const refusedStarts = (await refusedStartItems(host.deps.store, item)).filter(
+      start => start.project?.codebaseId === codebase.id
     );
     const message =
       refusedStarts.length === 0

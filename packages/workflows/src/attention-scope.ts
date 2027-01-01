@@ -7,10 +7,13 @@
  * (`itemsAffectedBy`): a run that ended with a stop, a run that started on an item and so ended
  * or released a stop there, and a run that closed a blocker, however far through work orders,
  * all show on the tick that delivered the event. A quiet tick reads only the stops it shows.
+ *
+ * Beside it, the scope of one item's read of the queue (`ItemAttentionScope`).
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionQueueItem } from './attention-queue';
 import type { IWorkflowStore, StoppedItemRunsScope } from './store';
+import type { WorkflowItem } from './schemas/workflow-run';
 import { itemsAffectedBy } from './work-order';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -35,6 +38,16 @@ export interface AttentionScope {
 }
 
 /**
+ * One item's read of the queue: the item and its run tree (`itemRunTree`), since a run below
+ * the item's own carries no item. It only narrows what is read: a read may return more than the
+ * item's entries, never fewer, and `placeItem` decides which are the item's.
+ */
+export interface ItemAttentionScope {
+  item: WorkflowItem;
+  runs: readonly string[];
+}
+
+/**
  * The run a scoped read must name to see `item` again, or none for an item every read lists.
  * A kind read by scope that is left out here is closed on the next tick while still open.
  */
@@ -47,13 +60,16 @@ export function scopedRunOf(item: AttentionQueueItem): string[] {
  * The stops a watch read covers, for `IWorkflowStore.listStoppedItemRuns`: those of the shown
  * and changed runs, and on the items of the changed runs (each run's root's, read from the
  * association alone so an unreadable run still names it), those a change there can show or
- * hide. A quiet read reads no links. No scope is the whole read.
+ * hide. A quiet read reads no links. An item's read covers its run tree, since a run below the
+ * item's own names no item and may be one that does not read, and the item, for a step newer than
+ * that tree. No scope is the whole read.
  */
 export async function stoppedRunsScope(
   store: Pick<IWorkflowStore, 'getWorkflowRunItemIds' | 'listItemLinks'>,
-  scope: AttentionScope | undefined
+  scope: AttentionScope | ItemAttentionScope | undefined
 ): Promise<StoppedItemRunsScope | undefined> {
   if (scope === undefined) return undefined;
+  if ('item' in scope) return { runs: scope.runs, items: [scope.item.id] };
   const { shown, changed } = scope;
   if (changed.length === 0) return { runs: shown, items: [] };
   return {

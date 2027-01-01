@@ -158,15 +158,23 @@ describe('workflow status --json', () => {
     } finally {
       unreadEvents.mockRestore();
     }
-    // Attention's read fails for the first run it is asked for.
+    // Attention's read fails for the first run that asks, since only a question's claim is read.
+    const asking = waitAt({
+      kind: 'attention',
+      form: 'select',
+      options: [{ id: 'apply' }, { id: 'discard' }],
+      message: 'Apply?',
+    });
+    for (let seeded = 0; seeded < 2; seeded += 1) await seed(host, ELSEWHERE, asking);
     const unreadClaims = spyOn(store, 'listAttentionClaims').mockRejectedValueOnce(
       new Error('claims unavailable')
     );
     try {
       const { runs } = await status(host);
-      expect(runs.map(({ attentionItems, unread }) => ({ attentionItems, unread }))).toEqual([
+      const asked = runs.filter(({ status: runStatus }) => runStatus === 'paused');
+      expect(asked.map(({ attentionItems, unread }) => ({ attentionItems, unread }))).toEqual([
         { attentionItems: null, unread: ['attentionItems'] },
-        { attentionItems: [], unread: [] },
+        { attentionItems: [expect.objectContaining({ kind: 'ask' })], unread: [] },
       ]);
     } finally {
       unreadClaims.mockRestore();

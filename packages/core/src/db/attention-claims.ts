@@ -14,6 +14,7 @@ import {
 import { getDatabase, getDatabaseType, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { answererColumns, answererRead } from './item-act';
+import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
 
 interface ClaimRow {
@@ -70,10 +71,13 @@ export async function claimBlockingIn(
   return claimBlocks(claim, by) ? claim : undefined;
 }
 
-export const listAttentionClaims: IAttentionClaimStore['listAttentionClaims'] = async () => {
+export const listAttentionClaims: IAttentionClaimStore['listAttentionClaims'] = async refs => {
+  if (refs?.length === 0) return new Map();
+  const params: unknown[] = [new Date().toISOString()];
+  const named = refs === undefined ? '' : ` AND ref IN (${sqlInList(params, refs)})`;
   const result = await pool.query<ClaimRow>(
-    'SELECT * FROM remote_agent_attention_claims WHERE lease_ends_at > $1',
-    [new Date().toISOString()]
+    `SELECT * FROM remote_agent_attention_claims WHERE lease_ends_at > $1${named}`,
+    params
   );
   return new Map(result.rows.map(row => [row.ref, claimOf(row)]));
 };

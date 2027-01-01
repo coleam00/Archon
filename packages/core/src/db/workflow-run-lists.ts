@@ -42,6 +42,7 @@ import {
   readWorkflowRunOrigin,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { runsById, scopedRuns } from './workflow-run-reads';
 import { getLog, runEndedAt, storeFailure, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 import { sqlInList } from './sql-in-list';
@@ -168,11 +169,11 @@ type JoinedWorkflowRunRow = WorkflowRunRow &
 
 /**
  * A run (`r`) with the names a list shows beside it: its conversations, project and item.
- * `indexed` is the run table's `indexedBy` clause, when the read forces an index; `columns` are
- * what one read selects besides.
+ * `runs` is the text that reads the runs as `r`: the table, with its `indexedBy` clause when the
+ * read forces an index, or `scopedRuns`. `columns` are what one read selects besides.
  */
 const joinedRunSelect = (
-  indexed = '',
+  runs = 'remote_agent_workflow_runs r',
   columns: readonly string[] = []
 ): string => `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
                 ${columns.map(column => `${column},`).join(' ')}
@@ -182,7 +183,7 @@ const joinedRunSelect = (
                 cb.name AS codebase_name,
                 i.key AS item_key,
                 i.title AS item_title
-         FROM remote_agent_workflow_runs r${indexed}
+         FROM ${runs}
          LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
          LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
          LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
@@ -228,7 +229,7 @@ export function dashboardRunsSql(options: ListDashboardRunsOptions = {}): {
   const whereClauses = buildDashboardWhereClauses({ ...options, status: undefined }, countParams);
   return {
     list: {
-      sql: `${joinedRunSelect(indexed.list)}
+      sql: `${joinedRunSelect(`remote_agent_workflow_runs r${indexed.list}`)}
          ${listWhere}
          ORDER BY r.started_at DESC, r.${getDialect().rowOrderTieBreaker} DESC
          LIMIT $${String(limit)} OFFSET $${String(offset)}`,
@@ -370,20 +371,31 @@ export async function listDashboardRuns(
   }
 }
 
-/** The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`). */
-export async function listAttentionQueueRows(
-  query: IDatabase['query'] = pool.query
-): Promise<AttentionRead<DashboardWorkflowRun>[]> {
+/** The read behind `listAttentionQueueRows`, named so a test can explain it. */
+export function attentionQueueRowsSql(params: unknown[], runIds?: readonly string[]): string {
   const stall = validJson(
     'r.metadata',
     getDialect().jsonText('r.metadata', TOOL_CALL_ATTENTION_METADATA_KEY)
   );
-  const rows = await readJoinedRuns(
-    query,
-    `${joinedRunSelect()}
-     WHERE (r.status = 'paused' OR (r.status = 'running' AND ${stall} IS NOT NULL))
-     ORDER BY r.started_at DESC`
-  );
+  const select =
+    runIds === undefined
+      ? `${joinedRunSelect()} WHERE`
+      : `${joinedRunSelect(scopedRuns([runsById(params, runIds)]))} WHERE r.id = scoped.scoped_id AND`;
+  return `${select} (r.status = 'paused' OR (r.status = 'running' AND ${stall} IS NOT NULL))
+     ORDER BY r.started_at DESC, r.${getDialect().rowOrderTieBreaker} DESC`;
+}
+
+/**
+ * The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`); with
+ * `runIds`, those of the runs it names.
+ */
+export async function listAttentionQueueRows(
+  query: IDatabase['query'] = pool.query,
+  runIds?: readonly string[]
+): Promise<AttentionRead<DashboardWorkflowRun>[]> {
+  if (runIds?.length === 0) return [];
+  const params: unknown[] = [];
+  const rows = await readJoinedRuns(query, attentionQueueRowsSql(params, runIds), params);
   return rows.filter(row => isAttentionDegraded(row) || isAttentionQueueRow(row));
 }
 
@@ -482,7 +494,7 @@ export function listRunsSql(query: RunListQuery): { sql: string; params: unknown
       .join(' UNION ALL ')}) r ORDER BY ${order.by} LIMIT ${limit}`;
   }
   return {
-    sql: `${joinedRunSelect('', ['i.project_key AS item_project_key', order.position])}
+    sql: `${joinedRunSelect(undefined, ['i.project_key AS item_project_key', order.position])}
          WHERE r.id IN (${ids})
          ORDER BY ${order.by}`,
     params,
@@ -623,7 +635,7 @@ export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuer
     where += ` AND r.completed_outcome = $${String(matching.push(ending.outcome))}`;
   return {
     page: {
-      sql: `${joinedRunSelect(indexed)}
+      sql: `${joinedRunSelect(`remote_agent_workflow_runs r${indexed}`)}
          WHERE ${where}
          ORDER BY ${endedAt} DESC, r.id
          LIMIT $${String(matching.length + 1)}`,

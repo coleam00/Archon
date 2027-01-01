@@ -237,6 +237,24 @@ export async function getPausedWorkflowRun(
 }
 
 /**
+ * The runs a scoped read decides on, as `FROM` text that reads them as `r`: those `candidates`
+ * select as `scoped_id`, for `r.id = scoped.scoped_id`. The read costs what the named runs and
+ * items cost, not what the run history does. The candidates come first in a CROSS JOIN, which
+ * SQLite never reorders: given `r.id IN (...)` beside an OR of statuses, its planner chose the
+ * status index past a handful of ids and read the history.
+ */
+export function scopedRuns(candidates: readonly string[]): string {
+  return `(${candidates.join(' UNION ')}) scoped
+     CROSS JOIN remote_agent_workflow_runs r`;
+}
+
+/** The runs `ids` name, as a candidate of `scopedRuns`. `ids` names at least one. */
+export function runsById(params: unknown[], ids: readonly string[]): string {
+  return `SELECT id AS scoped_id FROM remote_agent_workflow_runs
+            WHERE id IN (${sqlInList(params, ids)})`;
+}
+
+/**
  * The term that keeps a run read to live runs: `status IN (<LIVE_WORKFLOW_STATUSES>)`, on
  * `alias.status` when given. Every writer holds `status` to `workflowRunStatusSchema`, so it
  * selects the same rows as `NOT IN (<terminal statuses>)`.
