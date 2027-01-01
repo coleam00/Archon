@@ -91,9 +91,12 @@ function interruptedWork(): string {
   return commit;
 }
 
+/** What a scripted attempt returns when it ends its turn with an answer that misses its format. */
+const MISSED = Symbol('missed');
+
 /**
- * Run `node` with one scripted attempt per entry of `attempts`; each fails as transient and
- * the one after them succeeds.
+ * Run `node` with one scripted attempt per entry of `attempts`; each fails, as transient
+ * unless it returns {@link MISSED}, and the one after them succeeds.
  */
 async function run(
   attempts: (() => unknown)[],
@@ -124,12 +127,8 @@ async function run(
       yield { type: 'result', sessionId: 's' };
       return;
     }
-    attempt();
-    yield {
-      type: 'result',
-      isError: true,
-      failure: { class: 'transient', evidence: 'provider exited' },
-    };
+    const kind = attempt() === MISSED ? 'schema_unmet' : 'transient';
+    yield { type: 'result', isError: true, failure: { class: kind, evidence: 'it failed' } };
   } as never);
   const deps = createMockDeps();
   const platform = createMockPlatform();
@@ -246,6 +245,38 @@ describe('a retried attempt', () => {
     const { seen, recoveries } = await run([interruptedWork], { node: group });
     expect(recoveries.map(recovery => recovery?.outcome)).toEqual(['put_back']);
     expect(seen[1].checkout).toEqual(before);
+  });
+});
+
+describe('an attempt whose answer missed its format', () => {
+  test.each([
+    ['an agent node', agent],
+    ['a loop iteration', loop],
+  ])('of %s leaves its work to the next one', async (_, node) => {
+    let left: ReturnType<typeof look> | undefined;
+    const { seen, recoveries, messages } = await run(
+      [() => (interruptedWork(), (left = look()), MISSED)],
+      { node }
+    );
+    expect(recoveries).toMatchObject([{ outcome: 'kept', reason: 'answer_missed_format' }]);
+    expect(seen[1].checkout).toEqual(left!);
+    expect(recovered()).toEqual([]);
+    const detail = recoveries[0]?.detail ?? '';
+    for (const told of [seen[1].prompt, messages[0]]) expect(told).toContain(detail);
+  });
+
+  test('keeps its work when a later attempt is cut off and put back', async () => {
+    let left: ReturnType<typeof look> | undefined;
+    const { seen, recoveries } = await run([
+      () => (interruptedWork(), (left = look()), MISSED),
+      () => write('new.txt', 'second attempt\n'),
+    ]);
+    expect(recoveries.map(one => one?.outcome)).toEqual(['kept', 'put_back']);
+    expect(seen[2].checkout).toEqual(left!);
+    const branch = recoveries[1]?.branch ?? '';
+    expect(git('show', `${branch}:new.txt`)).toBe('second attempt\n');
+    for (const told of [recoveries[0]?.detail ?? '', branch])
+      expect(seen[2].prompt).toContain(told);
   });
 });
 

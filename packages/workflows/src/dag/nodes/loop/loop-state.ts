@@ -15,7 +15,7 @@ import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node
 import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
 import type { LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
-import type { getEffectiveNodeRetryConfig } from '../../retry';
+import type { RetryConfig } from '../../retry';
 import { getLog } from '../../log';
 import type { SavedLoopCheckpoint } from '../../loop-checkpoint';
 import type { RunLayersContext, SessionCheckpoint } from '../../run-context';
@@ -35,7 +35,7 @@ export interface LoopRun {
   /** Iterations share the loop's attempt, so they share its provider-event sequence. */
   attemptEvents: AttemptEventSequence;
   promptTemplate: string;
-  retryConfig: ReturnType<typeof getEffectiveNodeRetryConfig>;
+  retryConfig: RetryConfig;
   checkpointSession: SessionCheckpoint | undefined;
   /** When run activity was last written; every iteration's turn shares it. */
   activity: { at: number };

@@ -171,7 +171,7 @@ export function aggregateProviderFailure(
 
 export function effectiveRetryMaxRetries(
   configuredMaxRetries: number,
-  retryClass: RetryClass | undefined,
+  retryClass: RetryClass,
   sawRateLimit: boolean
 ): number {
   return Math.max(
@@ -254,7 +254,7 @@ const RETRY_CLASS = {
   // `on_error: all` opts in. An exec contract failure records `retryable: false`.
   output_contract: 'unknown',
   // A final output that did not meet its schema; a fresh attempt usually gets past it.
-  // Retried under `on_error: schema_unmet` or `all`.
+  // An agent gets one by default, and `max_attempts` under `on_error: schema_unmet` or `all`.
   schema_unmet: 'schema_unmet',
   // `fatal` is the class retry never re-runs, even under `on_error: all`.
   config: 'fatal',

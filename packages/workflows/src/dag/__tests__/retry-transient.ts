@@ -937,12 +937,12 @@ export function registerTransientTests() {
     );
 
     it.each([
-      [undefined, 1],
+      [undefined, 2],
       ['transient', 1],
       ['schema_unmet', 2],
       ['all', 2],
     ] as const)(
-      'an output that did not meet its schema retries only when on_error opts in: %s',
+      'an output that did not meet its schema is retried unless on_error is transient: %s',
       async (onError, expectedCalls) => {
         const evidence =
           'error_max_structured_output_retries: Failed to provide valid structured output';
