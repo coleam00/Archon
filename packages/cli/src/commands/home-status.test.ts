@@ -59,6 +59,7 @@ function inspection(): StoreInspection {
   return {
     kind: 'sqlite',
     store: {
+      canBeShared: () => false,
       listRunFilesRetention: async () => ({
         eligible: [{ id: id(1), output_root: root, codebase_id: null }],
         kept: [],

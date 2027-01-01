@@ -22,7 +22,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `commands`: your command files for every project
 - `scripts`: your scripts for every project
 - `web-push-vapid.json`: the keys for browser alerts
-- `store-id`: this home's own id
+- `store-id`: this home's own id, which its runs record; keep it when you move the home, and never copy it to a second machine
 - `trigger-host.json`: the host whose starts this install runs
 - `archon.db`: the SQLite database: runs, items, projects, credentials
 

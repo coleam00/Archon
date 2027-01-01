@@ -102,6 +102,13 @@ A machine with an older version of Archon does not record that its process is th
 
 When machines share a database, cancel a run on the machine that executes it. A cancel cannot see processes on another machine.
 
+### The run was started on another machine
+
+Machines that share a database do not share the files of a run. So a run goes on only on the machine that started it: in the Archon home that stored its workflow files. Wake passes on the other machines leave it alone, and a question can be answered anywhere. `archon workflow resume --run <run-id>` on another machine changes nothing and names the machine to use.
+
+- **If that machine is gone for good**, run `archon workflow abandon --run <run-id>` on any machine. Attention on the other machines does not list such a run.
+- **A run that an older version started** does not record its home. When its files are missing, it stays paused, and attention says `source_home_unknown`. Resume it on the machine that started it, or abandon it if the files are gone.
+
 ## What is left after you stop
 
 - Ending a run frees its slot, and the next start queued behind it begins at once. To stop both, [withdraw the queued one](/guides/starts/#withdraw-a-start) first.
