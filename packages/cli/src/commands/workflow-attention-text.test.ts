@@ -187,6 +187,35 @@ test("a limit on the provider's own login says to store a credential before swit
   }
 });
 
+test.each([
+  ['by key and title', { title: 'Fix the login redirect' }, '  item pr-44: Fix the login redirect'],
+  ['by its key alone when it has no title', {}, '  item pr-44'],
+  ['by its key alone when its title is null', { title: null }, '  item pr-44'],
+  ['not at all when it is about none', undefined, ''],
+])('a heading names the item its entry is about %s', (_case, titled, named) => {
+  const about = {
+    ...base,
+    labels: {},
+    ...(titled && { item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-44', ...titled } }),
+  };
+  const limited: AttentionQueueItem = {
+    ...about,
+    kind: 'usage_limit',
+    ref: 'run-1',
+    run: { ...held, node: 'build' },
+    resetAt: '2026-11-27T10:00:00.000Z',
+    provider: 'claude',
+  };
+  const heldHeading = `  run-1  deliver  (no project)${named}  pause time not recorded`;
+  expect(attentionItemLines(limited, 'full')[0]).toBe(heldHeading);
+  // A limit's entry names each run it holds by the same heading, one level in.
+  expect(attentionListBlocks([limited])[0]).toContain(`  ${heldHeading}`);
+  const { run: _, ...withoutRun } = ask;
+  expect(attentionItemLines({ ...withoutRun, ...about, ref: 'ask:1' }, 'brief')[0]).toBe(
+    `  ask:1  open ask  (no project)${named}  opened time not recorded`
+  );
+});
+
 test('a sub-run whose worktree was removed offers no resume, and says how to start its parent again', async () => {
   const resumeAt = '2026-11-25T09:00:00.000Z';
   const removed = {
