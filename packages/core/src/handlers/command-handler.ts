@@ -102,7 +102,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'reset',
-    summary: 'Clear conversation and start fresh',
+    summary:
+      "Start fresh with a new agent session; ends this conversation's paused and failed runs and removes their worktrees, with uncommitted files",
     group: 'session',
     phase: 'conversation',
     handler: ({ conversation, actor, operatorDeps }) =>
