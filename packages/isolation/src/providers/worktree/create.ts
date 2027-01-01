@@ -42,11 +42,9 @@ import type {
   WorktreeCreationEnvironment,
   WorktreeSetupExecutor,
 } from '../../types';
-import { isPRIsolationRequest } from '../../types';
 import { findExisting } from './adopt';
 import {
   createFromExistingBranch,
-  createFromPR,
   createNewBranch,
   fetchPrHead,
   generateBranchName,
@@ -55,15 +53,9 @@ import {
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import { copyWarning, linkWarning, localWorkWarnings } from './setup-warnings';
-import {
-  CREATION_MARKER,
-  getForkReviewBranch,
-  getLog,
-  pathExists,
-  setupLockReasonFor,
-} from './shared';
+import { CREATION_MARKER, getLog, pathExists, setupLockReasonFor } from './shared';
 
-type BranchCheckout = { kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>;
+type BranchCheckout = Awaited<ReturnType<typeof createNewBranch>>;
 
 type WorktreeCreationResult =
   | {
@@ -124,15 +116,11 @@ export async function createWorktreeEnvironment(
     return creation.environment;
   }
 
-  const checkedOutBranch =
-    isPRIsolationRequest(request) && request.isForkPR
-      ? getForkReviewBranch(request.identifier)
-      : branchName;
   return {
     id: worktreePath,
     provider: 'worktree',
     workingPath: worktreePath,
-    branchName: checkedOutBranch,
+    branchName,
     status: 'active',
     createdAt: new Date(),
     metadata: {
@@ -223,7 +211,7 @@ async function createWorktree(
   // and still holds. Without both, a half-set-up worktree survives with no
   // isolation-environment row tracking it, and the next run on the same branch
   // adopts it as ready (#3448).
-  const existingBranch = request.workflowType === 'task' && request.taskBranch?.kind === 'existing';
+  const existingBranch = request.taskBranch?.kind === 'existing';
   const warnings = await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
     const setupWarnings = await finishWorktreeSetup(
       request,
@@ -272,7 +260,7 @@ async function checkOutBranch(
   setupLockReason: string
 ): Promise<BranchCheckout> {
   const repoPath = request.canonicalRepoPath;
-  if (request.workflowType === 'task' && request.taskBranch?.kind === 'existing') {
+  if (request.taskBranch?.kind === 'existing') {
     // Adoption continues the local branch exactly as the prior run left it.
     // Do not fetch, sync, reset, or create a child branch here.
     await createFromExistingBranch(
@@ -281,39 +269,25 @@ async function checkOutBranch(
       request.taskBranch.branch,
       setupLockReason
     );
-    return { kind: 'checked_out', branchCreated: false };
+    return { branchCreated: false };
   }
 
   const remote = await checkWorktreeStart(repoPath, worktreeConfig, request);
   const preferredBaseBranch = preferredBase(request, worktreeConfig);
 
-  if (isPRIsolationRequest(request)) {
-    if (remote.kind === 'none') {
-      throw new Error(
-        `Cannot check out PR #${request.identifier}: ${repoPath} has no git remote to fetch it from.`
-      );
-    }
-    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request);
-    // For PRs: fetch and checkout the PR branch (actual or synthetic)
-    const pr = await createFromPR(request, worktreePath, setupLockReason, remote.name);
-    return { kind: 'checked_out', branchCreated: pr.branchCreated };
-  }
-
   // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
   // a remote, `checkWorktreeStart` has already refused a head that is not here.
-  const prHead = request.workflowType === 'task' ? request.prHead : undefined;
+  const { prHead, startCommit } = request;
   if (prHead && remote.kind === 'remote')
     await fetchPrHead(repoPath, remote.name, prHead, request.remoteEnv);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
-  const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const baseBranch = startCommit
     ? await ensureStartCommit(repoPath, startCommit, remote, request, preferredBaseBranch?.source)
     : remote.kind === 'remote'
       ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request)
       : remote.baseBranch;
-  // For issues, tasks, threads: create new branch
   const created = await createNewBranch(
     request,
     repoPath,
@@ -333,7 +307,7 @@ async function checkOutBranch(
       })
     );
   }
-  return { kind: 'checked_out', ...created };
+  return created;
 }
 
 /** A task that continues an existing branch adopts the checkout it just materialized. */
@@ -348,7 +322,6 @@ function adoptedExistingBranch(
       worktreePath,
       branchName,
       codebaseId: request.codebaseId,
-      workflowType: request.workflowType,
       identifier: request.identifier,
     },
     'worktree_adopted'
