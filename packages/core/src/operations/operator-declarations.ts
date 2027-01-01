@@ -40,11 +40,13 @@ import { startDeclarations } from './operator-declarations/start';
 import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
+import { workflowDeclarations } from './operator-declarations/workflow';
 
 export const operatorDeclarations = joinDeclarations(
   attentionDeclarations,
   waitDeclarations,
   projectDeclarations,
+  workflowDeclarations,
   isolationDeclarations,
   startDeclarations,
   triggerDeclarations,

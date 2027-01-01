@@ -3324,6 +3324,89 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflow/validate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Check a project's workflows, or one by name, as the files are in a checkout now: each problem with its workflow, node, field and how to fix it, and in checked the commit and the uncommitted files it read. Nothing is started. A start normally reads the project's base branch with the uncommitted files of its registered checkout on top, so a workflow that is only committed on another branch, or only in another worktree, can pass here and not be what a start finds */
+    get: {
+      parameters: {
+        query: {
+          project: string;
+          workflow?: string;
+          checkout?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_checkout`: The checkout is no checkout of the project, or the project's registered one cannot be used. The message says which.
+         *     - `unknown_workflow`: No workflow has this name. suggestions lists those that come close, available all of them.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /** @description - `config_refused`: A config file the check reads cannot be used. The message says what is wrong. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowValidateRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/start/retry': {
     parameters: {
       query?: never;
@@ -6130,7 +6213,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it */
     post: {
       parameters: {
         query?: never;
@@ -15659,6 +15742,84 @@ export interface components {
       /** @enum {boolean} */
       force?: true;
     };
+    WorkflowValidateResult: {
+      checked: {
+        checkout: string;
+        commit: string | null;
+        uncommitted:
+          | {
+              path: string;
+              /** @enum {string} */
+              change: 'modified' | 'added' | 'deleted' | 'ignored';
+            }[]
+          | null;
+        problem?: string;
+      };
+      results: {
+        workflowName: string;
+        filename?: string;
+        valid: boolean;
+        issues: {
+          /** @enum {string} */
+          level: 'error' | 'warning' | 'info';
+          /** @enum {string} */
+          code?: 'shell_output_ref';
+          nodeId?: string;
+          field: string;
+          message: string;
+          hint?: string;
+          suggestions?: string[];
+        }[];
+      }[];
+      summary: {
+        total: number;
+        valid: number;
+        errors: number;
+        warnings: number;
+        unchecked: number;
+      };
+    };
+    WorkflowValidateRefusalError: {
+      error: string;
+      refusal: components['schemas']['WorkflowValidateRefusal'];
+    };
+    WorkflowValidateRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_checkout';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_workflow';
+          message: string;
+          suggestions: string[];
+          available: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     StartRetryResult:
       | {
           /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -18991,6 +19152,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -20869,6 +21036,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -21072,6 +21245,12 @@ export interface components {
       item: {
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       reason?: string[];
@@ -22118,6 +22297,7 @@ export interface components {
     };
     ItemChangeRecordResult: {
       change: string;
+      number: number | null;
       /** Format: date-time */
       recordedAt: string;
       fromRun: {
@@ -22158,6 +22338,7 @@ export interface components {
       project: string;
       item: string;
       change: string;
+      number?: number;
     };
     ItemMergeRecordResult: {
       merge: {
@@ -22175,7 +22356,7 @@ export interface components {
       };
       recorded: boolean;
       /**
-       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)
        * @enum {string}
        */
       outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
@@ -22378,6 +22559,12 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       waitsOn: (
         | {
@@ -26778,6 +26965,12 @@ export interface components {
           nodePath: string;
         } | null;
       } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
       landing: {
         branch: string;
         from:
@@ -27901,6 +28094,12 @@ export interface components {
           runId: string;
           nodePath: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       landing: {
         branch: string;

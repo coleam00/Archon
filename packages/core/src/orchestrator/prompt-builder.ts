@@ -420,6 +420,13 @@ export function buildRoutingRulesWithProject(
     : '4. If ambiguous which project → ask the user';
   const workspaces = getArchonWorkspacesPath();
 
+  const { workflowValidate } = operatorDeclarations;
+  const checkBeforeReady = `After you write or change a workflow, check it with ${
+    channel === 'tools'
+      ? `\`${workflowValidate.name}\``
+      : `\`archon ${workflowValidate.cli.command.join(' ')} <workflow> --project ${projectName ? JSON.stringify(projectName) : '<project>'} --checkout . --json\` in the checkout you wrote it in`
+  } and fix what it reports before you call it ready.`;
+
   const routingRules = `## Routing Rules
 
 1. If the user asks a question, wants to explore code, or needs help → answer directly
@@ -429,7 +436,7 @@ ${rule4}
 5. If no project needed (general question) → answer directly without workflow
 ${taught.projectAdd ? '6. If the user wants to add a new project → clone it, then register it (see below)' : '6. If the user wants to add a new project → you may clone it, but registering it needs an admin (see below)'}
 
-In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' || member ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
+In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' || member ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. ${checkBeforeReady} Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
 
   const promptRules = (
     arg: string

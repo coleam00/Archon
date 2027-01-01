@@ -1,3 +1,4 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const metaHelp: HelpGroup = {
@@ -18,7 +19,7 @@ export const metaHelp: HelpGroup = {
       spec: 'validate workflows [name] [--json]',
       description: "Validate one workflow, or the project's and the Archon home's own",
       prints:
-        'each workflow with its problems, then the totals and how many workflows were not checked;\nwith --json, { results, summary }, and with --workflow-source also its source',
+        'the commit and how many uncommitted files it read, each workflow with its problems, then the totals and how many workflows were not checked;\nwith --json, { checked, results, summary }, and with --workflow-source also its source',
       scopedFlags: [
         {
           spec: '--all',
@@ -31,6 +32,10 @@ export const metaHelp: HelpGroup = {
         },
       ],
     },
+    operationEntry(
+      'workflowValidate',
+      "Validate a registered project's workflows, from any directory"
+    ),
     {
       kind: 'command',
       command: 'validate',

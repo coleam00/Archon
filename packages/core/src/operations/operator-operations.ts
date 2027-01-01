@@ -44,6 +44,7 @@ import { runGetOperationEntries } from './run-get-operation';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
 import { runListOperationEntries } from './run-list-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
+import { workflowValidateOperationEntries } from './workflow-validate-operation';
 
 export type { OperatorOperationName } from './operator-declarations';
 
@@ -64,6 +65,7 @@ export const operatorOperations = operatorTable({
   ...attentionClaimOperationEntries,
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
+  ...workflowValidateOperationEntries,
   ...startOperationEntries,
   ...triggerOperationEntries,
   ...eventOperationEntries,

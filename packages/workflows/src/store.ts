@@ -282,7 +282,8 @@ export interface IWorkflowStore
   getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegraded | null>;
   /**
    * Record that the item `key` names merged, as the forge reported it. Recorded once: a
-   * second report keeps the first and returns it with `recorded: false`. Null when the
+   * second report keeps the first and returns it with `recorded: false`. A report of the item's
+   * current change also makes its pull request read as merged. Null when the
    * project has no item under the key; a merge never creates an item.
    */
   recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null>;
@@ -342,6 +343,13 @@ export interface IWorkflowStore
     | import('./schemas/item-change').ItemChangeDegraded
     | null
   >;
+  /**
+   * The pull request of each of these items that has one on record, by item id, in one read for
+   * any number of items: the recorded change, else the one the recorded merge names.
+   */
+  listItemPullRequests(
+    itemIds: readonly string[]
+  ): Promise<ReadonlyMap<string, import('./schemas/item-pull-request').ItemPullRequest>>;
   /**
    * Record the change proposed for the item `key` names, such as its pull request URL,
    * writing the item on first use. Recording again replaces it.
