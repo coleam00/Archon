@@ -14,9 +14,9 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
 import {
-  checkThenResumeText,
   failedRunAdvice,
   restartCancelledText,
+  unknownOutcomeAdvice,
 } from '@archon/workflows/run-failed-text';
 import { runFailureReason } from '@archon/workflows/run-failure-reason';
 import { restartFrom } from '@archon/workflows/schemas/restart-from';
@@ -267,9 +267,10 @@ async function deadRunLines(
   if (run.status === 'cancelled') return [restartCancelledText(run.id, restart), ...about];
   const events =
     (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
+  const resume = await readFailedResume(store, run, events);
   const advice = isOutcomeUnknownRun(run)
-    ? [checkThenResumeText(run.id)]
-    : failedRunAdvice(run.id, await readFailedResume(store, run, events), restart, []);
+    ? unknownOutcomeAdvice(run.id, resume)
+    : failedRunAdvice(run.id, resume, restart, []);
   return [...advice, ...about, cause(runFailureReason(run, events)[0] ?? null)];
 }
 

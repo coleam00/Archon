@@ -47,6 +47,7 @@ import { serializeNodeStateRecord } from '@archon/workflows/node-record-serializ
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
+import { tmpdir } from 'os';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
 import { z } from '@hono/zod-openapi';
@@ -314,6 +315,26 @@ describe('workflow run API wait metadata', () => {
     const response = await app.request(`/api/workflows/runs/${run.id}`);
     const body = workflowRunDetailSchema.parse(await response.json());
     expect(body.run.resume_refusal).toBe('child_cancelled');
+    expect(body.run.refused_resume?.restartable).toBe(true);
+    expect(body.run.refused_resume?.lines[0]).toStartWith(
+      'it cannot be resumed: a sub-run was cancelled'
+    );
+  });
+
+  test('the detail offers no restart beside an open one, and no reason for a run that can be resumed', async () => {
+    const refusedResumeOf = async (run: typeof MOCK_FAILED_RUN) => {
+      mockGetWorkflowRun.mockImplementationOnce(async () => run);
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      return workflowRunDetailSchema.parse(await response.json()).run.refused_resume;
+    };
+    expect(await refusedResumeOf({ ...MOCK_FAILED_RUN, working_path: tmpdir() })).toBeNull();
+    const open = { startId: 's', receiptId: 'r', status: 'queued', runId: 's' } as const;
+    mockOpenRestarts.mockImplementationOnce(async ids => new Map(ids.map(id => [id, open])));
+    expect(await refusedResumeOf({ ...MOCK_FAILED_RUN, working_path: null })).toEqual({
+      lines: ['it cannot be resumed: it failed before its checkout was prepared'],
+      restartable: false,
+    });
   });
 
   test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {

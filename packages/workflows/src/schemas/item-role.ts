@@ -64,6 +64,10 @@ export function observesItemRecorded(metadata: unknown): boolean {
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
+/** Whether a failed run's failure has ended: the key above is `false`. */
+export const runFailureEnded = (run: { metadata: Record<string, unknown> }): boolean =>
+  run.metadata[RUN_FAILED_METADATA_KEY] === false;
+
 /**
  * On a step of an item, the id of the last earlier step that outlasted it: one that completed, or
  * was cancelled while live, after this one started. Written on the item's newest step in the write

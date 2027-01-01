@@ -15,6 +15,7 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
+import { readRefusedResume, type RefusedResume } from '@archon/workflows/refused-resume';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
@@ -189,15 +190,21 @@ export function registerDashboardRunsRoute(
 
 /**
  * What one failed run's read says over the run row: `resume_refusal` as attention decides it, from
- * its events and sub-runs too. A list serves what the row says, without these reads per run.
+ * its events and sub-runs too, and what a refused one says of itself. A list serves what the row
+ * says, without these reads per run.
  */
 async function failedRunFields(
   store: RouteStores['store'],
   run: WorkflowRun,
-  events: readonly WorkflowEventRow[]
-): Promise<{ resume_refusal?: FailedResumeRefusal | null }> {
-  if (run.status !== 'failed') return {};
-  return { resume_refusal: (await readFailedResume(store, run, events)).resumeRefusal };
+  events: readonly WorkflowEventRow[],
+  hasOpenRestart: boolean
+): Promise<{ resume_refusal?: FailedResumeRefusal | null; refused_resume: RefusedResume | null }> {
+  if (run.status !== 'failed') return { refused_resume: null };
+  const resume = await readFailedResume(store, run, events);
+  return {
+    resume_refusal: resume.resumeRefusal,
+    refused_resume: await readRefusedResume(store, run, resume, hasOpenRestart),
+  };
 }
 
 async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
@@ -338,10 +345,11 @@ export function registerWorkflowRunReadRoutes(
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => adopter.id);
       const owner = await observeRunOwner(store, run);
+      const openRestart = (await readOpenRestarts(store, [run.id])).get(run.id);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
-          ...(await failedRunFields(store, run, events)),
+          ...(await failedRunFields(store, run, events, openRestart !== undefined)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
@@ -366,7 +374,7 @@ export function registerWorkflowRunReadRoutes(
                   })),
                 },
           adopted_by: adoptedBy,
-          open_restart: (await readOpenRestarts(store, [run.id])).get(run.id),
+          open_restart: openRestart,
           usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own. It is the
           // engine fold over the stored events, not the terminal record's saved copy: a

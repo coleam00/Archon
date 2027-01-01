@@ -311,6 +311,21 @@ describe('how a failed run goes on', () => {
     ]);
   });
 
+  test('an unknown outcome names the resume only when the run can be resumed', () => {
+    const lines = (resumeRefusal: 'checkout_released' | null) =>
+      attentionItemWithoutRunLines(
+        stopped({ error: 'boom', outcomeUnknown: ['merge'], resumeRefusal })
+      ).slice(2, -2);
+    const abandon = 'abandon it with archon workflow abandon --run run-9';
+    expect(lines(null)).toEqual([
+      `check what it did, then resume it with archon workflow resume --run run-9, or ${abandon}`,
+    ]);
+    expect(lines('checkout_released')).toEqual([
+      'it cannot be resumed: its worktree was removed or is being removed',
+      `check what it did, then ${abandon}`,
+    ]);
+  });
+
   test("a timer's entry says how often it failed and since when, advises on its newest run, and one abandon closes all", () => {
     const { item: _item, ...entry } = runFailed({ error: 'boom', resumeRefusal: null }, 'record');
     const timer = {

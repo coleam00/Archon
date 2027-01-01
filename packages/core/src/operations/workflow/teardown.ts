@@ -7,7 +7,6 @@ import {
   isContainerRun,
   isRunBlockedOnChild,
   readExecutionOwner,
-  SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/workflow-run';
 import type { ExecutionOwnerRecord, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ReleasedWorktree } from '../../services/cleanup/run-worktree';
@@ -26,16 +25,6 @@ import {
 import type { RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 import { executorRefusal, probeRunExecutor } from './run-executor-probe';
-
-/**
- * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
- * the spawning node's id stays in the metadata, so a child stays a child.
- */
-export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): boolean {
-  return (
-    run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
-  );
-}
 
 /**
  * What abandon found at the run's live-owner endpoint before it recorded `cancelled`.

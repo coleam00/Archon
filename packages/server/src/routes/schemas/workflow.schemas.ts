@@ -307,6 +307,13 @@ export const workflowRunDetailSchema = z
         description:
           "The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open.",
       }),
+      refused_resume: z
+        .object({ lines: z.array(z.string()), restartable: z.boolean() })
+        .nullable()
+        .openapi({
+          description:
+            "What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed.",
+        }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
