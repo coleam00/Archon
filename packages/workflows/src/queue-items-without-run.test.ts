@@ -526,7 +526,7 @@ describe('whether a failed run can be resumed', () => {
     expect(item.restart).toBeUndefined();
     const lines = attentionItemWithoutRunLines(item).join('\n');
     expect(lines).not.toContain('workflow restart');
-    expect(lines).toContain(START_AGAIN_WITH.superseding_run);
+    expect(lines).toContain('--supersedes run-9');
   });
 
   test('each lasting refusal of a resume is named', async () => {

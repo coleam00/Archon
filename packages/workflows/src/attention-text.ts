@@ -502,7 +502,8 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ...failed,
     ...failedRunAdvice(runId, failure, item.restart ?? { supersede }, [
       // A start by hand does not read the pull request's head the run was on.
-      ...(item.restart !== 'binding' && item.restart !== 'operator'
+      // A superseding run is given its inputs already (`supersedeCommand`).
+      ...(item.restart === 'record'
         ? [`start over with other inputs, ${RESTART_REPEATS}: ${supersede} --input <name>=<value>`]
         : []),
       ...(item.item
