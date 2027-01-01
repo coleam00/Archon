@@ -112,7 +112,6 @@ export interface UnreadTriggerFile {
     sourceInstanceId?: string;
     hostId?: string;
     on?: { kind: OnKind; workflowName?: string };
-    starts?: string;
   };
 }
 
@@ -256,12 +255,6 @@ function fileFix(file: string, value: unknown): string {
     : triggerFix(bindingId, { key: stringOf(pack.key), repository: stringOf(pack.repository) });
 }
 
-/** The workflow a binding starts, read without the schema. */
-export function looseStart(binding: unknown): string | undefined {
-  const launch = isRecord(binding) ? binding.launch : undefined;
-  return isRecord(launch) ? stringOf(launch.workflowName) : undefined;
-}
-
 /** What a file names, read without the schema: each field only when it has that type. */
 function looseIdentity(value: unknown): UnreadTriggerFile['loose'] {
   if (!isRecord(value)) return {};
@@ -273,7 +266,6 @@ function looseIdentity(value: unknown): UnreadTriggerFile['loose'] {
     bindingId: stringOf(binding.bindingId),
     sourceInstanceId: stringOf(value.sourceInstanceId),
     hostId: stringOf(binding.hostId),
-    starts: looseStart(binding),
     on: kind === undefined ? undefined : { kind, workflowName: stringOf(form.workflowName) },
   };
 }
@@ -486,7 +478,6 @@ function withOwnSources<B extends OnBindingFile>(
           bindingId: binding.bindingId,
           sourceInstanceId,
           hostId: binding.hostId,
-          starts: binding.launch.workflowName,
           ...loose(entry),
         },
       });

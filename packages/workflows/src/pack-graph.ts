@@ -254,9 +254,10 @@ export const packGraphSchema = z.object({
    * with the model each role of that stage runs on for it. The answer is for a fresh start by
    * the rule without an item, as `trigger check` judges one: a config recorded on an item, or
    * named at the start, replaces the rule's `configSource`, and an item's landing branch can
-   * hold another project config. A rule whose file does not read is in
-   * `unreadTriggerFiles` instead. An event rule whose plugin gives its binding another shape is
-   * in neither; `archon event list` shows it.
+   * hold another project config. A rule whose file does not read, or shares its source with
+   * another, is not here: `archon trigger check` lists such files with their fix, so a stage
+   * with no rule here may still have one registered. An event rule whose plugin gives its
+   * binding another shape is not here either; `archon event list` shows it.
    */
   rules: z.array(stageRuleSchema),
   /**
@@ -274,10 +275,9 @@ export const packGraphSchema = z.object({
     z.object({ filename: z.string(), workflowName: z.string().nullable(), error: z.string() })
   ),
   /**
-   * The trigger and event binding files in this install that do not read and may be about the
-   * pack: each names one of its workflows loosely, or names none a reader can tell. Beside them,
-   * when `timerRulesRead`, each installed timer job that does not read. None draws an arrow or
-   * is a rule, so a non-empty list means `arrows` and `rules` may be incomplete.
+   * The trigger files with `on` in this install that do not read and may be about the pack:
+   * each names one of its workflows loosely, or names none a reader can tell. Such a file
+   * draws no arrow and starts nothing, so a non-empty list means `arrows` may be incomplete.
    */
   unreadTriggerFiles: z.array(triggerFileReportSchema),
 });

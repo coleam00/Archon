@@ -986,7 +986,6 @@ describe('the triggers directory, each file read on its own', () => {
           sourceInstanceId: 'c',
           hostId: 'factory-host',
           on: { kind: 'runEnded' },
-          starts: 'build',
         },
       },
       expect.objectContaining({

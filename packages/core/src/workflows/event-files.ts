@@ -22,7 +22,7 @@ import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-prove
 import { shellWord } from '@archon/paths/shell-word';
 import { eventBindingSettingsSchema } from '@archon/workflows/webhook-source-plugin';
 import { problemsText } from './config-problems';
-import { isTriggerFileName, looseStart, readListedFile, type StartFile } from './trigger-files';
+import { isTriggerFileName, readListedFile, type StartFile } from './trigger-files';
 
 /** `ARCHON_HOME/events`: where the owned sources and event bindings are read from. */
 export function getEventsPath(): string {
@@ -324,30 +324,19 @@ const eventStartSchema = z.object({ bindingId, runAsUserId, launch });
 
 /**
  * The start each event binding without a fault makes, read as a trigger file's is, without
- * loading its plugin, and under `unread` the fault of each other one, with the workflow it
- * names loosely. A plugin may give its binding another shape: one that holds no such `launch`
- * and `runAsUserId` is left out, and `archon event list` shows it. Throws when the directory
- * cannot be listed, as the readers of the triggers directory do.
+ * loading its plugin. A plugin may give its binding another shape: one that holds no such
+ * `launch` and `runAsUserId` is left out, and `archon event list` shows it. Throws when the
+ * directory cannot be listed, as the readers of the triggers directory do.
  */
-export async function readEventStarts(directory = getEventsPath()): Promise<{
-  bindings: StartFile[];
-  unread: (TriggerFileReport & { loose: { starts?: string } })[];
-}> {
+export async function readEventStarts(directory = getEventsPath()): Promise<StartFile[]> {
   const { bindings, unlisted } = await readEventFiles(directory);
   if (unlisted.length > 0) throw new Error(unlisted.map(({ reason }) => reason).join('; '));
-  return {
-    bindings: bindings.flatMap(({ file, entry, fault }) => {
-      const start = eventStartSchema.safeParse(entry?.binding);
-      return fault === undefined && start.success
-        ? [{ file, binding: start.data, ...(entry?.pack && { pack: entry.pack }) }]
-        : [];
-    }),
-    unread: bindings.flatMap(({ value, fault }) =>
-      fault === undefined
-        ? []
-        : [{ ...fault, loose: { starts: looseStart(isRecord(value) ? value.binding : undefined) } }]
-    ),
-  };
+  return bindings.flatMap(({ file, entry, fault }) => {
+    const start = eventStartSchema.safeParse(entry?.binding);
+    return fault === undefined && start.success
+      ? [{ file, binding: start.data, ...(entry?.pack && { pack: entry.pack }) }]
+      : [];
+  });
 }
 
 /** The faults that show without loading a plugin: the files', and an unlisted directory's. */

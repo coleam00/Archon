@@ -51,8 +51,9 @@ import {
 } from '@archon/workflows/workflow-source';
 import { withOneDefinitionsRead } from './definition-source';
 import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
-import { type PackRulesDeps, readPackRules, rulePlace, unreadAbout } from './pack-rules';
+import { type PackRulesDeps, readPackRules, rulePlace } from './pack-rules';
 import { readOnBindings, type OnBinding } from './run-ended';
+import type { OnBindings } from './trigger-files';
 import { onBindingCheck } from './on-binding-checks';
 
 interface GraphDeps extends PackRulesDeps {
@@ -115,16 +116,20 @@ function arrowOf(
  * The run-ended and asks-settled files that touch the pack and launch in `project`, each with
  * what keeps the engine from starting it. `touches` says whether a workflow name is one of
  * the pack's: a stage, or a name its declared bindings use, so a file about a stage that
- * failed to load still shows. `unread` are the files that do not read and may be about
- * the pack (`unreadAbout`).
+ * failed to load still shows. `unread` are the files that do not read and may touch the pack:
+ * they name one of its workflows loosely, or none a reader can tell.
  */
 async function installedArrows(
+  read: OnBindings,
   project: string,
   touches: (workflowName: string) => boolean,
   deps: GraphDeps
 ): Promise<{ arrows: InstalledArrow[]; unread: TriggerFileReport[] }> {
-  const read = await readOnBindings(deps.triggersDirectory());
-  const unread = unreadAbout(read.unread, touches);
+  const unread = read.unread
+    .filter(
+      file => file.loose.on?.workflowName === undefined || touches(file.loose.on.workflowName)
+    )
+    .map(({ file, reason, fix }) => ({ file, reason, fix }));
   const drawn = read.bindings.flatMap(file => {
     const arrow = arrowOf(file);
     return arrow === undefined ? [] : [{ file, ...arrow }];
@@ -271,12 +276,8 @@ export async function readPackGraph(
   const touches = (name: string): boolean => own.has(name);
   const copies = await packCopies(discovered, roots, packKey);
   const project = await projectKey(cwd, deps);
-  const { arrows: installed, unread } = await installedArrows(project, touches, deps);
-  const {
-    rules,
-    timerRulesRead,
-    unread: unreadRules,
-  } = await readPackRules(project, touches, deps);
+  const on = await readOnBindings(deps.triggersDirectory());
+  const { arrows: installed, unread } = await installedArrows(on, project, touches, deps);
   const graph = buildPackGraph({
     packKey,
     stages,
@@ -317,11 +318,7 @@ export async function readPackGraph(
     groups: checked.groups,
     ...(await packSettings(cwd, packKey, workflows, options.workflowSource, deps)),
     capacity: packCapacity(installed),
-    rules,
-    timerRulesRead,
-    // A file with `on` that does not read is in both reads, as one report.
-    unreadTriggerFiles: [
-      ...new Map([...unread, ...unreadRules].map(report => [report.file, report])).values(),
-    ],
+    unreadTriggerFiles: unread,
+    ...(await readPackRules(on, project, touches, deps)),
   };
 }

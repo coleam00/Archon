@@ -549,10 +549,7 @@ export function RolesSection({
   graph,
   heading,
 }: {
-  graph: Pick<
-    PackGraph,
-    'pack' | 'stages' | 'rules' | 'timerRulesRead' | 'entries' | 'unreadTriggerFiles'
-  >;
+  graph: Pick<PackGraph, 'pack' | 'stages' | 'rules' | 'timerRulesRead' | 'entries'>;
   heading: string;
 }): ReactElement | null {
   const stages = stageModels(graph);
@@ -565,26 +562,21 @@ export function RolesSection({
       <p className="mt-1 text-console-12 text-text-tertiary">
         For a new start by a registered rule. An item that already has a run config keeps its own.
       </p>
+      <p className="mt-1 text-console-12 text-text-tertiary">
+        A rule whose file does not read is not shown here:{' '}
+        <span className="font-mono">archon trigger check</span> lists such files with their fix.
+      </p>
       {timersMissing ? (
         <p data-timer-rules className="mt-1 text-console-12 text-text-tertiary">
           Rules that a timer fires may be missing here:{' '}
           <span className="font-mono">archon pack graph {graph.pack}</span> shows them too.
         </p>
       ) : null}
-      {graph.unreadTriggerFiles.length === 0 ? null : (
-        <ul data-unread-rules className="mt-1 text-console-12 text-error">
-          {graph.unreadTriggerFiles.map(({ file, reason, fix }) => (
-            <li key={file}>
-              This file does not read, so a rule may be missing here: {reason}. Fix: {fix}
-            </li>
-          ))}
-        </ul>
-      )}
       <ul className="mt-2 flex flex-col gap-2 text-console-12 text-text-secondary">
         {stages.map(({ stage, answers, unstarted }) => (
           <li key={stage} data-roles={stage}>
             <span className="font-mono text-text-primary">{stage}</span>
-            {unstarted === null ? null : `: no rule found here starts it. It names ${unstarted}`}
+            {unstarted === null ? null : `: no rule shown here starts it. It names ${unstarted}`}
             <ul className="ml-4">
               {answers.map(({ text, problem, rules }) => (
                 <li key={text} className={problem ? 'text-error' : undefined}>
