@@ -78,6 +78,8 @@ export interface AgentPassContext {
    */
   activity: { at: number };
   nodeStartTime: number;
+  /** An earlier attempt of this step missed its output format; a failure for the same reason says so. */
+  earlierMiss: boolean | undefined;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
   /** Tells the conversation that a stale session was replaced by a fresh one. */

@@ -13,7 +13,7 @@ import { acceptsArchon } from '@archon/plugin-manifest/release';
 import { readSiteJson } from '../utils/site-json';
 import type { PluginEnvironment } from './common';
 
-export { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
+export { pluginCatalogSchema, UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
 
 async function fetchCatalog(url: string): Promise<PluginCatalog> {
   try {

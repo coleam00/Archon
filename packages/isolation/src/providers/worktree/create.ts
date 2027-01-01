@@ -27,7 +27,7 @@ import {
 import type { BranchName, RepoPath } from '@archon/git';
 import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { validateWorktreeConfig } from '../../worktree-config';
+import { settingsBase, validateWorktreeConfig, type SettingsBase } from '../../worktree-config';
 import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';
 import { assertLinkFilesSupported, linkWorktreeFiles } from '../../worktree-link';
@@ -462,7 +462,7 @@ export async function resolveWorktreeBase(
  * the definitions read (`resolveWorktreeBase`) gets it as `baseOverride`, like an operator's
  * `--base`, a trigger file's base or a restart's recorded one, and cannot tell which it is.
  */
-export type BaseBranchSource = 'start' | 'worktree_config' | 'project';
+export type BaseBranchSource = 'start' | SettingsBase['source'];
 
 /** A base branch a worktree is cut from, and the setting that named it. */
 interface PreferredBase {
@@ -472,8 +472,7 @@ interface PreferredBase {
 
 /**
  * Base precedence: an item's landing branch (`landing`) or a per-dispatch --base override
- * (`baseOverride`) wins, then explicit
- * repo config, then the registered codebase's default branch (`baseBranch`). Undefined
+ * (`baseOverride`) wins, then what the project's settings name (`settingsBase`). Undefined
  * means auto-detect: the remote's default branch, or with no remote the current branch.
  */
 function preferredBase(
@@ -482,10 +481,7 @@ function preferredBase(
 ): PreferredBase | undefined {
   const given = inputs.landing ?? inputs.baseOverride;
   if (given) return { branch: given, source: 'start' };
-  if (worktreeConfig?.baseBranch)
-    return { branch: worktreeConfig.baseBranch, source: 'worktree_config' };
-  if (inputs.baseBranch) return { branch: inputs.baseBranch, source: 'project' };
-  return undefined;
+  return settingsBase(worktreeConfig?.baseBranch, inputs.baseBranch);
 }
 
 /**

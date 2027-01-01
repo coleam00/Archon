@@ -28,7 +28,7 @@ import {
   type RenamedCodebase,
 } from '../db/codebases';
 import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
-import type { Codebase } from '../schemas/codebase';
+import { uncheckedBaseBranchSchema, type Codebase } from '../schemas/codebase';
 import { listProjects } from '../services/project-list';
 import { storedCheckoutProblemSchema } from '../utils/codebase-path';
 import { shellWord } from '@archon/paths/shell-word';
@@ -227,6 +227,9 @@ function registrationRefusal(error: unknown) {
   return undefined;
 }
 
+/** Present only when the base branch was stored without a check: why, and how to get it checked. */
+const baseBranchUnchecked = { baseBranchUnchecked: uncheckedBaseBranchSchema.optional() };
+
 /** The project's id, name or key. */
 const namedProject = { project: z.string().min(1) };
 
@@ -246,6 +249,7 @@ export const setBaseBranchResultSchema = z.object({
   project: targetProjectSchema,
   /** The stored base branch; null follows the remote's default branch. */
   baseBranch: z.string().nullable(),
+  ...baseBranchUnchecked,
 });
 
 /**
@@ -264,7 +268,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
     if (!found.ok) return found;
     const { project } = found;
     try {
-      const updated = await setProjectBaseBranch(
+      const { codebase: updated, unchecked } = await setProjectBaseBranch(
         projects.codebases,
         project,
         'baseBranch' in input ? input.baseBranch : null
@@ -274,6 +278,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
         result: {
           project: { id: updated.id, name: updated.name },
           baseBranch: updated.default_branch,
+          ...(unchecked ? { baseBranchUnchecked: unchecked } : {}),
         },
       };
     } catch (error) {
@@ -436,6 +441,7 @@ export const addProjectResultSchema = z.object({
   project: projectRowSchema,
   /** False when the URL or path was already registered and nothing changed. */
   registered: z.boolean(),
+  ...baseBranchUnchecked,
 });
 
 /**
@@ -492,6 +498,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
       if (refused) return refused;
       throw error;
     }
+    const { baseBranchUnchecked: unchecked } = registered;
     const row = await codebases.getCodebase(registered.codebaseId);
     if (row === null)
       throw new Error(`Registered project ${registered.codebaseId} could not be read back`);
@@ -500,6 +507,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
       result: {
         project: projectRow(row),
         registered: !registered.alreadyExisted,
+        ...(unchecked ? { baseBranchUnchecked: unchecked } : {}),
       },
     };
   },

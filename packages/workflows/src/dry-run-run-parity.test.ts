@@ -198,13 +198,25 @@ describe('a loop ends in a dry run as it does in a run', () => {
     const workflow = makeTestWorkflow({
       name: 'parity-first-failed-loop-peer',
       nodes: [
-        { id: 'slow', bash: 'sleep 0.25; exit 1' },
+        // Waits for the marker `mark` leaves once `work` has failed, or gives up.
+        {
+          id: 'slow',
+          bash: 'while ! [ -e failed ] && [ $SECONDS -lt 10 ]; do sleep 0.05; done; exit 1',
+        },
         {
           id: 'rounds',
           loop_group: {
             max_iterations: 1,
             until_bash: 'true',
-            nodes: [{ id: 'work', bash: 'exit 1' }],
+            nodes: [
+              { id: 'work', bash: 'exit 1' },
+              {
+                id: 'mark',
+                depends_on: ['work'],
+                trigger_rule: 'all_done',
+                bash: 'touch failed',
+              },
+            ],
           },
         },
         {

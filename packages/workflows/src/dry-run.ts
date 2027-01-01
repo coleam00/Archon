@@ -32,7 +32,12 @@ import {
   type ResolvedWorkflow,
   type RunCompletedOutcome,
 } from './schemas';
-import { DRY_RUN_ID, firstOperationalFailure, type DryRunContext } from './dry-run/context';
+import {
+  DRY_RUN_ID,
+  firstOperationalFailure,
+  type DryRunContext,
+  type OutcomeList,
+} from './dry-run/context';
 import {
   dryRunResultSchema,
   type DryRunResult,
@@ -194,6 +199,7 @@ function createDryRunContext(
   inputs: Readonly<Record<string, JsonValue>>
 ): DryRunContext {
   const assistantModels = options.config ? assistantModelDefaults(options.config) : {};
+  const outcomeList: OutcomeList = [];
   return {
     envVars: options.config?.envVars,
     protectedEnvKeys: options.config?.protectedEnvKeys,
@@ -215,7 +221,8 @@ function createDryRunContext(
     loopBodyScopes: [],
     loopGroupPath: [],
     typedOutputs: [],
-    nodeOutcomes: { byInvocation: new Map(), firstFailedNode: null },
+    nodeOutcomes: { recorded: outcomeList, firstFailedNode: null },
+    outcomeList,
     unlistedNodes: new Set(),
     generatedOutputs: new WeakSet(),
     // Laid out as a run's own, so a pointer into it is checked by the run's check.

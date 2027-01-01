@@ -6,6 +6,7 @@ import {
   codebaseSourceSchema,
   type CodebaseSource,
   type ProjectBaseBranchInspection,
+  type UncheckedBaseBranch,
 } from '../schemas/codebase';
 import { access, stat } from 'fs/promises';
 import { join, basename, isAbsolute, resolve } from 'path';
@@ -88,6 +89,8 @@ export interface RegisterResult {
   defaultCwd: string;
   defaultBranch: string | null;
   alreadyExisted: boolean;
+  /** Present only when a new registration stored its base branch without a check. */
+  baseBranchUnchecked?: UncheckedBaseBranch;
 }
 
 export interface RegistrationOptions {
@@ -126,18 +129,23 @@ async function claimProjectName(
 
 /** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
  * runs read it: the selected remote, or with no remote the local repository (a Git failure throws,
- * never refuses). An unreachable remote, or several with none selected, only warns. */
-export async function validateBaseBranch(path: string, branch: string): Promise<void> {
+ * never refuses). An unreachable remote, or several with none selected, refuses nothing: the
+ * answer then says why the branch was not checked, and is undefined when it was. */
+export async function validateBaseBranch(
+  path: string,
+  branch: string
+): Promise<UncheckedBaseBranch | undefined> {
   await validateBaseBranchSyntax(branch);
   const { selected: remote, names } = await registrationRemotes(path);
   if (!remote && names.length === 0) {
-    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return;
+    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return undefined;
     throw new ConfiguredBaseBranchNotFoundError(branch, null);
   }
-  if (!remote) {
-    getLog().warn({ path, remotes: names }, 'registration.base_branch_remote_ambiguous');
-    return;
-  }
+  if (!remote)
+    return {
+      kind: 'ambiguous_remote',
+      message: `Base branch "${branch}" was saved without checking that it exists: the repository has several remotes (${names.join(', ')}) and none is selected. Choose one with worktree.remote in .archon/config.yaml, then set the base branch again.`,
+    };
   const result = await inspectRemoteBranch(
     { kind: 'local', repoPath: toRepoPath(path), remote },
     branch
@@ -147,9 +155,14 @@ export async function validateBaseBranch(path: string, branch: string): Promise<
       { path, remote, evidence: result.evidence },
       'registration.base_branch_remote_unavailable'
     );
-  } else if (!result.exists) {
-    throw new ConfiguredBaseBranchNotFoundError(branch, remote);
+    // Git's evidence can hold a URL with credentials, so it stays in the log.
+    return {
+      kind: 'remote_unavailable',
+      message: `Base branch "${branch}" was saved without checking that it exists: the remote "${remote}" could not be read. Set the base branch again once the remote can be read.`,
+    };
   }
+  if (!result.exists) throw new ConfiguredBaseBranchNotFoundError(branch, remote);
+  return undefined;
 }
 
 export type { ProjectBaseBranchInspection } from '../schemas/codebase';
@@ -307,20 +320,22 @@ export async function cloneRepository(
   const existing = await findRegistered();
   if (existing) return reuseRegisteredCheckout(codebases, existing, workingUrl, options, appSource);
 
-  const { codebase, created } = await createClonedRow(
+  const { codebase, created, unchecked } = await createClonedRow(
     codebases,
     derived,
     options,
     appSource,
     findRegistered
-  ).catch(async (error: unknown) => ({
-    codebase: await registeredAfterFailure(error, findRegistered, derived.targetPath),
-    created: false,
-  }));
+  ).catch(
+    async (error: unknown): Promise<RegisteredRow> => ({
+      codebase: await registeredAfterFailure(error, findRegistered, derived.targetPath),
+      created: false,
+    })
+  );
   if (!created) return reuseRegisteredCheckout(codebases, codebase, workingUrl, options, appSource);
 
   getLog().info({ name: codebase.name, targetPath: codebase.default_cwd }, 'clone_completed');
-  return registrationResult(codebase, false);
+  return newRepositoryResult(codebase, unchecked);
 }
 
 /**
@@ -335,7 +350,7 @@ async function createClonedRow(
   options: CloneOptions,
   appSource: ReturnType<typeof appRepository>,
   findRegistered: () => Promise<Codebase | null>
-): Promise<{ codebase: Codebase; created: boolean }> {
+): Promise<RegisteredRow> {
   const { workingUrl } = derived;
   const name = await claimProjectName(codebases, {
     kind: 'repo',
@@ -353,12 +368,14 @@ async function createClonedRow(
   const credentials = await repositoryCredentials(workingUrl, options);
   await addSafeDirectory(toRepoPath(targetPath));
 
+  let unchecked: UncheckedBaseBranch | undefined;
   const clonePath = await clonePrivately(codebases, targetPath, {
     url: workingUrl,
     credentials,
     prepare: async path => {
       if (appSource) await setupAppRepository(path);
-      if (options.baseBranch !== undefined) await validateBaseBranch(path, options.baseBranch);
+      if (options.baseBranch !== undefined)
+        unchecked = await validateBaseBranch(path, options.baseBranch);
     },
   });
   let placed = false;
@@ -379,7 +396,7 @@ async function createClonedRow(
         },
       }
     );
-    return { codebase, created: true };
+    return { codebase, created: true, unchecked };
   } catch (error) {
     await removeFailedCheckout(codebases, placed ? { targetPath } : { clonePath }, error);
     throw error;
@@ -405,17 +422,19 @@ export async function registerRepository(
   const existing = await findRegistered();
   if (existing) return existingRepository(existing, options);
 
-  const { codebase, created } = await createRepositoryRow(
+  const { codebase, created, unchecked } = await createRepositoryRow(
     codebases,
     localPath,
     options,
     findRegistered
-  ).catch(async (error: unknown) => ({
-    codebase: await registeredAfterFailure(error, findRegistered, localPath),
-    created: false,
-  }));
+  ).catch(
+    async (error: unknown): Promise<RegisteredRow> => ({
+      codebase: await registeredAfterFailure(error, findRegistered, localPath),
+      created: false,
+    })
+  );
   if (!created) return existingRepository(codebase, options);
-  return registrationResult(codebase, false);
+  return newRepositoryResult(codebase, unchecked);
 }
 
 /**
@@ -443,7 +462,7 @@ async function createRepositoryRow(
   localPath: string,
   options: RegistrationOptions,
   findRegistered: () => Promise<Codebase | null>
-): Promise<{ codebase: Codebase; created: boolean }> {
+): Promise<RegisteredRow> {
   const registeredPath = await repositoryRegistrationPath(localPath);
   if (registeredPath !== localPath) {
     await assertRegistrableCheckout(registeredPath);
@@ -462,8 +481,10 @@ async function createRepositoryRow(
   // The registered checkout's settings choose the remote, as they govern the project's runs
   // and every later ownership check of the stored row.
   const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
-  if (options.baseBranch !== undefined)
-    await validateBaseBranch(registeredPath, options.baseBranch);
+  const unchecked =
+    options.baseBranch === undefined
+      ? undefined
+      : await validateBaseBranch(registeredPath, options.baseBranch);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
     name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
@@ -483,7 +504,7 @@ async function createRepositoryRow(
     default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return { codebase, created: true };
+  return { codebase, created: true, unchecked };
 }
 
 /** Trust `path` for Git and refuse it unless Git reads it as a repository. */
@@ -519,6 +540,23 @@ export function registrationResult(codebase: Codebase, alreadyExisted: boolean):
     defaultCwd: codebase.default_cwd,
     defaultBranch: codebase.default_branch ?? null,
     alreadyExisted,
+  };
+}
+
+/** The row a repository registration made, or found; `unchecked` belongs only to one it made. */
+interface RegisteredRow {
+  codebase: Codebase;
+  created: boolean;
+  unchecked?: UncheckedBaseBranch;
+}
+
+function newRepositoryResult(
+  codebase: Codebase,
+  unchecked: UncheckedBaseBranch | undefined
+): RegisterResult {
+  return {
+    ...registrationResult(codebase, false),
+    ...(unchecked ? { baseBranchUnchecked: unchecked } : {}),
   };
 }
 
