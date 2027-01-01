@@ -10,6 +10,7 @@ import type { RetryableFailure } from '../../retry';
 import {
   cutOffClause,
   formatWatchdogResetDiagnostic,
+  stoppedAtOutputLimit,
   structuredOutputCorrectionBlock,
   structuredOutputMaxReasks,
   structuredOutputPass,
@@ -34,25 +35,18 @@ export interface TurnFailure extends RetryableFailure {
  * How a turn ended.
  * - `accepted`: `structured` is set when the node declared `output_format`: the schema-valid
  *   payload and its canonical text, which is the node's output.
- * - `failed`: the turn did not finish: a stream error, a cancellation, an unsettled or empty turn.
- * - `rejected`: the turn finished, and its output gate refused it: no schema-valid payload,
- *   an uncompilable schema, an unserialisable payload or an unaddressable artifact pointer.
- * Retry reads both failures alike; a loop records them differently, as its own records did.
+ * - `failed`: the turn did not finish (a stream error, a cancellation, an unsettled or empty
+ *   turn), or its output gate refused it: no schema-valid payload, an uncompilable schema, an
+ *   unserialisable payload or an unaddressable artifact pointer.
  */
 export type TurnVerdict =
   | { kind: 'accepted'; structured?: { payload: unknown; text: string } }
-  | { kind: 'failed'; failure: TurnFailure }
-  | { kind: 'rejected'; failure: TurnFailure };
+  | { kind: 'failed'; failure: TurnFailure };
 
 type FailedTurn = Extract<TurnVerdict, { kind: 'failed' }>;
-type RejectedTurn = Extract<TurnVerdict, { kind: 'rejected' }>;
 
 function failedTurn(failureKind: NodeFailureKind, error: string): FailedTurn {
   return { kind: 'failed', failure: { failureKind, error } };
-}
-
-function rejectedTurn(failureKind: NodeFailureKind, error: string): RejectedTurn {
-  return { kind: 'rejected', failure: { failureKind, error } };
 }
 
 /** The attempt's usage summed over every pass. */
@@ -102,7 +96,13 @@ export async function runAgentTurn(
     );
     return failedTurn('cancelled', 'Cancelled by user');
   }
-  if (structured !== undefined && structured.kind !== 'accepted') return structured;
+  if (structured !== undefined && structured.kind !== 'accepted') {
+    const { failure } = structured;
+    if (pc.earlierMiss && failure.failureKind === 'schema_unmet')
+      failure.error +=
+        '\nThis was a fresh attempt: the answer of an earlier one did not fit the format.';
+    return structured;
+  }
   return (
     unsettledFailure(pc, state) ??
     emptyOutputFailure(pc, state) ??
@@ -134,12 +134,12 @@ function thrownTurn(pc: AgentPassContext, state: AgentAttemptState, err: Error):
 async function rejectedArtifactPointerTurn(
   pc: AgentPassContext,
   state: AgentAttemptState
-): Promise<RejectedTurn | undefined> {
+): Promise<FailedTurn | undefined> {
   if (state.structuredOutput === undefined) return undefined;
   const badPointer = await rejectedArtifactPointer(pc.ctx.workflowRun, state.structuredOutput);
   return badPointer === null
     ? undefined
-    : rejectedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
+    : failedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
 }
 
 /** Cancelled by the run, not cut off by an idle timeout or an operator's end-turn request. */
@@ -239,9 +239,9 @@ async function runUntilStructuredOutputValid(
     if (gate.kind === 'valid') {
       return { kind: 'accepted', structured: { payload: gate.payload, text: gate.text } };
     }
-    if (gate.kind === 'rejected') return gate;
+    if (gate.kind === 'failed') return gate;
     if (reaskAttempt >= maxReasks || !canReask(pc, state, forksNamedSource)) {
-      return { kind: 'rejected', failure: structuredOutputFailure(pc, state, gate) };
+      return { kind: 'failed', failure: structuredOutputFailure(pc, state, gate) };
     }
     reaskAttempt++;
     reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, forksNamedSource);
@@ -341,7 +341,7 @@ function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptU
 
 /**
  * Gates a pass's structured output: valid with its canonical text, a miss a reask may
- * correct, or a rejected turn. Validates for EVERY provider — SDK-enforced ones still bypass
+ * correct, or a failed turn. Validates for EVERY provider — SDK-enforced ones still bypass
  * grammar-constrained decoding on a refusal. A pass the provider reports stopped at its
  * output-token limit is refused whatever its payload, and not asked again: a repaired cut-off
  * reply can be schema-valid with its tail dropped (a shorter findings list, a bare approval),
@@ -358,12 +358,12 @@ function acceptStructuredOutput(
 ):
   | { kind: 'valid'; payload: unknown; text: string }
   | ({ kind: 'miss' } & StructuredOutputMiss)
-  | RejectedTurn {
+  | FailedTurn {
   const log = { ...turnLog(pc), workflowRunId: pc.ctx.workflowRun.id };
   const payload = state.structuredOutput;
-  if (state.stopReason === 'max_tokens') {
+  if (stoppedAtOutputLimit(state.stopReason)) {
     getLog().warn({ ...log, hadPayload: payload !== undefined }, 'dag.structured_output_cut_off');
-    return rejectedTurn(
+    return failedTurn(
       'schema_unmet',
       `${turnSubject(pc)}: the provider stopped the reply at its output-token limit (stop reason max_tokens), so the reply is incomplete and its structured output was not accepted. Raise the model's output-token limit or narrow the task so the answer fits.`
     );
@@ -386,7 +386,7 @@ function acceptStructuredOutput(
       { ...log, compileMsg: schemaCompileError },
       'dag.structured_output_schema_uncompilable'
     );
-    return rejectedTurn(
+    return failedTurn(
       'config',
       `${turnSubject(pc)}: its output_format schema cannot be compiled (${schemaCompileError}), so its declared contract cannot be enforced. Fix the schema.`
     );
@@ -399,7 +399,7 @@ function acceptStructuredOutput(
   try {
     text = canonicalValueText(payload);
   } catch (serializeErr) {
-    return rejectedTurn(
+    return failedTurn(
       'output_contract',
       `${turnSubject(pc)}: failed to serialize structured_output to JSON: ${(serializeErr as Error).message}`
     );

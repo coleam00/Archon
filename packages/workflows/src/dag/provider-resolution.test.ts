@@ -93,7 +93,7 @@ describe('executor capability ownership', () => {
         kind: 'agent',
         source: { kind: 'inline', prompt: 'work' },
         output_format,
-        retry: { max_attempts: 0 },
+        retry: { max_attempts: 1, on_error: 'transient' },
       };
       await executeDagWorkflow(
         dagOptions({

@@ -657,7 +657,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
                   properties: { verdict: { type: 'string', enum: ['review', 'skip'] } },
                   required: ['verdict'],
                 },
-                retry: { max_attempts: 0 },
+                retry: { max_attempts: 1, on_error: 'transient' },
               },
               {
                 id: 'review',

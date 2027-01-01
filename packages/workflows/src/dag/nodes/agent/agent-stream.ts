@@ -66,6 +66,8 @@ export interface AgentPassContext {
   /** When run activity was last written, for throttling. */
   activity: { at: number };
   nodeStartTime: number;
+  /** An earlier attempt of this step missed its output format; a failure for the same reason says so. */
+  earlierMiss: boolean | undefined;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
   /** The attempt's messages to a stalled session; each pass opens its own channel. */

@@ -143,7 +143,7 @@ nodes:
 
 `provider` and `model` on the loop are the defaults for the agents inside. Everything else about an agent's turn belongs on the node: its tools, `mcp`, `skills`, `hooks`, `output_format`, `maxBudgetUsd` and so on. `idle_timeout`, `allowed_tools`, `denied_tools`, `pi` and `retry` on a loop do not load. The other agent fields do nothing there, with a warning.
 
-A failed node is [retried](/guides/failure-and-resume/#which-failures-are-retried) as outside a loop, and a retry does not use up a round. The loop has no cost cap of its own: `max_iterations` is the limit, and `maxBudgetUsd` on a node counts per round.
+A failed node is [retried](/guides/failure-and-resume/#which-failures-are-retried) as outside a loop, also once when its output does not fit `output_format`, and a retry does not use up a round. The loop has no cost cap of its own: `max_iterations` is the limit, and `maxBudgetUsd` on a node counts per round.
 
 A loop can hold an `include:` or another loop, but not a `workflow:` node.
 

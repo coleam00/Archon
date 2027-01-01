@@ -18,6 +18,7 @@ import {
 } from '../run-budget';
 import { persistNodeEvent } from '../node-event-write';
 import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
+import { stoppedAtOutputLimit } from './ai-turn';
 import { type AttemptCheckout, recoverySummary } from './attempt-checkout';
 import type { RunLayersContext } from './run-context';
 import {
@@ -33,15 +34,16 @@ export const DEFAULT_NODE_MAX_RETRIES = 2;
 
 export const DEFAULT_NODE_RETRY_DELAY_MS = 3000;
 
-/** Which failures a node's retry policy re-runs; `transient` when `retry.on_error` is absent. */
+/** Which failures a node's `retry.on_error` re-runs. Absent means the default of {@link onErrorSelects}. */
 export type RetryOnError = NonNullable<StepRetryConfig['on_error']>;
 
 /**
  * Whether a node's `on_error` selects this retry class. `on_error` is a ladder: `transient` selects the transient, rate-limit and capacity classes;
  * `schema_unmet` adds a final output that did not meet its schema; `all` adds `unknown`.
- * `fatal` is never selected.
+ * `fatal` is never selected. Without `on_error` the classes are those of `schema_unmet`, but
+ * that class gets only the one fresh attempt {@link retryPolicy} counts by itself.
  */
-function onErrorSelects(retryClass: RetryClass, onError: RetryOnError): boolean {
+function onErrorSelects(retryClass: RetryClass, onError: RetryOnError | undefined): boolean {
   switch (retryClass) {
     case 'fatal':
       return false;
@@ -59,22 +61,18 @@ function onErrorSelects(retryClass: RetryClass, onError: RetryOnError): boolean 
 /**
  * Get effective retry config for a DAG node.
  */
-export function getEffectiveNodeRetryConfig(node: DagNode): {
-  maxRetries: number;
-  delayMs: number;
-  onError: RetryOnError;
-} {
+export function getEffectiveNodeRetryConfig(node: DagNode): RetryConfig {
   if ('retry' in node && node.retry) {
     return {
       maxRetries: node.retry.max_attempts,
       delayMs: node.retry.delay_ms ?? DEFAULT_NODE_RETRY_DELAY_MS,
-      onError: node.retry.on_error ?? 'transient',
+      onError: node.retry.on_error,
     };
   }
   return {
     maxRetries: DEFAULT_NODE_MAX_RETRIES,
     delayMs: DEFAULT_NODE_RETRY_DELAY_MS,
-    onError: 'transient',
+    onError: undefined,
   };
 }
 
@@ -83,23 +81,22 @@ export function getEffectiveNodeRetryConfig(node: DagNode): {
  *
  * Same field mapping as {@link getEffectiveNodeRetryConfig}, but deterministic
  * nodes get NO default: an absent `retry:` block returns `undefined` (single
- * attempt) rather than the AI-node default of {@link DEFAULT_NODE_MAX_RETRIES}
- * transient retries. Retry is strictly opt-in so side-effectful scripts (deploys,
- * `gh` mutations, external CLIs) are never silently re-run on a transient-looking
- * failure. Delegates so the two configs can't derive the retry block differently.
+ * attempt) rather than the AI-node default. Retry is strictly opt-in so side-effectful
+ * scripts (deploys, `gh` mutations, external CLIs) are never silently re-run on a
+ * transient-looking failure. Delegates so the two configs can't derive the retry block differently.
  */
-export function getExplicitNodeRetryConfig(
-  node: DagNode
-): ReturnType<typeof getEffectiveNodeRetryConfig> | undefined {
+export function getExplicitNodeRetryConfig(node: DagNode): RetryConfig | undefined {
   return 'retry' in node && node.retry ? getEffectiveNodeRetryConfig(node) : undefined;
 }
 
-/** What the retry loop reads from a failed attempt: its kind, its message and its opt-out. */
+/** What the retry loop reads from a failed attempt. */
 export interface RetryableFailure {
   failureKind?: NodeFailureKind;
   error: string;
   /** The producer diagnosed its own output as deterministically wrong (#2453): no class re-runs it. */
   retryable?: false;
+  /** Why the provider says the attempt's last reply stopped, when it says so. */
+  stopReason?: string;
 }
 
 /**
@@ -112,7 +109,7 @@ export interface RetryableFailure {
  */
 function retryableFailureClass(
   failure: RetryableFailure,
-  onError: RetryOnError
+  onError: RetryOnError | undefined
 ): RetryClass | undefined {
   if (failure.retryable === false) return undefined;
   const retryClass = retryClassOf(failure.failureKind);
@@ -177,6 +174,8 @@ interface RetriedFailure {
   effectiveMaxRetries: number;
   delayMs: number;
   error: string;
+  /** The attempt ended its turn and only its answer did not fit its format; not a reply cut off at the output limit. */
+  missedFormat: boolean;
 }
 
 /**
@@ -188,11 +187,55 @@ export type BeforeRetry = (failed: RetriedFailure) => Promise<string | undefined
 export interface RetryConfig {
   maxRetries: number;
   delayMs: number;
-  onError: RetryOnError;
+  onError: RetryOnError | undefined;
 }
 
 /** How a retried run of attempts ended: an attempt's result, or a run that stopped between attempts. */
 export type RetriedAttempts<R> = { kind: 'done'; result: R } | { kind: 'stopped'; status: string };
+
+/**
+ * The retry policy over one step's failures, asked once per failed attempt: the retry it leads
+ * to, or `undefined` when the failure ends the step.
+ *
+ * Without `on_error`, an answer that missed its format gets one fresh attempt. It is counted
+ * apart from `maxRetries`, so neither it nor the other retries use each other up.
+ */
+function retryPolicy({
+  maxRetries,
+  delayMs,
+  onError,
+}: RetryConfig): (failure: RetryableFailure) => RetriedFailure | undefined {
+  // Once a rate-limited failure is seen, the budget widens to RATE_LIMIT_MAX_RETRIES
+  // for the rest of the loop (#2706): load-shedding windows are minutes-scale, so the
+  // node's own short maxRetries would exhaust before the provider recovers.
+  let sawRateLimit = false;
+  /** Retries counted against `maxRetries`. */
+  let counted = 0;
+  let freshAttempts = 0;
+  return failure => {
+    const retryClass = retryableFailureClass(failure, onError);
+    if (retryClass === undefined) return undefined;
+    const missedFormat = retryClass === 'schema_unmet' && !stoppedAtOutputLimit(failure.stopReason);
+    const retry = counted + freshAttempts;
+    const retried = {
+      retryClass,
+      retry,
+      delayMs: getRetryDelayMs(retryClass, counted, delayMs),
+      error: failure.error,
+      missedFormat,
+    };
+    if (retryClass === 'schema_unmet' && onError === undefined) {
+      if (!missedFormat || freshAttempts > 0) return undefined;
+      freshAttempts = 1;
+      return { ...retried, effectiveMaxRetries: retry + 1 };
+    }
+    sawRateLimit ||= retryClass === 'rate_limited';
+    const limit = effectiveRetryMaxRetries(maxRetries, retryClass, sawRateLimit);
+    if (counted >= limit) return undefined;
+    counted++;
+    return { ...retried, effectiveMaxRetries: limit + freshAttempts };
+  };
+}
 
 /**
  * Run attempts with the shared retry loop: which failures are retried, how often, the
@@ -204,31 +247,13 @@ export async function runAttemptsWithRetry<R>(
   attempt: { run: () => Promise<R>; failure: (result: R) => RetryableFailure | undefined },
   beforeRetry: BeforeRetry
 ): Promise<RetriedAttempts<R>> {
-  // Once a rate-limited failure is seen, the budget widens to RATE_LIMIT_MAX_RETRIES
-  // for the rest of the loop (#2706): load-shedding windows are minutes-scale, so the
-  // node's own short maxRetries would exhaust before the provider recovers.
-  let sawRateLimit = false;
-  for (let retry = 0; ; retry++) {
+  const nextRetry = retryPolicy(retryConfig);
+  while (true) {
     const result = await attempt.run();
     const failure = attempt.failure(result);
-    if (failure === undefined) return { kind: 'done', result };
-
-    const retryClass = retryableFailureClass(failure, retryConfig.onError);
-    if (retryClass === 'rate_limited') sawRateLimit = true;
-    const effectiveMaxRetries = effectiveRetryMaxRetries(
-      retryConfig.maxRetries,
-      retryClass,
-      sawRateLimit
-    );
-    if (retryClass === undefined || retry >= effectiveMaxRetries) return { kind: 'done', result };
-
-    const status = await beforeRetry({
-      retryClass,
-      retry,
-      effectiveMaxRetries,
-      delayMs: getRetryDelayMs(retryClass, retry, retryConfig.delayMs),
-      error: failure.error,
-    });
+    const retried = failure && nextRetry(failure);
+    if (retried === undefined) return { kind: 'done', result };
+    const status = await beforeRetry(retried);
     if (status !== undefined) return { kind: 'stopped', status };
   }
 }
@@ -257,7 +282,7 @@ async function scheduleRetry(
     iteration,
     checkout,
   }: RetryTarget,
-  { retryClass, retry, effectiveMaxRetries, delayMs, error }: RetriedFailure
+  { retryClass, retry, effectiveMaxRetries, delayMs, error, missedFormat }: RetriedFailure
 ): Promise<void> {
   getLog().warn(
     {
@@ -274,7 +299,7 @@ async function scheduleRetry(
 
   // Before the message and the event, so that they name what happened to the attempt's work,
   // and before the wait, which an operator may end.
-  const recovery = await checkout?.recover();
+  const recovery = await checkout?.recover({ missedFormat });
   const summary = recovery && recoverySummary(recovery);
   const errorKind =
     retryClass === 'overloaded'
@@ -339,7 +364,11 @@ export async function runNodeRetryLoop(
         usage = accumulateAttemptUsage(usage, output, node.id);
         return output;
       },
-      failure: output => (output.state === 'failed' ? output : undefined),
+      failure: output => {
+        if (output.state !== 'failed') return undefined;
+        const stop = output.execution?.spend.stopReason;
+        return stop?.source === 'provider' ? { ...output, stopReason: stop.value } : output;
+      },
     },
     beforeRetry
   );
@@ -387,7 +416,7 @@ function accumulateAttemptUsage(
  * Run a deterministic (bash/script) node with opt-in retry.
  *
  * Deterministic nodes get exactly one attempt unless they declare an explicit
- * `retry:` block. When they do, transient/all failures are retried via the shared
+ * `retry:` block. When they do, the failures it selects are retried via the shared
  * {@link runNodeRetryLoop} (same exponential-backoff + FATAL-never-retried
  * semantics as AI nodes). The single-attempt default is preserved so scripts with
  * side effects aren't silently re-executed (#2088).

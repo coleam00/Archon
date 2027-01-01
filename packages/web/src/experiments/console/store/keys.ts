@@ -19,6 +19,8 @@ const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
+  /** A project's merged config; under `project`, so whatever refetches the project refetches it too. */
+  projectConfig: (id: string): string => `project:${id}:config`,
   /**
    * Everything read from the installed workflow packs, to read it all again when a pack
    * changes: a key for such a read goes under this prefix.

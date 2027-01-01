@@ -1691,6 +1691,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     kind: 'agent',
     source: { kind: 'inline', prompt: 'decide' },
     output_format: asksSchema,
+    retry: { max_attempts: 1, on_error: 'transient' },
   };
   const anAsk = {
     question: 'Keep the flag?',

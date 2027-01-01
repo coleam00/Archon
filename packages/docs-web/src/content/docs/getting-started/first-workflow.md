@@ -145,7 +145,7 @@ nodes:
       test_output: $test.output.output
 ```
 
-- **`plan`** is an agent node. `$ARGUMENTS` is the brief you pass to the run. `output_format` makes the agent return JSON that matches the schema; the node fails if it returns anything else.
+- **`plan`** is an agent node. `$ARGUMENTS` is the brief you pass to the run. `output_format` makes the agent return JSON that matches the schema; the node fails if it keeps returning anything else.
 - **`approve-plan`** pauses the run until someone answers. `form: approval` means the answer is `approve` or `reject`, plus optional text. A paused run holds no process, so you can answer days later.
 - **`stop`** cancels the run when you reject. A rejection is an answer, not a cancellation, so the workflow says what happens next.
 - **`implement`** runs only after an approval. `$approve-plan.output.text` passes on your notes.
