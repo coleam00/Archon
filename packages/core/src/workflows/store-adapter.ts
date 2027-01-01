@@ -658,6 +658,10 @@ export function completedRunWorktreeDeps(
       const { cleanup, store, readers } = await load();
       await cleanup.releaseCompletedRunWorktree(run, store, readers);
     },
+    assessChildren: async (parent, children) => {
+      const { cleanup, store, readers } = await load();
+      return cleanup.assessChildWorktrees(parent, children, store, readers);
+    },
   };
 }
 
