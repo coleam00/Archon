@@ -205,6 +205,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     holds: [hold],
     startedRuns: [],
     refusedStarts: [],
+    retryingStarts: [],
   });
   expect(dispatched).toEqual([]);
 
@@ -223,6 +224,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     waitingHosts: ['host', 'other-host'],
     drainedHosts: ['host'],
     refusedStarts: [],
+    retryingStarts: [],
     failures: [],
     undrainedHosts: ['other-host'],
   });
@@ -479,7 +481,12 @@ test('an item hold set while a start is prepared refuses it at admission, under 
             throw new Error('not read');
           },
         },
-        drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+        drainQueuedStarts: async () => ({
+          hostIds: [],
+          refusedStarts: [],
+          retryingStarts: [],
+          failures: [],
+        }),
       };
       const set = await invokeOperation(
         holdOperationEntries.holdSet,

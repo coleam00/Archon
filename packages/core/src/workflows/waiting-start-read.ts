@@ -10,6 +10,7 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { listedProjectSchema, type ListedProject } from '@archon/workflows/run-fields';
 import { holdSchema, type Hold } from '@archon/workflows/schemas/hold';
+import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import {
   resourceSlotInspectionSchema,
   type ResourceSlotInspection,
@@ -111,6 +112,8 @@ export const waitingStartSchema = z
       preparing: z.boolean(),
       /** The fault that stopped its last preparation. */
       problem: z.string().nullable(),
+      /** When it is prepared again after that fault; null when no time is set. */
+      retry: preparationRetrySchema.nullable(),
       /** The holds that keep it from being prepared; empty once a process prepares it. */
       holds: z.array(holdSchema),
     }),
@@ -189,7 +192,7 @@ export function waitingStartDocument<Id extends string | null>(
   project: ListedProject | null
 ): DocumentOf<'queued'> | (Omit<DocumentOf<'pending'>, 'id'> & { id: Id }) {
   if (start.kind === 'pending') {
-    const { receiptId, bindingId, preparing, problem } = start.start;
+    const { receiptId, bindingId, preparing, problem, retry } = start.start;
     return {
       kind: 'start',
       id: start.startId,
@@ -202,6 +205,7 @@ export function waitingStartDocument<Id extends string | null>(
       bindingId,
       preparing,
       problem,
+      retry,
       holds: [...start.holds],
     };
   }

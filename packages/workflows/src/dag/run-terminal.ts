@@ -34,6 +34,7 @@ import {
 } from '../schemas/resource-start';
 import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
+import type { WaitLimitRecord } from '../schemas/wait-limit';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
 import { assessChildWorktrees, noteKeptWorktree, settleWorktree } from './worktree-retention';
@@ -42,7 +43,7 @@ import { inspectStartCommand, retryLine, startSubject } from '../start-commands'
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
-import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
+import { forwardedFailure, isProviderLimit, rootFailures } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -646,9 +647,7 @@ async function completeRun(
  */
 async function usageLimitWait(
   ctx: RunTerminalContext
-): Promise<
-  { wait: WorkflowUsageLimitWaitContext; cause: ProviderLimitFailure['class'] } | undefined
-> {
+): Promise<{ wait: WorkflowUsageLimitWaitContext; limit: WaitLimitRecord } | undefined> {
   const { deps, workflowRun, config, execContext } = ctx;
   const skip = async (
     nodeId: string,
@@ -663,16 +662,16 @@ async function usageLimitWait(
     return undefined;
   };
   const now = Date.now();
-  let latest:
-    | { nodeId: string; resumeAt: number; cause: ProviderLimitFailure['class'] }
-    | undefined;
+  let latest: { nodeId: string; resumeAt: number; limit: WaitLimitRecord } | undefined;
   for (const { nodeId, output } of rootFailures(ctx.workflow.nodes, ctx.nodeOutputs)) {
     const failure = output.providerFailure;
     if (!isProviderLimit(failure)) return undefined;
     const resumeAt = ctx.providerLimitDeadline(failure, now);
     if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
-    if (latest === undefined || resumeAt > latest.resumeAt)
-      latest = { nodeId, resumeAt, cause: failure.class };
+    if (latest === undefined || resumeAt > latest.resumeAt) {
+      const provider = forwardedFailure(output).failureProvider;
+      latest = { nodeId, resumeAt, limit: { provider, limit_class: failure.class } };
+    }
   }
   if (latest === undefined) return undefined;
   if (config.workflows?.autoResumeOnQuotaReset === false) return skip(latest.nodeId, 'disabled');
@@ -687,20 +686,21 @@ async function usageLimitWait(
       waitingSince: new Date(now).toISOString(),
       resumeAt: new Date(latest.resumeAt).toISOString(),
     },
-    cause: latest.cause,
+    limit: latest.limit,
   };
 }
 
 /** Pause the run on a provider-limit wait. False when the pass must fail instead. */
 async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
   const { deps, workflowRun, workflow, platform, conversationId } = ctx;
-  const limit = await usageLimitWait(ctx);
-  if (limit === undefined) return false;
-  const { wait, cause } = limit;
+  const limited = await usageLimitWait(ctx);
+  if (limited === undefined) return false;
+  const { wait, limit } = limited;
   try {
     await deps.store.pauseWorkflowRunForWait(workflowRun.id, wait, {
       kind: 'started',
       stepName: wait.nodeId,
+      limit,
     });
   } catch (pauseError) {
     // A run cancelled or paused meanwhile keeps that status, exactly as the failure
@@ -711,13 +711,13 @@ async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
     return true;
   }
   getLog().info(
-    { workflowRunId: workflowRun.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt, cause },
+    { workflowRunId: workflowRun.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt, ...limit },
     'dag.usage_limit_wait_started'
   );
   await safeSendMessage(
     platform,
     conversationId,
-    cause === 'rate_limited'
+    limit.limit_class === 'rate_limited'
       ? `⏸️ Workflow '${workflow.name}' hit a provider rate limit at node '${wait.nodeId}' ` +
           `and ran out of retries. It tries again at ${wait.resumeAt}; resume it to try ` +
           'sooner, or abandon it to stop it.'

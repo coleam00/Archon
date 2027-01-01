@@ -23,6 +23,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
       stillHeld: [],
       waitingHosts: ['ran', 'failed', 'other'],
       drainedHosts: ['ran'],
+      retryingStarts: [],
       refusedStarts: [
         {
           startId: 'start-1',
@@ -71,6 +72,7 @@ test("a withdrawal whose drain could not run says so, and does not call its wait
       waitingHosts: ['own'],
       drainedHosts: [],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [{ notRun: true, error: 'the settings conflict.' }],
       undrainedHosts: ['own'],
     },
@@ -105,6 +107,7 @@ test('removing an allow whose drain could not run says the allow is removed, not
       waitingHosts: [],
       drainedHosts: [],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [{ notRun: true, error: 'the settings conflict.' }],
       undrainedHosts: [],
     },

@@ -93,6 +93,7 @@ export {
 } from './workflow-source/manifest';
 export {
   AmbiguousSourcePackError,
+  InvalidSourcePackError,
   explicitSourceRoots,
   loadablePackFolder,
   sourcePackFolder,

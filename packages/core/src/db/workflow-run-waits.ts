@@ -98,7 +98,7 @@ export async function pauseWorkflowRunForWait(
         throw new WorkflowRunPauseConflictError(id);
       }
       if (pause.kind === 'started') {
-        await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
+        await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause));
         if (pause.nodeEvent) await insertWorkflowEvent(query, pause.nodeEvent);
       } else {
         await insertWorkflowEvent(query, waitContinuedEvent(id, parsedWaitContext));

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
+import { providerLimitClassSchema, type WaitLimitRecord } from './schemas/wait-limit';
 import type {
   ExecutionBinding,
   ExecutionOutput,
@@ -41,12 +42,12 @@ export function rateLimitResumeAt(failure: ProviderFailure, now: number): number
 }
 
 /** A provider failure the provider-limit wait can pause a run on: a rate or usage limit. */
-export type ProviderLimitFailure = ProviderFailure & { class: 'rate_limited' | 'quota_exhausted' };
+export type ProviderLimitFailure = ProviderFailure & { class: WaitLimitRecord['limit_class'] };
 
 export function isProviderLimit(
   failure: ProviderFailure | undefined
 ): failure is ProviderLimitFailure {
-  return failure?.class === 'rate_limited' || failure?.class === 'quota_exhausted';
+  return providerLimitClassSchema.safeParse(failure?.class).success;
 }
 
 /**

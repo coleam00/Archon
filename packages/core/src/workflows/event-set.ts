@@ -82,7 +82,8 @@ export interface EventSet {
 
 /**
  * What a process loads the set for: `server` takes deliveries, so it needs every source with
- * its receiving secret; `wake` runs only the sources that observe; `read` runs nothing, and
+ * its receiving secret; `wake` runs only the sources that observe, and needs their secrets when
+ * it has a webhook address (`rings`); `read` runs nothing, and
  * says what each source is. All three load every source, so they judge a file the same way: a
  * wake that skipped one by its `observe` would miss that taking it out is the fault.
  */
@@ -148,8 +149,10 @@ export function createEventSet(options: {
   host: EventSetHost;
   bundled: BundledSourcePlugins;
   directory?: string;
+  /** Set for a wake whose webhook address takes deliveries for the sources that observe. */
+  rings?: boolean;
 }): EventSet {
-  const { host, bundled } = options;
+  const { host, bundled, rings = false } = options;
   const goodSources = new Map<string, EventSourceEntry>();
   const goodBindings = new Map<string, EventBindingEntry>();
   let current: EventSetSnapshot = { sources: [], files: [], faults: [] };
@@ -170,7 +173,10 @@ export function createEventSet(options: {
           binding,
           ...(settings && { settings }),
         })),
-        { bundled, observingOnly: host !== 'server' }
+        {
+          bundled,
+          observingOnly: host !== 'server' && !(rings && source.entry.observe !== undefined),
+        }
       ));
     return {
       ...loaded,
