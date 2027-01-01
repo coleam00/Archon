@@ -4,7 +4,7 @@ import { operationTextStore } from '../test-support/operation-text-store';
 
 const store = operationTextStore();
 
-test('a restore names each live run, who set the hold and where the replaced files are', async () => {
+test('a restore names each live run, how to see the paused ones, who set the hold and where the replaced files are', async () => {
   const text = await HOME_OPERATION_TEXT.backupRestore.text(
     {
       backup: '/backups/one',
@@ -16,13 +16,16 @@ test('a restore names each live run, who set the hold and where the replaced fil
       replaced: '/home/new/restores/now/replaced',
       restoredStore: {
         hold: { setBy: 'alice', setAt: '2026-12-28T21:00:00.000Z' },
-        runs: { live: ['run-a', 'run-b'], paused: 0 },
+        runs: { live: ['run-a', 'run-b'], paused: 3 },
       },
     },
     store
   );
   expect(text).toContain('archon workflow abandon --run run-a');
   expect(text).toContain('archon workflow abandon --run run-b');
+  // The result does not say why a run is paused, so the text claims no cause and names how to see them.
+  expect(text).toContain('3 paused');
+  expect(text).toContain('archon workflow status --all');
   expect(text).toContain('alice');
   expect(text).toContain('archon hold withdraw --install');
   expect(text).toContain('/home/new/restores/now/replaced');

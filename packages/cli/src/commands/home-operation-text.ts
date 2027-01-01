@@ -78,7 +78,9 @@ function restoredStoreLines({ hold, runs }: RestoreHomeResult['restoredStore']):
         ]),
     ...(runs.paused === 0
       ? []
-      : [`${String(runs.paused)} paused run(s) wait for an answer, as when the backup was taken.`]),
+      : [
+          `${String(runs.paused)} paused run(s) stay paused, as when the backup was taken. See them with: archon workflow status --all`,
+        ]),
     ...(hold === null
       ? []
       : [
