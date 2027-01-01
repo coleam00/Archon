@@ -250,7 +250,6 @@ export let spyRemoveWorktree: ReturnType<typeof spyOn>;
 export let spyGetWorktreeBase: ReturnType<typeof spyOn>;
 export let spyGetCanonicalRepoPath: ReturnType<typeof spyOn>;
 export let spyIsWorktreePath: ReturnType<typeof spyOn>;
-export let spyFindWorktreeByBranch: ReturnType<typeof spyOn>;
 export let spyMkdirAsync: ReturnType<typeof spyOn>;
 
 // Spies for fs and fs/promises (avoid global mock.module pollution)
@@ -480,6 +479,7 @@ mock.module('../../services/cleanup/run-worktree', () => ({
   readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
+  assessChildWorktrees: mock(),
 }));
 mock.module('../../services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,
@@ -564,7 +564,6 @@ export function setupSpies(): void {
     Promise.resolve(gitUtils.toRepoPath(path))
   );
   spyIsWorktreePath = spyOn(gitUtils, 'isWorktreePath').mockResolvedValue(false);
-  spyFindWorktreeByBranch = spyOn(gitUtils, 'findWorktreeByBranch').mockResolvedValue(null);
   spyMkdirAsync = spyOn(gitUtils, 'mkdirAsync').mockResolvedValue();
 
   // The fixtures' project directories are not on disk.
@@ -587,7 +586,6 @@ export function restoreSpies(): void {
   spyGetWorktreeBase?.mockRestore();
   spyGetCanonicalRepoPath?.mockRestore();
   spyIsWorktreePath?.mockRestore();
-  spyFindWorktreeByBranch?.mockRestore();
   spyMkdirAsync?.mockRestore();
   spyExistsSync?.mockRestore();
   spyFsAccess?.mockRestore();

@@ -64,6 +64,7 @@ export {
   type WorkflowSourceRoots,
 } from './workflow-source/roots';
 export {
+  capturedPackRecord,
   installedPackKey,
   installedWorkflowName,
   isPublishedAs,
