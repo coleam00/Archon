@@ -9,7 +9,13 @@ import { templateToken, type TemplateToken } from '../output-ref';
 import type { NodeOutput } from '../schemas';
 import type { NodeOutcome } from '../schemas/node-outcomes';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
-import { DRY_RUN_ID, simulatedNodePath, type DryRunContext } from './context';
+import {
+  DRY_RUN_ID,
+  simulatedNodePath,
+  type DryRunContext,
+  type OutcomeList,
+  type RecordedOutcome,
+} from './context';
 
 /**
  * Why node `nodeId` gets no listings, or undefined when it gets them. Executed code never reads
@@ -77,16 +83,29 @@ export async function writeDryRunInvocationListings(
  */
 function dryRunNodeOutcomes(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
   const nodes = new Map<string, NodeOutcome>();
+  // From the root list, so a step also sees what its running peers have recorded so far. An
+  // entry keeps the place its key was first given, which a reserved place decides.
+  const recorded = new Map<string, NodeOutcome | undefined>();
+  for (const { key, outcome } of recordedOutcomes(ctx.nodeOutcomes.recorded)) {
+    recorded.set(key, outcome);
+  }
   for (const { id } of ctx.workflow.nodes) {
     nodes.set(nodeInvocationKey(id, []), { node_id: id, state: 'pending' });
   }
-  for (const [key, outcome] of ctx.nodeOutcomes.byInvocation) {
+  for (const [key, outcome] of recorded) {
     if (outcome !== undefined) nodes.set(key, outcome);
   }
   for (const running of runningInvocations(ctx, nodeId)) {
     nodes.set(nodeInvocationKey(running.node_id, running.loop_group_path ?? []), running);
   }
   return [...nodes.values()];
+}
+
+function* recordedOutcomes(list: OutcomeList): Generator<RecordedOutcome> {
+  for (const item of list) {
+    if (Array.isArray(item)) yield* recordedOutcomes(item);
+    else yield item;
+  }
 }
 
 /** The loop groups around node `nodeId`, outermost first, then the node itself. */
