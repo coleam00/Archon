@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
+import { MAX_FILE_BYTES } from '../primitives/file';
 
 const { dom, mount } = await installDom();
 const originalResizeObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
@@ -18,6 +19,8 @@ const { ChatComposer } = await import('./ChatComposer');
 
 const png = new File(['png'], 'shot.png', { type: 'image/png' });
 const zip = new File(['zip'], 'bundle.zip', { type: 'application/zip' });
+const big = new File(['a'], 'big.txt', { type: 'text/plain' });
+Object.defineProperty(big, 'size', { value: MAX_FILE_BYTES + 1 });
 
 let container: HTMLElement;
 let unmount: () => Promise<void>;
@@ -39,6 +42,16 @@ async function fire(type: 'drop' | 'paste', files: File[], types = ['Files']): P
   return event.defaultPrevented;
 }
 
+/** Chooses files the way the paperclip's file dialog does. */
+async function pick(files: File[]): Promise<void> {
+  const input = container.querySelector('input[type="file"]');
+  if (input === null) throw new Error('No file input');
+  Object.defineProperty(input, 'files', { configurable: true, value: files });
+  await act(async () => {
+    input.dispatchEvent(new dom.Event('change', { bubbles: true }) as unknown as Event);
+  });
+}
+
 const pending = (): (string | null)[] =>
   [...container.querySelectorAll('[aria-label^="Remove "]')].map(b => b.getAttribute('aria-label'));
 
@@ -46,6 +59,22 @@ test('dropped files attach, and one the paperclip would skip is named as skipped
   expect(await fire('drop', [png, zip])).toBe(true);
   expect(pending()).toEqual(['Remove shot.png']);
   expect(container.textContent).toContain('bundle.zip');
+});
+
+test.each([
+  ['unsupported', zip],
+  ['oversized', big],
+])('an %s file dropped alone is skipped with the message picking it gives', async (_, file) => {
+  await fire('drop', [file]);
+  const dropped = container.textContent;
+  expect(dropped).toContain(file.name);
+  expect(pending()).toEqual([]);
+
+  await unmount();
+  await open(false);
+  await pick([file]);
+  expect(container.textContent).toBe(dropped);
+  expect(pending()).toEqual([]);
 });
 
 test('a pasted image attaches', async () => {
