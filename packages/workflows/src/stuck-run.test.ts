@@ -34,6 +34,7 @@ const REASONS: Record<
   source_release_not_continued: { moves: [RESUME_ON_ITS_MACHINE, ABANDON], metadata: CONTAINER },
   child_run_missing: { moves: [RESUME, ABANDON] },
   child_chain_too_deep: { moves: [RESUME, ABANDON] },
+  checkout_unlinked: { moves: [RESUME, ABANDON] },
   requirement_unmet: {
     moves: [RESUME, ABANDON],
     cause:

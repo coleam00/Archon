@@ -16,6 +16,7 @@ import {
   type ResumeRefusedState,
 } from '@archon/workflows/store';
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
+import { ResumeCheckoutUnlinkedError } from '../../workflows/run-worktree';
 
 /**
  * Why a resume did not continue the run, as the engine decides it. An operator reads it through
@@ -47,6 +48,9 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   run on a pull request's head, which no restart from its record reads.
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
+ * `checkout_unlinked`: git does not link the run's worktree to the project's repository, because
+ *   the project's folder moved, the link broke, or the project names another clone. It clears
+ *   once an operator repairs that.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
  *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
@@ -81,6 +85,7 @@ export type ResumeRefusal =
   | { kind: 'run_files_retired'; message: string }
   | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand?: string }
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand?: string }
+  | { kind: 'checkout_unlinked'; message: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
   | { kind: 'source_unavailable'; message: string; restartCommand?: string }
   | {
@@ -115,7 +120,9 @@ export class ResumeRefusedError extends Error {
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
-export function resumeRefusalOf(error: ResumeCheckoutReleasedError): ResumeRefusal;
+export function resumeRefusalOf(
+  error: ResumeCheckoutReleasedError | ResumeCheckoutUnlinkedError
+): ResumeRefusal;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof ResumeRefusedError) return error.refusal;
@@ -170,6 +177,8 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       message: error.message,
       restartCommand: error.restartCommand,
     };
+  if (error instanceof ResumeCheckoutUnlinkedError)
+    return { kind: 'checkout_unlinked', message: error.message };
   if (error instanceof ResumeRequirementUnmetError)
     return {
       kind: 'requirement_unmet',

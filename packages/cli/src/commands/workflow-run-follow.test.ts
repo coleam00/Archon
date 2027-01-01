@@ -1121,7 +1121,10 @@ test('a run refused for a missing connection ends the follow with the reason, an
     ...waiting,
     metadata: {
       ...waiting.metadata,
-      continuation_refused: continuationRefusal(waiting.metadata, { message: 'connect first' }),
+      continuation_refused: continuationRefusal(waiting.metadata, {
+        kind: 'requirement_unmet',
+        message: 'connect first',
+      }),
     },
   };
   const { code, lines } = await onPollClock(() =>

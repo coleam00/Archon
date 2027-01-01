@@ -588,7 +588,7 @@ test('an accepted or refused resume leaves the record of the run worktree as it 
   rmSync(link);
   const broken = await resumeForeground(fixture, before.runId);
   expect(broken.status).toBe(1);
-  expect(broken.output).toContain('Cannot verify worktree ownership');
+  expect(broken.output).toContain('git worktree repair');
   expect(readRecords()).toEqual(created);
   expect(readRunRow(fixture, before.runId)).toEqual(failedAgain);
   writeFileSync(link, linkContent);

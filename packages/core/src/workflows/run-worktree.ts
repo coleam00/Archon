@@ -1,15 +1,38 @@
-import { toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git';
+import { GitFailure, toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
+import { shellWord } from '@archon/paths/shell-word';
 import { missingResumeCheckout } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 
+type RunProject = Pick<Codebase, 'id' | 'default_cwd'>;
+
+/**
+ * A resume refused a run because git does not link its worktree to the project's repository.
+ * Nothing was written. The link can be repaired, so the message says how; git's own text is its
+ * evidence. It names no resume or abandon command: each surface offers those beside it.
+ */
+export class ResumeCheckoutUnlinkedError extends Error {
+  constructor(run: WorkflowRun, worktree: string, project: RunProject, failure: GitFailure) {
+    const repair =
+      failure.kind === 'different_clone'
+        ? `Point the project back at the clone that owns the worktree with \`archon project move --project ${project.id} --path <that clone>\``
+        : `If the project's folder moved, run \`git worktree repair ${shellWord(worktree)}\` in its new folder`;
+    super(
+      `Run ${run.id} cannot resume: git does not link its worktree at ${worktree} to the project's repository at ${project.default_cwd}. It stays ${run.status}. ` +
+        `${repair}, then resume the run, or abandon it. Git reported: ${failure.message}`,
+      { cause: failure }
+    );
+    this.name = 'ResumeCheckoutUnlinkedError';
+  }
+}
+
 /**
  * The active environment record of the checkout `run` resumes in, if it has one. Throws
- * `GitFailure` when that checkout is a worktree which git no longer ties to the project's
- * repository, as after the project's folder moved: nodes would run where git commands fail,
- * or in another clone's worktree.
+ * `ResumeCheckoutUnlinkedError` when that checkout is a worktree which git does not link to the
+ * project's repository, as after the project's folder moved: nodes would run where git commands
+ * fail, or in another clone's worktree.
  *
  * Reads only. A resumed run keeps its own worktree and adopts nothing, and the checkout lease
  * already orders a resume against a removal. A directory that is gone is left to the engine,
@@ -18,15 +41,18 @@ import type { WorkflowHost } from './host-store';
 export async function verifyRunWorktree(
   isolation: Pick<WorkflowHost['records']['isolation'], 'listByCodebase'>,
   run: WorkflowRun,
-  codebase: Pick<Codebase, 'id' | 'default_cwd'>
+  project: RunProject
 ): Promise<IsolationEnvironmentRow | undefined> {
   if (missingResumeCheckout(run)) return undefined;
-  const environments = await isolation.listByCodebase(codebase.id);
+  const environments = await isolation.listByCodebase(project.id);
   const environment = environments.find(env => env.working_path === run.working_path);
-  if (environment?.provider === 'worktree')
-    await verifyWorktreeOwnership(
-      toWorktreePath(environment.working_path),
-      toRepoPath(codebase.default_cwd)
-    );
+  if (environment?.provider !== 'worktree') return environment;
+  const worktree = toWorktreePath(environment.working_path);
+  try {
+    await verifyWorktreeOwnership(worktree, toRepoPath(project.default_cwd));
+  } catch (error) {
+    if (!(error instanceof GitFailure)) throw error;
+    throw new ResumeCheckoutUnlinkedError(run, worktree, project, error);
+  }
   return environment;
 }

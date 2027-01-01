@@ -16,7 +16,11 @@ import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { assertResumeCheckoutExists, WorkflowNotResumableError } from '@archon/workflows/store';
+import {
+  assertResumeCheckoutExists,
+  deadlineWaitCursor,
+  WorkflowNotResumableError,
+} from '@archon/workflows/store';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
 import { HeadlessPlatform } from './headless-platform';
 import type { WorkflowHost } from './host-store';
@@ -298,9 +302,9 @@ test('adoption refuses a checkout from a foreign clone without recording adoptio
 test.each([
   ['intact', 'engine'],
   ['directory missing', 'checkout_missing'],
-  ['link broken', 'Cannot verify worktree ownership'],
-  ['project folder moved', 'Cannot verify worktree ownership'],
-  ['project on another clone', 'belongs to a different clone'],
+  ['link broken', 'git worktree repair'],
+  ['project folder moved', 'git worktree repair'],
+  ['project on another clone', 'archon project move'],
 ] as const)(
   'a host resume checks the run worktree and leaves its record: %s',
   async (state, expected) => {
@@ -333,7 +337,16 @@ test.each([
       projectPath = join(root, 'other-clone');
       git('clone', '-q', repo, projectPath);
     }
-    const run = runIn(workingPath, 'failed');
+    // The moved project is a due wait, as a wake pass resumes it; the others are resumed by hand.
+    const due = state === 'project folder moved';
+    const wait = {
+      owner: 'node' as const,
+      kind: 'time' as const,
+      nodeId: 'delay',
+      waitingSince: '2026-08-24T10:00:00Z',
+      resumeAt: '2026-08-24T11:00:00Z',
+    };
+    const run = { ...runIn(workingPath, due ? 'paused' : 'failed'), metadata: due ? { wait } : {} };
     // Checks the directory as the engine does, then refuses in place of executing.
     const resume = mock<IWorkflowEngine['resume']>(async input => {
       assertResumeCheckoutExists(input.run);
@@ -358,7 +371,8 @@ test.each([
         },
       } as unknown as WorkflowHost,
       run.id,
-      async () => ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: run.id })
+      async () => ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: run.id }),
+      due ? deadlineWaitCursor(wait) : undefined
     );
     if (expected === 'engine' || expected === 'checkout_missing') {
       expect(resume).toHaveBeenCalledTimes(1);
@@ -368,7 +382,10 @@ test.each([
       });
     } else {
       expect(resume).not.toHaveBeenCalled();
-      expect(admission).toEqual({ kind: 'unavailable', reason: expect.stringContaining(expected) });
+      expect(admission).toMatchObject({
+        kind: 'refused',
+        refusal: { kind: 'checkout_unlinked', message: expect.stringContaining(expected) },
+      });
     }
     expect(await isolation.getById(envId)).toEqual(before);
   }

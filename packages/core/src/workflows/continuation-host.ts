@@ -1,4 +1,3 @@
-import { GitFailure } from '@archon/git';
 import type { WorkflowHost } from './host-store';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import { getArchonWorkspacesPath } from '@archon/paths';
@@ -11,11 +10,12 @@ import {
   type ContinuationContext,
   type ResolveProject,
 } from './continuation-resume';
-import { verifyRunWorktree } from './run-worktree';
+import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
+import { ResumeCheckoutUnlinkedError, verifyRunWorktree } from './run-worktree';
 
 /**
  * Resume a run with the host's records: its codebase and child-worktree isolation. A run whose
- * worktree does not belong to the project's repository is unavailable here.
+ * worktree git does not link to the project's repository is refused.
  */
 export async function resumeWorkflowContinuation(
   host: Pick<WorkflowHost, 'deps' | 'records' | 'engine'>,
@@ -33,8 +33,8 @@ export async function resumeWorkflowContinuation(
       try {
         await verifyRunWorktree(host.records.isolation, run, codebase);
       } catch (error) {
-        if (!(error instanceof GitFailure)) throw error;
-        return { kind: 'unavailable', reason: error.message };
+        if (!(error instanceof ResumeCheckoutUnlinkedError)) throw error;
+        return { kind: 'refused', refusal: resumeRefusalOf(error), error };
       }
     }
     const baseBranch = codebase?.default_branch?.trim() || undefined;

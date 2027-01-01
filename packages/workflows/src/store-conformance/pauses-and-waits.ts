@@ -556,7 +556,10 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
       const paused = await store.getWorkflowRun(run.id);
       const cursor = { kind: 'wait' as const, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
-      const refusal = continuationRefusal(paused?.metadata ?? {}, { message: 'not connected' });
+      const refusal = continuationRefusal(paused?.metadata ?? {}, {
+        kind: 'requirement_unmet',
+        message: 'not connected',
+      });
       const recorded = async () => {
         const row = await store.getWorkflowRun(run.id);
         return row === null ? undefined : row.metadata[CONTINUATION_REFUSED_METADATA_KEY];

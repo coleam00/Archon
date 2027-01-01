@@ -273,7 +273,10 @@ async function meetsRequirements(
     try {
       await deps.store.updateWorkflowRun(parent.id, {
         metadata: {
-          [CONTINUATION_REFUSED_METADATA_KEY]: continuationRefusal(parent.metadata, error),
+          [CONTINUATION_REFUSED_METADATA_KEY]: continuationRefusal(parent.metadata, {
+            kind: 'requirement_unmet',
+            message: error.message,
+          }),
         },
       });
     } catch (err) {

@@ -270,7 +270,9 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
 /** What `question` says about its item: its kind's placement, but for the reasons that decide. */
 function saysOfItem(question: StandingQuestion): SaysOfItem {
   return question.kind === 'unreadable' &&
-    (question.reason === 'continuation_given_up' || question.reason === 'requirement_unmet')
+    (question.reason === 'continuation_given_up' ||
+      question.reason === 'requirement_unmet' ||
+      question.reason === 'checkout_unlinked')
     ? 'lost'
     : SAYS_OF_ITEM[question.kind];
 }

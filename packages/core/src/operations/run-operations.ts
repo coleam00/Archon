@@ -783,6 +783,7 @@ const runResume = operation(operatorDeclarations.runResume, {
       'run_files_retired',
       'checkout_released',
       'checkout_missing',
+      'checkout_unlinked',
       'source_unavailable',
       'requirement_unmet',
       'not_continuable_here',

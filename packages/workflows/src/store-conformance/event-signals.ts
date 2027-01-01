@@ -39,7 +39,10 @@ export function describeEventSignalConformance(getStore: () => IWorkflowStore): 
         run.id,
         schedule.deadlineAt,
         deadlineWaitCursor(event),
-        continuationRefusal(before?.metadata ?? {}, { message: 'not connected' })
+        continuationRefusal(before?.metadata ?? {}, {
+          kind: 'requirement_unmet',
+          message: 'not connected',
+        })
       );
 
       expect(await store.getWorkflowRun(run.id)).toEqual(before);

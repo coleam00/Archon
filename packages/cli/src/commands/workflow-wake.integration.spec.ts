@@ -18,7 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -227,6 +227,19 @@ async function inStore<T>(f: Fixture, act: () => Promise<T>): Promise<T> {
   return result as T;
 }
 
+/** A worktree of the run's project, on the branch `moveToCheckout` records. */
+function linkedWorktree(f: Fixture): string {
+  const worktree = join(f.root, 'worktree');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.project });
+  git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  git('commit', '-q', '--allow-empty', '-m', 'seed');
+  git('worktree', 'add', '-q', '-b', 'removed', worktree);
+  return worktree;
+}
+
 /** Register `path` as a worktree of the run's project and make it the run's checkout. */
 function moveToCheckout(f: Fixture, path: string): ReturnType<typeof registerCheckout> {
   return inStore(f, async () => {
@@ -390,15 +403,7 @@ describe('cold CLI continuation host', () => {
     test(`a run whose worktree is being removed is retried with its ${missing} missing, and continues if the removal fails`, async () => {
       const f = await seed('    wait:\n      duration_ms: 1000');
       makeDue(f);
-      const worktree = join(f.root, 'worktree');
-      // A linked worktree on the recorded branch: a resume refuses any other directory.
-      const git = (...args: string[]) => execFileSync('git', args, { cwd: f.project });
-      git('init', '-q');
-      git('config', 'user.name', 'Test');
-      git('config', 'user.email', 'test@example.com');
-      git('config', 'commit.gpgsign', 'false');
-      git('commit', '-q', '--allow-empty', '-m', 'seed');
-      git('worktree', 'add', '-q', '-b', 'removed', worktree);
+      const worktree = linkedWorktree(f);
       const checkout = await moveToCheckout(f, worktree);
       const lost = missing === 'directory' ? worktree : metadata(f).workflow_source.root;
       renameSync(lost, `${lost}-away`);
@@ -427,6 +432,41 @@ describe('cold CLI continuation host', () => {
       expect(row(f).status).toBe('completed');
     }, 30_000);
   }
+
+  test('a run whose worktree lost its link is listed in attention with the repair, and a later pass continues it', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const worktree = linkedWorktree(f);
+    await moveToCheckout(f, worktree);
+    rmSync(join(worktree, '.git'));
+    const attention = async (): Promise<unknown[]> => {
+      const env = { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home };
+      const { stdout } = await captureCli(['workflow', 'attention', '--all', '--json'], env);
+      const { items } = JSON.parse(stdout) as { items: { run?: { id: string } }[] };
+      return items.filter(item => item.run?.id === row(f).id);
+    };
+
+    const repair = expect.stringContaining(`git worktree repair ${worktree}`);
+    expect((await wake(f)).doc.outcomes).toMatchObject([
+      { kind: 'checkout_unlinked', message: repair },
+    ]);
+    expect(row(f).status).toBe('paused');
+    expect(await attention()).toMatchObject([
+      {
+        kind: 'unreadable',
+        reason: 'checkout_unlinked',
+        cause: repair,
+        moves: [{ action: 'resume' }, { action: 'abandon' }],
+      },
+    ]);
+
+    // Git restores a missing link and still exits 1.
+    spawnSync('git', ['worktree', 'repair', worktree], { cwd: f.project });
+    pastRetry(f);
+    expect((await wake(f)).doc.accepted).toBe(1);
+    expect(row(f).status).toBe('completed');
+    expect(await attention()).toEqual([]);
+  }, 30_000);
 
   // The link is the run's one reference to its shared store entry and is never recreated, so
   // a resume that finds either gone fails the run rather than leave it paused.

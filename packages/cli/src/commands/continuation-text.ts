@@ -22,6 +22,7 @@ export function successful(outcome: SettledOutcome): boolean {
       outcome.kind === 'resource_busy' ||
       outcome.kind === 'run_limit_full' ||
       outcome.kind === 'requirement_unmet' ||
+      outcome.kind === 'checkout_unlinked' ||
       (outcome.kind === 'accepted' && outcome.status !== 'failed'))
   );
 }
@@ -29,7 +30,7 @@ export function successful(outcome: SettledOutcome): boolean {
 export function describeOutcome(outcome: SettledOutcome): string {
   const observed =
     'observedStatus' in outcome ? `, observed ${outcome.observedStatus ?? 'run removed'}` : '';
-  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${outcome.kind === 'requirement_unmet' ? `: ${outcome.message}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
+  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${outcome.kind === 'requirement_unmet' || outcome.kind === 'checkout_unlinked' ? `: ${outcome.message}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
 /** Who continues an answered or signalled run, and what to do when no waker is known to. */

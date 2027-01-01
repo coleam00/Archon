@@ -237,7 +237,7 @@ const unreadableItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadableItem',
     description:
-      'A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. A run that was waiting on its child runs needs the resume.',
+      "A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. A run that was waiting on its child runs needs the resume.",
   });
 
 const ownerLostItemSchema = z

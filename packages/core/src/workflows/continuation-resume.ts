@@ -93,7 +93,7 @@ export type ContinuationContext =
 
 /**
  * The project a run belongs to: where its workflow source resolves and what the engine needs,
- * or why the run's checkout cannot be used for it.
+ * or why the run cannot continue in it here.
  */
 export type ResolvedProject =
   | {
@@ -101,7 +101,7 @@ export type ResolvedProject =
       sourceCwd: string;
       options: Pick<WorkflowResumeOptions, 'codebaseId' | 'baseBranch' | 'resolveChildIsolation'>;
     }
-  | { kind: 'unavailable'; reason: string };
+  | Exclude<ContinuationAdmission, { kind: 'accepted' }>;
 /** Resolves a run's registered project from host-owned records (codebases, isolation). */
 export type ResolveProject = (
   run: WorkflowRun,
@@ -182,7 +182,7 @@ export async function resumeRunContinuation(
   if (context.kind === 'unavailable') return context;
   const userId = actorUserId ?? run.user_id ?? undefined;
   const project = await resolveProject(run, { platform: context.platform, userId });
-  if (project.kind === 'unavailable') return project;
+  if (project.kind !== 'ready') return project;
   const source = await resolveRunWorkflow(host.deps, run, project.sourceCwd, context.platform);
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
@@ -306,6 +306,8 @@ export type WakeAdmission =
   | { kind: 'run_limit_full'; message: string }
   /** The run's user lacks a connection its workflow requires; attention shows it and a later wake retries a paused one. */
   | { kind: 'requirement_unmet'; message: string }
+  /** Git does not link the run's worktree to its project; attention shows it and a later wake retries a paused one. */
+  | { kind: 'checkout_unlinked'; message: string }
   | { kind: 'failed'; error: unknown };
 
 /** The wake pass's projection of an admission. */
@@ -325,7 +327,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'run_limit_full':
       return { kind: 'run_limit_full', message: refusal.message };
     case 'requirement_unmet':
-      return { kind: 'requirement_unmet', message: refusal.message };
+    case 'checkout_unlinked':
+      return { kind: refusal.kind, message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
     // Missing on this host only: no record says which host's disk holds the checkout, so the
@@ -469,7 +472,9 @@ async function deferRefused(
   try {
     const retryAt = new Date(now.getTime() + delay).toISOString();
     const refused =
-      outcome.kind === 'requirement_unmet' ? continuationRefusal(run.metadata, outcome) : undefined;
+      outcome.kind === 'requirement_unmet' || outcome.kind === 'checkout_unlinked'
+        ? continuationRefusal(run.metadata, outcome)
+        : undefined;
     await store.deferWorkflowContinuation(runId, retryAt, cursor, refused);
   } catch (error) {
     log.error({ err: error, runId }, 'workflow_continuation_defer_failed');
@@ -479,8 +484,8 @@ async function deferRefused(
 
 /**
  * Settle a refusal instead of deferring it: a gone checkout is given up on, a run holding an
- * unknown outcome is ended, and a failed run whose user lacks a required connection stands as
- * failed. False when the refusal is one to retry, or settling the run failed and the wake must
+ * unknown outcome is ended, and a failed run refused for what only an operator can clear stands
+ * as failed. False when the refusal is one to retry, or settling the run failed and the wake must
  * defer it as before.
  */
 async function endsWithoutRetry(
@@ -498,7 +503,8 @@ async function endsWithoutRetry(
   if (
     run.status === 'failed' &&
     admission.kind === 'refused' &&
-    admission.refusal.kind === 'requirement_unmet'
+    (admission.refusal.kind === 'requirement_unmet' ||
+      admission.refusal.kind === 'checkout_unlinked')
   )
     return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
@@ -558,7 +564,7 @@ async function stopOnUnknownOutcome(
 }
 
 /**
- * Drop the scheduled resume of a failed run whose user lacks a required connection, so attention,
+ * Drop the scheduled resume of a failed run that only an operator can unblock, so attention,
  * which hides a failed run while it has a schedule, lists it as failed. A resume then says why it
  * cannot continue. Only an older version schedules a failed run; a paused one records the refusal
  * instead (`deferRefused`). False when the write failed, so the pass defers the run.

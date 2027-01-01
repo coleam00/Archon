@@ -157,7 +157,8 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
     outcome.kind === 'waiting_for_capacity' ||
     outcome.kind === 'resource_busy' ||
     outcome.kind === 'run_limit_full' ||
-    outcome.kind === 'requirement_unmet'
+    outcome.kind === 'requirement_unmet' ||
+    outcome.kind === 'checkout_unlinked'
   ) {
     const { deferError: _deferError, ...refusal } = outcome;
     return { ...refusal, ...deferral };

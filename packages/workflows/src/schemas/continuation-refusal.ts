@@ -13,9 +13,16 @@ import { executionClaim } from './execution-claim';
 
 export const CONTINUATION_REFUSED_METADATA_KEY = 'continuation_refused';
 
+/**
+ * The refusals only an operator can clear: the run's user lacks a connection its workflow
+ * requires, or git does not link the run's worktree to its project's repository.
+ */
+export const continuationRefusalReasonSchema = z.enum(['requirement_unmet', 'checkout_unlinked']);
+export type ContinuationRefusalReason = z.infer<typeof continuationRefusalReasonSchema>;
+
 const continuationRefusalSchema = z.object({
-  reason: z.literal('requirement_unmet'),
-  /** The refusal as the engine worded it (`ResumeRequirementUnmetError`). */
+  reason: continuationRefusalReasonSchema,
+  /** The refusal as it was worded to whoever resumed. */
   message: z.string(),
   executionClaim: z.string().nullable(),
 });
@@ -24,10 +31,10 @@ export type ContinuationRefusal = z.infer<typeof continuationRefusalSchema>;
 /** The record of `refusal` for a run whose row, when it was refused, had `metadata`. */
 export function continuationRefusal(
   metadata: Record<string, unknown>,
-  refusal: { message: string }
+  refusal: { kind: ContinuationRefusalReason; message: string }
 ): ContinuationRefusal {
   return {
-    reason: 'requirement_unmet',
+    reason: refusal.kind,
     message: refusal.message,
     executionClaim: executionClaim(metadata),
   };

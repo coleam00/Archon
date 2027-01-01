@@ -49,6 +49,7 @@ function unreadableMoves(
     case 'paused_without_wait':
     case 'source_release_not_continued':
     case 'requirement_unmet':
+    case 'checkout_unlinked':
     case 'child_run_missing':
     case 'child_chain_too_deep':
       return ['resume', 'abandon'];
