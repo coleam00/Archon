@@ -42,6 +42,7 @@ import { runOperationEntries } from './run-operations';
 import { runEndProcessesOperationEntries } from './run-end-processes-operation';
 import { runGetOperationEntries } from './run-get-operation';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
+import { runListLimitWaitsOperationEntries } from './run-list-limit-waits-operation';
 import { runListOperationEntries } from './run-list-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
 import { workflowValidateOperationEntries } from './workflow-validate-operation';
@@ -74,6 +75,7 @@ export const operatorOperations = operatorTable({
   ...runGetOperationEntries,
   ...runListOperationEntries,
   ...runListEndedOperationEntries,
+  ...runListLimitWaitsOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,

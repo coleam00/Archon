@@ -83,6 +83,7 @@ import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope'
 import { runListHost } from './run-list-text';
 import { type KeptRunReader, keptRunReader, runGetHost } from './workflow-get';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
+import { LIMIT_WAITS_TEXT } from './limit-waits-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
@@ -187,6 +188,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...RUN_LIST_ENDED_TEXT,
+  ...LIMIT_WAITS_TEXT,
   ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
@@ -441,6 +443,17 @@ function cliHosts(
           input,
           runsProject,
           '--since',
+          'or name another project with --project.'
+        ),
+    },
+    runListLimitWaits: {
+      input: input =>
+        scopedToCwd(
+          host,
+          cwd,
+          input,
+          runsProject,
+          'workflow limit-waits',
           'or name another project with --project.'
         ),
     },

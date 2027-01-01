@@ -75,10 +75,10 @@ These commands read the project of the folder you are in:
 In a script, do not depend on the folder:
 
 - `--cwd <checkout>` works on all of them. A relative path in a flag or an argument is read from `--cwd`, or from your current directory when you leave it out. Only `--stubs` and `--stubs-init` of `workflow dry-run` differ: they are read from the checkout root.
-- `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
-- `--project` works on `workflow runs`, `workflow attention`, `validate workflows` and `state`.
+- `--all` reads the whole install, on `workflow runs`, `status`, `attention` and `limit-waits`.
+- `--project` works on `workflow runs`, `workflow attention`, `workflow limit-waits`, `validate workflows` and `state`.
 
-**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow runs` and `workflow status` list the whole install too, and `--json` says so with `project: null`. Without `--json`, `workflow status` does this only in a git repository; in any other folder it fails. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
+**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow runs` and `workflow status` list the whole install too, and `--json` says so with `project: null`. Without `--json`, `workflow status` does this only in a git repository; in any other folder it fails. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait`, `workflow runs --since` and `workflow limit-waits` do not fall back: in such a folder they refuse unless you pass `--all` or `--project`.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 

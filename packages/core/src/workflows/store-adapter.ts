@@ -83,7 +83,7 @@ import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
-import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
+import { listWaitStarts, listWorkflowNoticeRows } from '../db/install-event-rows';
 import * as workflowNodeSessionDb from '../db/workflow-node-sessions';
 import {
   listWorkflowRunNodeSessions,
@@ -549,7 +549,7 @@ export function createWorkflowStore(): IWorkflowStore {
     expireAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: runIds => workflowDb.listAttentionQueueRows(undefined, runIds),
-    listAttentionWaitStarts,
+    listWaitStarts,
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
