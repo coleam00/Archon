@@ -54,7 +54,7 @@ export class WorktreeAddError extends Error {
  * `git worktree add` this provider issues goes through here so no creation
  * path can reopen it.
  *
- * `checkout` is the existing branch or the commit the worktree checks out.
+ * `checkout` is the existing branch the worktree checks out.
  */
 export async function addLockedWorktree(
   repoPath: string,

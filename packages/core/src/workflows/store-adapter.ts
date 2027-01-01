@@ -30,6 +30,7 @@ import type {
   HeldItemStart,
   PreparingStart,
   RefusedStart,
+  StartWithoutRun,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
 import { createStartWithdrawals } from '../db/withdrawn-starts';
@@ -67,6 +68,9 @@ import {
 } from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
+import { laterWorkOn } from '../db/replaced-starts';
+import { searchStarts } from '../db/run-search';
+import { listStoredStartsWithoutRun } from '../db/starts-without-run';
 import { pendingRunSlotFull } from '../db/resource-slots';
 import {
   acceptStartReceipt,
@@ -274,7 +278,7 @@ async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   const projectOf = startProjects();
   for (const stored of await refusedStartsDb.listStoredRefusedStarts(itemKey)) {
     const { cwd: _cwd, codebaseId: _codebaseId, causeCodebaseId: _cause, ...start } = stored;
-    const { codebase, item } = await placeRefusedStart(stored, projectOf);
+    const { codebase, item } = await placeStart(stored, projectOf);
     const standing =
       item === null
         ? null
@@ -289,6 +293,30 @@ async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   return starts;
 }
 
+/**
+ * See `IResourceStartStore.listStartsWithoutRun`: each placed in its project and on its item, where
+ * a refused one is asked whether later work answered it (`laterWorkOn`).
+ */
+async function listStartsWithoutRun(search?: string): Promise<StartWithoutRun[]> {
+  const projectOf = startProjects();
+  const placed = await Promise.all(
+    (await listStoredStartsWithoutRun()).map(async stored => {
+      const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
+      const { codebase, item } = await placeStart(stored, projectOf);
+      const later =
+        start.refusedAt === null || start.origin === null || item === null
+          ? null
+          : await laterWorkOn(processDatabase.query, start.origin, item.id);
+      if (later?.answers) return [];
+      return [{ ...start, codebaseId: codebase?.id ?? null, itemId: item?.id ?? null }];
+    })
+  );
+  const open = placed.flat();
+  return (search === undefined ? open : await searchStarts(open, search)).map(
+    ({ message: _message, itemId: _itemId, ...start }) => start
+  );
+}
+
 /** See `IResourceStartStore.refusedStartStanding`: the one refusal, placed as the list places it. */
 async function refusedStartStanding(
   receiptId: string,
@@ -299,7 +327,7 @@ async function refusedStartStanding(
   // Unlike the list, a project lookup that fails throws: read as "no project", a withdrawal
   // would drop a start that stops its item.
   const projectOf = startProject<StoredProjectIdentity>(getProjectIdentity, projectAtPath);
-  const { item } = await placeRefusedStart(stored, projectOf);
+  const { item } = await placeStart(stored, projectOf);
   if (item === null) return null;
   const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
     ...stored,
@@ -309,10 +337,10 @@ async function refusedStartStanding(
 }
 
 /**
- * The project and item a refused start is on: its project (`startProject`), or, when that gives
+ * The project and item a start with no run is on: its project (`startProject`), or, when that gives
  * none, its causing run's; and its item there.
  */
-async function placeRefusedStart(
+async function placeStart(
   start: Pick<
     refusedStartsDb.StoredRefusedStart,
     'codebaseId' | 'cwd' | 'causeCodebaseId' | 'itemKey'
@@ -396,6 +424,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listStartsWithoutRun,
     listCheckoutPaths,
     ...installHold.admissionReports,
     admitResourceStart: resourceStarts.admitResourceStart,
@@ -490,6 +519,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseAttentionClaim: attentionClaimsDb.releaseAttentionClaim,
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
+    recordItemWaitReason: itemWaitsDb.recordItemWaitReason,
     listStoppedItemRuns: scope => listStoppedItemRuns(listItemStarts, scope),
     listRunFailures,
     readFailureCarrier,
@@ -627,6 +657,10 @@ export function completedRunWorktreeDeps(
     release: async run => {
       const { cleanup, store, readers } = await load();
       await cleanup.releaseCompletedRunWorktree(run, store, readers);
+    },
+    assessChildren: async (parent, children) => {
+      const { cleanup, store, readers } = await load();
+      return cleanup.assessChildWorktrees(parent, children, store, readers);
     },
   };
 }

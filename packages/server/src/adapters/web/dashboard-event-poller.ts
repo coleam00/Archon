@@ -1,6 +1,7 @@
 /**
- * Dashboard event poller — the one source of `__dashboard__` frames, for workflow
- * runs started in ANY process, so the web console's Workflow dock updates live.
+ * Dashboard event poller — the one source of the `__dashboard__` frames that tell a run
+ * event, for workflow runs started in ANY process, so the web console's Workflow dock updates
+ * live. The cue that a start or a run row changed is `starts-changed.ts`'s.
  *
  * It follows the store's commit-ordered event feed and maps each new
  * dashboard-relevant row once, through `mapWorkflowEventRow`. Runs this server

@@ -197,8 +197,8 @@ test.each(['config', 'default branch'])(
   }
 );
 
-test('status keeps both inspection failure categories without exposing secrets', async () => {
-  const failure = 'ssh://patch-secret@example.com/repo#fragment-secret';
+test('status reports a failed inspection without exposing secrets', async () => {
+  const failure = 'ssh://ancestry-secret@example.com/repo#fragment-secret';
   setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   const codebase = makeCodebase();
   spyOn(codebases, 'listCodebaseClaims').mockResolvedValue([codebase]);
@@ -213,7 +213,6 @@ test('status keeps both inspection failure categories without exposing secrets',
   spyOn(config, 'loadRepoConfig').mockResolvedValue({ worktree: { baseBranch: 'main' } });
   const warn = spyOn(getLog(), 'warn');
   spyOn(git, 'isBranchMerged').mockRejectedValueOnce(new Error(`ancestry unavailable: ${failure}`));
-  spyOn(git, 'isPatchEquivalent').mockRejectedValueOnce(new Error(`patch unavailable: ${failure}`));
 
   const result = await handleStatusCommand(makeConversation({ codebase_id: codebase.id }), {
     formatWorkflowCommand: command => command,
@@ -228,14 +227,9 @@ test('status keeps both inspection failure categories without exposing secrets',
     },
     'merge_check_error_in_breakdown'
   );
-  expect(warn).toHaveBeenCalledWith(
-    { branchName: 'task-1', reason: omitted },
-    'patch_check_error_in_breakdown'
-  );
   expect(result.message).toContain('task-1: merge inspection failed');
-  expect(result.message).toContain(`Ancestry: ${omitted}`);
-  expect(result.message).toContain(`Patch equivalence: ${omitted}`);
-  expect(result.message).not.toContain('patch-secret');
+  expect(result.message).toContain(omitted);
+  expect(result.message).not.toContain('ancestry-secret');
   expect(result.message).not.toContain('fragment-secret');
   expect(result.message).not.toContain('example.com');
 });

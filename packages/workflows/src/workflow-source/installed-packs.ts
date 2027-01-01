@@ -1,6 +1,5 @@
 import { readdir, readFile } from 'fs/promises';
 import { join } from 'path';
-import { z } from 'zod';
 import {
   describeIssues,
   isFolderPackReceipt,
@@ -13,38 +12,13 @@ import {
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { WorkflowResourceOwner } from '../packaged-workflow';
 import { installedPackKey, isPublishedAs, splitInstalledPackKey } from '../pack-key';
+import type { InstalledPackRecord } from '../schemas/installed-pack-record';
 import type { WorkflowSource } from '../schemas/workflow';
 import { liveFiles } from '../workflow-discovery/files';
 import { loosePackFiles } from '../workflow-discovery/pack-layout';
 import { loadablePackFolder } from './source-pack';
+import type { WorkflowSourceManifest } from './manifest';
 import { INSTALLED_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
-
-/** The GitHub commit an installed pack came from, as its receipt recorded it. */
-export const installedPluginRecordSchema = z.object({
-  /** {@link InstalledPack.key}: the pack's directory in a capture. */
-  key: z.string(),
-  /** `owner/repo[/path]` */
-  id: z.string(),
-  commit: z.string(),
-  tag: z.string().optional(),
-});
-
-export type InstalledPluginRecord = z.infer<typeof installedPluginRecordSchema>;
-
-/**
- * A pack that was installed from a folder. The folder's path is left out: runs of the same bytes
- * share one stored capture, so a path in it could be another run's.
- */
-export const installedFolderPackRecordSchema = z.object({
-  /** {@link InstalledPack.key}: the pack's directory in a capture. */
-  key: z.string(),
-  /** `<owner>/<name>` */
-  id: z.string(),
-  /** The Git tree id of the installed files. Not a commit. */
-  digest: z.string(),
-});
-
-export type InstalledFolderPackRecord = z.infer<typeof installedFolderPackRecordSchema>;
 
 /** One installed workflow pack, read from receipts (live) or from a capture. */
 export interface InstalledPack {
@@ -64,7 +38,7 @@ export interface InstalledPack {
   /** Read from the tree itself, so a capture and a live listing agree on entrypoints. */
   readonly manifest: WorkflowPackManifest;
   /** Present for a live pack; a capture's manifest keeps the records of its packs. */
-  readonly record?: InstalledPluginRecord | InstalledFolderPackRecord;
+  readonly record?: InstalledPackRecord;
 }
 
 export { installedPackKey, isPublishedAs, splitInstalledPackKey };
@@ -194,6 +168,22 @@ async function listCapturedPacks(
     }
   }
   return { packs, errors };
+}
+
+/**
+ * What a capture recorded of `pack`, the pack a workflow was loaded from; undefined for one that
+ * is not installed. The source decides and not the key alone, since a project folder can have an
+ * installed pack's key as its name.
+ */
+export function capturedPackRecord(
+  manifest: WorkflowSourceManifest,
+  pack: { source: WorkflowSource; key: string } | undefined
+): InstalledPackRecord | undefined {
+  if (pack?.source !== 'installed') return undefined;
+  return [
+    ...(manifest.version === 2 ? manifest.installed_plugins : []),
+    ...(manifest.installed_folder_packs ?? []),
+  ].find(record => record.key === pack.key);
 }
 
 /**

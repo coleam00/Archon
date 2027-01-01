@@ -63,7 +63,9 @@ export const K = {
   runs,
   /** One page of a runs tab. */
   runsTab: (scope: Scope, q: RunsTabQuery): string =>
-    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.refusedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+  /** Where one start stands by its id, for the card that sent it; under `runs`, as the lists are. */
+  start: (id: string): string => `runs:start:${id}`,
   /** The runs of a scope that have not ended, whatever a tab or a search shows. */
   activeRuns: (scope: Scope): string => `${runs(scope)}:active`,
   run: (id: string): string => `run:${id}`,
