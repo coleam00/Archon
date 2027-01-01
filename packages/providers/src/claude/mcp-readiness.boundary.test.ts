@@ -90,11 +90,11 @@ for (const mode of ['broken', 'delayed', 'collision'] as const) {
             model: 'claude-sonnet-4-6',
             nodeConfig: { nodeId: 'readiness', mcp, settingSources: [] },
             assistantConfig: { claudeBinaryPath: binary },
+            // Delivered, so the provider drops any other login or cloud selector this shell exports.
+            userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
             env: {
               CLAUDE_CONFIG_DIR: root,
               ANTHROPIC_API_KEY: 'local-fixture',
-              CLAUDE_CODE_OAUTH_TOKEN: '',
-              ANTHROPIC_AUTH_TOKEN: '',
               ANTHROPIC_BASE_URL: model.url.toString(),
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
               CLAUDECODE: '',

@@ -58,6 +58,7 @@
     "./install-kind": "./src/install-kind.ts",
     "./managed-script": "./src/managed-script.ts",
     "./source-commit": "./src/source-commit.ts",
+    "./git-config-env": "./src/git-config-env.ts",
     "./git-remote": "./src/git-remote.ts",
     "./network-guard": "./src/network-guard.ts",
     "./loopback": "./src/loopback.ts",

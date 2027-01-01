@@ -100,7 +100,6 @@ async function worktree(local: string, id: string, identifier: string): Promise<
     codebaseId: id,
     project: codebase,
     canonicalRepoPath: toRepoPath(local),
-    workflowType: 'task',
     identifier,
     baseBranch: codebase.default_branch ? toBranchName(codebase.default_branch) : undefined,
   });
@@ -270,7 +269,6 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
     codebaseId: project.codebaseId,
     project: { name: project.name, storage_key: null, repository_url: null },
     canonicalRepoPath: toRepoPath(local),
-    workflowType: 'task',
     identifier: 'upstream-dispatch',
   });
   expect(git(env.workingPath, 'rev-parse', 'HEAD')).toBe(

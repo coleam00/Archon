@@ -85,10 +85,7 @@ export class WorktreeProvider implements IIsolationProvider {
   }
 
   /**
-   * Generate semantic branch name based on workflow type
-   *
-   * For same-repo PRs: Use the actual PR branch name
-   * For fork PRs: Use synthetic pr-N-review branch
+   * The branch a request works on: the one it names, or a name made from its identifier.
    */
   generateBranchName(request: IsolationRequest): string {
     return generateBranchName(request);

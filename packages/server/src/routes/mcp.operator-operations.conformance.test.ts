@@ -8,6 +8,7 @@
  * one ask.
  */
 import { expect, spyOn, test } from 'bun:test';
+import { z } from 'zod';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import {
   finishNodeExecution,
@@ -39,6 +40,13 @@ import {
 } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 import { asProxyUser } from '../test-support/proxy-identity';
+
+/** The parts of a reference's result schema the skill test looks into. */
+interface ResultSchema {
+  const?: unknown;
+  properties?: Record<string, ResultSchema>;
+  oneOf?: ResultSchema[];
+}
 
 /** Who may call `/mcp`: only a live named token. */
 function mcpCallers(host: ConformanceHost): void {
@@ -398,7 +406,7 @@ function mcpCatalog(host: ConformanceHost): void {
     });
   });
 
-  test('resources/list lists the skill and one reference per operation the operate tools run, and none other, each read whole and small', async () => {
+  test('resources/list lists the skill and, per operation the operate tools run and no other, a small reference that gives its result schema or names the file that does', async () => {
     const app = operatorApp(host.deps);
     const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
     const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
@@ -412,9 +420,6 @@ function mcpCatalog(host: ConformanceHost): void {
     const operated = operationNames(operatorOperations).filter(
       name => modelMayCall(operatorOperations[name]) && !ownTool.has(name)
     );
-    expect(resources.map(resource => resource.name).sort()).toEqual(
-      ['SKILL.md', ...operated.map(name => `references/operations/${name}.md`)].sort()
-    );
     const read = async (name: string) => {
       const uri = resources.find(resource => resource.name === name)?.uri ?? '';
       const answer = await mcpAnswer(
@@ -423,13 +428,50 @@ function mcpCatalog(host: ConformanceHost): void {
       return (answer.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
     };
 
-    // One operation's input reads in a small read, whole.
-    const rename = await read('references/operations/projectRename.md');
-    expect(rename).toContain('# projectRename\n');
-    expect(rename).toContain('"required"');
-    expect(rename.length).toBeLessThan(8 * 1024);
+    // Each reference is a small read and carries its operation's result schema, or names the
+    // second file that does.
+    const schemaIn = (text: string) =>
+      JSON.parse(/^```json\n(.*)\n```$/m.exec(text)?.[1] ?? 'null') as unknown;
+    const resultOf = (text: string) => text.slice(text.indexOf('\n## Result\n'));
+    const expectedNames = ['SKILL.md'];
+    for (const name of operated) {
+      const path = `references/operations/${name}.md`;
+      const resultPath = `references/operations/${name}.result.md`;
+      const text = await read(path);
+      expect(text.length, name).toBeLessThanOrEqual(16 * 1024);
+      const result = resultOf(text);
+      const split = result.includes(resultPath);
+      expectedNames.push(path, ...(split ? [resultPath] : []));
+      const { $schema: _dialect, ...schema } = z.toJSONSchema(operatorOperations[name].result, {
+        reused: 'ref',
+      });
+      expect(schemaIn(split ? await read(resultPath) : result), name).toEqual(schema);
+    }
+    expect(resources.map(resource => resource.name).sort()).toEqual(expectedNames.sort());
+
+    // The fields the skill tells an agent to act on are in the reference itself, where it says.
+    const inline = async (name: string) =>
+      schemaIn(resultOf(await read(`references/operations/${name}.md`))) as ResultSchema;
+    const set = (await inline('holdSet')).properties;
+    expect(set).toHaveProperty('alreadySet');
+    expect(set?.hold?.properties).toHaveProperty('setId');
+    expect((await inline('holdAllow')).properties).toHaveProperty('drainedHosts');
+    const withdrawn = new Map(
+      (await inline('holdWithdraw')).oneOf?.map(({ properties = {} }) => [
+        properties.withdrawn?.const,
+        Object.keys(properties),
+      ])
+    );
+    expect(withdrawn.get('hold')).toEqual(expect.arrayContaining(['drainedHosts', 'setByOther']));
+    expect(withdrawn.get('allow')).toContain('drainedHosts');
+    expect(withdrawn.get('allow')).not.toContain('setByOther');
+    // A reference whose schema is in a second file still names the fields.
+    expect(await read('references/operations/runGet.md')).toContain('firstFailedNode');
+
     // Each reference names the operate tool that runs it.
-    expect(rename).toContain('Run it with operate_write.');
+    expect(await read('references/operations/projectRename.md')).toContain(
+      'Run it with operate_write.'
+    );
     expect(await read('references/operations/holdList.md')).toContain('Run it with operate_read.');
 
     // No skill file carries CLI text a model with no shell could not act on.

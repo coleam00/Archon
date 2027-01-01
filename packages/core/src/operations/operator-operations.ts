@@ -5,7 +5,8 @@
  * The CLI dispatch, the HTTP API and the conformance suite serve every entry from these two,
  * so a new operation joins by declaring it and adding its implementation here: it gets its
  * `archon` command and, unless it declares none, its `/api` route with its OpenAPI, from its
- * own data.
+ * own data. Only how its result reads as text on the CLI is written apart, in the CLI's
+ * `OPERATOR_TEXT`, which does not compile while an entry has none.
  */
 import { attentionOperationEntries } from './attention-operations';
 import { attentionClaimOperationEntries } from './attention-claim-operations';
@@ -44,6 +45,7 @@ import { runOperationEntries } from './run-operations';
 import { runEndProcessesOperationEntries } from './run-end-processes-operation';
 import { runGetOperationEntries } from './run-get-operation';
 import { runListEndedOperationEntries } from './run-list-ended-operation';
+import { runListLimitWaitsOperationEntries } from './run-list-limit-waits-operation';
 import { runListOperationEntries } from './run-list-operation';
 import { runCleanupOperationEntries } from './run-cleanup-operations';
 import { workflowValidateOperationEntries } from './workflow-validate-operation';
@@ -77,6 +79,7 @@ export const operatorOperations = operatorTable({
   ...runGetOperationEntries,
   ...runListOperationEntries,
   ...runListEndedOperationEntries,
+  ...runListLimitWaitsOperationEntries,
   ...runCleanupOperationEntries,
   ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,

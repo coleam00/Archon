@@ -14,6 +14,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import type { RetryingStart } from '@archon/workflows/schemas/preparation-retry';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { createLogger } from '@archon/paths';
 import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
@@ -29,11 +30,12 @@ const log = createLogger('resource-start-hosting');
 /**
  * How the pass that covered a drain request ended: the hosts it drained, and one failure per
  * host whose drain failed (each is logged too); and each start that pass, or one it followed
- * without a pause, refused.
+ * without a pause, refused or put back to be prepared again.
  */
 export interface ResourceStartDrainOutcome {
   hostIds: string[];
   refusedStarts: RefusedStartFields[];
+  retryingStarts: RetryingStart[];
   failures: { hostId: string; error: unknown }[];
 }
 
@@ -45,8 +47,8 @@ export interface ServerResourceStartHost {
    */
   requestDrain(): Promise<ResourceStartDrainOutcome>;
   /**
-   * `requestDrain`, as a capacity change reports it: these hosts, the starts refused, and
-   * the failures explained by the same reasons the CLI prints (`queuedStartDrainOf`). The
+   * `requestDrain`, as a capacity change reports it: these hosts, the starts refused or
+   * put back to be prepared again, and the failures explained by the same reasons the CLI prints (`queuedStartDrainOf`). The
    * failures behind it are in the log.
    */
   drain(): Promise<QueuedStartDrain>;
@@ -138,12 +140,13 @@ export function createServerResourceStartHost(
   const pass = async (): Promise<ResourceStartDrainOutcome> => {
     reportOlderVersion();
     // Kept over the passes, unlike `failures`: a lasting failure recurs in the last one, and a
-    // start is refused once.
+    // start is refused once, and put back only once per pause.
     const refusedStarts: RefusedStartFields[] = [];
+    const retryingStarts: RetryingStart[] = [];
     let outcome: ResourceStartDrainOutcome;
     do {
       again = false;
-      outcome = { hostIds: [...hostIds], refusedStarts, failures: [] };
+      outcome = { hostIds: [...hostIds], refusedStarts, retryingStarts, failures: [] };
       // One host's failure does not keep the others from draining.
       for (const hostId of hostIds) {
         try {
@@ -152,6 +155,7 @@ export function createServerResourceStartHost(
             hostId,
             startAdmitted: requestId => startAdmitted(requestId, hostId),
             startRefused: start => void refusedStarts.push(start),
+            startRetrying: start => void retryingStarts.push(start),
           });
         } catch (error) {
           log.error({ err: error as Error, hostId }, 'resource_start.drain_failed');

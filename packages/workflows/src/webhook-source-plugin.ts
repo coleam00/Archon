@@ -437,6 +437,11 @@ export interface WebhookSourcePlugin {
    */
   readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
   /**
+   * Why a source that could ring has no `bells` as it is configured, and what to change, for
+   * `archon event list` to say of each binding a read serves.
+   */
+  readonly noBells?: string;
+  /**
    * The events the reads it is handed show: for the state the open waits name, and for the
    * open issues carrying a label in `labels`. The engine hands on every open wait and declared
    * read when the source's interval has passed, and only those a delivery's `changes` name, or

@@ -200,7 +200,7 @@ const triggerCommands: HelpEntry[] = [
     subcommand: 'drain',
     spec: 'trigger drain --host <host-id> [--json]',
     description: 'Prepare persisted bindings and admit eligible queued work',
-    prints: `${ONE_DOCUMENT} { hostId, drained, holds, startedRuns, refusedStarts, error? }${ON_FAILURE}`,
+    prints: `${ONE_DOCUMENT} { hostId, drained, holds, startedRuns, refusedStarts, retryingStarts, error? }${ON_FAILURE}`,
     scopedFlags: [
       { spec: '--host <host-id>', description: 'The execution host to drain (required)' },
     ],

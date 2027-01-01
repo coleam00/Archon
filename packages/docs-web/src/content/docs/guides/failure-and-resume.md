@@ -88,7 +88,7 @@ Files that Git ignores always stay as they were left, and so does everything out
 
 ## A usage limit pauses the run
 
-When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time.
+When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time. To see past waits too, and how long they took, [list them](/reference/cost-and-tokens/#how-long-work-waited-for-a-limit).
 
 Something must wake the run at that time: `archon serve`, or `archon workflow wake`. A command that still follows the run does it too. A run in a container fails instead of waiting.
 

@@ -231,10 +231,18 @@ describe('stripCwdEnv — nested Claude Code marker stripping', () => {
       CLAUDE_CODE_OAUTH_TOKEN: 't',
       CLAUDE_CODE_USE_BEDROCK: '1',
       CLAUDE_CODE_USE_VERTEX: '1',
+      CLAUDE_CODE_USE_FOUNDRY: '1',
+      CLAUDE_CODE_USE_MANTLE: '1',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '1',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '1',
+      CLAUDE_CODE_API_KEY_HELPER_FD: '3',
+      CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '4',
       PATH: '/bin',
     });
     expect(keys.sort()).toEqual([
       'CLAUDECODE',
+      'CLAUDE_CODE_API_KEY_HELPER_FD',
+      'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
       'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST',
       'CLAUDE_CODE_SESSION_ID',
     ]);
