@@ -14,53 +14,23 @@ const base = {
   project: { name: 'repo', storage_key: null, repository_url: null },
   canonicalRepoPath: git.toRepoPath('/workspace/repo'),
 };
-const issue = (canonicalRepoPath: string): IsolationRequest => ({
+const task = (canonicalRepoPath: string): IsolationRequest => ({
   ...base,
   canonicalRepoPath: git.toRepoPath(canonicalRepoPath),
-  workflowType: 'issue',
   identifier: '42',
 });
 
 describe('generateBranchName', () => {
   test.each<[string, IsolationRequest, string]>([
-    ['issue-N for issues', { ...base, workflowType: 'issue', identifier: '42' }, 'archon/issue-42'],
-    [
-      'review-N for reviews',
-      { ...base, workflowType: 'review', identifier: '456' },
-      'archon/review-456',
-    ],
-    [
-      'the PR branch itself for same-repo PRs',
-      {
-        ...base,
-        workflowType: 'pr',
-        identifier: '123',
-        prBranch: git.toBranchName('feature/auth'),
-        isForkPR: false,
-      },
-      'feature/auth',
-    ],
-    [
-      'pr-N-review for fork PRs',
-      {
-        ...base,
-        workflowType: 'pr',
-        identifier: '123',
-        prBranch: git.toBranchName('feature/auth'),
-        isForkPR: true,
-      },
-      'archon/pr-123-review',
-    ],
     [
       'a slug of the task identifier',
-      { ...base, workflowType: 'task', identifier: 'Add Dark Mode!!!' },
+      { ...base, identifier: 'Add Dark Mode!!!' },
       'archon/task-add-dark-mode',
     ],
     [
       'an explicit task branch verbatim',
       {
         ...base,
-        workflowType: 'task',
         identifier: 'archon/task-fix-2926',
         taskBranch: { kind: 'new', branch: git.toBranchName('archon/task-fix-2926') },
       },
@@ -77,7 +47,7 @@ describe('generateBranchName', () => {
     const branches = identifiers.map(generatedTaskBranch);
     expect(new Set(branches).size).toBe(identifiers.length);
     const paths = identifiers.map(identifier => {
-      const request: IsolationRequest = { ...base, workflowType: 'task', identifier };
+      const request: IsolationRequest = { ...base, identifier };
       const branch = provider.generateBranchName(request);
       expect(branch).toBe(generatedTaskBranch(identifier));
       expect(branch.length).toBeLessThanOrEqual('archon/task-'.length + 50);
@@ -108,14 +78,6 @@ describe('generateBranchName', () => {
       ).toBe(false);
     }
   });
-
-  test('hashes a thread identifier into a stable, distinct thread-{hash}', () => {
-    const thread = (identifier: string): string =>
-      provider.generateBranchName({ ...base, workflowType: 'thread', identifier });
-    expect(thread('C123:1234567890.123456')).toMatch(/^archon\/thread-[a-f0-9]{8}$/);
-    expect(thread('thread-1')).toBe(thread('thread-1'));
-    expect(thread('thread-1')).not.toBe(thread('thread-2'));
-  });
 });
 
 describe('getWorktreePath', () => {
@@ -125,19 +87,19 @@ describe('getWorktreePath', () => {
     join(TEST_ARCHON_HOME, 'workspaces', '_local', repo, 'worktrees', branch);
 
   test('resolves a repo outside the workspaces tree to _local/<basename>', () => {
-    expect(pathFor(issue('/home/dev/projects/repo'))).toBe(localPath('repo', 'archon/issue-42'));
+    expect(pathFor(task('/home/dev/projects/repo'))).toBe(localPath('repo', 'archon/task-42'));
     // A single-segment path resolves the same way.
-    expect(pathFor(issue('/repo'))).toBe(localPath('repo', 'archon/issue-42'));
+    expect(pathFor(task('/repo'))).toBe(localPath('repo', 'archon/task-42'));
   });
 
   test.each([
     ['Windows-style', '\\owner\\repo'],
     ['mixed', '/owner\\repo'],
   ])('yields owner/repo for %s separators under workspaces/', (_label, suffix) => {
-    const path = pathFor(issue(`${join(TEST_ARCHON_HOME, 'workspaces')}${suffix}`));
+    const path = pathFor(task(`${join(TEST_ARCHON_HOME, 'workspaces')}${suffix}`));
     expect(path).toContain('owner');
     expect(path).toContain('repo');
-    expect(path).toContain('issue-42');
+    expect(path).toContain('task-42');
   });
 });
 
@@ -146,7 +108,6 @@ describe('worktree.path repo-local override', () => {
     codebaseId: 'cb-local-1',
     project: { name: 'owner/myapp', storage_key: null, repository_url: null },
     canonicalRepoPath: git.toRepoPath('/Users/dev/Projects/myapp'),
-    workflowType: 'task',
     identifier: 'add-feature',
   };
   const branch = provider.generateBranchName(baseRequest);
@@ -173,7 +134,6 @@ describe('worktree.path repo-local override', () => {
       codebaseId: 'cb-local-2',
       project: { name: 'owner/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: git.toRepoPath(join(TEST_ARCHON_HOME, 'workspaces', 'owner', 'repo')),
-      workflowType: 'task',
       identifier: 'my-task',
     };
     const managedBranch = provider.generateBranchName(managed);

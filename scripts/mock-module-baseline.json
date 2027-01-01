@@ -824,7 +824,6 @@
       "execFileAsync",
       "fetchWithRetry",
       "findRepoRoot",
-      "findWorktreeByBranch",
       "getCanonicalRepoPath",
       "getCurrentBranch",
       "getCurrentBranchStrict",

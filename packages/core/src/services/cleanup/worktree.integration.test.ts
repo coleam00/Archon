@@ -249,7 +249,6 @@ const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
   project: { name: 'test/repo', storage_key: null, repository_url: null },
-  workflowType: 'task' as const,
   identifier: 'release',
 });
 const status = async () => (await isolationDb.getById(env.id))?.status;
