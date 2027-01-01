@@ -9870,7 +9870,7 @@ export interface paths {
     };
     /**
      * Get the nodes and dependencies of the workflow a run ran
-     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup. The states of the nodes are in the run detail.
+     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup, and the loop group carries its round limit as maxIterations. The states of the nodes are in the run detail.
      */
     get: {
       parameters: {
@@ -30115,6 +30115,7 @@ export interface components {
         fanOut: {
           workflow: string;
         } | null;
+        maxIterations?: number;
         display?: {
           label: string;
           text?: string;
@@ -30636,6 +30637,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;
@@ -30853,6 +30855,7 @@ export interface components {
           fanOut: {
             workflow: string;
           } | null;
+          maxIterations?: number;
           display?: {
             label: string;
             text?: string;
