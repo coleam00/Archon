@@ -58,7 +58,12 @@ export {
 } from './errors';
 
 // --- Factory ---
-export { getIsolationProvider, configureIsolation, checkWorktreeStartable } from './factory';
+export {
+  getIsolationProvider,
+  configureIsolation,
+  checkWorktreeStartable,
+  setUpWorktreeCopy,
+} from './factory';
 
 // --- Provider ---
 export { WorktreeProvider, resolveRepoLocalOverride } from './providers/worktree';

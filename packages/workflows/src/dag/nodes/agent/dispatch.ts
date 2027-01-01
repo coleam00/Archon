@@ -101,7 +101,7 @@ export async function dispatchAgentNode(
   // without offering retry another chance to mutate. A failed attempt's change
   // that the retry put back is not a violation: it is no longer in the checkout. A change
   // the retry kept, as after an answer that missed its format, is one.
-  const checkoutExcludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
+  const checkoutExcludes = checkoutSnapshotExcludes(ctx);
   const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
   const checkout = await AttemptCheckout.note(ctx, ctx.stepNamePrefix + node.id);
   const retriedOutput = await runNodeRetryLoop(

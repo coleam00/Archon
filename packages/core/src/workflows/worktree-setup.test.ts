@@ -1,31 +1,32 @@
 // @archon-test-isolated
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
-import { resolveBashPath } from '@archon/git';
+import { execFileAsync, resolveBashPath } from '@archon/git';
 import * as subprocess from '@archon/workflows/subprocess';
 import { runSubprocess } from '@archon/workflows/subprocess';
 import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolation';
 import type { WorkflowEventInput } from '@archon/workflows/store';
-import type { WorktreeSetupInput } from '@archon/isolation';
+import type { WorktreeCreateConfig, WorktreeSetupInput } from '@archon/isolation';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
 
 /** The project's file config `env`; a test may add to it. */
 let fileEnv: Record<string, string> = {};
+/** The `worktree` block of the project's `.archon/config.yaml`. */
+let worktree: WorktreeCreateConfig | undefined;
 mock.module('../config/config-loader', () => ({
   loadConfig: async () => ({ envVars: fileEnv }),
   loadGlobalConfig: async () => ({}),
-  loadRepoConfig: async () => ({}),
+  loadRepoConfig: async () => ({ worktree }),
 }));
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: async () => ({ PROJECT_VALUE: 'project', PRECEDENCE: 'project' }),
 }));
-const { createRunWorktreeSetupExecutor, executeStandaloneWorktreeSetup } = await import(
-  './worktree-setup'
-);
+const { createCheckoutCopySetup, createRunWorktreeSetupExecutor, executeStandaloneWorktreeSetup } =
+  await import('./worktree-setup');
 const trackTempRoot = trackTempRoots();
 const oldHome = process.env.ARCHON_HOME;
 const oldBash = process.env.ARCHON_BASH_PATH;
@@ -46,6 +47,7 @@ const input = (commands: string[], timeout = 300000): WorktreeSetupInput => ({
 
 beforeEach(async () => {
   fileEnv = { FILE_VALUE: 'file', PRECEDENCE: 'file' };
+  worktree = undefined;
   root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-setup-')));
   process.env.ARCHON_HOME = join(root, 'home');
   rows = [];
@@ -92,6 +94,29 @@ test('sequential setup retains redacted stdout/stderr and parent attribution', a
   expect(JSON.stringify(rows)).not.toContain(secret);
   expect(rows[1].data?.stdoutTail).toContain('[REDACTED]');
   expect(rows[1].data?.stderrTail).toContain('[REDACTED]');
+});
+
+test("a copy of a run's checkout gets the project's setup, with the run's files and no git credential", async () => {
+  worktree = {
+    copyFiles: ['.env'],
+    postCreate: [`printenv ${GIT_CREDENTIAL_ENV_KEY} > credential || true`, 'cp .env installed'],
+  };
+  const [project, checkout, copy] = ['project', 'checkout', 'copy'].map(name => join(root, name));
+  for (const dir of [project, checkout, copy]) await mkdir(dir);
+  await writeFile(join(project, '.env'), 'registered');
+  await writeFile(join(checkout, '.env'), 'changed by the run');
+  await execFileAsync('git', ['init', '-q'], { cwd: copy });
+  const codebase = { id: 'project', kind: 'repo', name: 'p', default_cwd: project };
+  await createCheckoutCopySetup({
+    store: { ...deps.store, getCodebase: async () => codebase as never },
+  })({
+    run: { ...run, codebase_id: 'project', metadata: {} } as never,
+    environment: { envVars: { [GIT_CREDENTIAL_ENV_KEY]: 'run-credential' } },
+    checkout,
+    copy,
+  });
+  expect(await readFile(join(copy, 'installed'), 'utf8')).toBe('changed by the run');
+  expect((await readFile(join(copy, 'credential'), 'utf8')).trim()).toBe('');
 });
 
 test('host bash and setup receive the same managed environment without loading a copied .env', async () => {

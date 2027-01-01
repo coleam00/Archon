@@ -254,6 +254,21 @@ export async function releaseNodeScratch({
 }
 
 /**
+ * Remove a worktree the engine itself added at `dir` under a run's scratch, its registration
+ * in the repository of `repoPath` first. Never throws: run-end release retries the removal.
+ */
+export async function releaseScratchWorktree(
+  repoPath: string,
+  dir: string,
+  logContext: Record<string, unknown>
+): Promise<void> {
+  await deregisterScratchWorktrees(repoPath, dir, logContext);
+  await removeTree(dir).catch((err: unknown) => {
+    getLog().warn({ ...logContext, err, path: dir }, 'run_scratch.remove_failed');
+  });
+}
+
+/**
  * Whether `artifactsDir`, its engine child, the run's scratch and the node-scratch root
  * are all real directories, links rejected. Creation checks it too, so a node is never
  * handed a directory outside the run.

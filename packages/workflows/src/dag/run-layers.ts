@@ -39,7 +39,8 @@ import {
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
+import { LayerCopies, runInCheckoutCopy } from './checkout-copy';
+import { hasMixedCheckoutGuards, isCheckoutGuarded, runsInCopies } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
@@ -99,11 +100,13 @@ async function runLayer(
   // with any node that isn't checkout-guarded (including loop/loop_group/workflow
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would fail the guarded node: such a mixed layer runs
-  // sequentially. A layer of guarded nodes only runs concurrently, since no node in
-  // it may write: the writer still sees its own write and fails, and a sibling
-  // whose window overlapped fails with it, its error naming the siblings.
+  // sequentially. A layer of guarded nodes only runs concurrently, each node in its own
+  // copy of the checkout, where only the writer sees its write. In the checkout itself,
+  // which a node without a copy works in, a write fails every guarded node whose window
+  // it landed in, each error naming the siblings.
   const serializeLayer = hasMixedCheckoutGuards(layer);
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
+  const copies = runsInCopies(layer, ctx.execContext) ? new LayerCopies(ctx, layer) : undefined;
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
   const phases = ctx.interactionAdmission
@@ -118,7 +121,8 @@ async function runLayer(
       phase,
       isParallelLayer,
       serializeLayer,
-      guardedLayerSnapshots
+      guardedLayerSnapshots,
+      copies
     );
 
     if (failed) getLog().warn({ layerIdx, nodeCount: layer.length }, 'dag_layer_had_failures');
@@ -132,7 +136,8 @@ async function runLayerPhase(
   layer: readonly DagNode[],
   isParallelLayer: boolean,
   serializeLayer: boolean,
-  guardedLayerSnapshots: Set<string> | undefined
+  guardedLayerSnapshots: Set<string> | undefined,
+  copies: LayerCopies | undefined
 ): Promise<{ failed: boolean; stopped: boolean }> {
   const peers =
     ctx.interactionAdmission && layer.some(canSuspend)
@@ -159,7 +164,8 @@ async function runLayerPhase(
         };
         let settled: LayerNodeResult;
         try {
-          const admitted = await admitNode(nodeCtx, node);
+          const admission = () => admitNode(nodeCtx, node);
+          const admitted = await (copies?.admit(node, admission) ?? admission());
           if (admitted !== undefined) mayRun.delete(node.id);
           if (admitted !== undefined) {
             await releaseAdmittedScratch(
@@ -172,12 +178,14 @@ async function runLayerPhase(
           }
           const result =
             admitted ??
-            (await runInNodeScratch(nodeCtx, node, invocation.id, async () =>
-              runWithPackDir(
+            (await runInNodeScratch(nodeCtx, node, invocation.id, async () => {
+              const dispatch = (at: RunLayersContext) => dispatchNode(at, node, isParallelLayer);
+              return runWithPackDir(
                 await nodePackDir(nodeCtx.workflowSourceRoots, nodeCtx.workflowPack, node),
-                () => dispatchNode(nodeCtx, node, isParallelLayer)
-              )
-            ));
+                () =>
+                  copies ? runInCheckoutCopy(nodeCtx, node, copies, dispatch) : dispatch(nodeCtx)
+              );
+            }));
           if (admitted === undefined)
             await observeReturnsCheckout(nodeCtx, node.id, result.output, besideOthers(node.id));
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);

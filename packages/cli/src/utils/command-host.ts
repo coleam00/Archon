@@ -16,14 +16,15 @@ import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 import { readCallingSimulation } from './calling-node';
 
-/** The deps only the engine's own run ends call: each writes. */
+/** The deps only the engine calls while it executes or ends a run: each writes. */
 type EngineCallback =
   | 'releaseRunResources'
   | 'runEndedStarts'
   | 'runFailedStarts'
   | 'asksCheckout'
   | 'endedOffBranch'
-  | 'completedRunWorktree';
+  | 'completedRunWorktree'
+  | 'setUpCheckoutCopy';
 
 /**
  * What query and operator commands read: the host with only its read methods. A full

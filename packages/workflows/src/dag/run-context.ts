@@ -240,9 +240,11 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * violation names the others as nodes that also ran in the layer; add-only, so a
    * named node may have finished before the write. A node that was skipped or
    * reused from a prior run never snapshots and is never named. Undefined when the
-   * layer runs sequentially. Set per layer; never inherited.
+   * layer runs sequentially, and inside a node's own copy. Set per layer; never inherited.
    */
   guardedLayerSnapshots?: Set<string>;
+  /** `cwd` is this node's own copy of the run's checkout (`runInCheckoutCopy`). */
+  ownCopy?: true;
   unfinishedInvocations?: DagResumeSnapshot['unfinishedInvocations'];
   /** Each workflow path dispatches once per segment; prior events are the fixed accounting baseline. */
   reportedChildUsage?: DagResumeSnapshot['reportedChildUsage'];
