@@ -68,6 +68,7 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       getUserRole: async () => undefined,
       store: {
         persistWorkflowEvent: mockPersistWorkflowEvent,
+        canBeShared: () => false,
         getCodebase: async () => null,
         getWorkflowRun: (...args) => operationWorkflowDb.getWorkflowRun(...args),
         getWorkflowRunsByIds: (...args) => operationWorkflowDb.getWorkflowRunsByIds(...args),

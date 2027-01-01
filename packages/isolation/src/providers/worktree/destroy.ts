@@ -3,13 +3,8 @@
  * it, confirm Git no longer tracks it, then delete its branches best-effort.
  */
 
-import {
-  removalStoppedPartway,
-  runWorktreeCommand,
-  type RemovalForce,
-  type WorktreeCommand,
-} from '@archon/git/worktree-command';
-import { chmod, readdir, readFile, rm } from 'fs/promises';
+import { runWorktreeCommand, type RemovalForce } from '@archon/git/worktree-command';
+import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 
@@ -20,12 +15,13 @@ import {
   readRemovalWork,
   readUncommittedWork,
   removeSafeDirectory,
+  removeWorktree,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
   verifyWorktreeOwnership,
 } from '@archon/git';
-import type { RepoPath, WorktreePath } from '@archon/git';
+import type { RepoPath, WorktreePath, WorktreeRemoval } from '@archon/git';
 import { IsolationFailure, WorktreeUncommittedChangesError } from '../../errors';
 import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
 import { deleteBranchTracked } from './branches';
@@ -45,7 +41,7 @@ type GuardedRemoval = NonNullable<WorktreeDestroyOptions['guardedRemoval']>;
  *
  * Cleanup behavior:
  * - Present checkout: requires repository registration and matching creation proof
- * - A removal Git refuses propagates; one Git stopped partway is finished (`removeWithGit`)
+ * - A removal Git refuses propagates; one Git stopped partway is finished (`removeWorktree`)
  * - A directory that is still there afterwards is reported, and its branch is kept
  * - Branch deletion: Best-effort, logs but doesn't fail
  *
@@ -139,7 +135,7 @@ async function releaseGuarded(
   const warnings: string[] = [];
   let directoryClean: boolean;
   try {
-    directoryClean = await removeWithGit(repoPath, path, 'locked', warnings);
+    directoryClean = pathGone(path, await removeWorktree(repoPath, path, 'locked'), warnings);
   } catch (error) {
     // Drop the release lock so a retry can take it again.
     await unlockWorktree(repoPath, path).catch((unlockError: unknown) => {
@@ -264,66 +260,17 @@ async function removeCheckout(
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  result.directoryClean = await removeWithGit(
-    repoPath,
-    worktreePath,
-    () => removalForce(worktreePath, options),
-    result.warnings
+  const removal = await removeWorktree(repoPath, toWorktreePath(worktreePath), () =>
+    removalForce(worktreePath, options)
   );
+  result.directoryClean = pathGone(worktreePath, removal, result.warnings);
   result.worktreeRemoved = true;
 }
 
-/**
- * Remove a checkout proven ours earlier in this call; returns whether its path is gone.
- *
- * Git unregisters a worktree even when it cannot delete every file (a read-only directory
- * does this), and no later call can prove what is left is ours. So a removal Git stopped
- * partway is finished here. Its exit code shows that this command did the unregistering:
- * after any other failure, or while Git still lists the worktree, nothing is deleted.
- */
-async function removeWithGit(
-  repoPath: RepoPath,
-  path: string,
-  force: Extract<WorktreeCommand, { run: 'remove' }>['force'],
-  warnings: string[]
-): Promise<boolean> {
-  try {
-    await runWorktreeCommand(repoPath, { run: 'remove', path, force });
-  } catch (error) {
-    if (!removalStoppedPartway(error)) throw error;
-    const registered = await isWorktreeRegistered(repoPath, path).catch((checkError: unknown) => {
-      throw new Error(
-        `Could not check whether Git still tracks ${path} after its removal failed: ${(checkError as Error).message}`,
-        { cause: error }
-      );
-    });
-    if (registered) throw error;
-    try {
-      // Git may have deleted the whole checkout and failed on its own admin entry.
-      if (await pathExists(path)) {
-        await makeTreeWritable(path);
-        await rm(path, { recursive: true, force: true });
-      }
-    } catch (deleteError) {
-      warnings.push(
-        `Git unregistered the worktree at ${path} but stopped partway (${(error as Error).message.trim()}), ` +
-          `and Archon could not delete the rest (${(deleteError as Error).message}); delete ${path} by hand`
-      );
-      return false;
-    }
-  }
-  return leftPathGone(path, warnings);
-}
-
-/**
- * After Git removed a checkout, report whether its path is gone. Anything left
- * there, a dangling link included, is retained for the operator and warned about.
- */
-async function leftPathGone(worktreePath: string, warnings: string[]): Promise<boolean> {
-  if (!(await pathExists(worktreePath))) return true;
-  warnings.push(
-    `Retained directory at ${worktreePath}: Git removal left a path on disk; inspect it before removing it manually`
-  );
+/** Whether nothing is left at the removed checkout's path; what is left is kept and warned about. */
+function pathGone(path: string, removal: WorktreeRemoval, warnings: string[]): boolean {
+  if (removal.kind === 'removed') return true;
+  warnings.push(`${removal.message}; inspect it, then delete ${path} by hand`);
   return false;
 }
 
@@ -360,13 +307,5 @@ async function confirmUnregistered(
     result.worktreeRemoved = false;
     getLog().warn({ worktreePath, repoPath }, 'worktree_removal_verification_failed');
     result.warnings.push(warning);
-  }
-}
-
-/** Give the owner write access to every directory below `path`, without following symlinks. */
-async function makeTreeWritable(path: string): Promise<void> {
-  await chmod(path, 0o700);
-  for (const entry of await readdir(path, { withFileTypes: true })) {
-    if (entry.isDirectory()) await makeTreeWritable(join(path, entry.name));
   }
 }

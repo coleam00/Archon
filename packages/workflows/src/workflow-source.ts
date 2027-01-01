@@ -47,7 +47,7 @@
  * lookups resolve under (`roots.ts`), installed-pack listing (`installed-packs.ts`), taking
  * a capture (`capture.ts`, walking trees with `tree.ts` and writing the build's bundled
  * bytes with `bundled-scope.ts`), the manifest and digest (`manifest.ts`), loading and
- * verifying a capture (`load.ts`), the shared store a run's capture is published into
+ * verifying a capture (`load.ts`), which home a run's capture is in (`whereabouts.ts`), the shared store a run's capture is published into
  * (`store.ts`), and the read-failure types (`integrity.ts`).
  */
 export { workflowSourceConfigSchema, type WorkflowSourceConfig } from './schemas/workflow-run';
@@ -118,7 +118,6 @@ export {
   preparedPackSettings,
   preparedSourceConfigRoot,
   recordedPackSettings,
-  recordedSourceGone,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
@@ -129,3 +128,8 @@ export {
   RunFilesRetiredError,
   type FrozenPackSettings,
 } from './workflow-source/load';
+export {
+  locateRunSource,
+  sourceCanReturn,
+  type RunSourceWhereabouts,
+} from './workflow-source/whereabouts';

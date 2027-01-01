@@ -24,7 +24,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AppPrivateKeyError } from '@archon/core';
-import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
+import { registerGitHubAppAuthProvider } from '@archon/core/github-auth/process-app';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
