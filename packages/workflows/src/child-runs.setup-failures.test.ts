@@ -1,11 +1,12 @@
 // @archon-test-isolated
-import { makeDeps, makePlatform, setForceRenameFailure } from './child-runs/test-utils';
+import { makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import * as checkout from './checkout-observation';
+import * as fs from 'fs';
 import { mkdir, writeFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { join } from 'path';
+import { join, sep } from 'path';
 import { tmpdir } from 'os';
 import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
@@ -54,7 +55,6 @@ describe('sub-run staged capture is reclaimed when the recursive rename fails (#
     await removeTempTree(cwd);
     if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = originalArchonHome;
-    setForceRenameFailure(false);
   });
 
   it('reclaims the child staged capture when the recursive rename fails', async () => {
@@ -80,7 +80,12 @@ nodes:
 `
     );
 
-    setForceRenameFailure(true);
+    // Publication moves the staged capture into the store with `renameSync`; only that move fails.
+    const rename = fs.renameSync;
+    const failedMove = spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+      if (String(source).includes(`staged-source${sep}`)) throw new Error('forced rename failure');
+      rename(source, target);
+    });
     const store = new InMemoryStore();
     try {
       const parent = await discover('parent-rename-fail');
@@ -111,7 +116,7 @@ nodes:
       const stagedEntries = await readdir(stagedDir).catch(() => [] as string[]);
       expect(stagedEntries).toEqual([]);
     } finally {
-      setForceRenameFailure(false);
+      failedMove.mockRestore();
     }
   });
 });

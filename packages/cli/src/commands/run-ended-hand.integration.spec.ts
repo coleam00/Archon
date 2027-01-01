@@ -11,7 +11,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
-import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -380,7 +379,7 @@ bindings:
           binding: {
             file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
             reason: expect.stringContaining('/missing'),
-            fix: 'archon trigger remove build-after-plan',
+            fix: expect.stringContaining('then archon trigger add <copy>'),
           },
         },
       ],
@@ -402,7 +401,10 @@ bindings:
     const diagnostic = {
       file: gone,
       reason: "workflow 'missing-stage' is not in this project",
-      fix: 'archon trigger remove gone-after-plan',
+      // The repair first; the removal only as a choice.
+      fix: expect.stringMatching(
+        /^make workflow 'missing-stage' load .*; when nobody wants this rule any more, archon trigger remove gone-after-plan$/
+      ),
     };
 
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
@@ -469,10 +471,8 @@ bindings:
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(stop);
 
-    // The fix the report printed removes the binding, past the files beside it that do not read.
-    const [command, ...args] = diagnostic.fix.split(' ');
-    expect(command).toBe('archon');
-    await fixture.cli(route.trigger, args);
+    // The removal the fix offers works past the files beside it that do not read.
+    await fixture.cli(route.trigger, ['trigger', 'remove', 'gone-after-plan']);
     expect(readdirSync(triggers).sort()).toEqual(['broken.json', 'opaque.json']);
   });
 
@@ -583,7 +583,7 @@ bindings:
   });
 
   // A file kept in the triggers directory that is no registration (not `.json`), such as a
-  // timer's config, is repaired as a fired file: `trigger remove` would reach the healthy
+  // timer's config, is repaired in place: `trigger remove` would reach the healthy
   // registration of the same binding id instead.
   test('a fired timer config in the triggers directory is not repaired by removing a registration', async () => {
     const fixture = await makeFixture(track, 'config-in-registry');
@@ -601,7 +601,7 @@ bindings:
     const binding = attention.items.find(item => item.kind === 'refused_start')?.start?.binding;
     expect(binding).toMatchObject({
       file: config,
-      fix: `fix ${config}, then fire it again: archon trigger fire --binding ${config}`,
+      fix: expect.stringContaining(`name another workflow in ${config}`),
     });
     expect(binding?.fix).not.toContain('trigger remove');
     expect(readdirSync(join(fixture.archonHome, 'triggers')).sort()).toEqual([
@@ -628,7 +628,7 @@ bindings:
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
     ) as { items: { kind: string; start?: Record<string, unknown> }[] };
     const refused = attention.items.find(item => item.kind === 'refused_start');
-    const fix = `fix ${external}, then fire it again: archon trigger fire --binding ${external}`;
+    const fix = expect.stringMatching(/^make workflow 'missing-stage' load .* in \S+one\.json$/);
     expect(refused?.start).toMatchObject({
       bindingId: 'one',
       reason: 'workflow_unknown',
@@ -681,7 +681,7 @@ bindings:
     const report = (file: string) => ({
       file,
       reason: expect.stringContaining('missing-stage'),
-      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+      fix: expect.stringContaining(`name another workflow in ${file}`),
     });
     expect(refused).toMatchObject([
       { bindingId: 'one', binding: report(first) },

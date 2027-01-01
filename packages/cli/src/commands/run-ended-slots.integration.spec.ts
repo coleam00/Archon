@@ -597,7 +597,7 @@ describe('trigger check', () => {
     ]);
     expect(problems.get('order-missing')).toEqual(["workflow 'stage-z' is not in this project"]);
     expect(problems.get('stale')).toEqual([
-      `binding.launch.cwd '${gone}' does not exist, so this binding never starts; fix the path or remove the file`,
+      `binding.launch.cwd '${gone}' does not exist, so this binding never starts`,
     ]);
   });
 });

@@ -11,7 +11,12 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
-import { ConversationLockManager, handleMessage, type IPlatformAdapter } from '@archon/core';
+import {
+  type AttachedFile,
+  ConversationLockManager,
+  handleMessage,
+  type IPlatformAdapter,
+} from '@archon/core';
 import { createCodebase } from '@archon/core/db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
@@ -269,7 +274,7 @@ export interface Chat {
   /** The operator deps chat starts over, for a start made outside chat. */
   operatorDeps: OperatorDeps;
   /** Type `text` in the Slack thread, or in the web conversation; resolves once handled. */
-  type: (text: string, where?: 'slack' | 'web') => Promise<void>;
+  type: (text: string, where?: 'slack' | 'web', attachedFiles?: AttachedFile[]) => Promise<void>;
   /** Ask the assistant there to start `workflow`; resolves to its `runStart` tool's answer. */
   start: (workflow: string, where?: 'slack' | 'web') => Promise<Record<string, unknown>>;
   /** Every run the host started has settled: its executor ended and its end was delivered. */
@@ -343,13 +348,14 @@ export async function openChat(): Promise<Chat> {
 
   const started: RunStarted[] = [];
   const locks = new ConversationLockManager();
-  const type: Chat['type'] = (text, where = 'slack') => {
+  const type: Chat['type'] = (text, where = 'slack', attachedFiles) => {
     const conversationId = where === 'slack' ? THREAD : WEB;
     return new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(conversationId, async () => {
           await handleMessage(platforms[where], conversationId, text, {
             operatorDeps,
+            attachedFiles,
             actor: { kind: 'user', userId },
             onRunStarted: start => started.push(start),
           });

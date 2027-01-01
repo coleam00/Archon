@@ -6,7 +6,7 @@
  * starts, a process as in production.
  */
 import { expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -111,6 +111,31 @@ test('a rule that reads an input the failed workflow does not declare starts not
       { workflowName: 'repair' }
     );
   bind('isue');
+  const registered = join(fixture.archonHome, 'triggers', 'repair-after-failure.json');
+  // The same mistake in a rule a pack wrote, which starts another stage.
+  const packed = join(fixture.archonHome, 'triggers', 'packed.json');
+  fixture.bind('packed', {
+    runFailed: {
+      workflowName: 'stage-fail',
+      inputs: { issue: { input: 'isue' }, plan: { input: 'plan' } },
+    },
+  });
+  const pack = { key: 'kit', repository: 'github.com/acme/widgets', binding: 'packed' };
+  writeFileSync(
+    packed,
+    JSON.stringify({ ...(JSON.parse(readFileSync(packed, 'utf8')) as object), pack })
+  );
+  const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
+  const { runFailed } = JSON.parse(checked.stdout) as {
+    runFailed: { file: string; fix: string }[];
+  };
+  const fixes = new Map(runFailed.map(({ file, fix }) => [file, fix]));
+  expect(fixes.get(registered)).toContain(`in a copy of ${registered} `);
+  expect(fixes.get(registered)).toContain('archon trigger add');
+  expect(fixes.get(packed)).toContain(
+    'archon pack bindings kit --repo github.com/acme/widgets --apply'
+  );
+
   await fixture.cli(route.run, runOn('stage-fail', 'issue-1'));
   await fixture.settleOutputs();
   // The failure itself is recorded, and attention lists the refused start under it.
@@ -119,8 +144,13 @@ test('a rule that reads an input the failed workflow does not declare starts not
   ]);
   const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
   expect(attention).toContain("input 'issue' reads 'isue', which 'stage-fail' does not declare");
-  expect(attention).toContain('repair-after-failure.json');
+  // Each refused start carries the remedy the check gives its rule.
+  for (const fix of fixes.values()) {
+    expect(fix).not.toContain('trigger remove');
+    expect(attention).toContain(`fix: ${fix}`);
+  }
 
+  rmSync(packed);
   bind('issue');
   await fixture.cli(route.run, runOn('stage-fail', 'issue-2'));
   await fixture.settleOutputs();

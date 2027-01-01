@@ -8,7 +8,8 @@ import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { roleAdmits } from '../operations/operation';
 import { ADMIN_GRANT } from '../operations/run-authorization';
-import type { addLocalProjectInputSchema } from '../operations/project-operations';
+import type { z } from 'zod';
+import type { addProjectInputSchema } from '../operations/project-operations';
 import type { RunStartInput } from '../operations/run-start-operation';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
@@ -269,25 +270,23 @@ function withheldLine(taught: TaughtOperations): string {
   return `To ${list} a project, the user needs an admin. Say so, and do not offer a command or the Web UI action for it. ${ADMIN_GRANT}\n`;
 }
 
-/** Where to clone a repository, and which name to use for it afterwards: every user gets it. */
-function clonePathGuidance(workspaces: string): string {
-  return `Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
-Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
-}
+const REGISTERED_NAME = `Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
 
 /** Project Setup for a provider that calls the operations as typed tools. */
-function toolsProjectSetup(taught: TaughtOperations, workspaces: string): string {
+function toolsProjectSetup(taught: TaughtOperations): string {
   const register = operatorDeclarations.projectAdd.name;
   const move = operatorDeclarations.projectMove.name;
   const remove = operatorDeclarations.projectRemove.name;
   const registerExample = {
-    path: `${workspaces}/user/my-new-app/source`,
-    name: 'my-new-app',
-  } satisfies Partial<Record<keyof typeof addLocalProjectInputSchema.shape, string>>;
+    url: 'https://github.com/{owner}/{repo}',
+  } satisfies z.input<typeof addProjectInputSchema>;
   const withheld = withheldLine(taught);
   return `${withheld && `${withheld}\n`}${
     taught.projectAdd
-      ? `When a user asks to register an existing local directory, call the \`${register}\` tool with \`path\`, the directory's absolute path, and \`name\` when the user names the project.
+      ? `When a user asks to add or clone a repository, call the \`${register}\` tool with \`url\`, its address: Archon clones it and registers the clone, e.g.
+   ${register}(url: "${registerExample.url}")
+Do not clone it in your shell, which may have no access to it. When the user wants the clone in a directory of their choice, ask them to clone it there, then register that directory.
+When a user asks to register an existing local directory, call the \`${register}\` tool with \`path\`, the directory's absolute path, and \`name\` when the user names the project.
 Pass \`folder: true\` when the user wants Archon to run in place without managing git.
 A folder project may itself be a git repository. Git belongs to the user and agent.
 Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
@@ -306,32 +305,18 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
 
 `
       : ''
-  }When a user asks to clone a new repository:
-1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
-   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-${
-  taught.projectAdd
-    ? `2. Register it by calling \`${register}\` with the path to \`source\` and the project name, e.g.
-   ${register}(${Object.entries(registerExample)
-     .map(([key, value]) => `${key}: "${value}"`)
-     .join(', ')})
-`
-    : ''
-}
-${clonePathGuidance(workspaces)}`;
+  }${REGISTERED_NAME}`;
 }
 
 /** Project Setup for a provider that reaches Archon through its shell: the user runs the commands. */
-function cliProjectSetup(
-  taught: TaughtOperations,
-  workspaces: string,
-  projectChoice: string | undefined
-): string {
+function cliProjectSetup(taught: TaughtOperations, projectChoice: string | undefined): string {
   const withheld = withheldLine(taught);
   const addCommand = operatorDeclarations.projectAdd.cli.command.join(' ');
   return `${withheld}${
     taught.projectAdd
-      ? `Registering a project needs an admin. Ask the user to register it, with Add Project in the Web UI or on the CLI:
+      ? `Registering a project needs an admin. Ask the user to register it, with Add Project in the Web UI or on the CLI. A repository by its address, which Archon clones (the CLI with that machine's own Git login):
+   archon ${addCommand} --url "{repository-url}"
+Do not clone it in your shell, which may have no access to it. An existing local directory:
    archon ${addCommand} --path "{absolute-path}" --name "{project-name}"
 For in-place execution without Archon-managed git:
    archon ${addCommand} --path "{absolute-path}" --name "{project-name}" --folder
@@ -356,16 +341,7 @@ Displaying a command does not execute it. ${
 `
       : ''
   }
-When asked to clone a repository, choose an unoccupied source path following the guidance below:
-   git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-${
-  taught.projectAdd
-    ? `Then ask the user to register it, for example:
-   archon ${addCommand} --path "${workspaces}/user/my-new-app/source" --name "my-new-app"
-`
-    : ''
-}
-${clonePathGuidance(workspaces)}`;
+${REGISTERED_NAME}`;
 }
 
 /** How the user chooses the project, and what needs one. */
@@ -417,7 +393,6 @@ export function buildRoutingRulesWithProject(
   const rule4 = projectName
     ? `4. If ambiguous which project → use **${projectName}** (the active project)`
     : '4. If ambiguous which project → ask the user';
-  const workspaces = getArchonWorkspacesPath();
 
   const { workflowValidate } = operatorDeclarations;
   const checkBeforeReady = `After you write or change a workflow, check it with ${
@@ -433,7 +408,7 @@ export function buildRoutingRulesWithProject(
 3. If the user mentions a specific project → use that project's name
 ${rule4}
 5. If no project needed (general question) → answer directly without workflow
-${taught.projectAdd ? '6. If the user wants to add a new project → clone it, then register it (see below)' : '6. If the user wants to add a new project → you may clone it, but registering it needs an admin (see below)'}
+${taught.projectAdd ? '6. If the user wants to add a new project → register it (see below)' : '6. If the user wants to add a new project → registering it needs an admin (see below)'}
 
 In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' || member ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. ${checkBeforeReady} Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
 
@@ -506,7 +481,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 
 ## Project Setup
 
-${toolsProjectSetup(taught, workspaces)}`;
+${toolsProjectSetup(taught)}`;
   }
 
   return `${routingRules}
@@ -526,7 +501,7 @@ ${promptRules('message')}
 
 ## Project Setup
 
-${cliProjectSetup(taught, workspaces, projectChoice)}`;
+${cliProjectSetup(taught, projectChoice)}`;
 }
 
 /**
@@ -551,7 +526,7 @@ You can answer questions directly or invoke workflows for structured development
 
   if (codebases.length === 0) {
     prompt += taughtProjectOperations(channel, audience).projectAdd
-      ? 'No projects registered yet. Ask the user to add a project or clone a repository.\n\n'
+      ? 'No projects registered yet. Ask the user for the address of a repository or a local directory to add.\n\n'
       : 'No projects registered yet. Registering one needs an admin.\n\n';
   } else {
     for (const codebase of codebases) {
