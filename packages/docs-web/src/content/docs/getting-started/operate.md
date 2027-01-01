@@ -90,7 +90,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `overdue_clock` | A [time of day](/guides/triggers/#at-a-time-of-day) passed more than five minutes ago and its work has not started | Start a waker: the last time of each rule then starts, late. If one runs, `archon trigger check` says what is wrong |
 | `event_sources` | An event source or binding does not load | Fix or remove the file |
 | `container_leaked` | A container was left behind | Remove it with the command shown |
-| `processes_left` | A run has ended, and [processes its agents started](#processes-a-run-left-running) still run. Or Archon could not look for them | Read the list, then end them with the command shown. If the search failed, fix the cause it names |
+| `processes_left` | A run ended more than five minutes ago, and [processes its agents started](#processes-a-run-left-running) still run. Or Archon could not look for them | Read the list, then end them with the command shown. If the search failed, fix the cause it names |
 
 [Stop, resume or restart](/guides/stop-and-resume/) helps you choose between the commands for a run. [Starts](/guides/starts/) explains the entries about starts.
 
@@ -117,12 +117,14 @@ While a restart, a resume or a run that `--supersedes` the failed one waits or r
 
 An agent can start a server or a watcher in its shell and leave it running. When a run ends, and about once a minute while a [waker](/guides/starts/#who-starts-the-work) runs, Archon looks for such processes. It never ends one by itself. Attention shows each with its process id, start time, command line and folder.
 
+Attention names a process only if it still runs five minutes after its run ended. Short-lived ones, such as git's housekeeping after a fetch, end by themselves before that.
+
 ```bash
-archon workflow end-processes --run <run-id>                  # all that attention lists for the run
+archon workflow end-processes --run <run-id>                  # all that Archon found for the run
 archon workflow end-processes --run <run-id> --process <pid>  # only this one; repeatable
 ```
 
-Read the list first. Archon recognises a process by the run id it inherited (`WORKFLOW_ID`), and whatever that process starts inherits it too. If an agent was the first to start a screen server, a window you open later is in the list.
+Read the list first. In the first five minutes after the run ended, the command already ends what Archon found, though attention does not show it yet. Archon recognises a process by the run id it inherited (`WORKFLOW_ID`), and whatever that process starts inherits it too. If an agent was the first to start a screen server, a window you open later is in the list.
 
 Each process gets a request to stop, and is killed if it still runs after five seconds. A process that is no longer the one that was listed is left alone. Only listed processes are ended, so a child that is not listed can stay. The entry closes once they are gone. They hold neither the run's checkout nor its slot.
 
