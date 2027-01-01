@@ -17,7 +17,7 @@ on:
         type: boolean
 
 env:
-  BUN_VERSION: '1.4.5'
+  BUN_VERSION: '1.5.0'
 
 concurrency:
   group: release-${{ github.ref }}
@@ -308,6 +308,16 @@ jobs:
             dist/archon-*
             dist/archon-web.tar.gz
             dist/checksums.txt
+
+  # The image downloads the Slack plugin of this release, so it waits for the upload. A manual
+  # run is on a branch, not on the tag: republish an image by dispatching publish.yml on the tag.
+  publish-image:
+    needs: release
+    if: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
 
   update-homebrew:
     needs: release

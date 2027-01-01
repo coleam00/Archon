@@ -16,10 +16,10 @@ archon workflow run --workflow review --project my-app \
   --message "Review the change on branch fix-login" --no-follow --json
 ```
 
-This prints `runId` and `receiptId`. Under a [hold](/guides/starts/#hold-new-work) `runId` is null: the start waits, and you withdraw it by its `receiptId`. Otherwise wait for the run:
+Keep the `startId` it prints: the run has the same id. Under a [hold](/guides/starts/#hold-new-work) the start waits and `runId` is null, but `startId` is already there. `archon workflow get <start-id>` says what it waits for, and `archon start withdraw --start <start-id>` drops it. Otherwise wait for the run:
 
 ```bash
-archon workflow wait <run-id>
+archon workflow wait <start-id>
 ```
 
 Without `--no-follow`, the command prints the run's progress until it ends or asks something. Ctrl-C stops only the printing. Do not put a shell `timeout` around a run: it also stops only the follower.
@@ -49,7 +49,7 @@ archon workflow run --workflow report --project my-app \
   --input week=2026-W40 --input-file notes=notes.md
 ```
 
-A missing required input, or one the workflow does not declare, refuses the start before anything runs. Use `--input-file` for long text. A single argument over 128 KiB fails on Linux, and arguments show in process lists. To avoid shell quoting altogether, pass the whole input as JSON with `--data-file`.
+A workflow can also [require the message](/reference/workflow-language/#require-a-message); `archon workflow list` then shows `Message (required)`. A missing required input or message, or an input the workflow does not declare, refuses the start before anything runs. Use `--input-file` for long text. A single argument over 128 KiB fails on Linux, and arguments show in process lists. To avoid shell quoting altogether, pass the whole input as JSON with `--data-file`.
 
 ## What the run works on
 
@@ -102,12 +102,12 @@ archon workflow try --workflow my-draft --project my-app --source ../my-app-draf
 
 ## When the start waits or is refused
 
-A start waits when its slot is full, or when another run has the item or the checkout. It already has an id: `archon workflow get <run-id>` says what it waits for, and `archon trigger withdraw --request <run-id>` drops it. Pass `--no-queue` to refuse instead of waiting.
+A start waits when its slot is full, or when another run has the item or the checkout. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting.
 
-A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. [Starts](/guides/starts/) covers holds, capacity and refused starts.
+A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. While the command follows its start, exit 2 means that the start ended without a run, with the reason on stderr; exit 1 means that the run failed or the command did. [Starts](/guides/starts/) covers holds, capacity and refused starts.
 
 ## Start a workflow from a workflow
 
-Use a `workflow:` node, not a shell node that calls `archon workflow run`. A run started that way on the same checkout waits for its parent to end, and a parent that follows it waits forever. See [composition](/guides/composition/).
+Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource, the item or the only place in the run limit (`concurrency.runs`) that its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start, prints the reason and exits 2. It checks the calling run and the runs that one is a sub-run of, not a run whose node only follows the calling run: such a chain can still wait forever. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
 
 Next: [watch runs and answer their questions](/getting-started/operate/).

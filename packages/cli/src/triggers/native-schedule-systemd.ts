@@ -109,7 +109,9 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
     join(directory, timer(label)),
     join(directory, `${label}.service`),
   ];
-  const systemctl = (...args: string[]): Promise<void> => run(SYSTEMCTL, ['--user', ...args]);
+  const systemctl = async (...args: string[]): Promise<void> => {
+    await run(SYSTEMCTL, ['--user', ...args]);
+  };
 
   const recorded = {
     path: (label: string) => paths(label)[1],
@@ -135,10 +137,10 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
       ];
     },
     probe: () => systemctl('show-environment'),
-    isRegistered: label =>
+    loaded: label =>
       systemctl('is-active', '--quiet', timer(label)).then(
-        () => true,
-        () => false
+        () => ({}),
+        () => undefined
       ),
     register: async job => {
       await systemctl('daemon-reload');

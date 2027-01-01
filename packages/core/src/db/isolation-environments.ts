@@ -55,7 +55,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * (container `destroy()`) still throws loudly when the resulting object lacks the
  * fields it needs. The same boundary hydrates `created_at`: SQLite stores it as
  * zone-less UTC TEXT that JavaScript parses as LOCAL time, so staleness math like
- * cleanup's `isEnvironmentStale` shifts every environment's computed age by the
+ * cleanup's `judgeStaleness` shifts every environment's computed age by the
  * host's UTC offset (older-looking east of UTC, younger west) without
  * re-anchoring. Mirrors `normalizeWorkflowRun` in workflows.ts.
  */
@@ -190,7 +190,8 @@ export async function create(env: CreateEnvironmentParams): Promise<IsolationEnv
   // Note: created_by_user_id is intentionally NOT in the DO UPDATE SET — on
   // re-creation (upsert) we preserve the original creator's attribution.
   // The first user to spin up an environment owns it; subsequent reactivations
-  // by different users don't transfer ownership. Mirrors created_by_platform.
+  // by different users don't transfer ownership. created_by_platform does follow
+  // the latest creation.
   const upsert = async (): Promise<IsolationEnvironmentRow | undefined> => {
     const result = await pool.query<IsolationEnvironmentRow>(
       `INSERT INTO remote_agent_isolation_environments

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
-import { decideHostStarts } from './host-start-decision';
+import { decideHostStarts, drainDecision, runHeldStarts } from './host-start-decision';
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
@@ -48,7 +48,7 @@ const slot = (
 const reusable = [{ codebaseId: 'codebase', branch: 'feature', workingPath: '/shared' }];
 
 /** Decide b1, a1, a2 queued in that order, b1 on `b` and the a-starts on `a`. */
-const decide = (b1: QueuedStart, a1: QueuedStart, a2: QueuedStart, room: number) =>
+const decide = (b1: QueuedStart, a1: QueuedStart, a2: QueuedStart, limit: number) =>
   decideHostStarts({
     hostId: 'host',
     slots: new Map([
@@ -56,19 +56,19 @@ const decide = (b1: QueuedStart, a1: QueuedStart, a2: QueuedStart, room: number)
       ['a', slot([a1, a2], reusable)],
     ]),
     order: ['b1', 'a1', 'a2'],
-    room,
-  }).map(v => [v.start.id, v.verdict === 'admit' ? 'admit' : v.by]);
+    runLimit: { limit, trees: [] },
+  }).map(v => [v.start.id, v.verdict === 'held' && v.by === 'run' ? v.holds : v.verdict]);
 
-test("an admit holds its checkout on the host's other resources, so the room passes the start it blocks", () => {
+test("an admit holds its checkout on the host's other resources, so the run limit's place passes the start it blocks", () => {
   const shared = { cwd: '/shared' };
   expect(decide(start('b1', shared), start('a1', shared), start('a2'), 2)).toEqual([
     ['b1', 'admit'],
-    ['a1', 'resource'],
+    ['a1', 'checkout'],
     ['a2', 'admit'],
   ]);
   expect(decide(start('b1', shared), start('a1', shared), start('a2'), 1)).toEqual([
     ['b1', 'admit'],
-    ['a1', 'resource'],
+    ['a1', 'checkout'],
     ['a2', 'run-limit'],
   ]);
 });
@@ -77,7 +77,7 @@ test('a checkout an admit holds through a reusable branch alias holds the other 
   const branch = { isolation: { kind: 'worktree' as const, branch: 'feature' } };
   expect(decide(start('b1', { cwd: '/shared' }), start('a1', branch), start('a2'), 2)).toEqual([
     ['b1', 'admit'],
-    ['a1', 'resource'],
+    ['a1', 'checkout'],
     ['a2', 'admit'],
   ]);
 });
@@ -85,7 +85,7 @@ test('a checkout an admit holds through a reusable branch alias holds the other 
 test("an admit holds its item on the host's other resources", () => {
   expect(decide(start('b1', {}, 'item'), start('a1', {}, 'item'), start('a2'), 2)).toEqual([
     ['b1', 'admit'],
-    ['a1', 'resource'],
+    ['a1', 'item'],
     ['a2', 'admit'],
   ]);
 });
@@ -115,10 +115,72 @@ test('a start whose provider waits for a usage limit keeps its place and the nex
       hostId: 'host',
       slots: new Map([['a', limited]]),
       order: ['a1', 'a2'],
-      room: 1,
+      runLimit: { limit: 1, trees: [] },
     }).map(v => [v.start.id, v.verdict === 'admit' ? 'admit' : v.by])
   ).toEqual([
     ['a1', 'usage-limit'],
     ['a2', 'admit'],
+  ]);
+});
+
+test('a start held on a full slot names every run whose end it waits for', () => {
+  const heldOn = (overrides: Partial<ResourceSlotOccupancy>) =>
+    runHeldStarts(drainDecision({ ...slot([start('a1')]), ...overrides }, 'host', 'a'));
+  const [one, two] = [{ id: 'one' }, { id: 'two' }];
+  const waiter = { id: 'waiter', since: '2026-12-08T15:00:00.000Z' };
+  expect(heldOn({ capacity: 2, holders: [one, two] })).toEqual([
+    { requestId: 'a1', resource: 'a', holds: 'slot', runs: ['one', 'two'] },
+  ]);
+  // The waiter cannot go on before a holder ends either, so only the holders are waited for.
+  expect(heldOn({ capacity: 1, holders: [one], waiters: [waiter] })).toMatchObject([
+    { runs: ['one'] },
+  ]);
+  expect(heldOn({ capacity: 2, holders: [one], waiters: [waiter] })).toMatchObject([
+    { runs: ['one', 'waiter'] },
+  ]);
+  expect(heldOn({ capacity: 2, holders: [one] })).toEqual([]);
+});
+
+test('a start held for a checkout or an item names the one run that holds it', () => {
+  const heldBehind = (b1: QueuedStart, a1: QueuedStart) =>
+    runHeldStarts(
+      decideHostStarts({
+        hostId: 'host',
+        slots: new Map([
+          ['b', slot([b1])],
+          ['a', slot([a1])],
+        ]),
+        order: ['b1', 'a1'],
+      })
+    );
+  const shared = { cwd: '/shared' };
+  expect(heldBehind(start('b1', shared), start('a1', shared))).toEqual([
+    { requestId: 'a1', resource: 'a', holds: 'checkout', runs: ['b1'] },
+  ]);
+  expect(heldBehind(start('b1', {}, 'item'), start('a1', {}, 'item'))).toEqual([
+    { requestId: 'a1', resource: 'a', holds: 'item', runs: ['b1'] },
+  ]);
+});
+
+test('a start the run limit holds names every run tree and earlier admit that fills it', () => {
+  const heldUnder = (limit: number, trees: string[]) =>
+    runHeldStarts(
+      decideHostStarts({
+        hostId: 'host',
+        slots: new Map([['a', slot([start('a1'), start('a2')])]]),
+        order: ['a1', 'a2'],
+        runLimit: { limit, trees },
+      })
+    ).map(({ requestId, holds, runs }) => [requestId, holds, runs]);
+  expect(heldUnder(1, ['outer'])).toEqual([
+    ['a1', 'run-limit', ['outer']],
+    ['a2', 'run-limit', ['outer']],
+  ]);
+  // The drain admits a1 first, so a2 waits for it too.
+  expect(heldUnder(2, ['outer'])).toEqual([['a2', 'run-limit', ['outer', 'a1']]]);
+  // A limit lowered below what runs waits for all of it.
+  expect(heldUnder(1, ['outer', 'other'])).toMatchObject([
+    ['a1', 'run-limit', ['outer', 'other']],
+    ['a2', 'run-limit', ['outer', 'other']],
   ]);
 });

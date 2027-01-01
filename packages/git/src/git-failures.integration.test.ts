@@ -70,7 +70,11 @@ describe('git utilities', () => {
       }
       expect(await git.getLastCommitDate(worktree(missing))).toBeNull();
       expect(await git.isBranchMerged(repo(missing), branch('topic'), branch('main'))).toBe(false);
-      expect(await git.isAncestorOf(worktree(missing), 'main')).toBe(false);
+      for (const question of [
+        () => git.commitOf(worktree(missing), 'main'),
+        () => git.isAncestor(worktree(missing), 'main', 'HEAD'),
+      ])
+        await expect(question()).rejects.toMatchObject({ kind: 'not_repository' });
       expect(await git.isPatchEquivalent(worktree(missing), branch('topic'), 'main')).toBe(false);
       expect(await git.listWorktrees(repo(missing))).toEqual([]);
       expect(await git.hasUncommittedChanges(worktree(missing))).toBe(false);
@@ -148,7 +152,8 @@ describe('git utilities', () => {
             git.isPatchEquivalent(repo(root), branch('topic'), 'main', {
               throwOnExpectedError: true,
             }),
-          () => git.isAncestorOf(repo(root), 'main'),
+          () => git.commitOf(repo(root), 'main'),
+          () => git.isAncestor(repo(root), 'main', 'HEAD'),
           () => git.getLastCommitDate(repo(root)),
         ]) {
           await expect(inspect()).rejects.toThrow(failure.stderr);
@@ -187,7 +192,8 @@ describe('git utilities', () => {
         () => git.listWorktrees(repo(link)),
         () => git.isBranchMerged(repo(link), branch('topic'), branch('main')),
         () => git.isPatchEquivalent(repo(link), branch('topic'), 'main'),
-        () => git.isAncestorOf(repo(link), 'main'),
+        () => git.commitOf(repo(link), 'main'),
+        () => git.isAncestor(repo(link), 'main', 'HEAD'),
         () => git.getLastCommitDate(repo(link)),
       ]) {
         await expect(inspect()).rejects.toThrow(failure.stderr);
@@ -363,7 +369,6 @@ describe('git utilities', () => {
           () => git.findRepoRoot('/repo'),
           () => git.isBranchMerged(repo('/repo'), branch('feature'), branch('main')),
           () => git.isPatchEquivalent(repo('/repo'), branch('feature'), 'main'),
-          () => git.isAncestorOf(repo('/repo'), 'main'),
           () => git.getLastCommitDate(repo('/repo')),
         ];
         for (const call of calls) {

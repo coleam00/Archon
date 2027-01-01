@@ -20,7 +20,7 @@ import { attentionConformance } from './attention-operations.conformance';
 import { attentionFeedConformance } from './attention-feed.conformance';
 import { attentionClaimConformance } from './attention-claim-operations.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
-import { triggerConformance } from './trigger-operations.conformance';
+import { startConformance } from './start-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
@@ -54,9 +54,12 @@ import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
 import { runStartConformance } from './run-start.conformance';
+import { runGetConformance } from './run-get.conformance';
+import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
 
@@ -124,14 +127,17 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
-  triggerConformance,
+  startConformance,
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
   runStartConformance,
+  runGetConformance,
+  runListConformance,
   runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
   eventConformance,
@@ -274,7 +280,8 @@ export function runOperatorConformance(
       const { createWorkflowDeps, createWorkflowStore } = await import(
         '../workflows/store-adapter'
       );
-      const { triggerRetryDeps } = await import('./trigger-retry');
+      const { startRetryDeps } = await import('./start-retry');
+      const { handOffRetryDeps } = await import('./hand-off-retry');
       const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const namedCredentials = await import('../db/named-credentials');
@@ -283,6 +290,7 @@ export function runOperatorConformance(
         '../workflows/resource-start-host'
       );
       const { runRestartDeps } = await import('./run-restart-operation');
+      const { runReader } = await import('../workflows/run-read');
       const { runStartDeps } = await import('./run-start-operation');
       const operatorTokens = await import('../db/operator-tokens');
       const oauthGrants = await import('../db/oauth-grants');
@@ -305,7 +313,8 @@ export function runOperatorConformance(
           deleteProject,
         },
         // No surface starts what a retry writes here; its host's drain would.
-        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
+        ...startRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
+        ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         endTurns: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
@@ -382,10 +391,11 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases },
-        endedRuns: { store },
+        events: { bundled: {}, codebases: records.codebases, store },
+        runReads: runReader({ store, ...records }),
+        runLists: { store },
         runCleanup: { store },
-        triggerRepairs: { store },
+        startRepairs: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },

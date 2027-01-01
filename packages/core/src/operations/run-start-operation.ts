@@ -17,10 +17,12 @@ import {
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
 import { isConversationVisible } from '../db/conversation-visibility';
@@ -148,6 +150,23 @@ function checked<T>(check: (value: T) => unknown) {
   };
 }
 
+/**
+ * Whether the input chooses its own checkout, which a pull request's head takes the place of:
+ * a start gives one or the other.
+ */
+export function choosesCheckout(
+  input: Pick<RunStartInput, 'branch' | 'from' | 'base' | 'noWorktree' | 'container' | 'adopt'>
+): boolean {
+  return (
+    input.branch !== undefined ||
+    input.from !== undefined ||
+    input.base !== undefined ||
+    input.noWorktree === true ||
+    input.container !== undefined ||
+    input.adopt !== undefined
+  );
+}
+
 export const runStartInputSchema = z
   .strictObject({
     workflow: z.string().min(1),
@@ -155,7 +174,10 @@ export const runStartInputSchema = z
     item: itemKeySchema.optional(),
     message: z.string().optional(),
     /** Values for the workflow's declared inputs; a file's input is sent as its content. */
-    inputs: z.record(z.string(), jsonValueSchema).optional(),
+    inputs: z
+      .record(z.string(), jsonValueSchema)
+      .superRefine(checked(inputs => assertInputNames(Object.keys(inputs))))
+      .optional(),
     /** A sparse run config layer, as a `--config` file would hold it. */
     config: z
       .record(z.string(), z.unknown())
@@ -191,13 +213,7 @@ export const runStartInputSchema = z
     if (input.container && checkout.length > 0)
       refuse(`${checkout.join(', ')} names a worktree, which a container run does not use.`);
     // A pull request's head is its own checkout, cut fresh at that commit.
-    if (
-      input.pullRequest !== undefined &&
-      (checkout.length > 0 ||
-        input.noWorktree ||
-        input.container !== undefined ||
-        input.adopt !== undefined)
-    )
+    if (input.pullRequest !== undefined && choosesCheckout(input))
       refuse(
         "pullRequest works in a worktree at the pull request's head; it takes no branch, from, base, noWorktree, container or adopt."
       );
@@ -245,10 +261,16 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
   notPermittedRefusalSchema,
-  z.object({ code: z.literal('unknown_workflow'), message: z.string(), receiptId: z.string() }),
+  z.object({
+    code: z.literal('unknown_workflow'),
+    message: z.string(),
+    startId: startIdSchema,
+    receiptId: z.string(),
+  }),
   z.object({
     code: z.literal('missing_inputs'),
     message: z.string(),
+    startId: startIdSchema,
     receiptId: z.string(),
     inputs: z.array(z.string()),
   }),
@@ -257,6 +279,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
   z.object({
     code: z.literal('refused'),
     message: z.string(),
+    startId: startIdSchema,
     receiptId: z.string(),
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
@@ -279,7 +302,8 @@ export const runStartRefusals = refusalSet({
     },
     missing_inputs: {
       kind: 'invalid',
-      meaning: 'The workflow requires inputs that got no value. inputs names them.',
+      meaning:
+        'The workflow requires inputs that got no value. inputs names them. One of them may be the input that message fills; the refusal then says how to give a message and what to write.',
     },
     unknown_run: {
       kind: 'unknown',
@@ -464,8 +488,7 @@ async function resolveStart(
   if (!target.ok) return target;
   const codebase = await runStart.codebases.getCodebase(target.project.codebaseId);
   // Removed since the lookup above: refused as a project that names nothing.
-  if (codebase === null)
-    return { ok: false, refusal: unknownProjectRefusal(input.project, { byKey: true }) };
+  if (codebase === null) return { ok: false, refusal: unknownProjectRefusal(input.project) };
   let declared: ResolvedRunContinuation | undefined;
   try {
     declared = await resolveRunContinuation({
@@ -516,7 +539,7 @@ async function resolveStart(
 function refusalOfStart(
   workflow: string,
   { projectName, discoveryCwd }: { projectName: string; discoveryCwd: string | undefined },
-  receiptId: string,
+  recorded: { startId: string | null; receiptId: string },
   { reason, refusal }: RefusedStart
 ): Refusal {
   if (refusal?.reason === 'workflow_unknown')
@@ -526,20 +549,20 @@ function refusalOfStart(
         discoveryCwd === undefined
           ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. A start reads workflows from the project's base branch as fetched, with the checkout's uncommitted files on top, so a workflow committed only on another branch is not seen: land it on the base branch, or leave it uncommitted while you try it. The project's workflow list (on the CLI: \`archon workflow list\`) reads the checkout as it is.`
           : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
-      receiptId,
+      ...recorded,
     };
   if (refusal?.reason === 'inputs_missing')
     return {
       code: 'missing_inputs',
       message: refusal.problem ?? reason,
-      receiptId,
+      ...recorded,
       inputs: refusal.inputs ?? [],
     };
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
     message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with ${operatorDeclarations.runStart.name} and the same input (on the CLI: \`archon ${operatorDeclarations.runStart.cli.command.join(' ')}\` with the same flags). The cause: ${reason}`,
-    receiptId,
+    ...recorded,
     reason,
     ...(refusal === undefined ? {} : { refusal }),
   };
@@ -585,7 +608,7 @@ const runStart = operation(operatorDeclarations.runStart, {
         refusalOfStart(
           input.workflow,
           { projectName, discoveryCwd: start.discoveryCwd },
-          receiptId,
+          { startId: read.startId, receiptId },
           read.refused
         )
       );

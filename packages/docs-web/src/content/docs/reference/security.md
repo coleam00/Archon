@@ -33,6 +33,8 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
+
 ## Requests from other websites
 
 A website open in your browser can send requests to your machine. Archon answers these with 403:
@@ -92,7 +94,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 - **A project's secrets for its runs** belong in its Environment variables in the console. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
-- **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. The server log masks less than a chat does; treat it as sensitive.
+- **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
 - **Replies on a public repository are public.** Archon masks the credentials it knows there, and any text in a common vendor's key format, also in what a workflow posts through `archon forge`, and shortens the paths of its own folders. Other paths and the rest of an error are posted as written.
 - **A backup** holds all of these.
 
@@ -100,7 +102,7 @@ In [GitHub App mode](/adapters/github-app-setup/) a run's token reaches only its
 
 ## Telemetry
 
-Archon sends anonymous usage events to PostHog: that it runs, which bundled workflows run and how they end, provider and model names, token counts, and the public name of a plugin you install. It never sends code, prompts, messages, paths, error text or the names of your own workflows.
+Archon sends anonymous usage events to PostHog: that it runs, which bundled workflows run and how they end, provider and model names, token counts, and the public name of a plugin you install. A workflow pack that needed your git sign-in to read, as one in a private repository does, is not reported, and neither is one from a folder. It never sends code, prompts, messages, paths, error text or the names of your own workflows.
 
 Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it off for itself, but not on again. `archon telemetry status` shows what applies where you are.
 
@@ -108,8 +110,8 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `isolation list`, `event list`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
-- **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.
-- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `isolation cleanup`, `isolation complete`, `trigger retry`, `trigger withdraw`, `trigger recover-preparation`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.
+- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `isolation cleanup`, `isolation complete`, `start retry`, `start withdraw`, `start recover-preparation`, `trigger retry-hand-off`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.

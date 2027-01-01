@@ -18,6 +18,7 @@ import { BUNDLED_SCRIPT_PACKS, isBinaryBuild } from './defaults/bundled-defaults
 import { collectInstalledBundleSources } from './defaults/bundle-inventory';
 import {
   listInstalledPacks,
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
   liveSourceRoots,
   loadablePackFolder,
   type WorkflowSourceRoots,
@@ -514,7 +515,7 @@ export async function discoverScriptsForCwd(
   // Scripts are executable SOURCE, so they resolve under the roots the workflow was read
   // from, not the workspace it acts on. Omitting `sourceRoots` reads live off `cwd`,
   // which is both the in-place case and the pre-capture behavior.
-  const roots = sourceRoots ?? liveSourceRoots(cwd);
+  const roots = sourceRoots ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const sharedNames =
     requestedNames &&
     new Set([...requestedNames].filter(name => !parsePackagedResourceReference(name)));

@@ -18,25 +18,27 @@ import {
   serializeNodeStateRecord,
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
-import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError } from '../../../node-event-write';
-import { type ProviderFailure } from '@archon/provider-contract';
+import type { FanOutFrame, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import type { DagResumeSnapshot, DagUsageEventRow, PersistedNodeOutput } from '../../../store';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { TerminalStatusWriteError } from '../../../terminal-status-write';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { logWorkflowEvent } from '../../../logger';
-import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
-import { getLog } from '../../log';
+import {
+  aggregateProviderFailure,
+  forwardedFailure,
+  rootFailures,
+  type ForwardedFailure,
+} from '../../../executor-shared';
 import { runLayers } from '../../run-layers';
-import { RunSourceUnreadableError } from '../../node-source';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import { restoredNodeOutput } from '../../resume-state';
+import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
 type InstanceUsage = Pick<
@@ -45,13 +47,11 @@ type InstanceUsage = Pick<
 >;
 
 /** One composed fan-out instance's execution outcome, reduced into the aggregate (#2512). */
-export interface ComposeInstanceOutcome extends InstanceUsage {
+export interface ComposeInstanceOutcome extends InstanceUsage, ForwardedFailure {
   status: 'completed' | 'failed' | 'cancelled' | 'ambiguous';
   output: string;
   structuredOutput?: unknown;
   error?: string;
-  /** The failed instance's typed provider failure, from {@link aggregateProviderFailure}. */
-  providerFailure?: ProviderFailure;
 }
 
 /** What every instance of one composed fan-out pass shares. */
@@ -62,6 +62,8 @@ export interface ComposeInstanceScope {
   resumeSnapshot: DagResumeSnapshot;
   /** The run's unknown outcomes, read once for the pass (`readUnknownOutcomes`). */
   unknownOutcomes: readonly UnknownOutcome[];
+  /** Which failed instances the pass keeps (`readFanOutPass`). */
+  pass: FanOutPass;
   definition: ResolvedWorkflow;
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
 }
@@ -103,16 +105,17 @@ function threadCompletedInnerNodes(
     const persisted = priorOutputs.get(stepNamePrefix + innerNode.id);
     if (persisted === undefined) continue;
     priorNodes.set(innerNode.id, persisted);
-    nodeOutputs.set(innerNode.id, {
-      state: 'completed',
-      output: persisted.output,
-      ...(persisted.structuredOutput !== undefined
-        ? { structuredOutput: persisted.structuredOutput }
-        : {}),
-      ...(persisted.execution !== undefined ? { execution: persisted.execution } : {}),
-    });
+    nodeOutputs.set(innerNode.id, restoredNodeOutput(innerNode, persisted));
   }
   return { priorNodes, nodeOutputs };
+}
+
+/** The composed fan-outs around an instance, its own included. */
+function instanceFanOutPath(
+  { ctx, fanOutScopeName }: ComposeInstanceScope,
+  { identity }: FanOutInstanceSnapshot
+): FanOutFrame[] {
+  return [...ctx.fanOutPath, { scope: fanOutScopeName, identity }];
 }
 
 function startInstanceExecution(
@@ -126,9 +129,13 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation:
-        resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopGroupPath))
-          ?.invocation ?? newNodeInvocation(ctx.loopGroupPath),
+      // Set on a resumed invocation too: an earlier version may have recorded it without.
+      invocation: {
+        ...(resumeSnapshot.unfinishedInvocations?.get(
+          nodeInvocationKey(scopeName, ctx.loopGroupPath)
+        )?.invocation ?? newNodeInvocation(ctx.loopGroupPath)),
+        fanOutPath: instanceFanOutPath(scope, snapshot),
+      },
     }),
     diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
   };
@@ -197,6 +204,7 @@ function instanceRunContext(
     runChildWorkflow: ctx.runChildWorkflow,
     execContext: ctx.execContext,
     workflowRun: ctx.workflowRun,
+    inputs: ctx.inputs,
     workflowName: ctx.workflowName,
     config: ctx.config,
     workflowProvider: ctx.workflowProvider,
@@ -210,8 +218,6 @@ function instanceRunContext(
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    configuredCommandFolder: ctx.configuredCommandFolder,
-    issueContext: ctx.issueContext,
     persistScope: ctx.persistScope,
     itemScope: ctx.itemScope,
     workflowPersistSessions: ctx.workflowPersistSessions,
@@ -235,10 +241,7 @@ function instanceRunContext(
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
     loopGroupPath: ctx.loopGroupPath,
-    fanOutPath: [
-      ...ctx.fanOutPath,
-      { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
-    ],
+    fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
     loopBodyScopes: [],
@@ -295,62 +298,10 @@ async function readOpenInstanceUsage(
   };
 }
 
-function isLifecycleWriteError(error: unknown): boolean {
-  return error instanceof NodeEventWriteError || error instanceof TerminalStatusWriteError;
-}
-
-/**
- * Close an instance whose body could not read its source. Without a terminal record the
- * resumed fan-out would find this instance started and never finished, and refuse to
- * replay it.
- */
-async function releaseSourceUnreadableInstance(
-  instance: InstanceRun,
-  error: RunSourceUnreadableError
-): Promise<void> {
-  const { ctx } = instance.scope;
-  const parentRunId = ctx.workflowRun.id;
-  const { snapshot, execution, scopeName } = instance;
-  let releasedRecord = finishNodeExecution(
-    execution,
-    { status: 'failed', error: error.message, failureKind: 'child_failed' },
-    { output: { text: '' } }
-  );
-  try {
-    const usage = await readOpenInstanceUsage(instance);
-    releasedRecord = finishNodeExecution(
-      execution,
-      { status: 'failed', error: error.message, failureKind: 'child_failed' },
-      {
-        costUsd: usage.costUsd,
-        costPartial: usage.costPartial,
-        tokens: usage.tokens,
-        tokensUnknown: usage.tokensUnknown,
-        output: { text: '' },
-        diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
-      }
-    );
-    await ctx.deps.store.persistWorkflowEvent(serializeNodeStateRecord(releasedRecord));
-  } catch (closureError) {
-    if (isLifecycleWriteError(closureError)) throw closureError;
-    // The terminal owns the scope's spend. If accounting cannot be read, recovery
-    // must retain the open start rather than close it with incomplete usage.
-    throw new NodeEventWriteError(serializeNodeStateRecord(releasedRecord), closureError);
-  }
-  try {
-    await deriveInstanceSinks(ctx, releasedRecord);
-  } catch (cleanupError) {
-    if (isLifecycleWriteError(cleanupError)) throw cleanupError;
-    getLog().error(
-      { err: cleanupError, parentRunId, instance: scopeName },
-      'workflow.compose_fan_out_release_sinks_failed'
-    );
-  }
-}
-
 /**
  * Store the instance's terminal record. An outcome whose record cannot be stored is
- * ambiguous: resume would find the instance started and never finished.
+ * ambiguous: the row still reads started, so a resume runs the instance again and reuses the
+ * inner nodes that finished.
  */
 async function recordInstanceTerminal(
   instance: InstanceRun,
@@ -403,11 +354,15 @@ function blockingBoundaryError(primarySink: string, ctx: RunLayersContext): stri
   return undefined;
 }
 
-/** Reduce a finished body run to the instance outcome, storing its terminal record. */
+/**
+ * Reduce a body walk to the instance outcome, storing its terminal record. `finished` is
+ * what `runLayers` returned for that walk.
+ */
 async function settleInstance(
   instance: InstanceRun,
   instanceCtx: RunLayersContext,
-  primarySink: string
+  primarySink: string,
+  finished: boolean
 ): Promise<ComposeInstanceOutcome> {
   // Every instance exit carries the work it already paid for.
   const instanceUsage: InstanceUsage = {
@@ -418,9 +373,9 @@ async function settleInstance(
   };
   const failed = [...instanceCtx.nodeOutputs.values()].filter(o => o.state === 'failed');
   if (failed.length > 0) {
-    const providerFailure = aggregateProviderFailure(
-      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(
-        ({ output }) => output.providerFailure
+    const forwarded = aggregateProviderFailure(
+      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(({ output }) =>
+        forwardedFailure(output)
       ),
       Date.now(),
       instanceCtx.providerLimitDeadline
@@ -429,7 +384,7 @@ async function settleInstance(
       status: 'failed',
       output: '',
       error: failed[0].error ?? 'composed instance node failed',
-      ...(providerFailure !== undefined ? { providerFailure } : {}),
+      ...forwarded,
       ...instanceUsage,
     };
     return recordInstanceTerminal(
@@ -439,15 +394,11 @@ async function settleInstance(
         status: 'failed',
         error: outcome.error ?? 'composed instance node failed',
         failureKind: 'child_failed',
-        ...(providerFailure !== undefined ? { providerFailure } : {}),
+        ...forwarded,
       },
       'failed and its terminal state could not be stored'
     );
   }
-  // Cancellation or another terminal status can stop runLayers early. A claimed
-  // deterministic instance finishes through a sibling's pause and reaches its sink.
-  // Surface any remaining incompleteness rather than treating absent output as success.
-  const terminal = instanceCtx.nodeOutputs.get(primarySink);
   const error = blockingBoundaryError(primarySink, instanceCtx);
   if (error !== undefined) {
     return recordInstanceTerminal(
@@ -457,20 +408,24 @@ async function settleInstance(
       'failed and its terminal state could not be stored'
     );
   }
-  if (terminal?.state !== 'completed') {
+  // The instance is finished when its walk ended, whatever its result step says: a skipped
+  // one leaves empty text, and one that completed before a cancellation stopped the walk
+  // leaves the instance open, so a resume runs the steps that are left.
+  const terminal = instanceCtx.nodeOutputs.get(primarySink);
+  if (!finished || terminal === undefined) {
     return {
       status: 'ambiguous',
       output: '',
       ...instanceUsage,
       error:
         `composed instance ${instance.snapshot.identity} stopped without a terminal state; ` +
-        'automatic replay is unsafe',
+        'resuming the run runs the instance again',
     };
   }
   const outcome: ComposeInstanceOutcome = {
     status: 'completed',
     output: terminal.output,
-    ...(terminal.structuredOutput !== undefined
+    ...(terminal.state === 'completed' && terminal.structuredOutput !== undefined
       ? { structuredOutput: terminal.structuredOutput }
       : {}),
     ...instanceUsage,
@@ -512,10 +467,34 @@ function absorbedUnknownOutcome(
 }
 
 /**
- * Execute one composed fan-out instance: thread it whole when it already completed,
- * otherwise run the composed body via runLayers in its own context, threading inner
- * nodes that already completed. The authored node ids remain ordinary DAG ids inside
- * that isolated execution context.
+ * The recorded failure of an instance this pass keeps failed (`readFanOutPass`).
+ * Its spend is already in the run's rows, so the outcome carries none.
+ */
+function keptFailure(
+  scope: ComposeInstanceScope,
+  scopeName: string,
+  ordinal: number
+): ComposeInstanceOutcome | undefined {
+  const lifecycle = scope.resumeSnapshot.unfinishedInvocations?.get(
+    nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
+  )?.lifecycle;
+  if (lifecycle?.status !== 'failed' || !scope.pass.keepsFailure(ordinal)) return undefined;
+  const { error, providerFailure, failureProvider, failureCredential } = lifecycle;
+  return {
+    status: 'failed',
+    output: '',
+    error,
+    providerFailure,
+    failureProvider,
+    failureCredential,
+  };
+}
+
+/**
+ * Execute one composed fan-out instance: thread it whole when it already completed, or
+ * failed and the pass keeps that, otherwise run the composed body via
+ * runLayers in its own context, threading inner nodes that already completed. The authored
+ * node ids remain ordinary DAG ids inside that isolated execution context.
  */
 export async function runComposeInstance(
   scope: ComposeInstanceScope,
@@ -557,8 +536,10 @@ export async function runComposeInstance(
   if (prior !== undefined) return threadedOutcome(prior);
 
   const stepNamePrefix = `${scopeName}__`;
-  const absorbed = absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
-  if (absorbed !== undefined) return absorbed;
+  const settled =
+    keptFailure(scope, scopeName, snapshot.ordinal) ??
+    absorbedUnknownOutcome(scope, snapshot.identity, scopeName);
+  if (settled !== undefined) return settled;
   const threaded = threadCompletedInnerNodes(expanded.nodes, priorOutputs, stepNamePrefix);
   let priorUsage: InstanceRun['priorUsage'];
   try {
@@ -582,13 +563,6 @@ export async function runComposeInstance(
   if (notStarted !== undefined) return notStarted;
 
   const instanceCtx = instanceRunContext(instance, expanded.nodes, threaded);
-  try {
-    await runLayers(instanceCtx);
-  } catch (error) {
-    if (error instanceof RunSourceUnreadableError) {
-      await releaseSourceUnreadableInstance(instance, error);
-    }
-    throw error;
-  }
-  return settleInstance(instance, instanceCtx, expanded.primarySink);
+  const finished = await runLayers(instanceCtx);
+  return settleInstance(instance, instanceCtx, expanded.primarySink, finished);
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { checkRatchet, cognitiveUnits, lineCount } from './check-ratchet';
+import { DOCS_DIR } from './docs-size';
 
 describe('cognitiveUnits', () => {
   test('scores nesting, flat branches and operator runs per function', () => {
@@ -352,6 +353,67 @@ describe('checkRatchet', () => {
     write(repo, 'src/__tests__/b.ts', SIMPLE.repeat(5));
     commitAll(repo, 'grow the tests');
     expect(checkRatchet(repo, 'main', { complexity: 100, lines: 5 }).failures).toEqual([]);
+  });
+
+  describe('docs pages', () => {
+    const words = (count: number): string => `${'word '.repeat(count).trim()}\n`;
+    const doc = (path: string): string => `${DOCS_DIR}/${path}`;
+    const check = (repo: string, total = 150): ReturnType<typeof checkRatchet> =>
+      checkRatchet(repo, 'main', NO_CEILING, { page: 100, total });
+
+    /** Operator pages of 120 and 80 words: one page and the total are above their ceilings. */
+    function docsRepo(): string {
+      const repo = repoOnBranch();
+      write(repo, doc('reference/tool.md'), words(120));
+      write(repo, doc('guides/a.md'), words(80));
+      commitAll(repo, 'docs');
+      git(repo, 'branch', '-f', 'main');
+      return repo;
+    }
+
+    test('refuses growth above both ceilings, says what to do, and passes with both trailers', () => {
+      const repo = docsRepo();
+      write(repo, doc('reference/tool.md'), words(170));
+      commitAll(repo, 'grow');
+      const result = check(repo);
+      expect(result.failures).toEqual([
+        `${doc('reference/tool.md')}: 120 -> 170 words (+50)`,
+        `${DOCS_DIR}: 200 -> 250 words in the operator pages together (+50): reference/tool.md +50`,
+      ]);
+      expect(result.remedies).toEqual([
+        `Ratchet-Allow: ${doc('reference/tool.md')}`,
+        `Ratchet-Allow: ${DOCS_DIR}`,
+      ]);
+      expect([...result.advice]).toEqual([expect.stringContaining('remove what is told twice')]);
+
+      git(repo, 'commit', '-q', '--allow-empty', '-m', `waive\n\n${result.remedies.join('\n')}`);
+      expect(check(repo).failures).toEqual([]);
+    });
+
+    test('accepts a new page paid for by a cut elsewhere, and refuses one word more', () => {
+      const repo = docsRepo();
+      write(repo, doc('reference/tool.md'), words(70));
+      write(repo, doc('guides/new.md'), words(50));
+      expect(check(repo).failures).toEqual([]);
+
+      write(repo, doc('guides/new.md'), words(51));
+      expect(check(repo).failures).toEqual([
+        `${DOCS_DIR}: 200 -> 201 words in the operator pages together (+1): guides/new.md +51`,
+      ]);
+    });
+
+    test('holds a new page to the page ceiling, a renamed one to its old self and a release page to nothing', () => {
+      const repo = docsRepo();
+      renameSync(join(repo, doc('reference/tool.md')), join(repo, doc('reference/renamed.md')));
+      write(repo, doc('topics/at.md'), words(100));
+      write(repo, doc('topics/over.md'), 'other '.repeat(101));
+      write(repo, doc('upgrading/release.md'), words(500));
+      commitAll(repo, 'rename and add');
+      // 401 words together: the release page counts for neither rule.
+      expect(check(repo, 401).failures).toEqual([
+        `${doc('topics/over.md')}: 0 -> 101 words (+101)`,
+      ]);
+    });
   });
 
   test('names the fetch when the base ref is missing', () => {

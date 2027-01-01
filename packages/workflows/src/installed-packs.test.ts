@@ -28,11 +28,14 @@ import { packSettingsKey } from './pack-key';
 import {
   captureWorkflowSource,
   capturedSourceRoots,
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
   liveSourceRoots,
   packDirectory,
   resolveChildInstalledPacks,
   type WorkflowSourceCapture,
 } from './workflow-source';
+import { readManifest as readManifestBeforeStore } from './workflow-source/__fixtures__/manifest-before-store';
+import { entryKey } from './workflow-source/manifest';
 import { WORKFLOW_SOURCE_METADATA_KEY } from './schemas/workflow-run';
 import { isAgentNode, type ResolvedWorkflow, type WorkflowPack } from './schemas';
 import { findWorkflowLoadError } from './schemas/workflow';
@@ -79,6 +82,8 @@ interface PackFixture {
   newerKeys?: true;
   /** The `owner` the manifest declares. */
   owner?: string;
+  /** Installed from a folder, with `commit` as the digest of its files. */
+  fromFolder?: true;
 }
 
 /** Write a pack exactly where `archon plugin add` puts one. */
@@ -109,7 +114,9 @@ async function install(pack: PackFixture): Promise<void> {
       schemaVersion: 1,
       id: pack.id,
       manifest,
-      commit: pack.commit,
+      ...(pack.fromFolder
+        ? { folder: { path: '/packs/kit', digest: pack.commit } }
+        : { commit: pack.commit }),
       installedAt: new Date(0).toISOString(),
       ...(pack.newerKeys && { installedBy: '0.99.0' }),
     })
@@ -353,7 +360,10 @@ nodes:
     if (!scope || !isAgentNode(scope) || scope.source.kind !== 'command') {
       throw new Error('scope is a command node');
     }
-    const live = await loadCommandPrompt(deps, project, scope.source.name);
+    const live = await loadCommandPrompt(
+      liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      scope.source.name
+    );
     expect(live).toEqual({ success: true, content: 'Scope the change (v1).\n' });
     const scripts = await discoverScriptsForCwd(project);
     expect(
@@ -369,9 +379,10 @@ nodes:
     expect(names((await discover()).workflows)).not.toContain(REVIEW);
     const resumed = await resolveContinuationWorkflow(deps, runWith(capture, REVIEW), project);
     expect(resumed?.workflow.name).toBe(REVIEW);
-    expect(
-      await loadCommandPrompt(deps, project, scope.source.name, undefined, resumed?.roots)
-    ).toEqual({ success: true, content: 'Scope the change (v1).\n' });
+    expect(await loadCommandPrompt(resumed!.roots, scope.source.name)).toEqual({
+      success: true,
+      content: 'Scope the change (v1).\n',
+    });
   });
 
   test('a capture holds no .env file from any scope, and its source still resolves', async () => {
@@ -459,6 +470,45 @@ nodes:
     );
   });
 
+  test.each([
+    ['only a pack from a folder', false, 1],
+    ['packs from a folder and from GitHub', true, 2],
+  ] as const)(
+    'a run with %s records the folder pack apart, and an older Archon can resume it',
+    async (_case, withGithub, version) => {
+      const id = 'local/kit';
+      const fromFolder = (revision: string): PackFixture => ({
+        ...reviewKit(revision),
+        id,
+        name: 'kit',
+        fromFolder: true,
+      });
+      await install(fromFolder(COMMIT_A));
+      if (withGithub) await install(reviewKit());
+      const captureRoot = join(home, 'runs', 'parent');
+      const { manifest } = await captureWorkflowSource({ sourceRoot: project, captureRoot });
+      const recorded = [{ key: 'local.kit', id, digest: COMMIT_A }];
+      expect(manifest).toMatchObject({ version, installed_folder_packs: recorded });
+      expect(manifest.version === 2 ? manifest.installed_plugins.map(({ id }) => id) : []).toEqual(
+        withGithub ? [ID] : []
+      );
+
+      const older = await readManifestBeforeStore(captureRoot);
+      expect(older).not.toHaveProperty('installed_folder_packs');
+      expect(await entryKey(captureRoot, older)).toBe(await entryKey(captureRoot, manifest));
+
+      // A child started after an update of the pack still records what its parent runs.
+      await uninstall(id, COMMIT_A);
+      await install(fromFolder(COMMIT_B));
+      const child = await captureWorkflowSource({
+        sourceRoot: project,
+        captureRoot: join(home, 'runs', 'child'),
+        installedFrom: { kind: 'captured', captureRoot },
+      });
+      expect(child.manifest.installed_folder_packs).toEqual(recorded);
+    }
+  );
+
   test('a capture with no installed pack stays manifest version 1', async () => {
     const capture = await captureWorkflowSource({
       sourceRoot: project,
@@ -536,6 +586,7 @@ describe('installed pack boundaries', () => {
       "include target 'missing' not found"
     );
     expect(findWorkflowLoadError(errors, HELPER)?.error).toContain('nowhere');
+    expect(findWorkflowLoadError(errors, HELPER)?.source).toBe('installed');
     expect(findWorkflowLoadError(errors, REVIEW)?.error).toContain(
       "include target 'helper' failed to load from acme/review-kit/helper/helper.yaml"
     );
@@ -566,7 +617,14 @@ describe('installed pack boundaries', () => {
 
   test('a composed fan-out body may be a support workflow', async () => {
     await install(reviewKit());
-    await expect(resolveFanOutChildDefinition(deps, project, HELPER)).resolves.toMatchObject({
+    await expect(
+      resolveFanOutChildDefinition(
+        deps,
+        project,
+        HELPER,
+        liveSourceRoots(project, DEFAULT_WORKFLOW_SOURCE_CONFIG)
+      )
+    ).resolves.toMatchObject({
       definition: { name: HELPER },
     });
   });
@@ -637,6 +695,7 @@ describe('installed pack boundaries', () => {
         error:
           "Packaged workflow 'acme/review-kit/crowded' must contain exactly one .yaml or .yml file (found 2).",
         errorType: 'validation_error',
+        source: 'installed',
       },
     ]);
   });
@@ -747,13 +806,21 @@ describe('a pack folder given as the source', () => {
 
     // Commands and scripts of the local pack resolve from the folder.
     expect(
-      await packDirectory(liveSourceRoots(folder), { source: 'project', key: 'review-kit' })
+      await packDirectory(liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG), {
+        source: 'project',
+        key: 'review-kit',
+      })
     ).toBe(folder);
     const scope = local?.workflow.nodes.find(node => node.id === 'scope');
     if (!scope || !isAgentNode(scope) || scope.source.kind !== 'command') {
       throw new Error('scope is a command node');
     }
-    expect(await loadCommandPrompt(deps, folder, scope.source.name)).toEqual({
+    expect(
+      await loadCommandPrompt(
+        liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+        scope.source.name
+      )
+    ).toEqual({
       success: true,
       content: 'Scope the change (local).\n',
     });
@@ -781,9 +848,10 @@ describe('a pack folder given as the source', () => {
       folder
     );
     expect(resumed?.workflow.pack).toMatchObject({ key: 'review-kit', source: 'project' });
-    expect(
-      await loadCommandPrompt(deps, folder, scope.source.name, undefined, resumed?.roots)
-    ).toEqual({ success: true, content: 'Scope the change (local).\n' });
+    expect(await loadCommandPrompt(resumed!.roots, scope.source.name)).toEqual({
+      success: true,
+      content: 'Scope the change (local).\n',
+    });
   });
 
   test('loads when its manifest carries keys this Archon does not know', async () => {
@@ -799,7 +867,7 @@ describe('a pack folder given as the source', () => {
     await install(reviewKit());
     const folder = await packFolder('local');
     const discovered = await discoverFrom(folder);
-    const roots = liveSourceRoots(folder);
+    const roots = liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG);
     const installedDir = packTreePath(join(home, 'plugins'), ID, COMMIT_A);
 
     expect(await packCopies(discovered, roots, 'review-kit')).toEqual({
@@ -811,10 +879,10 @@ describe('a pack folder given as the source', () => {
       otherCopies: [{ source: 'project', key: 'review-kit', dir: folder }],
     });
     // From a project without the folder, asking for the bare name points at the installed key.
-    expect(() => packWorkflows(discovered, 'review-kit', folder)).not.toThrow();
-    expect(() => packWorkflows(discovered, 'acme.review-kit', folder)).not.toThrow();
+    expect(() => packWorkflows(discovered, 'review-kit', folder, [])).not.toThrow();
+    expect(() => packWorkflows(discovered, 'acme.review-kit', folder, [])).not.toThrow();
     const elsewhere = await discover();
-    expect(() => packWorkflows(elsewhere, 'review-kit', project)).toThrow(
+    expect(() => packWorkflows(elsewhere, 'review-kit', project, [])).toThrow(
       "Pack 'review-kit' is in reach as 'acme.review-kit' (installed); name 'acme.review-kit' to use it."
     );
   });
@@ -924,7 +992,7 @@ describe('a pack folder given as the source', () => {
         result.workflows.find(entry => entry.workflow.name === 'one')?.workflow.pack;
       const live = await discoverFrom(folder);
       expect(ownWorkflow(live)).toMatchObject({ key: name, source: 'project' });
-      const roots = liveSourceRoots(folder);
+      const roots = liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG);
       expect((await packCopies(live, roots, name)).loaded).toEqual([
         { source: 'project', key: name, dir: folder },
       ]);
@@ -985,9 +1053,12 @@ describe('a pack folder given as the source', () => {
         script => script.path === checkScript
       )
     ).toBe(true);
-    expect(await packDirectory(liveSourceRoots(folder), { source: 'project', key: 'team' })).toBe(
-      team
-    );
+    expect(
+      await packDirectory(liveSourceRoots(folder, DEFAULT_WORKFLOW_SOURCE_CONFIG), {
+        source: 'project',
+        key: 'team',
+      })
+    ).toBe(team);
   });
 
   test('a capture from a git checkout of a pack holds what an install would, and no .env', async () => {

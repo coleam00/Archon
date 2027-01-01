@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { connectUpdateDeps } from './update-deps';
 
 const KEYS = ['ARCHON_HOME', 'DATABASE_URL', 'ARCHON_USER_ID'];
@@ -146,8 +146,26 @@ test("withdrawing the update's hold drains what it kept, and startHeld reports w
   expect(await writes.withdrawIfSet(mine.setId)).toBe(true);
   // The withdrawal drained the host: the start is no longer waiting.
   expect(await store.listHeldStarts()).toEqual([]);
+  const startId = (await store.getStartReceipt(receiptId))?.bindings[0]?.startId ?? '';
   expect(await writes.startHeld()).toEqual([
-    expect.stringContaining(`archon trigger retry --receipt ${receiptId} --binding `),
+    expect.stringContaining(`archon start retry --start ${startId}`),
+  ]);
+});
+
+test("a drain that cannot run after the update's withdrawal is reported, and the hold is withdrawn", async () => {
+  const deps = await connectUpdateDeps(['archon'], {});
+  const writes = await deps.openForWrites();
+  const mine = await writes.setHold();
+  if (mine.alreadySet) throw new Error('the install was already held');
+  // Which hosts to drain cannot be read, so the drain throws before its first host.
+  await writeFile(join(root, 'home', 'trigger-host.json'), 'not json');
+
+  expect(await writes.withdrawIfSet(mine.setId)).toBe(true);
+  expect(await deps.currentHold()).toBeNull();
+  expect(await writes.startHeld()).toEqual([
+    expect.stringMatching(
+      /^The hold is withdrawn, but the drain after it could not run.*\n {2}The cause: The trigger host file/
+    ),
   ]);
 });
 

@@ -7,7 +7,7 @@ import {
   workflowContainerPolicySchema,
   workflowWorktreePolicySchema,
 } from '../schemas/workflow';
-import type { WorkflowDefinition } from '../schemas/workflow';
+import type { WorkflowDefinition, WorkflowInputSpec } from '../schemas/workflow';
 import { parseContainerPolicy, parseWorktreePolicy } from './workflow-fields';
 
 // ---------------------------------------------------------------------------
@@ -89,24 +89,65 @@ nodes:
     expect(error?.error).toContain("Invalid 'returns'");
   });
 
-  it('drops a contradictory required+default input (warn-and-drop)', () => {
-    const { workflow, error } = parseWorkflow(
-      `
-name: contradiction
-description: required and default together
+  const bareBuild = '{ id: build, prompt: hi }';
+  it.each([
+    ['{ other: {}, areas: { required: "yes" } }', "Input 'areas'", bareBuild],
+    [
+      '{ other: {}, areas: { required: "yes" } }',
+      "Input 'areas'",
+      '{ id: build, prompt: "$INPUTS.areas" }',
+    ],
+    ['{ other: {}, my.areas: { required: true } }', "Input 'my.areas'", bareBuild],
+    ['{ other: {}, __proto__: { required: true } }', "Input '__proto__'", bareBuild],
+    ['{ other: {}, b: { required: true, default: x } }', "Input 'b'", bareBuild],
+    ['{ other: {}, areas: text }', "Input 'areas' is invalid", bareBuild],
+    ['[areas]', "'inputs:' must be a mapping", bareBuild],
+  ])('refuses inputs: %s, and only an admitted run loads without it', (inputs, named, node) => {
+    const yaml = `
+name: unusable
+description: a declaration that cannot be honoured
+inputs: ${inputs}
+nodes:
+  - ${node}
+`;
+    const { workflow, error } = parseWorkflow(yaml, 'unusable.yaml');
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain(named);
+    expect(error?.error).not.toContain('Unknown input');
+
+    const admitted = parseWorkflow(yaml, 'unusable.yaml', { admittedRun: true });
+    expect(admitted.error).toBeNull();
+    expect(admitted.workflow?.inputs).toEqual(inputs === '[areas]' ? undefined : { other: {} });
+  });
+
+  it.each([false, true])('reads areas: as areas: {} (admitted run: %s)', admittedRun => {
+    for (const areas of ['areas:', 'areas: {}']) {
+      const { workflow } = parseWorkflow(
+        `
+name: bare
+description: an input without keys
 inputs:
-  x:
-    required: true
-    default: v
+  ${areas}
+nodes:
+  - ${bareBuild}
+`,
+        'bare.yaml',
+        { admittedRun }
+      );
+      expect(workflow?.inputs).toEqual({ areas: {} });
+    }
+  });
+
+  it('loads an empty inputs block as no inputs', () => {
+    const { workflow } = parseWorkflowYaml(`
+name: empty-inputs
+description: an empty inputs block
+inputs:
 nodes:
   - id: build
     prompt: "hi"
-`,
-      'contradiction.yaml'
-    );
-    expect(error).toBeNull();
-    // The single contradictory key is dropped, leaving no inputs.
-    expect(workflow?.inputs).toBeUndefined();
+`);
+    expect(workflow.inputs).toBeUndefined();
   });
 
   it.each([
@@ -161,6 +202,53 @@ nodes:
     for (const text of named) expect(error?.error).toContain(text);
   });
 
+  it.each([
+    ['task: { required: true, from: mesage }', "'task' is invalid"],
+    ['task: { required: "yes", from: message }', "'task' is invalid"],
+    ['1task: { required: true, from: message }', "'1task' has an invalid name"],
+    ['task: { required: true, default: x, from: message }', "'required' and 'default'"],
+    ['task: { session: true, from: message }', "cannot declare 'from'"],
+    ['task: { result_of: build, from: message }', "'result_of' and 'from'"],
+    ['task: { history_of: build, from: message }', "'history_of' and 'from'"],
+    ['{ task: { from: message }, note: { from: message } }', "'task' and 'note' both declare"],
+  ])('refuses to load a message input declared %s', (inputs, named) => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: message
+description: a mistaken message input
+inputs:
+  ${inputs}
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'message.yaml'
+    );
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain(named);
+  });
+
+  it.each([
+    ['{ required: true, from: message }', { required: true, from: 'message' }],
+    ['{ from: message, default: tidy }', { from: 'message', default: 'tidy' }],
+    ['{ from: message }', { from: 'message' }],
+  ])('loads a message input declared %s', (spec, parsed) => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: message
+description: a message input
+inputs:
+  task: ${spec}
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'message.yaml'
+    );
+    expect(error).toBeNull();
+    expect(workflow?.inputs).toEqual({ task: parsed as WorkflowInputSpec });
+  });
+
   it('loads history_of inputs, with or without reset_on', () => {
     const { workflow, error } = parseWorkflow(
       `
@@ -201,48 +289,6 @@ nodes:
       read: { result_of: 'build' },
       approval: { result_of: 'review', at: 'checkout' },
     });
-  });
-
-  it('drops an invalid input name with a warning while preserving the workflow', () => {
-    mockLogger.warn.mockClear();
-    const { workflow, error } = parseWorkflow(
-      `
-name: invalid-input-name
-description: invalid input name
-inputs:
-  bad.name:
-    default: value
-nodes:
-  - id: build
-    prompt: "hi"
-`,
-      'invalid-input-name.yaml'
-    );
-    expect(error).toBeNull();
-    expect(workflow?.inputs).toBeUndefined();
-    expect(mockLogger.warn.mock.calls.map(call => call[1])).toContain(
-      'invalid_workflow_input_name_ignored'
-    );
-  });
-
-  it('ignores a non-object inputs block with a warning while preserving the workflow', () => {
-    mockLogger.warn.mockClear();
-    const { workflow, error } = parseWorkflow(
-      `
-name: invalid-inputs-block
-description: invalid inputs block
-inputs: [wrong]
-nodes:
-  - id: build
-    prompt: "hi"
-`,
-      'invalid-inputs-block.yaml'
-    );
-    expect(error).toBeNull();
-    expect(workflow?.inputs).toBeUndefined();
-    expect(mockLogger.warn.mock.calls.map(call => call[1])).toContain(
-      'invalid_workflow_inputs_block_ignored'
-    );
   });
 
   it('rejects two input names that mangle to the same env key', () => {

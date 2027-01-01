@@ -13,7 +13,11 @@ import { createProviderLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -41,6 +45,8 @@ import { logWorkflowError } from './logger';
 import { safeSendMessage } from './platform-messages';
 import { isTierName, selectModelRef } from './model-validation';
 import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
+import { resolveRunInputs } from './dag/references';
+import { inputDeclaration } from './workflow-inputs';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from './dag/node-source';
@@ -59,6 +65,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
+import { configCredentialValues } from './config-credentials';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -122,11 +130,14 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Execute a complete DAG workflow.
  * Called from executeWorkflow() in executor.ts.
  */
-export async function executeDagWorkflow(
-  options: ExecuteDagWorkflowOptions
-): Promise<
-  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean }
-> {
+export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
+}
+
+type DagPassResult =
+  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean };
+
+async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
   const {
     deps,
     platform,
@@ -134,7 +145,6 @@ export async function executeDagWorkflow(
     workflow,
     workflowRun,
     logDir,
-    issueContext,
     priorCompletedNodes,
     execContext = { kind: 'host' },
     containerCtx,
@@ -162,8 +172,6 @@ export async function executeDagWorkflow(
       workflowName: workflow.name,
       nodeCount: workflow.nodes.length,
       layerCount: workflow.plan.layers.length,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'dag_workflow_starting'
   );
@@ -358,10 +366,11 @@ export async function executeDagWorkflow(
   };
 
   /**
-   * Pause the run for the operator's request the walk stopped for. Every node it started
-   * has settled. The transition compares status and execution claim, so a cancel, an
-   * abandon or another executor that moved the row first wins; the outcome reader then
-   * reports whatever the row says. A container is suspended first, as at a wait.
+   * Pause the run for the operator's request the walk stopped for. Every node, loop
+   * round and list item it started has settled. The transition compares status and execution
+   * claim, so a cancel, an abandon or another executor that moved the row first wins; the
+   * outcome reader then reports whatever the row says. A container is suspended first, as at
+   * a wait.
    */
   const pauseForOperator = async (): Promise<void> => {
     const container =
@@ -390,18 +399,17 @@ export async function executeDagWorkflow(
     await safeSendMessage(
       platform,
       conversationId,
-      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
+      `⏸️ Paused by an operator after what was running finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
       { workflowId: workflowRun.id }
     );
   };
 
-  const pauseBoundary = new OperatorPauseBoundary(deps.store, workflowRun.id);
   let sourceUnreadable: RunSourceUnreadableError | undefined;
   try {
     // Both settle before either throws: a walk that failed still records the end a node decided.
-    const [walked] = await Promise.allSettled([runLayers(runCtx, pauseBoundary)]);
+    const [walked] = await Promise.allSettled([runLayers(runCtx)]);
     const [ended] = await Promise.allSettled([ending.record()]);
-    settledValuesOrThrow([ended, walked], workflowRun.id);
+    settledValuesOrThrow<unknown>([ended, walked], workflowRun.id);
   } catch (error) {
     const unwound = await unwindRunLayers(error);
     if (unwound === 'budget_failed') return;
@@ -452,7 +460,7 @@ export async function executeDagWorkflow(
     });
   }
 
-  if (pauseBoundary.reached) {
+  if (runCtx.operatorPause?.reached) {
     await pauseForOperator();
     return undefined;
   }
@@ -601,8 +609,6 @@ async function createRunContext(
     baseBranch,
     docsDir,
     config,
-    configuredCommandFolder,
-    issueContext,
     priorCompletedNodes,
     replayedFailures,
     aiProfile,
@@ -636,6 +642,7 @@ async function createRunContext(
     unfinishedInvocations,
     reportedChildUsage: resumeSnapshot?.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot?.unattributedChildUsagePaths,
+    operatorPause: new OperatorPauseBoundary(deps.store, workflowRun.id),
     runBudget,
     deps,
     platform,
@@ -644,12 +651,17 @@ async function createRunContext(
     execContext,
     runChildWorkflow,
     workflowRun,
+    inputs: {
+      values: resolveRunInputs(workflowRun) ?? {},
+      declaration: inputDeclaration(workflow),
+    },
     workflowName: workflow.name,
     workflowPack:
       workflow.pack === undefined
         ? undefined
         : { source: workflow.pack.source, key: workflow.pack.key },
-    workflowSourceRoots: workflowSourceRoots ?? liveSourceRoots(cwd),
+    workflowSourceRoots:
+      workflowSourceRoots ?? liveSourceRoots(cwd, workflowSourceConfigFrom(config)),
     config,
     workflowProvider,
     workflowModel,
@@ -662,8 +674,6 @@ async function createRunContext(
     logDir,
     baseBranch,
     docsDir,
-    configuredCommandFolder,
-    issueContext,
     persistScope,
     itemScope,
     workflowPersistSessions: workflow.persist_sessions === true,

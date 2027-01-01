@@ -13,6 +13,7 @@ import {
 import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
+import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -23,7 +24,7 @@ import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
 import { takeFollowWake } from '../utils/follow-wake';
-import { writeStdout } from '../utils/stdout';
+import { writeNdjsonLine } from '../utils/stdout';
 import {
   drainFailureReasons,
   type QueuedStartDrain,
@@ -31,24 +32,20 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
-import { loadedEngine, movedEngine, reportEngineChanged } from './wake-engine';
+import { type WakeControl, wakeControl } from './wake-control';
+import { loadedEngine } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
   lastPassRecorder,
   recordWakeStartFailure,
-  wakeJobChange,
-  inputChange,
   watchedInputs,
-  type WatchedInput,
   type FollowedWakeJob,
 } from './wake-job';
-import { eventSetReporter, oweMergedStarts, type WakeObservation } from './wake-event-set';
+import { attentionLoop } from './wake-attention';
+import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
-
-function writeJsonLine(value: unknown): Promise<void> {
-  return writeStdout(`${JSON.stringify(value)}\n`);
-}
+import { WrongUse } from '../utils/wrong-use';
 
 type Values = Record<string, unknown>;
 function errorMessage(error: unknown): string {
@@ -155,15 +152,9 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
     return { runId, kind: outcome.kind, reason: outcome.reason, ...deferral };
   if (outcome.kind === 'failed')
     return { runId, kind: outcome.kind, error: errorMessage(outcome.error), ...deferral };
-  if (
-    outcome.kind === 'waiting_for_capacity' ||
-    outcome.kind === 'resource_busy' ||
-    outcome.kind === 'run_limit_full'
-  ) {
-    const { deferError: _deferError, ...refusal } = outcome;
-    return { ...refusal, ...deferral };
-  }
-  return { runId, kind: outcome.kind, ...deferral };
+  // Every other kind is printed as the pass reported it.
+  const { deferError: _deferError, ...refusal } = outcome;
+  return { ...refusal, ...deferral };
 }
 
 /** What a pass reports beside its continuations. */
@@ -198,7 +189,8 @@ async function report(
 ): Promise<boolean> {
   const ok = outcomes.every(successful) && drain.errors.length === 0;
   const accepted = outcomes.filter(outcome => outcome.kind === 'accepted').length;
-  if (json) await writeJsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
+  if (json)
+    await writeNdjsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
   else {
     console.log(
       `wake: ${String(accepted)} continuation(s) accepted${ok ? '' : '; errors reported'}`
@@ -281,13 +273,14 @@ export async function workflowContinuationCommand(
   /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
 ): Promise<CommandExit<'workflow wake'>> {
+  if (args.length) throw new WrongUse(); // Before the try: no failed start of the watch.
   const json = values.json === true;
   try {
-    return await wake(host, args, values, json, started, await observation?.());
+    return await wake(host, values, json, started, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
     if (values.watch === true) await recordWakeStartFailure(errorMessage(error));
-    if (json) await writeJsonLine({ ok: false, action: 'wake', error: errorMessage(error) });
+    if (json) await writeNdjsonLine({ ok: false, action: 'wake', error: errorMessage(error) });
     else console.error(errorMessage(error));
     return 1;
   }
@@ -320,7 +313,7 @@ async function owedStarts(
 }
 
 /**
- * One observation pass: read the pull requests held items wait for, report what changed in the
+ * One observation pass: owe the starts that need no source, report what changed in the
  * set and each source, then hand on the starts it owes.
  */
 async function observePass(
@@ -331,8 +324,8 @@ async function observePass(
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
-  // First and apart from the sources: it needs none, and one that fails does not stop it.
-  let ok = await oweMergedStarts(host.deps.store, observation, owed, json, errors);
+  // First and apart from the sources: a failure here does not stop them.
+  let ok = await oweOwnStarts(host.deps.store, observation, owed, json, errors);
   const reports = await observation.observer.pass(new Date());
   ok = (await reportSet(errors)) && ok;
   for (const observed of reports) {
@@ -363,7 +356,7 @@ async function reportObserved(
   } = report;
   const ok = error === undefined;
   if (json)
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok,
       action: 'observe',
       source,
@@ -446,7 +439,7 @@ async function reportOwedDrain(
   const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
   if (json) {
     const failed = failure && { error: `${drainFailed(hostId)}: ${failure.error}`, hint };
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok: failure === undefined && refusedStarts.length === 0,
       action: 'observe',
       drain: hostId,
@@ -460,98 +453,6 @@ async function reportOwedDrain(
   for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
   if (failure)
     console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
-}
-
-/** What the two loops of one `wake` share: whether it is stopping, and a sleep stop ends. */
-interface WakeControl {
-  stopped(): boolean;
-  sleep(ms: number): Promise<void>;
-  /**
-   * Whether the installed engine changed since the watch loaded it. Either loop checks it
-   * before each pass; the first to see a change reports it once and stops both, so no pass
-   * of either starts on old code.
-   */
-  engineMoved(): Promise<boolean>;
-  /** Whether `engineMoved` has seen a change, without checking again. */
-  moved(): boolean;
-  /**
-   * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
-   * or an env file or plugin it loaded changed; reported and stopped as above. The
-   * job starts a new watcher on its interval, which loads them again. A watch that
-   * follows no job is not restarted by anything, so it does not stop on such a change: it
-   * warns once per change, naming the path, and keeps what it loaded.
-   */
-  watchedChanged(): Promise<boolean>;
-}
-
-/** A stop flag for both loops, sleeps that a stop ends at once, and the engine check. */
-function wakeControl(
-  loaded: string | undefined,
-  job: FollowedWakeJob | undefined,
-  inputs: WatchedInput[],
-  json: boolean
-): { control: WakeControl; stop: () => void } {
-  let stopped = false;
-  let moved = false;
-  let changed = false;
-  const sleeps = new Set<() => void>();
-  const stop = (): void => {
-    stopped = true;
-    for (const done of [...sleeps]) done();
-  };
-  return {
-    control: {
-      engineMoved: async () => {
-        if (moved) return true;
-        const change = movedEngine(loaded);
-        if (loaded === undefined || change === undefined) return false;
-        moved = true;
-        stop();
-        await reportEngineChanged(loaded, change.current, job, json);
-        return true;
-      },
-      moved: () => moved,
-      watchedChanged: async () => {
-        if (changed) return true;
-        const input = inputChange(inputs);
-        const change = job && wakeJobChange(job, input);
-        if (change) {
-          changed = true;
-          stop();
-          if (json) await writeJsonLine({ ok: true, action: 'wake', ...change });
-          else console.log(`wake: ${change.stop} (${change.path}), stopping`);
-          return true;
-        }
-        if (input === undefined) return false;
-        // No job follows this watch to restart it. The changed input becomes the baseline
-        // before any await, so the two loops, which both check, warn once for this change, and
-        // its next change warns again.
-        inputs[inputs.findIndex(entry => entry.path === input.path)] = input;
-        if (json) {
-          const { stop: warning, path } = input;
-          await writeJsonLine({ ok: true, action: 'wake', warning, path });
-        } else
-          console.log(
-            input.stop === 'env_changed'
-              ? `wake: env changed (${input.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
-              : `wake: plugins changed (${input.path}); this watch keeps the ones it loaded at start, restart it to load the new ones`
-          );
-        return false;
-      },
-      stopped: () => stopped,
-      sleep: ms =>
-        new Promise<void>(resolve => {
-          const done = (): void => {
-            clearTimeout(timer);
-            sleeps.delete(done);
-            resolve();
-          };
-          const timer = setTimeout(done, ms);
-          sleeps.add(done);
-        }),
-    },
-    stop,
-  };
 }
 
 /** How often a watch makes an observation pass, and how often between them it asks for one. */
@@ -594,7 +495,7 @@ async function observeLoop(
       passOk = await observePass(host, observation, reportSet, owed, json, errors);
     } catch (error) {
       errors.push(errorMessage(error));
-      if (json) await writeJsonLine({ ok: false, action: 'observe', error: errorMessage(error) });
+      if (json) await writeNdjsonLine({ ok: false, action: 'observe', error: errorMessage(error) });
       else console.error(`observe: ${errorMessage(error)}`);
     }
     ok = passOk && ok;
@@ -627,7 +528,7 @@ async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<str
 /** A pass that threw: one failed result, with the runs it started and the drain's errors. */
 async function reportPassError(error: unknown, drain: PassDrain, json: boolean): Promise<void> {
   if (json)
-    await writeJsonLine({
+    await writeNdjsonLine({
       ok: false,
       action: 'wake',
       error: errorMessage(error),
@@ -663,7 +564,9 @@ async function admitPass(host: WorkflowHost, started: StartedRun[]): Promise<Adm
     outcomes => ({ outcomes }),
     (error: unknown) => ({ error })
   );
-  return { scan, drainErrors: await drainPass(host, started), cleanups };
+  const drainErrors = await drainPass(host, started);
+  await searchLeftoversIfDue(host.deps.store);
+  return { scan, drainErrors, cleanups };
 }
 
 /**
@@ -716,13 +619,11 @@ function handPassRecorder(
 
 async function wake(
   host: WorkflowHost,
-  args: string[],
   values: Values,
   json: boolean,
   started: StartedRun[],
   observation?: WakeObservation
 ): Promise<CommandExit<'workflow wake'>> {
-  if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const recordHandPass = handPassRecorder(job, values.watch === true);
@@ -732,10 +633,17 @@ async function wake(
   process.on('SIGTERM', stop);
   let ok = true;
   let observedOk = true;
+  let attentionOk = true;
   let retainedOk = true;
   const retaining =
     values.watch === true ? (await startRetentionLoop(host, json, control, record)).done : true;
   const observing = observeLoop(host, observation, values.watch === true, json, control, record);
+  const attending = attentionLoop(observation, observing, values.watch === true, json, {
+    control,
+    record,
+    drain: (owed, errors) =>
+      observation ? drainOwed(host, observation, owed, json, errors) : Promise.resolve(true),
+  });
   // The passes whose resumed runs have not all settled. The next pass does not wait for them: a
   // run that takes twenty minutes must not hold up one that waits for another resource.
   const unfinished = new Set<Promise<void>>();
@@ -764,16 +672,24 @@ async function wake(
       await control.sleep(WAKE_PASS_INTERVAL_MS);
     } while (!control.stopped() && failure === undefined);
   } finally {
-    // The observation loop ends with this one, after the pass it is in.
+    // The observation loop ends with this one, after the pass it is in. The one look of a one-shot
+    // wake is not stopped: it waits for that pass.
+    if (values.watch !== true) await attending;
     stop();
     await Promise.all(unfinished);
     observedOk = await observing;
+    attentionOk = await attending;
     retainedOk = await retaining;
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
   if (failure !== undefined) throw failure.error;
-  return wakeExitCode(values.watch === true, control.moved(), [ok, observedOk, retainedOk]);
+  return wakeExitCode(values.watch === true, control.moved(), [
+    ok,
+    observedOk,
+    attentionOk,
+    retainedOk,
+  ]);
 }
 
 /**

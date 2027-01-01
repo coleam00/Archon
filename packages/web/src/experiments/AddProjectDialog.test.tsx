@@ -45,6 +45,7 @@ mock.module('./console/skills', () => ({
   getMetrics: mock(),
   getMetricViews: mock(),
   getProjectForge: mock(),
+  getRunGraph: mock(),
   changePlugin: mock(),
   listPlugins: mock(),
   listMarketplace: mock(),
@@ -56,6 +57,9 @@ mock.module('./console/skills', () => ({
   checkAgentCredential: mock(),
   listProviderModels: mock(),
   getWhoami: mock(),
+  listRunsTab: mock(),
+  listActiveRuns: mock(),
+  RUNS_PAGE: 50,
 }));
 const addProjectDialogComponent = (await import('./console/components/AddProjectDialog'))
   .AddProjectDialog;

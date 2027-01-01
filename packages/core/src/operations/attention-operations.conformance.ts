@@ -4,7 +4,7 @@
  * return the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
-import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
+import { askIdOfRef, askItemRef, undrainedStartRef } from '@archon/workflows/attention-item-refs';
 import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
@@ -46,9 +46,9 @@ export function attentionConformance(host: ConformanceHost): void {
     }
 
     /** The ref of the one ask a completed run left. */
-    async function openAsk(): Promise<string> {
+    async function openAsk(asked: ItemAsk = ASK): Promise<string> {
       const runId = await runningRun('plan');
-      await host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, { asks: [ASK] });
+      await host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, { asks: [asked] });
       const ask = (await host.store.listOpenItemAsks()).find(
         entry => !isAttentionDegraded(entry) && entry.runId === runId
       );
@@ -208,6 +208,25 @@ export function attentionConformance(host: ConformanceHost): void {
         refused('answer_invalid')
       );
       expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
+    });
+
+    test('an ask whose workflow closed `other` neither offers nor takes it, and can be withdrawn', async () => {
+      const ref = await openAsk({ ...ASK, other: false });
+      const read = await call('attentionGet', { ref });
+      if (!read.ok) throw new Error('the ask did not read');
+      const { item } = read.result as { item: { options: { id: string }[] } };
+      expect(item.options.map(option => option.id)).toEqual(['keep', 'drop']);
+      expect(item).not.toHaveProperty('other');
+      const answer = await call('attentionAnswer', { ref, choose: ['other'], text: 'Split it' });
+      expect(answer).toEqual(refused('answer_invalid'));
+      // The refusal names what may be chosen instead.
+      expect(answer).toMatchObject({
+        refusal: { message: expect.stringMatching(/Declared options: keep, drop\./) },
+      });
+      expect(await call('attentionWithdraw', { ref })).toMatchObject({
+        ok: true,
+        result: { unchanged: false, settled: true },
+      });
     });
 
     test('a withdrawn ask is closed to an answer, and a second withdrawal changes nothing', async () => {
@@ -529,6 +548,18 @@ export function attentionConformance(host: ConformanceHost): void {
       const wait = 'no-such-run:pause-1';
       expect(await call('attentionLabel', { ref: wait, set: { class: 'ci' } })).toEqual(
         refused('unknown_ref')
+      );
+    });
+
+    test('a closed undrained_start ref is refused as item_closed, not unknown_ref', async () => {
+      const ref = undrainedStartRef('0a63be1c-4c53-44d3-9126-e6db59d126fd');
+      expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual(
+        refused('item_closed')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(refused('item_closed'));
+      expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
+        refused('item_closed')
       );
     });
 

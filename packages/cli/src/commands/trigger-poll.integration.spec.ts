@@ -13,10 +13,10 @@ import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { triggerCommand } from './trigger';
 import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import type { z } from '@hono/zod-openapi';
+import type { z } from 'zod';
 
 // Poll-style `trigger fire` behavior, run in-process: an external poller re-runs `fire`, and
-// each admitted start runs as its detached `trigger execute` owner would.
+// each admitted start runs as its detached `start execute` owner would.
 
 const tempRoots = trackTempRoots();
 
@@ -84,7 +84,7 @@ async function orderFixture(inputs: Record<string, string>): Promise<{
 
 /**
  * Fires as an external poller re-running `trigger fire` would, then runs each admitted
- * start to completion as its detached `trigger execute` owner would.
+ * start to completion as its detached `start execute` owner would.
  */
 async function fireAndExecute(
   host: WorkflowHost,
@@ -150,9 +150,13 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     });
     expect(await receipts()).toHaveLength(1);
 
-    for (const invalid of ['[]', '{bad json', '{"":1}']) {
+    for (const [invalid, refusal] of [
+      ['[]', '--inputs'],
+      ['{bad json', '--inputs'],
+      ['{"":1}', "Invalid input name ''"],
+    ] as const) {
       await writeFile(inputsPath, invalid);
-      await expect(fireAndExecute(host, fire)).rejects.toThrow('--inputs');
+      await expect(fireAndExecute(host, fire)).rejects.toThrow(refusal);
     }
     expect(await receipts()).toHaveLength(1);
 
@@ -170,9 +174,18 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     const removed = spyOn(host.records.users, 'getUserById').mockResolvedValue(null);
     try {
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-124' }));
-      await expect(fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })).rejects.toThrow(
-        'Trigger binding names an unknown run-as user.'
-      );
+      const unknownUser = {
+        refusal: {
+          code: 'fire_refused',
+          message: expect.stringContaining(`unknown run-as user '${config.binding.runAsUserId}'`),
+        },
+      };
+      await expect(
+        fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })
+      ).rejects.toMatchObject(unknownUser);
+      await expect(
+        triggerCommand(host, 'schedule', ['install'], { binding: configPath })
+      ).rejects.toMatchObject(unknownUser);
       expect(await receipts()).toHaveLength(2);
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-123' }));
       await fireAndExecute(host, keyed);
@@ -239,7 +252,12 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
 
     await expect(
       triggerCommand(host, 'schedule', ['install'], { binding: configPath })
-    ).rejects.toThrow("Binding 'fired' is fire-only");
+    ).rejects.toMatchObject({
+      refusal: {
+        code: 'not_schedulable',
+        message: expect.stringContaining("Binding 'fired' is fire-only"),
+      },
+    });
     // Status needs no schedule, so it still answers for a fire-only file.
     const written = stdout.mock.calls.length;
     await triggerCommand(host, 'schedule', ['status'], { binding: configPath });
@@ -248,6 +266,18 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
       bindingId: 'fired',
       schedule: 'status',
       installed: false,
+    });
+
+    // A clock binding needs no timer either, and a fire by hand would be a start of its own.
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    await writeFile(configPath, JSON.stringify({ ...fireOnly, clock }));
+    await expect(
+      triggerCommand(host, 'schedule', ['install'], { binding: configPath })
+    ).rejects.toMatchObject({
+      refusal: {
+        code: 'not_schedulable',
+        message: expect.stringContaining("Binding 'fired' has a clock, so it needs no timer"),
+      },
     });
 
     // A schedule that is present but incomplete is a broken timer, not a fire-only binding.

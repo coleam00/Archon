@@ -61,12 +61,7 @@ import { hasTruncationMarker } from './utils/output-truncation';
  * value or fails loudly; it is never silently absent).
  */
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 function isJsonValue(value: unknown): value is JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
@@ -188,16 +183,17 @@ export function assertSupportedOutputRefs(text: string): void {
  */
 export const INPUT_NAME_SOURCE = String.raw`[a-zA-Z_][a-zA-Z0-9_-]*`;
 
+/** The `$INPUTS.<name>` reference, the name in group 1. */
+export const INPUT_REF_SOURCE = String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`;
+
 /**
  * Every `$INPUTS.<name>` reference in a text, the name in group 1. Global, so use it with
  * `matchAll` or `replace`; `exec` and `test` would carry `lastIndex` between calls.
  */
-export const INPUTS_REF = new RegExp(String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`, 'g');
+export const INPUTS_REF = new RegExp(INPUT_REF_SOURCE, 'g');
 
 /** Anchored whole-value form: the ENTIRE (trimmed) string is one `$INPUTS.<name>` ref. */
-const WHOLE_INPUTS_REF_PATTERN = new RegExp(
-  String.raw`^\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})$`
-);
+const WHOLE_INPUTS_REF_PATTERN = new RegExp(`^${INPUT_REF_SOURCE}$`);
 
 /**
  * Parse a string that is exactly one whole `$INPUTS.<name>` reference (after
@@ -218,14 +214,14 @@ export function parseWholeInputsRef(text: string): string | undefined {
 export function isAbsentInputForward(
   name: string,
   value: JsonValue,
-  runInputs: Record<string, JsonValue> | undefined,
+  inputs: InputScope,
   forwarded: readonly string[]
 ): boolean {
   return (
     forwarded.includes(name) &&
     typeof value === 'string' &&
     parseWholeInputsRef(value) === name &&
-    !Object.hasOwn(runInputs ?? {}, name)
+    !Object.hasOwn(inputs.values, name)
   );
 }
 
@@ -271,27 +267,66 @@ export function substituteTemplate(template: string, tokens: readonly TemplateTo
   return result + template.slice(copied);
 }
 
-/** The runtime `$INPUTS.<name>` reference. An unknown name throws with a did-you-mean. */
-export function inputRefToken(inputs: Record<string, JsonValue> | undefined): TemplateToken {
-  return templateToken(String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})`, match =>
+/** Which input names a workflow declares; `inputDeclaration` (workflow-inputs.ts) builds it. */
+export interface InputDeclaration {
+  readonly names: readonly string[];
+  /** The workflow has no `inputs:`, so a name it does not declare is accepted too. */
+  readonly open: boolean;
+}
+
+/** What `$INPUTS.<name>` reads in a run: the values, and the declaration they came from. */
+export interface InputScope {
+  readonly values: Readonly<Record<string, JsonValue>>;
+  readonly declaration: InputDeclaration;
+}
+
+/** The runtime `$INPUTS.<name>` reference. A name without a value throws. */
+export function inputRefToken(inputs: InputScope | undefined): TemplateToken {
+  return templateToken(INPUT_REF_SOURCE, match =>
     canonicalValueText(resolveInputValue(match[1], inputs))
   );
 }
 
+/** The scope a node's own `with:` values are read in. They win over the run's inputs. */
+export function withBoundInputs(
+  inputs: InputScope,
+  bound: Readonly<Record<string, JsonValue>> | undefined
+): InputScope {
+  return bound === undefined ? inputs : { ...inputs, values: { ...inputs.values, ...bound } };
+}
+
+/** The value of `$INPUTS.<name>`. Without a scope, nothing is declared and nothing has a value. */
 export function resolveInputValue(
   name: string,
-  inputs: Record<string, JsonValue> | undefined
+  inputs: InputScope = { values: {}, declaration: { names: [], open: true } }
 ): JsonValue {
-  if (inputs && Object.hasOwn(inputs, name)) return inputs[name];
-  const known = inputs ? Object.keys(inputs) : [];
-  const hint = similarNodeIds(name, known);
-  const suffix =
-    hint.length > 0
-      ? ` Did you mean ${hint.map(candidate => `$INPUTS.${candidate}`).join(', ')}?`
-      : known.length > 0
-        ? ` Available inputs: ${known.map(candidate => `$INPUTS.${candidate}`).join(', ')}.`
-        : ' This run has no declared inputs.';
-  throw new Error(`Unknown input '$INPUTS.${name}'.${suffix}`);
+  if (Object.hasOwn(inputs.values, name)) return inputs.values[name];
+  throw new Error(missingInputMessage(name, inputs.declaration, Object.keys(inputs.values)));
+}
+
+/**
+ * Why `$INPUTS.<name>` cannot be read, at load and in a run. `readable` are the names that
+ * have a value where it is read, such as a node's own `with:` names.
+ */
+export function missingInputMessage(
+  name: string,
+  declaration: InputDeclaration,
+  readable: readonly string[]
+): string {
+  if (declaration.names.includes(name))
+    return (
+      `Input '$INPUTS.${name}' is declared but has no value in this run. ` +
+      "Pass a value when the run starts, or give the input a 'default:'."
+    );
+  const written = (names: readonly string[]): string =>
+    names.map(candidate => `$INPUTS.${candidate}`).join(', ');
+  const similar = similarNodeIds(name, new Set([...declaration.names, ...readable]));
+  let hint = 'This run has no declared inputs.';
+  if (similar.length > 0) hint = `Did you mean ${written(similar)}?`;
+  else if (!declaration.open) hint = `Declared inputs: ${written(declaration.names) || 'none'}.`;
+  else if (readable.length > 0) hint = `Available inputs: ${written(readable)}.`;
+  const fix = declaration.open ? '' : " Correct the name, or declare it under 'inputs:'.";
+  return `Unknown input '$INPUTS.${name}'. ${hint}${fix}`;
 }
 
 /** Anchored whole-value form: the ENTIRE (trimmed) string is one `$id.output[.path]` ref. */

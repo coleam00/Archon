@@ -92,7 +92,7 @@ export {
 } from './dag-node';
 export { execNodeSchema } from './exec-node';
 export { loopNodeSchema } from './loop-node';
-export { waitConfigSchema, waitUntilTimestampSchema, waitCondition } from './wait-node';
+export { waitConfigSchema, waitCondition } from './wait-node';
 export { composeFanOutNodeSchema } from './include-node';
 export { workflowNodeSchema } from './workflow-node';
 export {
@@ -302,6 +302,7 @@ export type {
   GraphPlan,
   ResolvedWorkflow,
   WorkflowSource,
+  IncludeDroppedFields,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
 } from './workflow';

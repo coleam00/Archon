@@ -9,7 +9,7 @@ import {
 } from '../test/api-workflow-runs-harness';
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { mkdir, mkdtemp, symlink, writeFile, realpath, utimes } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, symlink, writeFile, realpath, utimes } from 'fs/promises';
 import * as fsPromises from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -36,10 +36,10 @@ describe('GET /api/runs/:runId/artifacts', () => {
   });
 
   test.each([
-    ['ENOENT', 200],
-    ['EACCES', 200],
-    ['EIO', 500],
-  ] as const)('handles file metadata failure %s with status %d', async (code, status) => {
+    ['ENOENT', []],
+    ['EACCES', ['report.md']],
+    ['EIO', ['report.md']],
+  ] as const)('a file whose metadata fails with %s is named as %j', async (code, unreadable) => {
     const runId = 'run-stat-error';
     const dir = join(wsRoot(), '_local', 'workspace', 'artifacts', 'runs', runId);
     await mkdir(dir, { recursive: true });
@@ -62,11 +62,9 @@ describe('GET /api/runs/:runId/artifacts', () => {
     );
     try {
       const response = await app.request(`/api/runs/${runId}/artifacts`);
-      expect(metadata).toHaveBeenCalledWith(target);
-      expect(response.status).toBe(status);
-      expect(await response.json()).toEqual(
-        status === 200 ? { files: [] } : { error: 'Failed to list artifacts' }
-      );
+      expect(metadata).toHaveBeenCalledWith(await realpath(target));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ files: [], unreadable });
     } finally {
       metadata.mockRestore();
     }
@@ -123,6 +121,7 @@ describe('GET /api/runs/:runId/artifacts', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       files: [{ path: 'plan.md', size: 12, modifiedAt }],
+      unreadable: [],
     });
   });
 
@@ -308,6 +307,112 @@ describe('GET /api/runs/:runId/artifacts', () => {
   });
 });
 
+describe('what both artifact routes answer over one run', () => {
+  const runId = 'run-shared';
+  const originalMockHome = mockArchonHome;
+  let dir: string;
+  beforeEach(async () => {
+    setMockArchonHome(await mkdtemp(join(tmpdir(), 'archon-artifacts-home-')));
+    const root = join(wsRoot(), '_local', 'workspace');
+    dir = join(root, 'artifacts', 'runs', runId);
+    await mkdir(dir, { recursive: true });
+    mockGetCodebase.mockReset();
+    mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => ({
+      ...MOCK_RUNNING_RUN,
+      id: runId,
+      codebase_id: null,
+      output_root: root,
+    }));
+  });
+
+  afterEach(async () => {
+    mockGetWorkflowRun.mockReset();
+    const used = mockArchonHome;
+    setMockArchonHome(originalMockHome);
+    await removeTempTree(used);
+  });
+
+  const get = async (path: string): Promise<Response> => makeApp().app.request(path);
+
+  // Windows cannot reliably create these links or lock a directory, and root reads a locked one.
+  const cannotLock = process.platform === 'win32' || process.getuid?.() === 0;
+
+  test.skipIf(cannotLock)(
+    'lists a link inside, leaves out what is not a file here, and names a locked folder',
+    async () => {
+      const locked = [join(dir, 'locked'), join(dir, '.archon', 'private')];
+      for (const path of locked) await mkdir(path, { recursive: true });
+      await mkdir(join(dir, 'review'));
+      await writeFile(join(dir, 'plan.md'), '# plan');
+      await writeFile(join(mockArchonHome, 'secret.txt'), 'secret');
+      await symlink('plan.md', join(dir, 'link.md'));
+      await symlink(join(mockArchonHome, 'secret.txt'), join(dir, 'outward.txt'));
+      await symlink('gone.md', join(dir, 'broken.md'));
+      await symlink('review', join(dir, 'dir-link'));
+      for (const path of locked) await chmod(path, 0o000);
+      try {
+        const response = await get(`/api/runs/${runId}/artifacts`);
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).not.toContain('secret');
+        const body = JSON.parse(text) as { files: { path: string }[]; unreadable: string[] };
+        expect(body.files.map(f => f.path)).toEqual(['link.md', 'plan.md']);
+        expect(body.unreadable).toEqual(['locked']);
+      } finally {
+        for (const path of locked) await chmod(path, 0o755);
+      }
+    }
+  );
+
+  test('serves a binary file byte for byte, as a download', async () => {
+    const bytes = Buffer.from('89504e47fffe00', 'hex');
+    await writeFile(join(dir, 'report.png'), bytes);
+    const response = await get(`/api/artifacts/${runId}/report.png`);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+    expect(response.headers.get('content-type')).toBe('application/octet-stream');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  test('serves a text file that ends in half a character as text, byte for byte', async () => {
+    const bytes = Buffer.from('step 1 ok\ncaf\u00e9').subarray(0, -1);
+    await writeFile(join(dir, 'build.log'), bytes);
+    const response = await get(`/api/artifacts/${runId}/build.log`);
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  });
+
+  test.each(['page.html', 'image.svg'])('a browser is not told to run %s', async name => {
+    await writeFile(join(dir, name), '<svg onload="alert(1)"/>');
+    const response = await get(`/api/artifacts/${runId}/${name}`);
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  test('a malformed run id and a failed project lookup get one answer from both', async () => {
+    const both = async (id: string): Promise<unknown[]> =>
+      Promise.all(
+        [`/api/runs/${id}/artifacts`, `/api/artifacts/${id}/plan.md`].map(async path => {
+          const response = await get(path);
+          return { status: response.status, body: await response.json() };
+        })
+      );
+    const malformed = { status: 400, body: { error: 'Invalid run id' } };
+    expect(await both('has..dots')).toEqual([malformed, malformed]);
+
+    mockGetWorkflowRun.mockImplementation(async () => ({
+      ...MOCK_RUNNING_RUN,
+      id: runId,
+      codebase_id: 'cb-broken',
+    }));
+    mockGetCodebase.mockRejectedValueOnce(new Error('DB connection lost'));
+    mockGetCodebase.mockRejectedValueOnce(new Error('DB connection lost'));
+    const failed = { status: 500, body: { error: 'Failed to look up codebase' } };
+    expect(await both(runId)).toEqual([failed, failed]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Tests: GET /api/artifacts/:runId/* — the artifact file-serving endpoint
 // (owner/repo derivation only; content serving hits the real filesystem)
@@ -357,7 +462,7 @@ describe('GET /api/artifacts/:runId/* storage-key resolution', () => {
     );
     try {
       const response = await app.request(`/api/artifacts/${runId}/report.md`);
-      expect(read).toHaveBeenCalledWith(resolvedTarget, 'utf-8');
+      expect(read).toHaveBeenCalledWith(resolvedTarget);
       expect(response.status).toBe(status);
       expect(await response.json()).toEqual({
         error: code === 'ENOENT' ? 'Artifact file not found' : 'Failed to read artifact file',
@@ -384,6 +489,7 @@ describe('GET /api/artifacts/:runId/* storage-key resolution', () => {
       content: {
         'text/plain': { schema: { type: 'string' } },
         'text/markdown': { schema: { type: 'string' } },
+        'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
       },
     });
     for (const status of ['400', '404', '500']) {

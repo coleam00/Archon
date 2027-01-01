@@ -31,11 +31,13 @@ It does this, in order:
 
 From source, run `bun run build:web` next, or the console stays old. Then **restart `archon serve`** and any `workflow wake --watch` you started by hand. The report names them. The installed wake job restarts itself.
 
+Until you restart it, the server keeps starting what it can. A start it cannot prepare stays pending, and `archon start inspect` says it waits for the installed version and what failed. If the workflow file itself is wrong, a restart does not help: fix the file. The restarted server or the wake job then prepares it. It may queue behind a busy resource. If the resource frees and the old server cannot load the start, it is pending again, with the same reason. `archon workflow attention --all` lists each start that waits for the installed version. Without a wake job, restart the server, or start it now with `archon trigger drain --host <host>`.
+
 Runs that failed because they lost access need `archon workflow resume --run <run-id>`. Withdraw the hold first: under a hold a failed run is not resumed.
 
 | Install | What differs |
 |---|---|
-| Quick installer | `--ref v0.21.1` picks a release. The old binary stays beside the new one as `archon.previous`. If the folder needs `sudo`, it stops before it holds anything and prints the installer command to run |
+| Quick installer | `--ref v0.21.1` picks a release. The old binary stays beside the new one as `archon.previous`. On Windows it waits up to 10 seconds for a file another program holds, then stops with the old binary in place. If the folder needs `sudo`, it stops before it holds anything and prints the installer command to run |
 | Homebrew | `--ref` is refused. It stops if the formula is pinned |
 | Source | Run it in the checkout. It moves the branch forward to its upstream; `--ref` picks another commit |
 | PostgreSQL, any install | Take your own dump first, then run `archon update --database-backed-up` |
@@ -85,7 +87,7 @@ An installed pack does not move with the engine, and the rules it registered do 
 
 ```bash
 archon plugin update <owner>/<repo>
-archon validate workflows
+archon validate workflows --all
 archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply --dry-run
 archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply
 archon trigger check

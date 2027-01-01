@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { WrongUse } from '../utils/wrong-use';
 
 // ---------------------------------------------------------------------------
 // Mocks must precede the import of ./ai. The CLI handles secret input, so the
@@ -252,8 +253,8 @@ describe('credential commands (no CLI identity)', () => {
   });
 
   describe('ai key set', () => {
-    it('missing vendor → 1, nothing read or stored', async () => {
-      expect(await aiKeySetCommand(undefined, 'work')).toBe(1);
+    it('missing vendor → a wrong use, nothing read or stored', async () => {
+      await expect(aiKeySetCommand(undefined, 'work')).rejects.toBeInstanceOf(WrongUse);
       expect(stdinSpy).not.toHaveBeenCalled();
       expect(mockPersist).not.toHaveBeenCalled();
     });
@@ -265,12 +266,10 @@ describe('credential commands (no CLI identity)', () => {
       expect(mockPersist).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['missing', undefined, 'Every stored credential has a name'],
-      ['invalid', 'Work Key', "Credential name 'Work Key' is not valid"],
-    ])('%s --name → 1 before the key is read', async (_case, name, message) => {
-      expect(await aiKeySetCommand('openrouter', name)).toBe(1);
-      expect(out()).toContain(message);
+    it('a missing or invalid --name is refused before the key is read', async () => {
+      await expect(aiKeySetCommand('openrouter', undefined)).rejects.toBeInstanceOf(WrongUse);
+      expect(await aiKeySetCommand('openrouter', 'Work Key')).toBe(1);
+      expect(out()).toContain("Credential name 'Work Key' is not valid");
       expect(stdinSpy).not.toHaveBeenCalled();
       expect(mockPersist).not.toHaveBeenCalled();
     });
@@ -312,8 +311,8 @@ describe('credential commands (no CLI identity)', () => {
       expect(mockRemove).not.toHaveBeenCalled();
     });
 
-    it('missing --name → 1, nothing removed', async () => {
-      expect(await aiLogoutCommand('openrouter', undefined)).toBe(1);
+    it('missing --name → a wrong use, nothing removed', async () => {
+      await expect(aiLogoutCommand('openrouter', undefined)).rejects.toBeInstanceOf(WrongUse);
       expect(mockRemove).not.toHaveBeenCalled();
     });
 
@@ -353,14 +352,13 @@ describe('credential commands (no CLI identity)', () => {
   });
 
   describe('ai login', () => {
-    it('missing vendor → 1', async () => {
-      expect(await aiLoginCommand(undefined, { name: 'work' })).toBe(1);
+    it('missing vendor → a wrong use', async () => {
+      await expect(aiLoginCommand(undefined, { name: 'work' })).rejects.toBeInstanceOf(WrongUse);
       expect(mockStartOAuth).not.toHaveBeenCalled();
     });
 
-    it('missing --name → 1, no login started', async () => {
-      expect(await aiLoginCommand('copilot')).toBe(1);
-      expect(out()).toContain('Every stored credential has a name');
+    it('missing --name → a wrong use, no login started', async () => {
+      await expect(aiLoginCommand('copilot')).rejects.toThrow('Every stored credential has a name');
       expect(mockStartOAuth).not.toHaveBeenCalled();
     });
 
@@ -396,12 +394,10 @@ describe('credential commands (no CLI identity)', () => {
       expect(out()).not.toContain('sk-ant-oat01-setup');
     });
 
-    it.each([
-      ['missing', undefined, 'Every stored credential has a name'],
-      ['invalid', '-work', "Credential name '-work' is not valid"],
-    ])('--token with a %s --name → 1 before the token is read', async (_case, name, message) => {
-      expect(await aiLoginCommand('anthropic', { name, token: true })).toBe(1);
-      expect(out()).toContain(message);
+    it('--token with a missing or invalid --name is refused before the token is read', async () => {
+      await expect(aiLoginCommand('anthropic', { token: true })).rejects.toBeInstanceOf(WrongUse);
+      expect(await aiLoginCommand('anthropic', { name: '-work', token: true })).toBe(1);
+      expect(out()).toContain("Credential name '-work' is not valid");
       expect(stdinSpy).not.toHaveBeenCalled();
       expect(mockPersistSetupToken).not.toHaveBeenCalled();
     });
@@ -429,31 +425,42 @@ describe('aiTierSetCommand', () => {
     expect(arg.tiers.large).toEqual({ provider: 'claude', model: 'opus', effort: 'high' });
   });
 
-  it('invalid tier name → 1, no write', async () => {
-    expect(await aiTierSetCommand('huge', 'claude', 'opus', undefined)).toBe(1);
+  it('invalid tier name → a wrong use, no write', async () => {
+    await expect(aiTierSetCommand('huge', 'claude', 'opus', undefined)).rejects.toBeInstanceOf(
+      WrongUse
+    );
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
   it('unknown provider → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'bogus-provider', 'x', undefined)).toBe(1);
-    expect(out()).toContain('Unknown provider');
+    expect(out()).toContain("tier 'large': Unknown provider: 'bogus-provider'");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
   it('invalid effort for the provider → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'claude', 'opus', 'extreme')).toBe(1);
-    expect(out()).toContain('Invalid effort');
+    expect(out()).toContain(
+      `tier 'large': effort: Invalid option: expected one of "minimal"|"low"|`
+    );
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('empty effort → 1, no write', async () => {
+    expect(await aiTierSetCommand('large', 'claude', 'opus', '')).toBe(1);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
   it('effort for a provider without reasoning control → 1, no write', async () => {
     expect(await aiTierSetCommand('large', 'no-effort', 'some-model', 'high')).toBe(1);
-    expect(out()).toContain("Provider 'no-effort' does not support effort");
+    expect(out()).toContain("Provider 'no-effort' does not support effort (tier 'large').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
-  it('missing model → 1', async () => {
-    expect(await aiTierSetCommand('large', 'claude', undefined, undefined)).toBe(1);
+  it('missing model → a wrong use', async () => {
+    await expect(aiTierSetCommand('large', 'claude', undefined, undefined)).rejects.toBeInstanceOf(
+      WrongUse
+    );
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 });
@@ -476,8 +483,8 @@ describe('aiTierUnsetCommand', () => {
     expect(text).toContain('archon ai tier set medium');
   });
 
-  it('invalid tier → 1, no write', async () => {
-    expect(await aiTierUnsetCommand('xl')).toBe(1);
+  it('invalid tier → a wrong use, no write', async () => {
+    await expect(aiTierUnsetCommand('xl')).rejects.toBeInstanceOf(WrongUse);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 });
@@ -728,6 +735,21 @@ describe('aiAliasSetCommand', () => {
 
   it('unknown provider → 1, no write', async () => {
     expect(await aiAliasSetCommand('@fast', 'bogus', 'x', undefined, undefined)).toBe(1);
+    expect(out()).toContain("alias '@fast': Unknown provider: 'bogus'");
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('invalid effort → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@fast', 'claude', 'haiku', 'extreme', undefined)).toBe(1);
+    expect(out()).toContain(
+      `alias '@fast': effort: Invalid option: expected one of "minimal"|"low"|`
+    );
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('effort for a provider without reasoning control → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@fast', 'no-effort', 'x', 'high', undefined)).toBe(1);
+    expect(out()).toContain("Provider 'no-effort' does not support effort (alias '@fast').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 });

@@ -1,18 +1,33 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { dirname } from 'path';
-import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths';
+import { resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { readOpenWorkRuns } from '@archon/core/operations/open-work';
+import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { readContinuingRuns, readNeedsOf } from '@archon/core/workflows/run-facts';
+import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { readFailedResume } from '@archon/workflows/failed-run-resume';
+import {
+  failureClosed,
+  readFailedRunWayOn,
+  refusedResume,
+  type RefusedResume,
+} from '@archon/workflows/failed-run-way-on';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
-import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import type { FailedResumeRefusal, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
+import {
+  readOpenRestarts,
+  reportRunRepair,
+  type ReportedRunRepair,
+} from '@archon/workflows/schemas/start-acceptance';
+import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
@@ -118,8 +133,8 @@ type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][n
 
 /**
  * The directories a run's record names, each from the helper that owns its layout. The
- * artifact kinds come from the same root the artifacts route reads, so a run with no
- * resolvable storage root gets none of them rather than a guessed path.
+ * artifact kinds come from the directory the artifacts routes read, so a run whose output
+ * location is unknown gets none of them rather than a guessed path.
  */
 async function runKnownPaths(
   run: Pick<WorkflowRun, 'id' | 'working_path' | 'output_root' | 'codebase_id' | 'metadata'>
@@ -127,9 +142,8 @@ async function runKnownPaths(
   const paths: KnownPath[] = [];
   if (run.working_path) paths.push({ kind: 'worktree', path: run.working_path });
   const codebase = run.codebase_id ? await codebaseDb.getCodebase(run.codebase_id) : null;
-  const root = resolveRunStorageRoot(run, codebase);
-  if (root !== null) {
-    const artifacts = getRunArtifactsDirForRoot(root, run.id);
+  const artifacts = resolveRunArtifactsDir(run, codebase);
+  if (artifacts !== null) {
     paths.push(
       { kind: 'run_artifacts', path: artifacts },
       { kind: 'artifact_runs', path: dirname(artifacts) }
@@ -152,18 +166,10 @@ export function registerDashboardRunsRoute(
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
-        c,
-        dashboardRunsQuerySchema
-      );
+      const { search, ...filters } = getValidatedQuery(c, dashboardRunsQuerySchema);
       const result = await workflowDb.listDashboardRuns({
-        status,
-        codebaseId,
+        ...filters,
         search: search?.trim() || undefined,
-        after,
-        before,
-        limit,
-        offset,
       });
       const progress = await readDashboardRunProgress(result.runs);
       return c.json({
@@ -175,10 +181,7 @@ export function registerDashboardRunsRoute(
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
             ),
-            start_origin:
-              run.start_origin === null
-                ? null
-                : { ...run.start_origin, text: startOriginText(run.start_origin) },
+            start_origin: run.start_origin === null ? null : startOriginWithText(run.start_origin),
           }))
         ),
       });
@@ -187,6 +190,33 @@ export function registerDashboardRunsRoute(
       return apiError(c, 500, 'Failed to list dashboard runs');
     }
   });
+}
+
+/**
+ * What one failed run's read says over the run row: `resume_refusal` as attention decides it, from
+ * its events and sub-runs too, what does its work again now, what a refused one says of itself,
+ * and that nothing is left to do. A list serves what the row says, without these reads per run.
+ */
+async function failedRunFields(
+  store: RouteStores['store'],
+  run: WorkflowRun,
+  events: readonly WorkflowEventRow[]
+): Promise<{
+  resume_refusal?: FailedResumeRefusal | null;
+  repair: ReportedRunRepair | null;
+  refused_resume: RefusedResume | null;
+  failure_closed: string | null;
+}> {
+  if (run.status !== 'failed') return { repair: null, refused_resume: null, failure_closed: null };
+  const resume = await readFailedResume(store, run, events);
+  const wayOn = await readFailedRunWayOn(store, run, resume);
+  const repair = wayOn?.repair ?? null;
+  return {
+    resume_refusal: resume.resumeRefusal,
+    repair: repair === null ? null : reportRunRepair(repair),
+    refused_resume: refusedResume(run.id, wayOn, { page: true }),
+    failure_closed: failureClosed(wayOn),
+  };
 }
 
 async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
@@ -198,6 +228,18 @@ async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> 
     return null;
   const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
   return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
+}
+
+/** The attention items `run` itself holds. It throws when they could not all be read. */
+async function readAttentionItems(
+  { store, records }: Pick<RouteStores, 'store' | 'records'>,
+  run: WorkflowRun,
+  owner: RunOwnerObservation | null
+): Promise<readonly RunAttentionQueueItem[]> {
+  const { items, unread } = await readNeedsOf(store, records.isolation, run, owner);
+  // The sub-runs under it are not part of the answer.
+  if (unread?.what === 'attention') throw unread.error;
+  return items;
 }
 
 export function registerWorkflowRunReadRoutes(
@@ -220,7 +262,7 @@ export function registerWorkflowRunReadRoutes(
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
-        const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
+        const openRuns = await readOpenRuns(store, { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRunSummary) });
       }
 
@@ -293,13 +335,14 @@ export function registerWorkflowRunReadRoutes(
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
-      const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
+      const continuingRuns = await readContinuingRuns(store, run);
       // The page shows the item's questions and waits, not its spend.
       const currentItem = await readWindowItemOfRun(
         attentionQueueSource(store, records.isolation),
         run.id
       );
-      const adoptedBy = adoptingRuns
+      // The page links only the runs of this project that adopted it, oldest first.
+      const adoptedBy = continuingRuns
         .filter(
           adopter =>
             run.codebase_id !== null &&
@@ -308,14 +351,17 @@ export function registerWorkflowRunReadRoutes(
         )
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => adopter.id);
+      const owner = await observeRunOwner(store, run);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
+          ...(await failedRunFields(store, run, events)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
-          owner_observation: await observeRunOwner(store, run),
+          owner_observation: owner,
+          attention_items: await readAttentionItems({ store, records }, run, owner),
           terminal_record: terminalRecord,
           continued_from_run_id: await readContinuedFromRunId(run),
           current_item:

@@ -20,6 +20,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -54,7 +55,7 @@ export function starts(harness: Harness) {
   const { launch } = resourceStartFixtures(CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID);
   /**
    * A receipt of one start of `w` on `itemKey`, claimed for preparation. With `retry`, it
-   * retries refusal `retry.refused` as `archon trigger retry` would, granted when `retry.grant`.
+   * retries refusal `retry.refused` as `archon start retry` would, granted when `retry.grant`.
    */
   const claimed = async (
     itemKey: string | undefined,
@@ -77,6 +78,8 @@ export function starts(harness: Harness) {
         receivedAt: new Date().toISOString(),
         occurredAt: null,
         sourceActor,
+        // With no actor it is a fire by hand, which stores the file it read.
+        ...(sourceActor === null ? { firedSource: { file: '/binding.json', fix: 'fix' } } : {}),
         ...(itemKey === undefined ? {} : { itemKey }),
         ...(retry === undefined ? {} : { retries: retry.refused }),
       },
@@ -252,13 +255,14 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const run = await store.getWorkflowRun(ended);
       expect(readItemStopped(run?.metadata ?? {})).toEqual({
         summary: null,
-        // The receipt it names is the one `archon trigger retry` takes.
+        // The receipt it names is the one `archon start retry` takes.
         limit: {
           ...limit,
           granted: 0,
           used: 1,
           bindingId: 'binding',
           workflow: 'w',
+          startId: expect.any(String),
           receiptId: refused.receiptId,
         },
       });
@@ -274,7 +278,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const { start, admitted } = starts(harness);
       const limit = { name: 'check', starts: 1 };
       const ended = await admitted('gs', { limit });
-      // The retry carries its refusal's source actor, as `archon trigger retry` writes it.
+      // The retry carries its refusal's source actor, as `archon start retry` writes it.
       const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
       const refused = await start('gs', { limit }, cause);
       expect(refused.result?.status).toBe('refused');
@@ -287,13 +291,14 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         act: { via: 'cli', by: { declared: 'maintainer' }, byProof: 'declared', fromRun: null },
       };
 
-      // A live run of the workflow holds the grant back: the retry is refused again, and the
+      // A live run of the workflow that observes the item holds the grant back: the retry is refused again, and the
       // stop names that refusal, never none.
       const live = await store.createWorkflowRun({
         workflow_name: 'w',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'gs',
+        metadata: observesItemMetadata({ observes: true }),
       });
       const held = await start('gs', { limit }, cause, { refused: refused.receiptId, grant });
       expect(held.result?.status).toBe('refused');
@@ -337,6 +342,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           used: 1,
           bindingId: 'binding',
           workflow: 'w',
+          startId: expect.any(String),
           receiptId: refused.receiptId,
         };
         // Recorded at once, whatever the run left open.
@@ -429,6 +435,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         summary: null,
         refused: [
           {
+            startId: expect.any(String),
             receiptId: identity.receiptId,
             bindingId: 'binding',
             workflow: 'w',
@@ -674,12 +681,13 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           )
         ).rows;
 
-      // A live run of its own workflow holds the refusal: admission does not use the grant.
+      // A live run of its own workflow that observes the item holds the refusal: admission does not use the grant.
       const live = await store.createWorkflowRun({
         workflow_name: 'w',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'gr',
+        metadata: observesItemMetadata({ observes: true }),
       });
       const held = await start('gr', once, null, { refused: refusal.receiptId, grant });
       expect(held.result).toMatchObject({

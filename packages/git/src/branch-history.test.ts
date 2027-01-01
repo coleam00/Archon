@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import { GIT_TIMEOUT_MS } from './git-timeouts';
-import type * as Git from './index';
 import { clearLogger, output, branch, git, mockLogger, repo } from './test-fixtures/git-harness';
 
 describe('git utilities', () => {
@@ -370,74 +369,28 @@ describe('git utilities', () => {
     });
   });
 
-  describe('isAncestorOf', () => {
-    test('returns true when ref is ancestor of HEAD (exit 0)', async () => {
+  describe('isAncestor', () => {
+    const answer = () => git.isAncestor(repo('/repo'), 'origin/dev', 'HEAD');
+
+    test('is true when git exits 0', async () => {
       execSpy.mockResolvedValue(output());
-
-      expect(await git.isAncestorOf('/worktrees/feature' as Git.WorktreePath, 'origin/dev')).toBe(
-        true
-      );
-      expect(execSpy).toHaveBeenCalledWith('git', [
-        '-C',
-        '/worktrees/feature',
-        'merge-base',
-        '--is-ancestor',
-        'origin/dev',
-        'HEAD',
-      ]);
+      expect(await answer()).toBe(true);
     });
 
-    test('returns false when ref is not ancestor of HEAD (exit code 1)', async () => {
-      const err = new git.GitFailure(
-        'unclassified',
-        'not ancestor',
-        Object.assign(new Error(''), { code: 1, stderr: '' })
+    test('is false only when git exits 1', async () => {
+      execSpy.mockRejectedValue(
+        new git.GitFailure('unclassified', 'no', Object.assign(new Error(''), { code: 1 }))
       );
-      execSpy.mockRejectedValue(err);
-
-      expect(await git.isAncestorOf('/worktrees/feature' as Git.WorktreePath, 'origin/main')).toBe(
-        false
-      );
+      expect(await answer()).toBe(false);
     });
 
-    test('returns false on expected errors (not a git repository)', async () => {
-      execSpy.mockRejectedValue(new git.GitFailure('not_repository', 'arbitrary wording'));
-
-      expect(await git.isAncestorOf('/worktrees/feature' as Git.WorktreePath, 'origin/main')).toBe(
-        false
-      );
-    });
-
-    for (const message of [
-      'unknown revision',
-      'not a valid object name',
-      'no such file or directory',
-      'spawn git ENOENT',
-    ]) {
-      test(`unclassified ancestry error propagates: ${message}`, async () => {
-        const failure = new git.GitFailure(
-          'unclassified',
-          message,
-          Object.assign(new Error(message), { code: 128 })
-        );
-        execSpy.mockRejectedValue(failure);
-        const error = await git
-          .isAncestorOf(repo('/repo'), 'origin/missing')
-          .catch((error: unknown) => error);
-        expect(error).toHaveProperty('cause', failure);
-      });
-    }
-
-    test('throws and logs on unexpected errors', async () => {
-      execSpy.mockRejectedValue(new Error('fatal: permission denied'));
-
-      await expect(
-        git.isAncestorOf('/worktrees/feature' as Git.WorktreePath, 'origin/dev')
-      ).rejects.toThrow('Failed to check if origin/dev is ancestor of HEAD');
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ ancestorRef: 'origin/dev' }),
-        'branch.ancestor_check_failed'
-      );
+    test.each([
+      new git.GitFailure('not_repository', 'arbitrary wording'),
+      new git.GitFailure('timeout', 'slow', Object.assign(new Error(''), { code: 1 })),
+      new git.GitFailure('unclassified', 'bad', Object.assign(new Error(''), { code: 128 })),
+    ])('throws what git failed with: $kind', async failure => {
+      execSpy.mockRejectedValue(failure);
+      expect(await answer().catch((error: unknown) => error)).toBe(failure);
     });
   });
 });

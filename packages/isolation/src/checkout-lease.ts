@@ -9,6 +9,7 @@
  */
 import { checkoutRelease } from '@archon/workflows/schemas/binding-refusal';
 import type { CheckoutHeld, HandoffWait } from '@archon/workflows/schemas/checkout-held';
+import { startText } from '@archon/workflows/start-commands';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { IIsolationStore } from './store';
 import { sameWorktreeRegistration, WorktreeRegistrationChangedError } from './types';
@@ -33,9 +34,9 @@ export type WaitingHandoff = { waitingFor: HandoffWait } & (
       bindingId: string;
       /** The run whose estate holds the handed checkout (`checkout_from.runId`). */
       fromRunId: string;
-    } & (
-      | { waitingFor: 'preparation' }
-      // Prepared and queued for a resource slot; `archon trigger withdraw --request` takes
+    } & ( // `startId` is null for a start an older binary recorded without one.
+      | { waitingFor: 'preparation'; startId: string | null }
+      // Prepared and queued for a resource slot; `archon start withdraw --start` takes
       // `requestId`.
       | { waitingFor: 'capacity'; requestId: string }
     ))
@@ -77,9 +78,9 @@ function handoffDisplay(handoff: WaitingHandoff): string {
   const from = `run ${handoff.fromRunId.slice(0, 8)}`;
   switch (handoff.waitingFor) {
     case 'capacity':
-      return `start request ${handoff.requestId} handed this checkout by ${from} is queued (${release})`;
+      return `${startText({ startId: handoff.requestId })} handed this checkout by ${from} is queued (${release})`;
     case 'preparation':
-      return `a start handed this checkout by ${from} is being prepared (receipt ${handoff.receiptId}, binding ${handoff.bindingId})`;
+      return `${startText(handoff)} handed this checkout by ${from} is being prepared`;
     case 'asks':
       return `${from} left open asks that will hand over this checkout (${release})`;
     case 'waits':
@@ -88,7 +89,7 @@ function handoffDisplay(handoff: WaitingHandoff): string {
 }
 
 /** The identifiers a log line records for a holder. */
-export function holderLogFields(holder: CheckoutHolder): Record<string, string> {
+export function holderLogFields(holder: CheckoutHolder): Record<string, string | null> {
   if (holder.reason === 'live_run') return { runId: holder.runId, runStatus: holder.runStatus };
   const { reason: _reason, display: _display, ...handoff } = holder;
   return handoff;
@@ -130,8 +131,7 @@ export type CheckoutRemovalLease = { force: true } | { force?: false; release?: 
 
 /** A removal claim's outcome: refused because the checkout is held, or `remove`'s result. */
 export type CheckoutRemoval<T> =
-  | { kind: 'held'; holder: CheckoutHolder }
-  | { kind: 'claimed'; result: T };
+  { kind: 'held'; holder: CheckoutHolder } | { kind: 'claimed'; result: T };
 
 /** How a removal that found the checkout held names what kept it. */
 export type HeldCheckoutReason = `${string}; checkout kept`;

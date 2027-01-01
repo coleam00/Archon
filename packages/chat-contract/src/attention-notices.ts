@@ -1,3 +1,4 @@
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   chatApprovalDecisionSchema,
@@ -68,7 +69,7 @@ export const chatAttentionNoticeSchema = z.discriminatedUnion('type', [
     runId: id,
     workflowName: id,
     nodeId: id,
-    quietSince: z.iso.datetime(),
+    quietSince: isoTime(),
     /** Names of the open tools; never a call's title, command line or output. */
     tools: z.array(z.string()),
   }),

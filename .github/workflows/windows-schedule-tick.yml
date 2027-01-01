@@ -11,8 +11,7 @@
 # `paths:` list below). A pull request's Windows suite waits for the push, so this job is the
 # only place a change to the tick is run on Windows before it lands. test.yml also calls it
 # wherever it runs the scheduled-only checks (`run-scheduled-tests`): daily on dev, on a push
-# to main, on a pull request whose change runs every job, and on a dispatch with
-# `scheduled-tests`. The `paths:` list is kept by hand; that daily run is its backstop, and a
+# to main, on a pull request whose change runs every job, and on a dispatch. The `paths:` list is kept by hand; that daily run is its backstop, and a
 # failure there reaches the scheduled failure issue through test.yml's
 # `report-scheduled-failure`.
 name: Windows schedule tick
@@ -36,14 +35,16 @@ on:
       - packages/cli/src/commands/trigger-fire-flags.ts
       - packages/cli/src/commands/workflow-detach*
       - packages/cli/src/utils/run-job-escape*
+      - packages/cli/src/utils/windows-desktop-handoff*
       - packages/cli/src/utils/spawn-admitted*
       - packages/cli/src/utils/detached-run-control*
       - packages/cli/src/utils/workflow-host*
       - packages/cli/src/utils/cli-program-arguments*
+      - packages/paths/src/cli-command*
       - packages/core/src/services/windows-run-job*
 
 env:
-  BUN_VERSION: '1.4.5'
+  BUN_VERSION: '1.5.0'
 
 # Called from test.yml, `github.workflow` and `github.ref` are the caller's, so the caller's own
 # group would match and GitHub would cancel the call as a deadlock; the prefix keeps them apart.

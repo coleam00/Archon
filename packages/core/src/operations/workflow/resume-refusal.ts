@@ -1,4 +1,6 @@
 import { withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import type { WorkflowRequirement } from '@archon/workflows/schemas/workflow';
+import { ResumeRequirementUnmetError } from '@archon/workflows/utils/workflow-requirements';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   StartHeldError,
@@ -14,6 +16,10 @@ import {
   type ResumeRefusedState,
 } from '@archon/workflows/store';
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
+import {
+  ResumeCheckoutUnlinkedError,
+  ResumeCheckoutUnverifiedError,
+} from '../../workflows/run-worktree';
 
 /**
  * Why a resume did not continue the run, as the engine decides it. An operator reads it through
@@ -40,16 +46,24 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
- *   may still clear; once it is gone the run can only be restarted from its record.
- *   `restartCommand` is the restart its message names: for a sub-run, its parent's.
+ *   may still clear; once it is gone the run's work can only be started again.
+ *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none for a
+ *   run on a pull request's head, which no restart from its record reads.
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
+ * `checkout_unlinked`: git does not link the run's worktree to the project's repository, because
+ *   the project's folder moved, the link broke, or the project names another clone. It clears
+ *   once an operator repairs that.
+ * `checkout_unverified`: whether it is linked could not be checked, as when git timed out. A
+ *   later resume asks again.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
  *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
  *   resume (`failOnGoneSource`). `restartCommand` as for `not_resumable`.
+ * `requirement_unmet`: the run's workflow requires a connection (`requirement`) that `userId`,
+ *   the user the run runs as, does not have. It clears once that user connects.
  */
 export type ResumeRefusal =
   | {
@@ -74,10 +88,18 @@ export type ResumeRefusal =
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'held'; message: string; holds: readonly Hold[] }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
-  | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
+  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand?: string }
+  | { kind: 'checkout_missing'; path: string; message: string; restartCommand?: string }
+  | { kind: 'checkout_unlinked'; message: string }
+  | { kind: 'checkout_unverified'; message: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
-  | { kind: 'source_unavailable'; message: string; restartCommand?: string };
+  | { kind: 'source_unavailable'; message: string; restartCommand?: string }
+  | {
+      kind: 'requirement_unmet';
+      message: string;
+      requirement: WorkflowRequirement;
+      userId: string;
+    };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -99,6 +121,14 @@ export class ResumeRefusedError extends Error {
     this.name = 'ResumeRefusedError';
   }
 }
+
+/** The errors whose refusal is their message and nothing more. */
+const MESSAGE_ONLY_REFUSALS = [
+  [RunLimitError, 'run_limit_full'],
+  [RunFilesRetiredError, 'run_files_retired'],
+  [ResumeCheckoutUnlinkedError, 'checkout_unlinked'],
+  [ResumeCheckoutUnverifiedError, 'checkout_unverified'],
+] as const;
 
 /**
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
@@ -136,15 +166,12 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     return { kind: 'item_held', message: error.message, holderRunId: error.holderRunId };
   if (error instanceof ResumeCheckoutHeldError)
     return { kind: 'checkout_held', message: error.message, holderRunId: error.holderRunId };
-  if (error instanceof RunLimitError) return { kind: 'run_limit_full', message: error.message };
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
       message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`${withdrawHoldCommand(hold)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
       holds: error.holds,
     };
-  if (error instanceof RunFilesRetiredError)
-    return { kind: 'run_files_retired', message: error.message };
   if (error instanceof ResumeCheckoutReleasedError)
     return {
       kind: 'checkout_released',
@@ -159,9 +186,17 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       message: error.message,
       restartCommand: error.restartCommand,
     };
+  if (error instanceof ResumeRequirementUnmetError)
+    return {
+      kind: 'requirement_unmet',
+      message: error.message,
+      requirement: error.requirement,
+      userId: error.userId,
+    };
   if (error instanceof ResumeOutcomeUnknownError)
     return { kind: 'outcome_unknown', outcomes: error.outcomes, message: error.message };
-  return undefined;
+  const plain = MESSAGE_ONLY_REFUSALS.find(([type]) => error instanceof type);
+  return plain && error instanceof Error ? { kind: plain[1], message: error.message } : undefined;
 }
 
 /** The refusal for a run whose claim another process won: the row is `running`. */

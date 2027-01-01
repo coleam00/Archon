@@ -24,9 +24,7 @@ import {
   type LinkedRunEndedStart,
   type ResourceStartBindingIntent,
   type RunEndedLinked,
-  type AsksSettledTrigger,
   type RunEndedTrigger,
-  type RunFailedTrigger,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
   type TriggerConfig,
@@ -41,19 +39,26 @@ import {
 import { outcomeValues } from '@archon/workflows/completed-outcome';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { maskedAcceptance } from '@archon/workflows/schemas/binding-refusal';
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import {
-  readSubrunMetadata,
   type StartRefusalReason,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import {
   readsItemAnswers,
+  readsRunInput,
   type AsksSettledInputSource,
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
-import { undeclaredInputReads } from './declared-inputs';
-import { undeclaredEndedReads, type RebuildReads } from './rebuild-reads';
+import {
+  refusedRunInputs,
+  runInputValue,
+  undeclaredInputReads,
+  type RunInputs,
+  type UnmappedInputs,
+} from './declared-inputs';
+import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
 import { readItemAnswers, type ItemAnswers } from './item-answers';
 
 export {
@@ -69,6 +74,7 @@ export {
 } from './trigger-files';
 import {
   bindingReport,
+  fileOn,
   mayBindEnd,
   readOnBindings,
   type OnBinding,
@@ -79,7 +85,8 @@ import {
 /**
  * Why a binding for this ended workflow cannot be read against it: an outcome it does not
  * declare, or an input read it does not declare. `trigger check` and `pack graph` report
- * them; at a completion an undeclared input read refuses the binding's own start.
+ * them; at a completion an undeclared input read refuses the binding's own start
+ * (`mappedInputs`).
  */
 export function runEndedBindingProblems(
   runEnded: RunEndedTrigger,
@@ -99,15 +106,15 @@ export function runEndedBindingProblems(
 }
 
 /**
- * What a binding's inputs read from: the run's own inputs and result, for a run-ended
- * binding the key of the run's item, for an asks-settled binding the settled answers, and
- * the item's answers when a binding reads them. `gone` names why the run's inputs and
- * result cannot be read (its row was deleted), so a binding that reads them starts
- * nothing; the answers belong to the item and outlive the run.
+ * What a binding's inputs read from: the run's own inputs when a binding reads them, its
+ * result, for a run-ended or run-failed binding the key of the run's item, for an asks-settled
+ * binding the settled answers, and the item's answers when a binding reads them. `gone` names
+ * why the run's inputs and result cannot be read (its row was deleted), so a binding that reads
+ * them starts nothing; the answers belong to the item and outlive the run.
  */
 export type MappedSources =
   | {
-      inputs: Readonly<Record<string, JsonValue>>;
+      runInputs?: RunInputs;
       result: JsonValue | undefined;
       itemKey?: string;
       /** The started item's own entry of `linked.items`, for a start that names its items. */
@@ -117,13 +124,19 @@ export type MappedSources =
     }
   | { gone: string; answers?: JsonValue; itemAnswers?: ItemAnswers };
 
-type BindingInputSource = RunEndedInputSource | AsksSettledInputSource;
+export type BindingInputSource = RunEndedInputSource | AsksSettledInputSource;
 
-/** The target inputs a binding maps, or the first that did not resolve. */
+/**
+ * The target inputs a binding maps, or why they do not: it reads an input the run's workflow
+ * does not declare (`refusedRunInputs`), or the first source that did not resolve. Every start
+ * maps its inputs here, so none reads a run's input without that check.
+ */
 export function mappedInputs(
   sources: Readonly<Record<string, BindingInputSource>> | undefined,
   from: MappedSources
-): { inputs: Record<string, JsonValue> } | { missing: string } {
+): { inputs: Record<string, JsonValue> } | UnmappedInputs {
+  const refused = 'gone' in from ? undefined : refusedRunInputs(sources, from.runInputs);
+  if (refused !== undefined) return refused;
   const inputs: Record<string, JsonValue> = {};
   for (const [target, source] of Object.entries(sources ?? {})) {
     const value = mappedValue(source, from);
@@ -150,10 +163,10 @@ function mappedValue(
       : { value: from.itemAnswers.entries };
   }
   if ('gone' in from) return from.gone;
-  // `{item: 'key'}` parses only in a run-ended binding, which always passes the key.
+  if (readsRunInput(source)) return runInputValue(source.input, from.runInputs);
+  // `{item: 'key'}` parses only in a run-ended or run-failed binding, which pass the key.
   if ('item' in source)
     return from.itemKey === undefined ? 'there is no item key to read' : { value: from.itemKey };
-  if ('input' in source) return { value: from.inputs[source.input] };
   // `{entry}` parses only in a linked run-ended binding with `items`, which passes the entry.
   if ('entry' in source) return pointed(from.entry, source.entry, 'entry');
   return pointed(from.result, source.result, 'result');
@@ -217,8 +230,7 @@ export function createRunEndedStarts(
  * (those the completion read, or those a hand-off retry reads, `retry-handoff.ts`): a receipt
  * per binding that names the run's workflow and outcome in the item's project, keyed by the
  * binding's source and the run so it is written once, or with `linked`, a linked start the
- * completing write resolves. A binding reading an input the workflow does not declare refuses
- * only its own start.
+ * completing write resolves. A binding whose inputs do not map refuses only its own start.
  */
 export async function runEndStarts(
   candidates: readonly OnBinding[],
@@ -227,7 +239,7 @@ export async function runEndStarts(
 ): Promise<Pick<RunEndedStarts, 'receipts' | 'linked'>> {
   const { run } = ended;
   const named = candidates.flatMap(candidate =>
-    'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
+    candidate.kind === 'runEnded' && candidate.trigger.workflowName === run.workflow_name
       ? [candidate]
       : []
   );
@@ -245,23 +257,7 @@ export async function runEndStarts(
   const now = dependencies.now?.() ?? new Date();
   for (const candidate of named) {
     if (!(await bindingMatches(candidate, ended, item, dependencies))) continue;
-    const problems = undeclaredInputReads(
-      candidate.runEnded.inputs,
-      candidate.runEnded.workflowName,
-      ended.declaredInputs
-    ).join('; ');
-    const start =
-      problems !== ''
-        ? {
-            receipt: bindingReceipt(
-              candidate,
-              { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-              { missing: problems },
-              undefined,
-              now
-            ),
-          }
-        : await matchedStart(candidate, ended, item, now, { endedCheckout, answersOnItem });
+    const start = await matchedStart(candidate, ended, item, now, { endedCheckout, answersOnItem });
     if (start && 'receipt' in start) receipts.push(start.receipt);
     else if (start) linked.push(start.linked);
   }
@@ -282,7 +278,11 @@ async function matchedStart(
     answersOnItem: () => Promise<ItemAnswers>;
   }
 ): Promise<{ receipt: SourceReceiptAcceptance } | { linked: LinkedRunEndedStart } | undefined> {
-  const link = candidate.runEnded.linked;
+  const link = candidate.trigger.linked;
+  // The file is at fault whatever items hold the link, so it is refused once, on the ended
+  // run's item: refused per holder, a run without one would say nothing.
+  if (link && refusedRunInputs(candidate.trigger.inputs, ended))
+    return { receipt: await endedReceipt(candidate, ended, item, now, read) };
   if (link?.items !== undefined) {
     const named = namedLinkedStart(candidate, { ...link, items: link.items }, ended, item, now);
     if ('refused' in named) return { receipt: named.refused };
@@ -304,7 +304,7 @@ async function bindingMatches(
   // A binding that launches in another project is not about this item, even when a
   // workflow there has the same name.
   const launchProject = await bindingProjectKey(candidate, dependencies);
-  return bindsRunEnd(candidate.runEnded, launchProject, {
+  return bindsRunEnd(candidate.trigger, launchProject, {
     workflowName: ended.run.workflow_name,
     outcome: ended.outcome.value,
     projectKey: item.projectKey,
@@ -350,7 +350,7 @@ export function rebuiltStart(
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
     };
-  if (onForm(file).checkout !== undefined && stored.checkoutFrom === undefined)
+  if (file.trigger.checkout !== undefined && stored.checkoutFrom === undefined)
     return {
       refused: {
         reason: 'checkout_refused',
@@ -393,23 +393,17 @@ export async function rebuildRunEndedStart(
   const bound = await boundRunEnd(file, receipt, reads);
   if (bound === undefined) return noLongerBinds(file, runId, receipt.itemKey);
   const { run, item } = bound;
-  const sources = Object.values(file.runEnded.inputs ?? {});
-  const undeclared = await undeclaredEndedReads(file.runEnded.inputs, run, reads);
-  if (undeclared !== undefined)
-    return 'missing' in undeclared
-      ? rebuiltStart(file, receipt, undeclared, stored, reads.now)
-      : { refused: { reason: 'launch_preparation_failed', detail: undeclared.refused } };
+  const sources = Object.values(file.trigger.inputs ?? {});
   const result =
-    file.runEnded.linked?.items !== undefined || sources.some(source => 'result' in source)
+    file.trigger.linked?.items !== undefined || sources.some(source => 'result' in source)
       ? readCompletedRunResult(run, await reads.store.listWorkflowEvents(run.id))
       : undefined;
   const value = result?.kind === 'result' ? result.value : undefined;
   const selected = await linkedSelection(file, receipt.itemKey, { runId, item, value }, reads);
   if ('refused' in selected) return selected;
   const { entry } = selected;
-  const mapped = mappedInputs(file.runEnded.inputs, {
-    // The run's `$INPUTS`, as `resolveRunInputs` reads them for the completing write.
-    inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+  const mapped = mappedInputs(file.trigger.inputs, {
+    ...(sources.some(readsRunInput) ? { runInputs: await recordedRunInputs(run, reads) } : {}),
     result: value,
     itemKey: item.key,
     ...(entry === undefined ? {} : { entry }),
@@ -434,7 +428,7 @@ async function boundRunEnd(
     outcome: receipt.sourceActor?.display ?? '',
     projectKey: item.projectKey,
   };
-  return bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
+  return bindsRunEnd(file.trigger, await bindingProjectKey(file, reads), end)
     ? { run, item }
     : undefined;
 }
@@ -450,7 +444,7 @@ async function linkedSelection(
   ended: { runId: string; item: { id: string; key: string }; value: JsonValue | undefined },
   reads: RebuildReads
 ): Promise<{ entry?: JsonValue } | Extract<RebuiltStart, { refused: unknown }>> {
-  const { linked } = file.runEnded;
+  const { linked } = file.trigger;
   const entries =
     linked?.items === undefined ? undefined : linkedEntries(ended.value, linked.items);
   // A list that does not read refused the whole selection on the ended run's item, as
@@ -511,16 +505,17 @@ async function endedReceipt(
     answersOnItem: () => Promise<ItemAnswers>;
   }
 ): Promise<SourceReceiptAcceptance> {
-  const readsAnswers = Object.values(candidate.runEnded.inputs ?? {}).some(readsItemAnswers);
+  const readsAnswers = Object.values(candidate.trigger.inputs ?? {}).some(readsItemAnswers);
   return bindingReceipt(
     candidate,
     { deliveryId: ended.run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-    mappedInputs(candidate.runEnded.inputs, {
-      ...ended,
+    mappedInputs(candidate.trigger.inputs, {
+      runInputs: ended,
+      result: ended.result,
       itemKey: item.key,
       ...(readsAnswers ? { itemAnswers: await read.answersOnItem() } : {}),
     }),
-    candidate.runEnded.checkout === undefined ? undefined : await read.endedCheckout(),
+    candidate.trigger.checkout === undefined ? undefined : await read.endedCheckout(),
     now
   );
 }
@@ -560,7 +555,12 @@ function namedLinkedStart(
       acceptance: bindingReceipt(
         candidate,
         { deliveryId: ended.run.id, sourceActor, itemKey: key },
-        mappedInputs(candidate.runEnded.inputs, { ...ended, itemKey: item.key, entry }),
+        mappedInputs(candidate.trigger.inputs, {
+          runInputs: ended,
+          result: ended.result,
+          itemKey: item.key,
+          entry,
+        }),
         undefined,
         now
       ),
@@ -673,8 +673,7 @@ export function bindingReceipt(
     sourceActor: NonNullable<SourceReceiptInput['sourceActor']>;
     itemKey: string;
   },
-  /** `link_refused` when the items the run links to could not be read or hold no such link. */
-  mapped: { inputs: Record<string, JsonValue> } | { missing: string; reason?: 'link_refused' },
+  mapped: ReturnType<typeof mappedInputs>,
   checkout: EndedCheckout | undefined,
   now: Date
 ): SourceReceiptAcceptance {
@@ -733,7 +732,8 @@ function startRefusal(
  * retry (`retry-start.ts`) can rebuild it from that file while its revision is unchanged.
  * `mapped` is given when the inputs mapped before the refusal (a checkout that could not be
  * handed on): they are recorded as its event inputs, frozen as a start's are, and a retry
- * starts with them rather than mapping again.
+ * starts with them rather than mapping again. Its text is masked here and not only by the store:
+ * the run's stop and closing message, and a refusal by its trigger file, take it from here.
  */
 export function refusedAcceptance(
   candidate: OnBinding,
@@ -742,27 +742,29 @@ export function refusedAcceptance(
   mapped?: Record<string, JsonValue>
 ): SourceReceiptAcceptance {
   const bindingRevision = startRevision(candidate);
-  return sourceReceiptAcceptanceSchema.parse({
-    receipt,
-    outcome: 'unmatched',
-    // On the receipt as well as its binding, so `trigger list` shows why nothing started.
-    reason: `${candidate.file}: ${refusal.detail}; '${candidate.binding.launch.workflowName}' was not started`,
-    bindings: [],
-    evaluatedBindings: [
-      {
-        bindingId: candidate.binding.bindingId,
-        bindingRevision,
-        status: 'rejected',
-        reason: refusal.detail,
-        refused: handoffRefusal(candidate, refusal.reason, refusal.detail),
-        intent: {
-          ...candidate.binding,
+  return maskedAcceptance(
+    sourceReceiptAcceptanceSchema.parse({
+      receipt,
+      outcome: 'unmatched',
+      // On the receipt as well as its binding, so `trigger list` shows why nothing started.
+      reason: `${candidate.file}: ${refusal.detail}; '${candidate.binding.launch.workflowName}' was not started`,
+      bindings: [],
+      evaluatedBindings: [
+        {
+          bindingId: candidate.binding.bindingId,
           bindingRevision,
-          ...(mapped === undefined ? {} : { eventInputs: mapped }),
+          status: 'rejected',
+          reason: refusal.detail,
+          refused: handoffRefusal(candidate, refusal.reason, refusal.detail),
+          intent: {
+            ...candidate.binding,
+            bindingRevision,
+            ...(mapped === undefined ? {} : { eventInputs: mapped }),
+          },
         },
-      },
-    ],
-  });
+      ],
+    })
+  );
 }
 
 /**
@@ -791,19 +793,5 @@ export function triggerRevision(config: Pick<TriggerConfig, 'binding' | 'on'>): 
 
 /** `triggerRevision` of the file a binding with `on` was read from. */
 export function startRevision(candidate: OnBinding): string {
-  return triggerRevision({
-    binding: candidate.binding,
-    on:
-      'runEnded' in candidate
-        ? { runEnded: candidate.runEnded }
-        : 'runFailed' in candidate
-          ? { runFailed: candidate.runFailed }
-          : { asksSettled: candidate.asksSettled },
-  });
-}
-
-/** The `on` form a binding file holds, whichever of the three it is. */
-export function onForm(file: OnBinding): RunEndedTrigger | RunFailedTrigger | AsksSettledTrigger {
-  if ('runEnded' in file) return file.runEnded;
-  return 'runFailed' in file ? file.runFailed : file.asksSettled;
+  return triggerRevision({ binding: candidate.binding, on: fileOn(candidate) });
 }

@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { formatProjectLocator } from '../lib/format';
 import { errorDetail } from '../lib/http';
-import type { Project } from '../primitives/project';
+import type { Project, ProjectProblem } from '../primitives/project';
 
 interface ProjectRowProps {
   project: Project;
@@ -352,7 +352,12 @@ function RowMenu({
             e.stopPropagation();
             onClose();
             const confirmed = window.confirm(
-              `Remove project "${projectName}"?\n\nLocal files and worktrees are not deleted.`
+              `Remove project "${projectName}" for everyone on this install?\n\n` +
+                'Its worktrees and stored env vars are deleted.\n\n' +
+                'If Archon cloned the project, the whole clone is deleted too, with its ' +
+                'uncommitted files, unpushed commits and local branches.\n\n' +
+                'A directory registered in place is kept. A repository registered at the exact ' +
+                'folder Archon would clone it into counts as the clone.'
             );
             if (confirmed) onRemove();
           }}
@@ -366,7 +371,28 @@ function RowMenu({
   );
 }
 
-/** A failed action's message inside the row; its clicks and keys stay off the row. */
+/** A message inside the row that can be selected and copied: its clicks and keys stay off the row. */
+function RowNote({ role, children }: { role?: 'alert'; children: ReactNode }): ReactElement {
+  return (
+    <div
+      role={role}
+      onClick={event => {
+        event.stopPropagation();
+      }}
+      onContextMenu={event => {
+        event.stopPropagation();
+      }}
+      onKeyDown={event => {
+        event.stopPropagation();
+      }}
+      className="basis-full cursor-text select-text rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-10 text-error [overflow-wrap:anywhere]"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A failed action's message, with what to do about it. */
 function RowAlert({
   message,
   children,
@@ -376,19 +402,35 @@ function RowAlert({
 }): ReactElement | null {
   if (message === null) return null;
   return (
-    <div
-      role="alert"
-      onClick={event => {
-        event.stopPropagation();
-      }}
-      onKeyDown={event => {
-        event.stopPropagation();
-      }}
-      className="basis-full rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-10 text-error [overflow-wrap:anywhere]"
-    >
+    <RowNote role="alert">
       <p>{message}</p>
       {children}
-    </div>
+    </RowNote>
+  );
+}
+
+const PROBLEM_LABEL: Record<ProjectProblem['kind'], string> = {
+  relative_path: 'path not absolute',
+  missing_checkout: 'checkout missing',
+  unreadable_checkout: 'checkout unreadable',
+};
+
+/** What the list says about the project beyond its name and path, visible on every row. */
+function RowMarks({ project }: { project: Project }): ReactElement {
+  const { duplicateOf, problem } = project;
+  return (
+    <>
+      {duplicateOf !== null ? (
+        <span className="font-mono text-console-11 text-text-secondary [overflow-wrap:anywhere]">
+          second checkout of {duplicateOf.name}
+        </span>
+      ) : null}
+      {problem !== null ? (
+        <span title={problem.message} className="font-mono text-console-11 text-error">
+          {PROBLEM_LABEL[problem.kind]}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -397,7 +439,9 @@ function RowAlert({
  * the group header above) + locator path + hover actions. Selection is the
  * gradient strip, gradient monogram, elevated background, and a LIVE pulse.
  * Double-click the title (or use the ⋯ menu) to rename the project on the
- * server; the path stays as a stable subtitle.
+ * server; the path stays as a stable subtitle. A second checkout of a remote and
+ * a checkout that cannot be used are marked under it; the selected row also
+ * gives the repair in full.
  */
 export function ProjectRow({
   project,
@@ -529,6 +573,7 @@ export function ProjectRow({
         <span className="truncate font-mono text-console-11 text-text-tertiary">
           {formatProjectLocator(project)}
         </span>
+        <RowMarks project={project} />
       </div>
 
       {/* LIVE pulse on the selected project — hidden while hovering so the
@@ -546,6 +591,7 @@ export function ProjectRow({
         onStartRename={startRename}
         onRemove={onRemove === undefined ? undefined : () => void requestRemoval()}
       />
+      {selected && project.problem !== null ? <RowNote>{project.problem.message}</RowNote> : null}
       <RowAlert message={removeError}>
         <button
           type="button"

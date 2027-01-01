@@ -58,3 +58,47 @@ test.each(['user', 'repository'])(
     expect(exitCode).toBe(0);
   }
 );
+
+test('a release server is older than the installed version once its launching CLI is replaced', async () => {
+  const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-server-binary-engine-')));
+  // The server's own file never changes here: only the CLI's does.
+  const cli = join(root, 'archon');
+  writeFileSync(cli, '1.0');
+  const paths = resolve(import.meta.dir, '../../paths/src');
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      '--no-env-file',
+      '-e',
+      `
+      import { mock } from 'bun:test';
+      import { writeFileSync } from 'node:fs';
+      const bundledBuild = await import(${JSON.stringify(join(paths, 'bundled-build.ts'))});
+      mock.module(${JSON.stringify(join(paths, 'bundled-build.ts'))}, () => ({
+        ...bundledBuild,
+        BUNDLED_IS_BINARY: true,
+        BUNDLED_VERSION: '1.2.3',
+      }));
+      const { runServerEntry } = await import(${JSON.stringify(join(import.meta.dir, 'bin.ts'))});
+      const { engineChangedSinceLoad } = await import(${JSON.stringify(join(paths, 'engine-fingerprint.ts'))});
+      const cli = ${JSON.stringify(cli)};
+      process.env.ARCHON_CLI_COMMAND = JSON.stringify([cli]);
+      await runServerEntry(['--cli-version', '1.2.3'], process.env, async () => ({
+        startServer: async () => {
+          const before = engineChangedSinceLoad();
+          writeFileSync(cli, 'a later version');
+          console.log(JSON.stringify({ before, after: engineChangedSinceLoad() }));
+        },
+      }));
+      `,
+    ],
+    { cwd: root, env: { ...process.env, ARCHON_HOME: root }, stdout: 'pipe', stderr: 'pipe' }
+  );
+  const [exitCode, stdout] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout)).toEqual({ before: false, after: true });
+});

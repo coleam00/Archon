@@ -9,6 +9,7 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
+import { keepDesktopForDetachedChild } from './windows-desktop-handoff';
 
 /*
  * The way a detached launch made inside a Windows run leaves that run's job object.
@@ -22,7 +23,7 @@ import { writeStderr, writeStdout } from './stdout';
  * running it. The broker runs it outside the job and relays its output and exit status, so
  * the detached owner it launches starts outside the launching run's job and claims its own.
  *
- * A trigger executor is the other detached process a run starts. `trigger execute` runs one
+ * A trigger executor is the other detached process a run starts. `start execute` runs one
  * admitted start: the owner starts one for each follow-up its end admits, and a node can
  * fire a trigger or start a run (`workflow run`, whose start the CLI drains into an
  * executor). `trigger drain` is the run-end hand-off to an engine the install replaced
@@ -118,7 +119,7 @@ export type TriggerExecutorCommand =
 export function triggerExecutorArgs(command: TriggerExecutorCommand): string[] {
   switch (command.kind) {
     case 'execute':
-      return ['trigger', 'execute', command.requestId, '--host', command.hostId];
+      return ['start', 'execute', command.requestId, '--host', command.hostId];
     case 'drain':
       return ['trigger', 'drain', '--host', command.hostId];
   }
@@ -181,6 +182,7 @@ export async function spawnDetachedCli(
       windowsHide: true,
       env,
     });
+    keepDesktopForDetachedChild(child.pid);
     // Node sets `pid` before `spawn` fires, so a missing pid means nothing started.
     pid = await new Promise<number>((resolveSpawn, reject) => {
       child.once('error', reject);
@@ -409,6 +411,7 @@ export async function startRunJobEscapeBroker(): Promise<string> {
       windowsHide: true,
     }
   );
+  keepDesktopForDetachedChild(broker.pid);
   await waitForRunJobEscapeBroker(broker);
   return pipe;
 }

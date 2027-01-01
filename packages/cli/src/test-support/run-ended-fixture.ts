@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type CommandOutput, captureCommand } from './command';
-import { runUnknownWorkflowSubcommand } from '../routes/workflow';
+import { unservedCommand } from '../routes/context';
 import { type CliRoute, route, routeContext, runRoute, workflowRoute } from './cli-route';
 import { settle } from './in-process-executor';
 import { archonDbPath, readArchonDb } from './archon-db';
@@ -83,7 +83,7 @@ export interface Fixture {
   bind: (
     name: string,
     file: Record<string, unknown>,
-    launch?: { workflowName?: string; cwd?: string },
+    launch?: { workflowName?: string; cwd?: string; isolation?: { kind: 'default' } },
     /** More binding fields, such as `limit` or `grants`. */
     binding?: Record<string, unknown>
   ) => void;
@@ -163,6 +163,17 @@ nodes:
     bash: echo "building"
 `;
 
+// Its `issue` is optional, so a start that lost it would run without it.
+const REPAIR = `name: repair
+description: Repair what the run left.
+mutates_checkout: false
+inputs:
+  issue: { required: false }
+nodes:
+  - id: work
+    bash: echo "repairing $INPUTS_ISSUE"
+`;
+
 // Holds a slot of resource 'pool' until the test writes \`release\`.
 const HELD = `name: held
 description: Hold the pool slot until released.
@@ -200,6 +211,7 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'quick.yaml'), QUICK);
   writeFileSync(join(workflows, 'ask-plan.yaml'), ASK_PLAN);
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
+  writeFileSync(join(workflows, 'repair.yaml'), REPAIR);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
   // A suite run inside a workflow node inherits its run identity; no command here may act
@@ -256,7 +268,7 @@ export async function makeFixture(
   };
   // A run starts only in a registered project. `project add` is an operation only.
   const register = async (path: string): Promise<void> => {
-    await cli(workflowRoute(runUnknownWorkflowSubcommand), ['project', 'add', '--path', path]);
+    await cli(workflowRoute(unservedCommand), ['project', 'add', '--path', path]);
   };
   await register(projectRoot);
   const binding = (

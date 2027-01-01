@@ -25,13 +25,6 @@ mock.module('@archon/core/config/run-config', () => ({
   },
 }));
 mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
-mock.module('@archon/core/workflows/branch-launch-source', () => ({
-  withBranchLaunchSource: async (
-    _repo: string,
-    _branch: string,
-    prepare: (path: string) => Promise<unknown>
-  ) => prepare('/adopted/snapshot'),
-}));
 
 /**
  * The base-branch composition, faked: the checkout is passed through as the composed root.
@@ -149,11 +142,9 @@ mock.module('@archon/core/handlers/clone', () => ({
   ProjectRegistrationError: MockProjectRegistrationError,
 }));
 
-const realWorkflowAdoption = await import('@archon/core/operations/workflow-adoption');
 mock.module('@archon/core/operations/workflow-adoption', () => ({
   // No test adopts unless it opts in; a loud default keeps an unexpected lane from
   // silently falling through to a fresh run.
   resolveWorkflowAdoption: mock(() => Promise.reject(new Error('adoption not expected'))),
   WorkflowAdoptionError: class WorkflowAdoptionError extends Error {},
-  assertAdoptionWorktreePolicy: realWorkflowAdoption.assertAdoptionWorktreePolicy,
 }));

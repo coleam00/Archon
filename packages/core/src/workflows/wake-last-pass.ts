@@ -59,6 +59,8 @@ export const wakeLastPassSchema = z.object({
   parts: z.object({
     wake: partSchema.optional(),
     observe: partSchema.optional(),
+    /** The latest look at the attention rules. Absent while the watch has followed none. */
+    attention: partSchema.optional(),
     /** The run-file retention pass the watch runs every cleanup interval. */
     retention: retentionPartSchema.optional(),
   }),
@@ -124,9 +126,7 @@ export function wakeLastPassPath(
  * conflated them would report a watcher that writes a broken record as one never run.
  */
 export type WakeLastPassRead =
-  | { kind: 'none' }
-  | { kind: 'read'; pass: WakeLastPass }
-  | { kind: 'unreadable'; reason: string };
+  { kind: 'none' } | { kind: 'read'; pass: WakeLastPass } | { kind: 'unreadable'; reason: string };
 
 /** The last pass recorded for the installed job (`WakeLastPassRead`). */
 export async function readWakeLastPass(path = wakeLastPassPath()): Promise<WakeLastPassRead> {

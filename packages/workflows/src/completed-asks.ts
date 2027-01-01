@@ -1,119 +1,106 @@
 /**
  * The asks and waits a workflow declares with `returns: { node, asks: <property>, options?,
- * waits: <property> }` and node `asks: true`: the engine's schemas added to the nodes that
- * write them, and the asks and waits a completed run leaves, read from its returns node when
- * it is about to complete. The schemas and their checks
- * live in `schemas/item-ask.ts` and `schemas/item-wait.ts`.
+ * names?, other?, waits: <property> }` and node `asks: true`: the engine's schemas added to
+ * the nodes that write them, and the asks and waits a completed run leaves, read from its
+ * returns node when it is about to complete. The schemas and their checks live in
+ * `schemas/item-ask.ts` and `schemas/item-wait.ts`.
  */
 import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
-import { isDeepStrictEqual } from 'node:util';
+import { isRecord } from '@archon/paths/record';
+import { attachEngineAsks, readEngineAsks } from './compiled-command';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
 import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
-import type { DeclaredAskOption } from './schemas/ask-option';
+import type { AskDeclaration } from './schemas/ask-option';
 import { itemWaitsJsonSchema, parseItemWaits, type ItemWait } from './schemas/item-wait';
 import { outputRefText, resolveNodeOutputField } from './output-ref';
 
 /**
  * The workflow with the engine's asks and waits schemas added as required properties: to its
  * returns node's `output_format` for `returns.asks` and `returns.waits`, and as `asks` to
- * every node that declares `asks: true`, loop bodies included. Unchanged when it declares
- * none of these. Idempotent. The load-time contract refuses an authored property the engine
- * owns, so one already present on the returns node is the engine's.
+ * every node that declares `asks: true`, loop bodies included. Each node that gets the ask
+ * schema also records the property and its declaration (`readEngineAsks`), so its output is
+ * held to the rules the schema cannot express. Unchanged when it declares none of these.
+ * Idempotent.
+ *
+ * A property already there is replaced. The load-time contract refuses an authored one, so it
+ * is the engine's: include expansion inlines a child's resolved nodes, which carry the child's
+ * declaration, and the workflow that runs them owns the options and names the agent may use.
  */
 export function withEngineResultSchemas<
   W extends Pick<WorkflowDefinition, 'returns' | 'result'> & {
     readonly nodes: readonly AuthoredNode[];
   },
 >(workflow: W): W {
-  const options = workflow.result?.options;
-  const withNodeAsks = withAsksNodeSchemas(workflow.nodes, options);
-  const returns = workflow.returns;
-  const added: [string, (node: AuthoredDagNode) => Record<string, unknown>][] = [];
-  if (workflow.result?.asks !== undefined)
-    added.push([workflow.result.asks, () => itemAsksJsonSchema(options)]);
-  if (workflow.result?.waits !== undefined)
-    added.push([workflow.result.waits, itemWaitsJsonSchema]);
-  let changed = withNodeAsks !== workflow.nodes;
-  const nodes =
-    added.length === 0 || returns === undefined
-      ? withNodeAsks
-      : withNodeAsks.map(node => {
-          if (node.id !== returns || isIncludeDirective(node) || node.output_format === undefined)
-            return node;
-          let { properties, required } = objectOutput(node.output_format);
-          const raw = properties;
-          for (const [field, schema] of added) {
-            if (properties[field] !== undefined) continue;
-            changed = true;
-            // Required, with an empty list meaning none: a strict provider refuses an optional
-            // property, and the model always answers whether it leaves any.
-            properties = { ...properties, [field]: schema(node) };
-            if (!required.includes(field)) required = [...required, field];
-          }
-          return properties === raw
-            ? node
-            : { ...node, output_format: { ...node.output_format, properties, required } };
-        });
-  return changed ? { ...workflow, nodes } : workflow;
-}
-
-/** An object output_format's properties and required list, each empty when it has none. */
-function objectOutput(schema: Record<string, unknown>): {
-  properties: Record<string, unknown>;
-  required: unknown[];
-} {
-  const raw = schema.properties;
-  return {
-    properties:
-      raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {},
-    required: Array.isArray(schema.required) ? (schema.required as unknown[]) : [],
-  };
+  const { result, returns } = workflow;
+  const nodes = withAsksNodeSchemas(workflow.nodes, result).map(node => {
+    if (node.id !== returns || isIncludeDirective(node)) return node;
+    let next: AuthoredDagNode = node;
+    if (result?.asks !== undefined) next = withEngineAsks(next, result.asks, result);
+    if (result?.waits !== undefined)
+      next = withRequiredOutput(next, result.waits, itemWaitsJsonSchema(node));
+    return next;
+  });
+  return nodes.some((node, index) => node !== workflow.nodes[index])
+    ? { ...workflow, nodes }
+    : workflow;
 }
 
 /**
- * `nodes` with the ask schema of `options` as the required `asks` property of each node that
- * declares `asks: true`, recursing into loop bodies; the same array when nothing changes.
- * Unlike the returns-node path this replaces a property already there: include expansion
- * inlines a child's resolved nodes, which carry the schema of the child's options, and the
- * workflow that runs them owns the options the agent may recommend.
+ * `node` with `schema` as the required property `field` of its output; `node` itself when it
+ * declares no output_format. Required, with an empty list meaning none: a strict provider
+ * refuses an optional property, and the model always answers whether it leaves any.
+ */
+function withRequiredOutput(
+  node: AuthoredDagNode,
+  field: string,
+  schema: Record<string, unknown>
+): AuthoredDagNode {
+  const format = node.output_format;
+  if (format === undefined) return node;
+  const { properties } = format;
+  const required: unknown[] = Array.isArray(format.required) ? format.required : [];
+  return {
+    ...node,
+    output_format: {
+      ...format,
+      properties: { ...(isRecord(properties) ? properties : {}), [field]: schema },
+      required: required.includes(field) ? required : [...required, field],
+    },
+  };
+}
+
+/** `node` with asks of `declaration` as the required property `field` of its output, recorded on it. */
+function withEngineAsks(
+  node: AuthoredDagNode,
+  field: string,
+  declaration: AskDeclaration
+): AuthoredDagNode {
+  const next = withRequiredOutput(node, field, itemAsksJsonSchema(declaration));
+  if (next !== node) attachEngineAsks(next, { ...readEngineAsks(node), [field]: declaration });
+  return next;
+}
+
+/**
+ * `nodes` with asks of `declaration` as the `asks` property of each node that declares
+ * `asks: true`, recursing into loop bodies. A node nothing changes in stays the same object.
  */
 function withAsksNodeSchemas<N extends AuthoredNode>(
   nodes: readonly N[],
-  options: readonly DeclaredAskOption[] | undefined
+  declaration: AskDeclaration = {}
 ): readonly N[] {
-  let changed = false;
-  const next = nodes.map(node => {
+  return nodes.map(node => {
     if (isIncludeDirective(node)) return node;
-    let result: AuthoredDagNode = node;
+    let next: AuthoredDagNode = node;
     if (isLoopGroupNode(node)) {
-      const body = withAsksNodeSchemas(node.loop_group.nodes, options);
-      if (body !== node.loop_group.nodes)
-        result = { ...node, loop_group: { ...node.loop_group, nodes: body } };
+      const body = withAsksNodeSchemas(node.loop_group.nodes, declaration);
+      if (body.some((child, index) => child !== node.loop_group.nodes[index]))
+        next = { ...node, loop_group: { ...node.loop_group, nodes: body } };
     }
-    if (result.asks === true && result.output_format !== undefined) {
-      const { properties, required } = objectOutput(result.output_format);
-      const schema = itemAsksJsonSchema(options);
-      if (!isDeepStrictEqual(properties[NODE_ASKS_PROPERTY], schema))
-        result = {
-          ...result,
-          output_format: {
-            ...result.output_format,
-            properties: { ...properties, [NODE_ASKS_PROPERTY]: schema },
-            required: required.includes(NODE_ASKS_PROPERTY)
-              ? required
-              : [...required, NODE_ASKS_PROPERTY],
-          },
-        };
-    }
-    if (result === node) return node;
-    changed = true;
-    return result as N;
+    if (next.asks === true) next = withEngineAsks(next, NODE_ASKS_PROPERTY, declaration);
+    return next as N;
   });
-  return changed ? next : nodes;
 }
 
 export type CompletedAsksReading =
@@ -128,7 +115,9 @@ export type CompletedAsksReading =
  * no item of its own, so its asks stay data in the result it hands its parent. A returns
  * node that was skipped opens nothing and replaces nothing, so asks an earlier run left stay
  * open. A completed one with the property absent leaves none. A value that is not a list of asks
- * is invalid: the run fails naming the field instead of completing.
+ * is invalid: the run fails naming the field instead of completing. The node's own output check
+ * already refuses one (`validateNodeOutput`); this holds output a resumed run reuses from
+ * before that check existed.
  */
 export function readCompletedAsks(
   workflow: Pick<WorkflowDefinition, 'returns' | 'result' | 'name'>,
@@ -157,9 +146,9 @@ export function readCompletedAsks(
     return { kind: 'invalid', error: `${subject} could not be read: ${(error as Error).message}` };
   }
   if (value === undefined || value === null) return { kind: 'asks', asks: [] };
-  const parsed = parseItemAsks(value, workflow.result?.options);
-  return 'problem' in parsed
-    ? { kind: 'invalid', error: `${subject}: ${parsed.problem}` }
+  const parsed = parseItemAsks(value, workflow.result);
+  return 'problems' in parsed
+    ? { kind: 'invalid', error: `${subject}: ${parsed.problems.join('; ')}` }
     : { kind: 'asks', asks: parsed.asks };
 }
 

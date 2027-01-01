@@ -1,15 +1,17 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { restartName, restartReplacing } from '../lib/open-restart';
+import { shortRunId } from '../lib/format';
 import { continuePath, rerunPath } from '../lib/rerun';
-import { workflowEnding } from '../lib/run-status';
-import { offeredEndings, useRunActions } from '../lib/use-run-actions';
+import { restartName, whoseRestart } from '../lib/run-repair';
+import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
+import { TextLines } from './AttentionEntryList';
 import {
   AbandonButton,
   ActionFeedback,
   CancelButton,
   PauseButton,
+  RestartButton,
   ResumeButton,
 } from './RunActionButtons';
 import { extractStructuredReturnEntries } from './RunReturnDetails';
@@ -20,7 +22,8 @@ interface RunActionBarProps {
 
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
- *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping
+ *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping.
+ *               A sub-run gets a link to its parent run instead of Pause
  *   paused    → Cancel, whatever it waits for, until it is asked to stop; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
@@ -28,17 +31,23 @@ interface RunActionBarProps {
  *               step, or when it reports the owner unreachable: that is how the operator
  *               releases a run whose process is gone. A paused run at a question or a
  *               provider limit offers it from the start (`offeredEndings`)
- *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
- *               says refuses one (`resumeRefusal`: no checkout, retired files, or a
- *               workflow source that could not be used), nor while a restart of the run is
- *               open: the bar names that restart, with the command to withdraw it while it waits
+ *   failed    → Resume · Abandon · Re-run. A run the server says cannot be resumed
+ *               (`resumeRefusal`) has no Resume: its page says why and the way on in the server's
+ *               words, and has Restart there when that is the way on (`refusedResume`). Nor is
+ *               there a Resume while something does the run's work again (`repair`): a run that
+ *               supersedes it, or an open restart of it or of a run of the same failure. The bar
+ *               names that run or restart, with the command to withdraw a restart that waits.
+ *               Resume returns once that run fails or is cancelled, or the restart is withdrawn.
+ *               Once nothing is left to do for the failure (`failureClosed`), the bar says so in
+ *               the server's words and has no Resume
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  * A paused run with no action left keeps the bar while it has a message: a cancel's answer
  * must outlive the refetch that shows the run stopping.
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
-  const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
+  const { busy, error, notice, cancelOffersAbandon, resumeRefused, restarted, call } =
+    useRunActions(run);
 
   const endings = offeredEndings(run, cancelOffersAbandon);
   const silent = notice === null && error === null;
@@ -46,70 +55,122 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.
   const canResume = offersResume(run) && resumeRefused?.closed !== true;
+  // The lines of a run that cannot be resumed already say when its failure is closed.
+  const said = run.refusedResume?.lines ?? (run.failureClosed ? [run.failureClosed] : []);
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-      <OpenRestartNote run={run} />
+      {said.length > 0 ? (
+        <div className="mb-2.75">
+          <TextLines lines={said} />
+        </div>
+      ) : null}
+      <RepairNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' &&
-        run.stopping !== true &&
-        run.operatorPause?.state !== 'requested' ? (
-          <PauseButton busy={busy} onClick={() => void call('pause')} />
-        ) : null}
+        <PauseAction run={run} busy={busy} onPause={() => void call('pause')} />
 
         {endings.cancel ? <CancelButton busy={busy} onClick={() => void call('cancel')} /> : null}
         {canResume ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
+        {run.refusedResume?.restartable ? (
+          <RestartButton primary busy={busy} onClick={() => void call('restart')} />
+        ) : null}
         {endings.abandon ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
         ) : null}
 
         <RerunAction run={run} />
 
-        <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
+        <ActionFeedback
+          notice={notice}
+          error={error}
+          resumeRefused={resumeRefused}
+          restarted={restarted}
+        />
       </div>
     </div>
   );
 }
 
+/**
+ * Pause, or where to find it: the server refuses every pause of a sub-run. The link goes to the
+ * parent, which the console knows; a parent that is a sub-run itself says the same on its page.
+ */
+function PauseAction({
+  run,
+  busy,
+  onPause,
+}: {
+  run: Run;
+  busy: RunAction | null;
+  onPause: () => void;
+}): ReactElement | null {
+  if (run.status !== 'running' || run.stopping === true) return null;
+  if (run.parentRunId)
+    return (
+      <span className="text-console-12 text-text-tertiary">
+        Only the root run can be paused.{' '}
+        <Link
+          to={runDetailPath({ id: run.parentRunId, projectId: run.projectId })}
+          title={run.parentRunId}
+          className="underline hover:text-text-primary"
+        >
+          Open parent run {shortRunId(run.parentRunId)}
+        </Link>
+      </span>
+    );
+  return run.operatorPause?.state === 'requested' ? null : (
+    <PauseButton busy={busy} onClick={onPause} />
+  );
+}
+
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' &&
-      run.resumeRefusal === null &&
-      restartReplacing(run) === undefined) ||
+    (run.status === 'failed' && run.resumeRefusal === null && !run.repair && !run.failureClosed) ||
     run.attention?.kind === 'usage_limit'
   );
 }
 
-/** Which restart does a failed run's work now, and how to drop one that still waits. */
-function OpenRestartNote({ run }: RunActionBarProps): ReactElement | null {
-  const open = restartReplacing(run);
-  if (open === undefined) return null;
-  const name = <span className="select-text break-all font-mono">{restartName(open)}</span>;
+/** What does a failed run's work again now, and how to drop a restart that still waits. */
+function RepairNote({ run: { id, repair } }: RunActionBarProps): ReactElement | null {
+  if (!repair) return null;
   return (
     <p className="mb-2.75 text-console-12 text-text-secondary">
-      {open.withdrawCommand !== undefined ? (
+      {repair.by === 'run' ? (
+        <>
+          Run <RepairingRun runId={repair.runId} /> is doing this run&apos;s work again.
+        </>
+      ) : repair.restart.withdrawCommand !== undefined ? (
         // Not a link: no run has a queued restart's id until its start is admitted.
         <>
-          Its restart ({name}) waits to start. To drop it:{' '}
-          <span className="select-text break-all font-mono">{open.withdrawCommand}</span>
+          {whoseRestart(id, repair)} (
+          <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>)
+          waits to start. To drop it:{' '}
+          <span className="select-text break-all font-mono">{repair.restart.withdrawCommand}</span>
         </>
       ) : (
         <>
-          Its restart,{' '}
-          {open.runId === null ? (
-            name
+          {whoseRestart(id, repair)},{' '}
+          {repair.restart.runId === null ? (
+            <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>
           ) : (
-            <Link
-              to={runDetailPath({ id: open.runId, projectId: run.projectId })}
-              className="underline hover:text-text-primary"
-            >
-              {name}
-            </Link>
+            <RepairingRun runId={repair.restart.runId} />
           )}
           , is under way.
         </>
       )}
     </p>
+  );
+}
+
+/** Links the run without a project: a run can supersede one of another project. */
+function RepairingRun({ runId }: { runId: string }): ReactElement {
+  return (
+    <Link
+      to={runDetailPath({ id: runId, projectId: null })}
+      className="select-text break-all font-mono underline hover:text-text-primary"
+    >
+      {runId}
+    </Link>
   );
 }
 
@@ -170,9 +231,6 @@ function RerunAction({ run }: RunActionBarProps): ReactElement | null {
       </button>
     </>
   ) : run.status === 'completed' || run.status === 'cancelled' ? (
-    <span className="text-console-12 text-text-tertiary">
-      This run {workflowEnding(run) === null ? `is ${run.status}` : 'was ended by the workflow'}.
-      Choose a project to start a new run.
-    </span>
+    <span className="text-console-12 text-text-tertiary">Choose a project to start a new run.</span>
   ) : null;
 }

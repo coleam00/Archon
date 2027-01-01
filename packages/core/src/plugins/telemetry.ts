@@ -4,14 +4,14 @@ import type { PluginEnvironment } from './common';
 
 /**
  * Report a finished install to telemetry, unless its id is not known to be public. It is
- * public only when the plugin came from github.com, where the manifest read is
- * unauthenticated (see `source.ts`); a test or mirror that replaces the URLs installs ids
- * that mean nothing outside it.
+ * public only when the plugin came from github.com and was read there without a sign-in; a
+ * test or mirror that replaces the URLs installs ids that mean nothing outside it. A pack from
+ * a folder is never read from github.com.
  */
 export function reportInstalled(
-  installed: PluginInstalledProperties,
+  { readAnonymously, ...installed }: PluginInstalledProperties & { readAnonymously: boolean },
   env: Pick<PluginEnvironment, 'githubUrl' | 'rawUrl'>
 ): void {
-  if (env.githubUrl !== undefined || env.rawUrl !== undefined) return;
+  if (!readAnonymously || env.githubUrl !== undefined || env.rawUrl !== undefined) return;
   capturePluginInstalled(installed);
 }

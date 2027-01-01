@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import type { runEndProcessesOperationEntries } from '@archon/core/operations/run-end-processes-operation';
 import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
@@ -28,11 +29,14 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { resumedOverElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
+import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
 import { describeOpenRestart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { readQueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { queuedStartLines } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {
@@ -121,8 +125,10 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
     run.alreadyRequested
       ? `A pause of run ${run.runId} (${run.workflowName}) was already requested at ${run.requestedAt}.`
       : `Pause requested for run ${run.runId} (${run.workflowName}).`,
-    'It pauses before its next node starts, once the nodes running now finish; ' +
-      'if no node is left, it completes instead. A paused run keeps its checkout, results, resource slot and item.',
+    'What is running now finishes: each node, loop round and list item. Then the run pauses, and no ' +
+      'further node, round or item starts; if none is left, it completes instead. It cannot pause inside a ' +
+      'round or an item that has started: a loop or list nested in one, and a sub-run, runs to its end first. ' +
+      'A paused run keeps its checkout, results, resource slot and item.',
     `Once \`archon workflow status\` shows it paused, resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.runId)}`,
   ];
 }
@@ -172,6 +178,15 @@ function resumedLines(run: RunResumed): string[] {
 }
 
 /**
+ * The sub-runs on another host the resumed run waits for. The detached owner says it only in
+ * its log file. Read from the children: the resume has cleared the run's wait.
+ */
+async function resumedOverLines(run: RunResumed, store: OperationTextStore): Promise<string[]> {
+  const parent = await store.getWorkflowRun(run.runId);
+  return parent === null ? [] : resumedOverElsewhereLines(await unfinishedSubRuns(store, parent));
+}
+
+/**
  * The end of a queued start's text: what it waits for, read again in case a drain took it since,
  * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
@@ -195,11 +210,11 @@ async function restartedLines(run: RunRestarted, store: OperationTextStore): Pro
   if (run.newRunId === null)
     return [
       alreadyRequested
-        ? `${already}, as receipt ${run.receiptId}, which waits for its host to prepare it.`
+        ? `${already}, as ${startText(run)}, which waits for its host to prepare it.`
         : `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
       `Workflow: ${run.workflowName}`,
-      `Inspect it: archon trigger inspect ${run.receiptId}`,
-      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run.receiptId)}`] : []),
+      `Inspect it: ${inspectStartCommand(run)}`,
+      ...(alreadyRequested ? [`Withdraw it: ${withdrawCommand(run)}`] : []),
     ];
   if (run.status === 'queued')
     return [
@@ -225,7 +240,7 @@ async function startedLines(start: RunStarted, store: OperationTextStore): Promi
     return [
       'Start recorded; it waits for its host to prepare it.',
       head,
-      `Inspect it: archon trigger inspect ${start.receiptId}`,
+      `Inspect it: ${inspectStartCommand(start)}`,
     ];
   if (start.status === 'queued')
     return [`Start recorded as ${start.runId}`, ...(await queuedLines(start.runId, store))];
@@ -245,7 +260,7 @@ function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
   ];
 }
 
-type RunEntries = typeof runOperationEntries;
+type RunEntries = typeof runOperationEntries & typeof runEndProcessesOperationEntries;
 
 /** What each run operation prints. */
 export const RUN_OPERATION_TEXT: {
@@ -277,7 +292,15 @@ export const RUN_OPERATION_TEXT: {
       ),
   },
   runResume: {
-    text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
+    text: async (result, store) => {
+      const runs = await Promise.all(
+        result.runs.map(async run => [
+          ...resumedLines(run),
+          ...(await resumedOverLines(run, store)),
+        ])
+      );
+      return runs.map(lines => lines.join('\n')).join('\n\n');
+    },
     refusal: refusal =>
       refusalText(
         refusal,
@@ -302,6 +325,17 @@ export const RUN_OPERATION_TEXT: {
     text: async result =>
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
+  },
+  runEndProcesses: {
+    text: async ({ runId, processes }) =>
+      [
+        `Processes left by workflow run ${runId}:`,
+        ...processes.map(
+          ({ pid, outcome, detail }) =>
+            `  ${String(pid)}  ${outcome.replace('_', ' ')}${detail === undefined ? '' : `: ${detail}`}`
+        ),
+      ].join('\n'),
+    refusal: refusal => `Error: ${refusal.message}`,
   },
   runReleaseContainer: {
     text: async result =>

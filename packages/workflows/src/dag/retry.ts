@@ -154,15 +154,33 @@ export async function runBudgetedAttempt(
   return result;
 }
 
-/** The node whose attempts are retried, and where its retry notices and events go. */
-export interface RetryTarget {
+/** The node of a run whose attempts are retried, and where its retry notices and events go. */
+interface RetryTarget {
   node: DagNode;
   platform: IWorkflowPlatform;
   conversationId: string;
   workflowRun: WorkflowRun;
   store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>;
   stepName: string;
+  /** The `loop:` iteration whose attempts these are. */
+  iteration?: number;
 }
+
+/** A failed attempt that gets another one. */
+interface RetriedFailure {
+  retryClass: RetryClass;
+  /** Zero-based: the retry this failure leads to. */
+  retry: number;
+  effectiveMaxRetries: number;
+  delayMs: number;
+  error: string;
+}
+
+/**
+ * What the surroundings do between a failed attempt and the next one, the wait included. It
+ * returns the status that stops the retries, or `undefined` to go on.
+ */
+export type BeforeRetry = (failed: RetriedFailure) => Promise<string | undefined>;
 
 export interface RetryConfig {
   maxRetries: number;
@@ -174,30 +192,21 @@ export interface RetryConfig {
 export type RetriedAttempts<R> = { kind: 'done'; result: R } | { kind: 'stopped'; status: string };
 
 /**
- * Run attempts with the shared retry loop: exponential backoff, FATAL never retried, the
- * widened rate-limit budget, a run-status read before each retry and a platform notice and
- * `node_retry_scheduled` event per retry. An agent node, a deterministic node and a `loop:`
- * iteration (`iteration` set) all retry through here, so the backoff, the budget and the
- * wording are defined once. `failure` reads a failed result; `undefined` means it succeeded.
+ * Run attempts with the shared retry loop: which failures are retried, how often, the
+ * exponential backoff and the widened rate-limit budget. An agent node, a deterministic node
+ * and a `loop:` iteration all retry through here, in a run and in a dry run; `beforeRetry` is
+ * what differs. `failure` reads a failed result; `undefined` means it succeeded.
  */
 export async function runAttemptsWithRetry<R>(
-  target: RetryTarget,
   retryConfig: RetryConfig,
   attempt: { run: () => Promise<R>; failure: (result: R) => RetryableFailure | undefined },
-  iteration?: number
+  beforeRetry: BeforeRetry
 ): Promise<RetriedAttempts<R>> {
-  const { workflowRun, store, stepName } = target;
   // Once a rate-limited failure is seen, the budget widens to RATE_LIMIT_MAX_RETRIES
   // for the rest of the loop (#2706): load-shedding windows are minutes-scale, so the
   // node's own short maxRetries would exhaust before the provider recovers.
   let sawRateLimit = false;
   for (let retry = 0; ; retry++) {
-    if (retry > 0) {
-      const status = await readRunStatusAtBoundary(store, workflowRun.id, stepName);
-      if (!shouldContinueStreamingForStatus(status)) {
-        return { kind: 'stopped', status: status ?? 'deleted' };
-      }
-    }
     const result = await attempt.run();
     const failure = attempt.failure(result);
     if (failure === undefined) return { kind: 'done', result };
@@ -211,34 +220,34 @@ export async function runAttemptsWithRetry<R>(
     );
     if (retryClass === undefined || retry >= effectiveMaxRetries) return { kind: 'done', result };
 
-    await scheduleRetry(target, retryConfig, {
+    const status = await beforeRetry({
       retryClass,
       retry,
       effectiveMaxRetries,
+      delayMs: getRetryDelayMs(retryClass, retry, retryConfig.delayMs),
       error: failure.error,
-      iteration,
     });
+    if (status !== undefined) return { kind: 'stopped', status };
   }
 }
 
+/**
+ * A run's side of a retry: announce it, wait out the delay, then read whether the run still
+ * goes on. A missing run row stops the retries as `deleted`.
+ */
+export function runRetryBoundary(target: RetryTarget): BeforeRetry {
+  return async failed => {
+    await scheduleRetry(target, failed);
+    const { store, workflowRun, stepName } = target;
+    const status = await readRunStatusAtBoundary(store, workflowRun.id, stepName);
+    return shouldContinueStreamingForStatus(status) ? undefined : (status ?? 'deleted');
+  };
+}
+
 async function scheduleRetry(
-  { node, platform, conversationId, workflowRun, store, stepName }: RetryTarget,
-  retryConfig: RetryConfig,
-  {
-    retryClass,
-    retry,
-    effectiveMaxRetries,
-    error,
-    iteration,
-  }: {
-    retryClass: RetryClass;
-    retry: number;
-    effectiveMaxRetries: number;
-    error: string;
-    iteration: number | undefined;
-  }
+  { node, platform, conversationId, workflowRun, store, stepName, iteration }: RetryTarget,
+  { retryClass, retry, effectiveMaxRetries, delayMs, error }: RetriedFailure
 ): Promise<void> {
-  const delayMs = getRetryDelayMs(retryClass, retry, retryConfig.delayMs);
   getLog().warn(
     {
       nodeId: node.id,
@@ -299,20 +308,14 @@ async function scheduleRetry(
  */
 export async function runNodeRetryLoop(
   node: DagNode,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
-  stepName: string,
   retryConfig: RetryConfig,
   run: () => Promise<NodeExecutionResult>,
-  iteration?: number
+  beforeRetry: BeforeRetry
 ): Promise<NodeExecutionResult> {
   let usage: Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'> = {
     tokensUnknown: false,
   };
   const retried = await runAttemptsWithRetry(
-    { node, platform, conversationId, workflowRun, store, stepName },
     retryConfig,
     {
       run: async () => {
@@ -322,7 +325,7 @@ export async function runNodeRetryLoop(
       },
       failure: output => (output.state === 'failed' ? output : undefined),
     },
-    iteration
+    beforeRetry
   );
   const output: NodeExecutionResult =
     retried.kind === 'done'
@@ -375,28 +378,13 @@ function accumulateAttemptUsage(
  */
 export async function runDeterministicNodeWithRetry(
   node: DagNode,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
-  stepName: string,
   run: () => Promise<NodeExecutionResult>,
-  iteration?: number
+  beforeRetry: BeforeRetry
 ): Promise<NodeExecutionResult> {
   const retryConfig = getExplicitNodeRetryConfig(node);
   // No explicit retry: preserve the single-attempt deterministic-node default.
   if (!retryConfig) {
     return run();
   }
-  return runNodeRetryLoop(
-    node,
-    platform,
-    conversationId,
-    workflowRun,
-    store,
-    stepName,
-    retryConfig,
-    run,
-    iteration
-  );
+  return runNodeRetryLoop(node, retryConfig, run, beforeRetry);
 }

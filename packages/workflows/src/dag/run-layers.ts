@@ -8,7 +8,7 @@ import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { peerAdmissions } from '../interaction-admission';
 import { findFanOutChildRuns } from './nodes/workflow/fan-out-children';
 import { finishNodeExecution, describeExecutionNode } from '../node-execution';
-import { NodeEventWriteError, recordNodeState } from '../node-event-write';
+import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
@@ -29,7 +29,6 @@ import { reportedCostUsd } from '@archon/provider-contract';
 import { getLog } from './log';
 import { sumTokenUsage } from './usage';
 import { RunSourceUnreadableError, settleSequentially, settledValuesOrThrow } from './node-source';
-import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
 import {
   beginExecution,
@@ -38,7 +37,6 @@ import {
   walkInvocation,
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
-import { resolveRunInputs } from './references';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
@@ -52,37 +50,42 @@ import { priorSuccessFate, replayedFailureOutput } from './replay-plan';
 /**
  * Walk the topological `layers` of a DAG (or subgraph), executing each layer's nodes
  * concurrently within each admission phase, aggregating results into `ctx.nodeOutputs` and usage into
- * `ctx`. Stops early (returns) on a non-running run state (paused/cancelled/deleted) or once a
+ * `ctx`. Stops early on a non-running run state (paused/cancelled/deleted) or once a
  * node failed over an unknown outcome — the caller always proceeds to its own terminal tally.
- * The top-level walk also stops at `pause`: before each layer dispatches, or before the
- * next node of a layer it runs one node at a time.
+ * The top-level walk also stops at `ctx.operatorPause`: before each layer dispatches, before
+ * the next node of a layer it runs one node at a time, or once a loop or list in the layer
+ * stopped there.
+ *
+ * Returns whether the walk reached the end of the graph with no node left running. Only the
+ * walk knows: on a resume `ctx.nodeOutputs` starts with the prior pass's results, so a full
+ * map does not show that this pass got to every node.
  *
  * Shared by the top-level DAG, `executeLoopGroupNode`'s per-iteration body and each
  * composed fan-out instance; `ctx.stepNamePrefix` is empty for the top-level DAG.
  */
-export async function runLayers(
-  ctx: RunLayersContext,
-  pause?: OperatorPauseBoundary
-): Promise<void> {
+export async function runLayers(ctx: RunLayersContext): Promise<boolean> {
   // nodeOutputs + accumulators + lastSequentialSession are mutated in place on `ctx`.
 
   for (let layerIdx = 0; layerIdx < ctx.layers.length; layerIdx++) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
-      break;
+      return false;
     await ctx.toolAttention.refresh();
-    if (await pause?.stopsHere()) break;
+    if (await ctx.operatorPause?.stopsHere()) return false;
     const layer = ctx.layers[layerIdx];
-    const stopped = await runLayer(ctx, layer, layerIdx, pause);
+    const stopped = await runLayer(ctx, layer, layerIdx);
 
-    if (stopped || pause?.reached || (await stopsBetweenLayers(ctx, layerIdx))) break;
+    if (stopped || ctx.operatorPause?.reached) return false;
+    // Also asked after the last layer, for its notice: a stop there leaves nothing undone.
+    const stops = await stopsBetweenLayers(ctx, layerIdx);
+    if (stops && layerIdx < ctx.layers.length - 1) return false;
   }
+  return !ctx.layers.flat().some(node => ctx.nodeOutputs.get(node.id)?.state === 'running');
 }
 
 async function runLayer(
   ctx: RunLayersContext,
   layer: readonly DagNode[],
-  layerIdx: number,
-  pause: OperatorPauseBoundary | undefined
+  layerIdx: number
 ): Promise<boolean> {
   const isParallelLayer = layer.length > 1;
 
@@ -110,14 +113,13 @@ async function runLayer(
   for (const phase of phases) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
       break;
-    if (pause?.reached) break;
+    if (ctx.operatorPause?.reached) break;
     const { failed, stopped } = await runLayerPhase(
       ctx,
       phase,
       isParallelLayer,
       serializeLayer,
-      guardedLayerSnapshots,
-      pause
+      guardedLayerSnapshots
     );
 
     if (failed) getLog().warn({ layerIdx, nodeCount: layer.length }, 'dag_layer_had_failures');
@@ -131,8 +133,7 @@ async function runLayerPhase(
   layer: readonly DagNode[],
   isParallelLayer: boolean,
   serializeLayer: boolean,
-  guardedLayerSnapshots: Set<string> | undefined,
-  pause: OperatorPauseBoundary | undefined
+  guardedLayerSnapshots: Set<string> | undefined
 ): Promise<{ failed: boolean; stopped: boolean }> {
   const peers =
     ctx.interactionAdmission && layer.some(canSuspend)
@@ -200,7 +201,7 @@ async function runLayerPhase(
         return settled;
       }
   );
-  const stopBefore = async () => stopped || (pause !== undefined && (await pause.stopsHere()));
+  const stopBefore = async () => stopped || (await ctx.operatorPause?.stopsHere()) === true;
   const layerResults = sequential
     ? await settleSequentially(nodeThunks, stopBefore)
     : await Promise.allSettled(nodeThunks.map(thunk => thunk()));
@@ -251,14 +252,9 @@ async function admitNode(
     }
     return replayCachedSuccess(ctx, node, priorCompletedNodes);
   }
-  const composedBoundaryDecision = checkComposedBlockBoundaries(
-    node,
-    ctx.nodeOutputs,
-    resolveRunInputs(ctx.workflowRun),
-    {
-      loopBodyScopes: ctx.loopBodyScopes,
-    }
-  );
+  const composedBoundaryDecision = checkComposedBlockBoundaries(node, ctx.nodeOutputs, ctx.inputs, {
+    loopBodyScopes: ctx.loopBodyScopes,
+  });
 
   // 0. A node the plan could not settle may still reuse its prior success once its
   // dependencies' values are known.
@@ -290,7 +286,7 @@ async function admitNode(
     const { result: conditionPasses, parsed: conditionParsed } = evaluateCondition(
       node.when,
       ctx.nodeOutputs,
-      resolveRunInputs(ctx.workflowRun),
+      ctx.inputs,
       { loopPrevOutputs: ctx.loopPrevOutputs }
     );
     if (!conditionParsed) {
@@ -571,7 +567,7 @@ async function recordPreExecutionFailure(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Node '${node.id}' failed before execution: ${err.message}`,
+    `Node '${node.id}' failed before execution: ${recordedNodeError(failed)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   return {

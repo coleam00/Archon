@@ -8,11 +8,10 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
+import { installPack } from '../test-support/installed-pack';
 import {
   AGAIN,
   detail,
-  type Fixture,
   itemRuns,
   makeFixture,
   historyReader,
@@ -24,45 +23,10 @@ import {
 
 const track = trackTempRoots();
 
-/** Install a pack as `acme/stages`, the way `archon plugin add` leaves it; each file an entrypoint. */
-function installPack(fixture: Fixture, workflowFiles: Record<string, string>): void {
-  const pluginsDir = join(fixture.home, 'plugins');
-  const id = 'acme/stages';
-  const commit = 'a'.repeat(40);
-  const manifest = {
-    schemaVersion: 1,
-    kind: 'workflow-pack',
-    name: 'stages',
-    description: 'stages',
-    entrypoints: Object.fromEntries(
-      Object.keys(workflowFiles).map(name => [name, `${name}/${name}.yaml`])
-    ),
-  };
-  const tree = packTreePath(pluginsDir, id, commit);
-  mkdirSync(tree, { recursive: true });
-  writeFileSync(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
-  for (const [name, body] of Object.entries(workflowFiles)) {
-    mkdirSync(join(tree, name), { recursive: true });
-    writeFileSync(join(tree, name, `${name}.yaml`), body);
-  }
-  const receipt = receiptPath(pluginsDir, id);
-  mkdirSync(join(receipt, '..'), { recursive: true });
-  writeFileSync(
-    receipt,
-    JSON.stringify({
-      schemaVersion: 1,
-      id,
-      manifest,
-      commit,
-      installedAt: new Date(0).toISOString(),
-    })
-  );
-}
-
 test("an installed pack's bare result_of reads that pack's own workflow (#6357)", async () => {
   // The project has its own `stage-a`, which the pack's bare `stage-a` must not read.
   const fixture = await makeFixture(track, 'installed', { 'stage-a': STAGE_A });
-  installPack(fixture, {
+  installPack(fixture.home, {
     'stage-a': STAGE_A,
     'stage-c': reader('stage-c', 'stage-a'),
     'reads-project': reader('reads-project', 'stage-b'),
@@ -85,7 +49,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
 
   const runs = await itemRuns(fixture);
   const value = async (index: number): Promise<unknown> =>
-    (await detail(fixture, runs[index]?.id)).terminal_record.returns.value;
+    (await detail(fixture, runs[index]?.id)).result.value;
   expect(await value(3)).toEqual({ read: { tag: 'pack', pad: '' } });
   expect(await value(4)).toEqual({ read: { done: true } });
   expect(await value(5)).toEqual({ round: 1 });
@@ -93,7 +57,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
   // A bare history_of reads the pack's own runs too, not the project's `stage-a`.
   await fixture.start(run('acme/stages:history'));
   const historyRun = (await itemRuns(fixture)).at(-1);
-  const history = (await detail(fixture, historyRun?.id)).terminal_record.returns.value as {
+  const history = (await detail(fixture, historyRun?.id)).result.value as {
     rounds: { run_id: string }[];
   };
   expect(history.rounds.map(round => round.run_id)).toEqual([String(packA?.id)]);
@@ -117,7 +81,7 @@ test('a reader with no item is refused before it starts, unless the value is sup
   ]);
   const supplied = fixture.rows()[0];
   expect(supplied?.status).toBe('completed');
-  expect((await detail(fixture, supplied?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, supplied?.id)).result.value).toEqual({
     read: 'supplied',
   });
 });
@@ -136,7 +100,7 @@ test('a reader with no item starts when its project pack settings supply the val
   );
   await fixture.start(['workflow', 'run', '--workflow', 'kit-reader', '--no-worktree']);
   const [started] = fixture.rows();
-  expect((await detail(fixture, started?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, started?.id)).result.value).toEqual({
     read: 'from-project',
   });
 });

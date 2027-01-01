@@ -4,15 +4,20 @@
  * attention reads share.
  */
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { ListedRunRow, RunPosition } from '@archon/workflows/run-list';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
+import {
+  splitAttentionRead,
+  type AttentionRead,
+  type IdentifiedAttentionDegraded,
+} from '@archon/workflows/schemas/attention-degraded';
 import type { Hold, Holds } from '@archon/workflows/schemas/hold';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/run-status';
 import type { DashboardRunsResult } from '@archon/workflows/schemas/workflow-run-listing';
 
 /** A start a hold keeps: a trigger's or queued start, or a waiting hand start. */
 export type StatusHeldStart =
-  | HeldStart
-  | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
+  HeldStart | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
 
 /**
  * The store reads held starts and live runs take. A `WorkflowHost` carries them; so does a
@@ -23,6 +28,7 @@ export interface HeldStartsReader {
     store: Pick<
       IWorkflowStore,
       | 'listHolds'
+      | 'listRuns'
       | 'listWorkflowRuns'
       | 'getResourceStartRequest'
       | 'holdsKeeping'
@@ -35,17 +41,23 @@ export interface HeldStartsReader {
  * The holds and allows set, and the starts they keep now, none while no hold is set. Trigger
  * and queued starts are listed install-wide, each placed by its own checkout or launch. A hand
  * start is a pending top-level run in scope that nothing admitted; it waits in its own process
- * until no hold keeps it.
+ * until no hold keeps it. `degraded` are the pending runs that could not be read, each of which may
+ * be such a start.
  */
 export async function readHeldStarts(
   host: HeldStartsReader,
   codebaseId: string | undefined
-): Promise<{ holds: Holds; heldStarts: StatusHeldStart[] }> {
+): Promise<{
+  holds: Holds;
+  heldStarts: StatusHeldStart[];
+  degraded: IdentifiedAttentionDegraded[];
+}> {
   const { store } = host.deps;
   const holds = await store.listHolds();
-  if (holds.holds.length === 0) return { holds, heldStarts: [] };
+  if (holds.holds.length === 0) return { holds, heldStarts: [], degraded: [] };
   const handStarts: StatusHeldStart[] = [];
-  for (const run of await listAllRuns(host, ['pending'], codebaseId)) {
+  const pending = splitAttentionRead(await readPendingRuns(store, codebaseId));
+  for (const run of pending.values) {
     if (run.parent_run_id || (await store.getResourceStartRequest(run.id))) continue;
     const keeping = await store.holdsKeeping({
       codebaseId: run.codebase_id,
@@ -55,24 +67,35 @@ export async function readHeldStarts(
       handStarts.push({ kind: 'run', runId: run.id, workflow: run.workflow_name, holds: keeping });
   }
   const starts = (await store.listHeldStarts()).filter(start => start.holds.length > 0);
-  return { holds, heldStarts: [...starts, ...handStarts] };
+  return { holds, heldStarts: [...starts, ...handStarts], degraded: pending.degraded };
+}
+
+/** Every pending run in scope, a page at a time; one that could not be read is reported in its place. */
+async function readPendingRuns(
+  store: Pick<IWorkflowStore, 'listRuns'>,
+  codebaseId: string | undefined
+): Promise<AttentionRead<ListedRunRow>[]> {
+  const limit = 200;
+  const runs: AttentionRead<ListedRunRow>[] = [];
+  for (let after: RunPosition | undefined; ; ) {
+    const page = await store.listRuns({ statuses: ['pending'], codebaseId, after, limit });
+    runs.push(...page.map(({ run }) => run));
+    after = page.at(-1)?.position;
+    if (page.length < limit) return runs;
+  }
 }
 
 /**
- * Every run in scope with one of `status`, from one read the limit did not cut: the list is
- * newest first, so a cut would drop the oldest.
+ * Every run of the install with one of `status`, from one read the limit did not cut: the list is
+ * newest first, so a cut would drop the oldest. It fails on a run whose state cannot be read or is
+ * one this build does not know: update, restore and compact must not call an install quiet then.
  */
 async function listAllRuns(
   host: HeldStartsReader,
-  status: [WorkflowRunStatus, ...WorkflowRunStatus[]],
-  codebaseId?: string
+  status: [WorkflowRunStatus, ...WorkflowRunStatus[]]
 ): Promise<DashboardRunsResult['runs']> {
   for (let limit = 200; ; limit *= 2) {
-    const { runs } = await host.deps.store.listWorkflowRuns({
-      status,
-      limit,
-      ...(codebaseId ? { codebaseId } : {}),
-    });
+    const { runs } = await host.deps.store.listWorkflowRuns({ status, limit });
     if (runs.length < limit) return runs;
   }
 }

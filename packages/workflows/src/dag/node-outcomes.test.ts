@@ -1,12 +1,22 @@
 // @archon-test-isolated
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdir, readFile } from 'fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { createMockDeps, createMockPlatform, dagOptions, makeWorkflowRun } from './test-utils';
+import {
+  createMockDeps,
+  createMockPlatform,
+  createMockStore,
+  dagOptions,
+  makeWorkflowRun,
+  mockSendQueryDag,
+  persistedEvents,
+} from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import { nodeOutcomesListingSchema, type NodeOutcomesListing } from '../schemas/node-outcomes';
+import { RUN_GRAPH_METADATA_KEY } from '../schemas/terminal-record';
 import type { DagNode } from '../schemas';
 
 /** A node joined past every outcome, copying the listing it was handed. */
@@ -94,8 +104,98 @@ describe('executeDagWorkflow -- node outcomes listing', () => {
       reason: 'trigger_rule',
       cause: { kind: 'upstream_failed', origin: 'broken' },
     });
-    // A bash node records its start before its listing is written, so it sees itself running.
     expect(byId.get('report')?.state).toBe('running');
+  });
+
+  /**
+   * Run `a` then `report`, which fails until the marker file exists, and resume the run once
+   * it does. Returns the listing `report` read on each pass.
+   */
+  async function firstAndResumed(
+    report: DagNode,
+    marker: string
+  ): Promise<[NodeOutcomesListing, NodeOutcomesListing]> {
+    const store = createMockStore();
+    const pass = async (
+      priorCompletedNodes?: Map<string, { output: string }>
+    ): Promise<NodeOutcomesListing> => {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'outcomes-reader',
+            nodes: [{ id: 'a', kind: 'exec', runtime: 'sh', script: 'echo a' } as DagNode, report],
+          },
+          workflowRun: makeWorkflowRun('outcomes-reader', {
+            metadata: { [RUN_GRAPH_METADATA_KEY]: { node_ids: ['a', 'report'] } },
+          }),
+          priorCompletedNodes,
+        })
+      );
+      return observed();
+    };
+    const reportEnds = (): string[] =>
+      persistedEvents(store)
+        .filter(event => event.step_name === 'report')
+        .map(event => event.event_type)
+        .filter(type => type === 'node_failed' || type === 'node_completed');
+
+    const first = await pass();
+    expect(reportEnds()).toEqual(['node_failed']);
+    await writeFile(marker, '');
+    const resumed = await pass(new Map([['a', { output: 'a' }]]));
+    expect(reportEnds()).toEqual(['node_failed', 'node_completed']);
+    return [first, resumed];
+  }
+
+  const readerRunning: NodeOutcomesListing = {
+    run_id: 'outcomes-reader',
+    first_failed_node: null,
+    nodes: [
+      { node_id: 'a', state: 'completed' },
+      { node_id: 'report', state: 'running' },
+    ],
+  };
+
+  it('shows a script node itself as running, on a first run and after its failure is resumed', async () => {
+    const marker = join(testDir, 'marker');
+    const report = {
+      id: 'report',
+      kind: 'exec',
+      runtime: 'bun',
+      script: `
+        const { copyFileSync, existsSync } = require('node:fs');
+        copyFileSync(process.env.NODE_OUTCOMES_FILE, process.env.ARTIFACTS_DIR + '/observed-outcomes.json');
+        if (!existsSync(${JSON.stringify(marker)})) process.exit(1);
+      `,
+      depends_on: ['a'],
+    } as DagNode;
+
+    expect(await firstAndResumed(report, marker)).toEqual([readerRunning, readerRunning]);
+  });
+
+  it('shows an agent node itself as running, on a first run and after its failure is resumed', async () => {
+    const marker = join(testDir, 'marker');
+    const original = mockSendQueryDag.getMockImplementation();
+    mockSendQueryDag.mockImplementation(async function* (prompt) {
+      await copyFile(String(prompt), join(testDir, 'artifacts', 'observed-outcomes.json'));
+      if (!existsSync(marker)) throw new Error('unauthorized');
+      yield { type: 'agent_message_chunk', text: 'done' };
+      yield { type: 'result', sessionId: 'outcomes-session' };
+    });
+    try {
+      const report = {
+        id: 'report',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: '$NODE_OUTCOMES_FILE' },
+        depends_on: ['a'],
+      } as DagNode;
+
+      expect(await firstAndResumed(report, marker)).toEqual([readerRunning, readerRunning]);
+    } finally {
+      if (original) mockSendQueryDag.mockImplementation(original);
+    }
   });
 
   it('records each loop_group iteration of a body node separately', async () => {

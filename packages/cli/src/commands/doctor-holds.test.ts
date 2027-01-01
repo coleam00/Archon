@@ -1,5 +1,10 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import { runHoldReason, type Hold, type HoldRead } from '@archon/workflows/schemas/hold';
+import {
+  runHoldReason,
+  type Hold,
+  type HoldAllow,
+  type HoldRead,
+} from '@archon/workflows/schemas/hold';
 import { doctorCommand } from './doctor';
 import type { CheckResult } from './doctor-check';
 import { checkHolds } from './doctor-holds';
@@ -53,6 +58,20 @@ function check(...holds: Hold[]): Promise<CheckResult[]> {
   return checkHolds(async () => ({ holds, allows: [] }));
 }
 
+function checkWithAllows(allows: HoldAllow[], ...holds: Hold[]): Promise<CheckResult[]> {
+  return checkHolds(async () => ({ holds, allows }));
+}
+
+function allowThrough(excepts: Hold, target: HoldAllow['target']): HoldAllow {
+  return { target, setBy: 'ops-agent', setAt, reason: null, excepts };
+}
+
+const projectAllow = allowThrough(installHold, {
+  scope: 'project',
+  projectKey: 'github.com/acme/sasha',
+  project,
+});
+
 describe('checkHolds', () => {
   it('names an install hold, who set it, when and why, and the command that withdraws it', async () => {
     expect(await check(installHold)).toEqual([
@@ -72,6 +91,37 @@ describe('checkHolds', () => {
     expect(result.status).toBe('warn');
     expect(result.message).toContain('the hold on project sasha (set by ops-agent');
     expect(result.message).toContain('archon hold withdraw --project p-1 --set-id set-2');
+  });
+
+  it('names the project allowed through an install hold, and says the hold still keeps the rest', async () => {
+    expect(await checkWithAllows([projectAllow], installHold)).toEqual([
+      {
+        label: 'Holds',
+        status: 'warn',
+        message:
+          `the hold on the install (set by ops-agent at ${setAt}: maintenance) keeps new runs from starting except project sasha (allowed through it). ` +
+          'Withdraw only this hold with: archon hold withdraw --install --set-id set-1',
+      },
+    ]);
+  });
+
+  it('shows an allow on one item through a project hold as the exception for that item only', async () => {
+    const item = { id: 'id-issue-1', projectKey: 'github.com/acme/sasha', key: 'issue-1' };
+    const itemAllow = allowThrough(projectHold, { scope: 'item', item, project });
+    const [result, ...rest] = await checkWithAllows([itemAllow], projectHold);
+    expect(rest).toEqual([]);
+    expect(result.message).toBe(
+      `the hold on project sasha (set by ops-agent at ${setAt}: maintenance) keeps new runs from starting except item issue-1 in project sasha (allowed through it). ` +
+        'Withdraw only this hold with: archon hold withdraw --project p-1 --set-id set-2'
+    );
+  });
+
+  it('leaves another hold untouched by an allow that excepts a different hold', async () => {
+    const [result] = await checkWithAllows([projectAllow], projectHold);
+    expect(result.message).toBe(
+      `the hold on project sasha (set by ops-agent at ${setAt}: maintenance) keeps new runs from starting. ` +
+        'Withdraw only this hold with: archon hold withdraw --project p-1 --set-id set-2'
+    );
   });
 
   it('names a run hold and says to stop its processes before withdrawing it', async () => {

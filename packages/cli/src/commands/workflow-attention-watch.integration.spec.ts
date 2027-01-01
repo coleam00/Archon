@@ -2,13 +2,13 @@
 /**
  * `workflow attention --watch` against a real SQLite store.
  *
- * Three cases run the watch as its own process, because the process is what they prove:
+ * Five cases run the watch as its own process, because the process is what they prove:
  * a watch sees runs another process starts and answers from the persisted store alone
  * and exits 0 on SIGTERM (the same case runs the quiet watch and an `--after` replay
- * through the CLI command in this process); it exits 0 when its reader closes stdout; and a cursor it did
- * not issue exits 4. The rest watch through the engine in this process, where the runs
+ * through the CLI command in this process); it exits 0 when its reader closes stdout, with or without a
+ * line to write; it ends while a read hangs; and a cursor it did not issue exits 4. The rest watch through the engine in this process, where the runs
  * also execute: `workflow run` records the start, and its admitted start runs here as its
- * `trigger execute` owner would (`in-process-executor` keeps it from spawning one).
+ * `start execute` owner would (`in-process-executor` keeps it from spawning one).
  */
 import { multiAttentionWorkflows } from '../test-support/multi-attention-fixture';
 import {
@@ -30,13 +30,14 @@ import { registerLocalProject } from '@archon/core/handlers/register-local-proje
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
 import { queuedStarts } from '../test-support/in-process-executor';
-import { workflowGetCommand } from './workflow';
+import { getRun } from '../test-support/get-run';
 import { operatorOperationCommand } from './operator-operations';
 import { continueResumedRun } from './workflow-control';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
+const HUNG_WATCH_PATH = resolve(import.meta.dir, 'fixtures', 'hung-attention-watch.ts');
 const cleanupPaths: string[] = [];
 const watchers = new Set<Bun.Subprocess>();
 
@@ -423,9 +424,9 @@ test('a run that completes with a failed outcome says why on its watch line and 
     } finally {
       await watch.close();
     }
-    expect(await workflowGetCommand(host, runId, false)).toBe(0);
+    expect(await getRun(host, runId)).toBe(0);
     stdout.take();
-    expect(await workflowGetCommand(host, runId, true)).toBe(0);
+    expect(await getRun(host, runId, { json: true })).toBe(0);
     expect(JSON.parse(stdout.take())).toMatchObject({
       reason: ['summary: main is red: lint fails on dev'],
     });
@@ -480,7 +481,7 @@ test('a run started and answered by another process reaches the watch from the s
     await continueResumedRun(host, runId);
     const terminal = await watch.next('terminal', ofRun(runId, 'terminal'));
     stdout.take();
-    expect(await workflowGetCommand(host, runId, true)).toBe(0);
+    expect(await getRun(host, runId, { json: true })).toBe(0);
     const got = JSON.parse(stdout.take()) as { status: string; outcome: string | null };
     expect(terminal).toMatchObject({ status: got.status, outcome: got.outcome });
 
@@ -520,6 +521,51 @@ test('the text stream exits 0 at its first line after the reader closes stdout',
   expect(await child.exited).toBe(0);
   watchers.delete(child);
 }, 60_000);
+
+// Windows has no safe check for a closed pipe (`utils/stdout-reader.ts`), as the docs say.
+test.skipIf(process.platform === 'win32')(
+  'a quiet watch with nothing to write exits 0 after its reader is gone',
+  async () => {
+    const child = spawnCli(makeFixture({}), ['workflow', 'attention', '--watch', '--all']);
+    watchers.add(child);
+    await child.stdout.cancel();
+    // It says on stderr that it watches, so its start is over.
+    const reader = child.stderr.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('Ctrl-C stops.')) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`stderr ended before ready: ${text}`);
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(await child.exited).toBe(0);
+    watchers.delete(child);
+  },
+  30_000
+);
+
+test.skipIf(process.platform === 'win32')(
+  'a stopped watch ends although its read never returns',
+  async () => {
+    const child = Bun.spawn([process.execPath, HUNG_WATCH_PATH], {
+      env: {
+        ...process.env,
+        ARCHON_HOME: makeFixture({}).archonHome,
+        ARCHON_TELEMETRY_DISABLED: '1',
+      },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'inherit',
+    });
+    watchers.add(child);
+    const { value } = await child.stdout.getReader().read();
+    expect(new TextDecoder().decode(value)).toContain('reading hangs');
+    child.kill('SIGTERM');
+    expect(await child.exited).toBe(0);
+    watchers.delete(child);
+  },
+  30_000
+);
 
 test('a cursor this install did not issue exits 4 with a cursor_invalid line', async () => {
   const fixture = makeFixture({});

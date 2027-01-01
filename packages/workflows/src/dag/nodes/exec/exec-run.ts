@@ -1,51 +1,28 @@
 /**
- * The run, fail and complete path every exec node shares, whatever its kind.
- *
- * `executeBashNode` and `executeScriptNode` each prepare their own invocation (substitution,
- * environment, named-script resolution) and hand it here. From the start record on, both
- * kinds go through this one runner, so a bash node and a script node that see the same
- * subprocess result record the same failure kind and fields, differing only in their label.
+ * What a run puts around an exec node's attempt: where it runs, the start record before it and
+ * the record of how it ended. Bash and script nodes both go through here, so the same end is
+ * recorded with the same fields, differing only in the label.
  */
-import {
-  hostSpawnFailure,
-  isSubprocessTimeout,
-  type RawSubprocessRejection,
-} from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
 import type { ExecNode } from '../../../schemas';
-import {
-  formatHostSpawnFailure,
-  formatSubprocessFailure,
-  retainStreamTail,
-} from '../../../executor-shared';
 import { safeSendMessage, type SendMessageContext } from '../../../platform-messages';
 import { getLog } from '../../log';
-import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, observeNodeCheckout, type RunLayersContext } from '../../run-context';
 import { formatPersistedNodeOutput } from '../../node-output';
 import { runSubprocessUntilRunStops } from '../../run-control';
+import type { ExecEnd, ExecSite } from './exec-attempt';
 import {
   EXEC_NODE_KINDS,
-  ExecOutputContractError,
-  assertExecArtifactPointers,
-  certifyExecOutput,
   execNodeKind,
   execNodeLabel,
   recordExecTimeoutSkip,
   type CertifiedExecOutput,
 } from './exec-output';
 
-/** What an exec node runs: the executable, its argv and what it reads on stdin. */
-export interface ExecInvocation {
-  command: string;
-  args: string[];
-  input?: string;
-}
-
-export function execMessageContext(ctx: RunLayersContext, node: ExecNode): SendMessageContext {
+function execMessageContext(ctx: RunLayersContext, node: ExecNode): SendMessageContext {
   return { workflowId: ctx.workflowRun.id, nodeName: node.id };
 }
 
@@ -69,179 +46,116 @@ export async function startExecNode(
   return execution;
 }
 
-/**
- * Run the invocation, relay its stderr tail and certify its stdout against the node's
- * declared contract (#2453). Agent tools call this directly; they record their own outcome.
- * @throws the subprocess rejection, or ExecOutputContractError when stdout breaks the contract.
- */
-export async function runExecInvocation(
-  ctx: RunLayersContext,
-  node: ExecNode,
-  { command, args, input }: ExecInvocation,
-  env: NodeJS.ProcessEnv
-): Promise<CertifiedExecOutput> {
-  const { workflowRun } = ctx;
+/** A run's site for a step: its command ends when the run stops, and its streams are retained. */
+export function runExecSite(ctx: RunLayersContext, node: ExecNode): ExecSite {
+  const { workflowRun, config } = ctx;
   const kind = EXEC_NODE_KINDS[execNodeKind(node)];
-  const { stdout, stderr, credentialValues } = await runSubprocessUntilRunStops(
-    ctx.deps.store,
-    workflowRun.id,
-    node.id,
-    ctx.execContext,
-    command,
-    args,
-    {
-      cwd: ctx.cwd,
-      timeout: node.timeout,
-      endTreeOnTimeout: true,
-      input,
-      env,
-      protectedEnvKeys: ctx.config.protectedEnvKeys,
-      protectedCredentialValues: ctx.config.protectedCredentialValues,
-      retention: {
-        logDir: ctx.logDir,
-        workflowRunId: workflowRun.id,
-        nodeId: node.id,
-        label: kind.retentionLabel,
-      },
-    }
-  );
-
-  // Trim trailing newline from stdout (common shell behavior)
-  const trimmedStdout = stdout.replace(/\n$/, '');
-
-  // The node may write up to the output limit to stderr; relay only the bounded tail
-  // the retained evidence keeps, so a verbose success cannot flood a chat or the log.
-  const stderrTail = retainStreamTail(stderr);
-  if (stderrTail) {
-    getLog().warn({ nodeId: node.id, stderr: stderrTail }, kind.stderrEvent);
-    await safeSendMessage(
-      ctx.platform,
-      ctx.conversationId,
-      `${execNodeLabel(node)} stderr:\n\`\`\`\n${stderrTail}\n\`\`\``,
-      execMessageContext(ctx, node)
-    );
-  }
-
-  // A declared output_format makes this node's stdout a contract: the canonical document
-  // replaces the raw text. Runs AFTER the stderr relay so a contract failure never
-  // swallows the node's own diagnostics.
-  const certified = certifyExecOutput(node, trimmedStdout, credentialValues);
-  await assertExecArtifactPointers(workflowRun, node, certified.structuredOutput);
-  return certified;
+  return {
+    cwd: ctx.cwd,
+    execContext: ctx.execContext,
+    workflowSourceRoots: ctx.workflowSourceRoots,
+    artifactsDir: ctx.artifactsDir,
+    // Namespaced persisted step_name for loop_group bodies ('' → node.id at top level, #2090).
+    stepName: ctx.stepNamePrefix + node.id,
+    run: workflowRun,
+    spawn: (command, args, options) =>
+      runSubprocessUntilRunStops(
+        ctx.deps.store,
+        workflowRun.id,
+        node.id,
+        ctx.execContext,
+        command,
+        args,
+        {
+          ...options,
+          protectedEnvKeys: config.protectedEnvKeys,
+          protectedCredentialValues: config.protectedCredentialValues,
+          retention: {
+            logDir: ctx.logDir,
+            workflowRunId: workflowRun.id,
+            nodeId: node.id,
+            label: kind.retentionLabel,
+          },
+        }
+      ),
+    onStderr: async tail => {
+      getLog().warn({ nodeId: node.id, stderr: tail }, kind.stderrEvent);
+      await safeSendMessage(
+        ctx.platform,
+        ctx.conversationId,
+        `${execNodeLabel(node)} stderr:\n\`\`\`\n${tail}\n\`\`\``,
+        execMessageContext(ctx, node)
+      );
+    },
+  };
 }
 
-/**
- * Run an exec node's invocation and record how it ended. `prepare` builds the argv inside
- * the same catch as the subprocess, so an invocation the builder refuses (a NUL byte in a
- * bash body) fails the node like any other exec failure. `command` is known up front
- * because the spawn diagnostics name it.
- */
-export async function runAndRecordExec(
+/** Record how an exec node's attempt ended. */
+export async function recordExecEnd(
   ctx: RunLayersContext,
   node: ExecNode,
   execution: NodeExecutionRecord,
-  command: string,
-  prepare: () => Omit<ExecInvocation, 'command'>,
-  env: NodeJS.ProcessEnv,
+  end: ExecEnd,
   startedAt: number
 ): Promise<NodeExecutionResult> {
-  let certified: CertifiedExecOutput;
-  try {
-    certified = await runExecInvocation(ctx, node, { command, ...prepare() }, env);
-  } catch (error) {
-    return recordExecFailure(ctx, node, execution, command, error);
+  switch (end.status) {
+    case 'completed':
+      return recordExecSuccess(ctx, node, execution, end.certified, startedAt);
+    case 'skipped':
+      return recordExecTimeoutSkip(ctx, execution, end.cause);
+    case 'failed':
+      return recordExecFailure(ctx, node, execution, end);
   }
-  return recordExecSuccess(ctx, node, execution, certified, startedAt);
 }
 
 async function recordExecFailure(
   ctx: RunLayersContext,
   node: ExecNode,
   execution: NodeExecutionRecord,
-  command: string,
-  error: unknown
+  end: Extract<ExecEnd, { status: 'failed' }>
 ): Promise<NodeExecutionResult> {
-  // A script's unreadable source is a run-level source failure, not a node failure: let it
-  // reach the dispatch boundary (run-layers.ts) as script.ts always has.
-  if (execNodeKind(node) === 'script' && error instanceof RunSourceUnreadableError) throw error;
-  const err = error as RawSubprocessRejection;
-  // A contract failure (#2453) is Archon's own diagnosis of stdout, not a subprocess
-  // rejection. Report it verbatim and keep it outside subprocess classification.
-  const contractFailure = error instanceof ExecOutputContractError;
-  const isTimeout = !contractFailure && isSubprocessTimeout(err);
-  if (isTimeout && node.on_timeout === 'skip') {
-    return recordExecTimeoutSkip(ctx, execution);
+  const sinks = { store: ctx.deps.store, logDir: ctx.logDir };
+  const { error, failureKind } = end;
+  if (end.failureKind === 'config') {
+    const failed = await recordNodeState(
+      sinks,
+      finishNodeExecution(
+        execution,
+        { status: 'failed', error, failureKind },
+        { output: { text: '' } }
+      )
+    );
+    await safeSendMessage(
+      ctx.platform,
+      ctx.conversationId,
+      recordedNodeError(failed),
+      execMessageContext(ctx, node)
+    );
+    return failed;
   }
-  const label = execNodeLabel(node);
-  // Always run the formatter so logs get sanitized fields regardless of which
-  // user-facing branch we end up in — the timeout message also contains the
-  // full `Command failed: <command> <args>` line and would otherwise leak.
-  // A container ran `containerCommandName(command)`, not this host path, so only a host
-  // run names it.
-  const formatted = formatSubprocessFailure(
-    err,
-    label,
-    ctx.execContext.kind === 'host' ? command : undefined
-  );
-  const spawnMessage = formatHostSpawnFailure(
-    hostSpawnFailure(ctx.execContext, err),
-    node.runtime,
-    command,
-    label,
-    ctx.cwd
-  );
-  const errorMsg =
-    execFailureMessage(node, err, label, { contractFailure, isTimeout, spawnMessage }) ??
-    formatted.userMessage;
-
   getLog().error(
-    { ...formatted.logFields, nodeId: node.id, nodeType: execNodeKind(node), isTimeout },
+    {
+      ...end.logFields,
+      nodeId: node.id,
+      nodeType: execNodeKind(node),
+      isTimeout: failureKind === 'timeout',
+    },
     'dag_node_failed'
   );
-
-  const failureKind = execFailureKind(err, contractFailure, isTimeout);
-
   return recordNodeState(
-    { store: ctx.deps.store, logDir: ctx.logDir },
+    sinks,
     finishNodeExecution(
       execution,
       {
         status: 'failed',
-        error: errorMsg,
-        // A killed process can still exit with a number (a SIGTERM trap); that status
-        // describes the kill, not a failure of the command.
-        exitCode: failureKind === 'exec_failed' ? formatted.exitCode : undefined,
+        error,
+        exitCode: end.exitCode,
         failureKind,
-        ...(contractFailure ? { retryable: false as const } : {}),
+        ...(end.retryable === false ? { retryable: false as const } : {}),
       },
-      formatted.capturedOutput ? { output: formatted.capturedOutput } : {}
+      end.capturedOutput ? { output: end.capturedOutput } : {}
     )
   );
-}
-
-/** The user-facing failure message, or undefined to use the formatter's sanitized one. */
-function execFailureMessage(
-  node: ExecNode,
-  err: RawSubprocessRejection,
-  label: string,
-  facts: { contractFailure: boolean; isTimeout: boolean; spawnMessage: string | undefined }
-): string | undefined {
-  if (facts.contractFailure) return err.message;
-  if (facts.isTimeout) return `${label} timed out after ${String(node.timeout)}ms`;
-  if (err.treeSurvived) return `${label} failed: ${err.message}`;
-  if (err.cancelled) return `${label} cancelled`;
-  return facts.spawnMessage;
-}
-
-function execFailureKind(
-  err: RawSubprocessRejection,
-  contractFailure: boolean,
-  isTimeout: boolean
-): 'output_contract' | 'cancelled' | 'timeout' | 'exec_failed' {
-  if (contractFailure) return 'output_contract';
-  if (err.cancelled) return 'cancelled';
-  if (isTimeout) return 'timeout';
-  return 'exec_failed';
 }
 
 async function recordExecSuccess(

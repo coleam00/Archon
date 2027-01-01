@@ -15,11 +15,16 @@
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
+import { readRunEndUsage } from './run-end-usage';
 import { holdUnconfirmed } from './run-hold';
 import { noExecutorCanWrite, releaseEndedRun } from './run-scratch';
-import { readRunStopRequest, type RunStopRequest } from './schemas/run-stop-request';
-import { isTerminalRunStatus } from './schemas/workflow-run';
-import type { IWorkflowStore } from './store';
+import {
+  inheritedStopRequest,
+  readRunStopRequest,
+  type RunStopRequest,
+} from './schemas/run-stop-request';
+import { isTerminalRunStatus, type WorkflowRun } from './schemas/workflow-run';
+import { executionClaim, type IWorkflowStore } from './store';
 import { overriding } from './store-overrides';
 import { endRunProcessTrees } from './subprocess';
 
@@ -40,7 +45,7 @@ async function holdRun(
 }
 
 /** What ending a sub-run takes: its record, and the release of what it used. */
-type SubrunEndDeps = Pick<WorkflowDeps, 'store' | 'releaseRunResources'>;
+export type SubrunEndDeps = Pick<WorkflowDeps, 'store' | 'releaseRunResources'>;
 
 /** How often an executor that was asked to stop looks whether its sub-runs have ended. */
 const SUBRUN_END_POLL_MS = 250;
@@ -55,9 +60,28 @@ async function descendantIds(store: IWorkflowStore, runId: string): Promise<stri
 }
 
 /**
+ * Record `child`, which was asked to stop and which no process executes, as cancelled and release
+ * what it used. False when the write lost: the child ended, or a resume claimed it since it was read.
+ */
+export async function cancelStoppedSubrun(
+  deps: SubrunEndDeps,
+  child: WorkflowRun
+): Promise<boolean> {
+  const { store } = deps;
+  const usage = (await readRunEndUsage(store, [child.id])).get(child.id);
+  const { cancelled } = await store.cancelWorkflowRun(
+    child.id,
+    { cancel_reason: 'operator' },
+    { usage, expectedExecutionClaim: executionClaim(child.metadata) }
+  );
+  if (cancelled) await releaseEndedRun(deps, child.id);
+  return cancelled;
+}
+
+/**
  * Whether sub-run `id` has ended, or no process executes it and this call recorded its end, and
- * so released what it used. A pending one may start meanwhile, so it reads as unended until the
- * next look.
+ * so released what it used. A pending one may start meanwhile, and a resume may claim one before
+ * its end is recorded, so each reads as unended until the next look.
  */
 async function endRequestedSubrun(
   deps: SubrunEndDeps,
@@ -68,15 +92,11 @@ async function endRequestedSubrun(
   const child = await store.getWorkflowRun(id);
   if (!child || isTerminalRunStatus(child.status)) return true;
   if (!asked && readRunStopRequest(child.metadata) === undefined) return false;
-  const cancel = { cancel_reason: 'operator' } as const;
   if (child.status === 'pending') {
-    await store.cancelWorkflowRun(id, cancel, { pendingOnly: true });
+    await store.cancelWorkflowRun(id, { cancel_reason: 'operator' }, { pendingOnly: true });
     return false;
   }
-  if (!noExecutorCanWrite(child)) return false;
-  const { cancelled } = await store.cancelWorkflowRun(id, cancel);
-  if (cancelled) await releaseEndedRun(deps, id);
-  return true;
+  return noExecutorCanWrite(child) && cancelStoppedSubrun(deps, child);
 }
 
 /**
@@ -96,7 +116,7 @@ async function endRequestedSubruns(
 ): Promise<void> {
   for (const id of (await descendantIds(deps.store, runId)).reverse())
     while (!(await endRequestedSubrun(deps, id, asked)) && asked) {
-      await deps.store.requestRunStop(id, asked);
+      await deps.store.requestRunStop(id, inheritedStopRequest(asked));
       await new Promise(resolve => setTimeout(resolve, SUBRUN_END_POLL_MS));
     }
 }
@@ -169,7 +189,9 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
     });
     // A pause that won the race with the request is stopped too.
     if (!run || !requested || isTerminalRunStatus(run.status)) return;
-    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
+    // Its nodes have unwound. The total it stored lacks the spend of sub-runs that paused under it.
+    const usage = (await readRunEndUsage(store, [owned])).get(owned);
+    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' }, { usage });
   };
   return {
     deps,

@@ -21,6 +21,7 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { InstalledJob } from '../triggers/native-schedule';
+import type { WakeObservation } from './wake-event-set';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -102,11 +103,16 @@ const host = {
 const writeStdout = mock(async (value: string) => {
   output.push(JSON.parse(value));
 });
-mock.module('../utils/stdout', () => ({ writeStdout }));
+const realStdout = { ...(await import('../utils/stdout')) };
+mock.module('../utils/stdout', () => ({
+  ...realStdout,
+  writeStdout,
+  writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, writeStdout),
+}));
 const realNativeSchedule = await import('../triggers/native-schedule');
 let fingerprint: string | undefined = 'engine';
-const realEngineFingerprint = await import('../utils/engine-fingerprint');
-mock.module('../utils/engine-fingerprint', () => ({
+const realEngineFingerprint = await import('@archon/paths/engine-fingerprint');
+mock.module('@archon/paths/engine-fingerprint', () => ({
   ...realEngineFingerprint,
   engineFingerprint: () => fingerprint,
   recordLoadedEngine: () => undefined,
@@ -469,6 +475,19 @@ test('schedule installation failure is reported with a nonzero exit', () =>
     install.mockRejectedValueOnce(new Error('service not registered'));
     expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(1);
     expect(output[0]).toMatchObject({ ok: false, error: 'service not registered' });
+  }));
+
+test('schedule installation beside a job that differs is refused', () =>
+  onPlatform('darwin', async () => {
+    install.mockRejectedValueOnce(
+      new realNativeSchedule.ScheduleDiffersError('another job is installed')
+    );
+    await expect(
+      workflowWakeScheduleCommand(['schedule', 'install'], { json: true })
+    ).rejects.toMatchObject({
+      refusal: { code: 'schedule_differs', message: 'another job is installed' },
+      print: { beside: { action: 'wake' } },
+    });
   }));
 
 test('schedule installs on Windows with a one-minute default and status reports the job', () =>
@@ -847,6 +866,7 @@ test('a watch runs run-file retention at its start and again after each interval
           runs: 1,
           bytes: 10,
           byKind: { artifacts: 10, logs: 0, source: 0 },
+          runPaths: [],
           sourceEntries: [],
         },
       ],
@@ -1410,6 +1430,19 @@ function observation(receipts: string[]) {
   };
   const stop = mock(async () => undefined);
   const readPullRequests = mock(async () => ({ merged: false, errors: [] }));
+  const nothing = { started: [], failures: [], news: [] };
+  const tick = mock<WakeObservation['rules']['tick']>(async () => nothing);
+  const look = mock<WakeObservation['rules']['attention']['look']>(async () => nothing);
+  // No look is due until the wake stops, as with no attention rule.
+  const due = mock<WakeObservation['rules']['attention']['due']>(
+    until =>
+      new Promise(resolve => {
+        if (until.aborted) resolve();
+        else until.addEventListener('abort', () => resolve(), { once: true });
+      })
+  );
+  const endAttention = mock(async () => undefined);
+  const attention = { follow: () => undefined, due, look, stop: endAttention };
   return {
     dispatch,
     pass,
@@ -1419,6 +1452,8 @@ function observation(receipts: string[]) {
     set,
     observing: sources,
     stop,
+    tick,
+    attention,
     value: {
       observer: { observing: sources, pass, rung },
       events: { current: set },
@@ -1426,6 +1461,7 @@ function observation(receipts: string[]) {
       stop,
       dispatch,
       readPullRequests,
+      rules: { tick, attention },
     },
   };
 }
@@ -1476,6 +1512,77 @@ test('watch says what it observes, and starts what an observed wait admitted on 
       refusedStarts: [],
     },
   ]);
+});
+
+test('a wake starts the clock times that came on their hosts, and fails on one it cannot start', async () => {
+  const observed = observation([]);
+  const start = {
+    bindingId: 'report',
+    scheduledFor: '2026-12-29T08:00:00+01:00',
+    startId: 'due-start',
+    receiptId: 'due',
+    hostId: 'build-host',
+  };
+  const failure = { file: '/t/broken.json', error: 'did not start: unknown user' };
+  observed.tick.mockImplementation(async () => ({
+    started: [start],
+    failures: [failure],
+    news: [failure],
+  }));
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(1);
+  expect(output).toContainEqual({ ok: true, action: 'observe', clock: [start] });
+  expect(output).toContainEqual({ ok: false, action: 'observe', ...failure });
+  expect(observedDrains()).toEqual(['build-host']);
+});
+
+const attentionStart = {
+  bindingId: 'look-after-it',
+  changes: 2,
+  startId: 'told',
+  receiptId: 'told-receipt',
+  hostId: 'build-host',
+};
+
+test('a one-shot wake looks at the attention rules once, after it read them, and drains what they start', async () => {
+  const observed = observation([]);
+  const calls: string[] = [];
+  observed.tick.mockImplementation(async () => {
+    calls.push('read');
+    return { started: [], failures: [], news: [] };
+  });
+  observed.attention.look.mockImplementation(async () => {
+    calls.push('look');
+    return { started: [attentionStart], failures: [], news: [] };
+  });
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(0);
+  expect(calls).toEqual(['read', 'look']);
+  expect(output).toContainEqual({ ok: true, action: 'observe', attention: [attentionStart] });
+  expect(observedDrains()).toEqual(['build-host']);
+  expect(observed.attention.stop).toHaveBeenCalledTimes(1);
+});
+
+test('a watch looks when a look is due, between its passes, and ends the subscription as it stops', async () => {
+  const observed = observation([]);
+  observed.attention.due.mockImplementationOnce(async () => undefined);
+  observed.attention.look.mockImplementation(async () => {
+    process.emit('SIGTERM');
+    return { started: [attentionStart], failures: [], news: [] };
+  });
+  expect(
+    await workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      async () => observed.value
+    )
+  ).toBe(0);
+  expect(observed.attention.look).toHaveBeenCalledTimes(1);
+  expect(observedDrains()).toEqual(['build-host']);
+  expect(observed.attention.stop).toHaveBeenCalledTimes(1);
 });
 
 test('a one-shot wake names the run its observation started as text, and exits 0', async () => {
@@ -1621,6 +1728,7 @@ function refuseObservedStart(fault?: Error): void {
     refused = true;
     drained.startRefused?.(
       refusedStartFields({
+        startId: null,
         receiptId: 'woken',
         bindingId: 'build',
         hostId: 'build-host',
@@ -1629,6 +1737,9 @@ function refuseObservedStart(fault?: Error): void {
         refusal: { reason: 'launch_preparation_failed', problem: 'the workflow is gone' },
         causedBy: null,
         restartOf: null,
+        timer: false,
+        standsAlone: false,
+        laterRun: null,
         retryable: true,
       })
     );
@@ -1656,7 +1767,7 @@ async function watchObservedStart(): Promise<void> {
   );
 }
 
-const RETRY_WOKEN = 'archon trigger retry --receipt woken --binding build';
+const RETRY_WOKEN = 'archon start retry --start woken --binding build';
 const drainLines = () => output.filter(line => 'drain' in (line as object));
 
 test('a start an observed host refused is reported with its retry, and its host is not drained again', async () => {

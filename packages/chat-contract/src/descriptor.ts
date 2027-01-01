@@ -9,13 +9,14 @@ export const identityPlatformSchema = z
 /**
  * Identity platforms the host already owns, mapped to their owner for collision
  * messages. A chat plugin cannot claim one. Each owning package proves its
- * adapter's platform type is listed here.
+ * platform type, or the surface name it records under, is listed here.
  */
 export const RESERVED_CHAT_PLATFORMS: ReadonlyMap<string, string> = new Map([
   ['web', 'host Web adapter'],
   ['cli', 'host CLI adapter'],
   ['api', 'host API surface'],
   ['github', 'bundled GitHub forge adapter'],
+  ['engine', 'records the engine makes by itself'],
 ]);
 
 const envVarSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
@@ -33,7 +34,6 @@ export const chatPluginDescriptorSchema = z.object({
     /** Takes the `stalled` attention notice; needs `attentionNotices`. */
     stallNotices: z.literal(true).optional(),
   }),
-  workflowCommand: z.object({ prefix: z.string().min(1) }).optional(),
   policy: z.object({
     workspaceRetention: z.enum(['age-based', 'retain']),
     streaming: z

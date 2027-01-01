@@ -6,14 +6,15 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { validateWorkflowResources } from './validator';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
+import { discoverWorkflows } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { expandWorkflowIncludes } from './include-expander';
 import { composedInputs, mapOf, wf } from './include-expander.fixtures';
 import { parseWorkflow } from './loader';
 import { resolveDeclaredInputs } from './workflow-inputs';
 import { readComposedBindings, readComposedMeta } from './compiled-command';
 import { inputEnvVars } from './dag/references';
-import { commandBodies } from './test-utils';
+import { commandBodies, makeInputScope } from './test-utils';
 import { createDryRunStubScaffold } from './dry-run-test-utils';
 import { isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode } from './schemas';
@@ -233,7 +234,7 @@ async function writePack(
   return discoverWorkflows(cwd, {
     loadDefaults: false,
     sourceRoots: {
-      ...liveSourceRoots(cwd),
+      ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
       globalWorkflows: join(cwd, 'no-global'),
     },
   });
@@ -332,26 +333,23 @@ test('CHECK-6 CHECK-14 INTEG-1 discovers the same graph as its hand-inlined twin
     for (const node of nodes) {
       expect(Object.hasOwn(composedInputs(node) ?? {}, 'implementor')).toBe(false);
       expect(readComposedMeta(node)?.forwarded ?? []).not.toContain('implementor');
-      const env = inputEnvVars(
-        node,
-        {
-          workflowRun: { id: 'fixture', user_message: '', metadata: {} },
-          artifactsDir: '',
-          stateDir: '',
-          baseBranch: '',
-          docsDir: '',
-          nodeOutputs: new Map(),
-          loopBodyScopes: [],
-        },
-        {}
-      );
+      const env = inputEnvVars(node, {
+        workflowRun: { id: 'fixture', user_message: '' },
+        inputs: makeInputScope(),
+        artifactsDir: '',
+        stateDir: '',
+        baseBranch: '',
+        docsDir: '',
+        nodeOutputs: new Map(),
+        loopBodyScopes: [],
+      });
       expect(env.env.INPUTS_IMPLEMENTOR).toBeUndefined();
       if (isLoopGroupNode(node))
         noSessionValues(node.loop_group.nodes.filter(node => !isIncludeDirective(node)));
     }
   };
   noSessionValues(caller.nodes);
-  expect(JSON.stringify(createDryRunStubScaffold(caller))).not.toContain('implementor');
+  expect(JSON.stringify(await createDryRunStubScaffold(caller))).not.toContain('implementor');
 });
 
 test('a session input across providers meets the one named-resume provider check', async () => {

@@ -14,10 +14,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
+import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { continueResumedRun } from './workflow-control';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
@@ -422,6 +423,12 @@ function readRun(fixture: Fixture, name: string): RunRow {
   });
 }
 
+function readRunRow(fixture: Fixture, runId: string): unknown {
+  return readArchonDb(fixture.archonHome, database =>
+    database.query('SELECT * FROM remote_agent_workflow_runs WHERE id = ?').get(runId)
+  );
+}
+
 function listConversationIds(fixture: Fixture): string[] {
   return readArchonDb(fixture.archonHome, database => {
     return database
@@ -535,7 +542,7 @@ describe('origin-free continuations stay headless', () => {
   }, 120_000);
 });
 
-test('resume reuses a registered worktree and records its adoption', async () => {
+test('an accepted or refused resume leaves the record of the run worktree as it was', async () => {
   const fixture = makeFixture();
   const git = (...args: string[]) => {
     const result = spawnSync('git', ['-C', fixture.repo, ...args], { encoding: 'utf8' });
@@ -556,30 +563,50 @@ test('resume reuses a registered worktree and records its adoption', async () =>
   expect(first.output).toContain('boom');
   const before = readThreadState(fixture);
   expect(before.runStatus).toBe('failed');
-  const readCheckout = () => {
-    return readArchonDb(fixture.archonHome, database => {
-      return database
-        .query<{ working_path: string; metadata: string }, []>(
-          'SELECT working_path, metadata FROM remote_agent_isolation_environments'
+  const readRecords = () =>
+    readArchonDb(fixture.archonHome, database =>
+      database
+        .query<{ id: string; working_path: string; metadata: string }, []>(
+          'SELECT * FROM remote_agent_isolation_environments'
         )
-        .all();
-    });
-  };
-  const [created] = readCheckout();
-  expect(JSON.parse(created.metadata).adopted).toBe(false);
-  expect(created.working_path).not.toBe(fixture.repo);
+        .all()
+    );
+  const created = readRecords();
+  expect(created).toHaveLength(1);
+  const [{ id, working_path: worktree, metadata }] = created;
+  expect(JSON.parse(metadata).adopted).toBe(false);
+  expect(worktree).not.toBe(fixture.repo);
+
   const resumed = await resumeForeground(fixture, before.runId);
   expect(resumed.output).toContain('boom');
-  // The single adoption warning is proved in core's registered-worktree tests.
-  const rows = readCheckout();
-  expect(rows).toHaveLength(1);
-  expect(rows[0].working_path).toBe(created.working_path);
-  expect(JSON.parse(rows[0].metadata)).toMatchObject({
-    ...JSON.parse(created.metadata),
-    adopted: true,
-    worktree_registration_id: expect.any(String),
+  expect(readRecords()).toEqual(created);
+  const failedAgain = readRunRow(fixture, before.runId);
+
+  // Refused by the ownership check, before the engine is asked.
+  const link = join(worktree, '.git');
+  const linkContent = readFileSync(link, 'utf8');
+  rmSync(link);
+  const broken = await resumeForeground(fixture, before.runId);
+  expect(broken.status).toBe(1);
+  expect(broken.output).toContain('git worktree repair');
+  expect(readRecords()).toEqual(created);
+  expect(readRunRow(fixture, before.runId)).toEqual(failedAgain);
+  writeFileSync(link, linkContent);
+
+  // Refused by the store, after the check passed: another host is removing the checkout.
+  writeArchonDb(fixture.archonHome, database => {
+    database.query('UPDATE remote_agent_isolation_environments SET metadata = ? WHERE id = ?').run(
+      JSON.stringify({
+        ...JSON.parse(metadata),
+        [WORKTREE_REMOVAL_OWNER]: { host: 'other-host', pid: 1, instance: 'x' },
+      }),
+      id
+    );
   });
-  expect(JSON.parse(rows[0].metadata).worktree_registration_id).not.toBe(
-    JSON.parse(created.metadata).worktree_registration_id
-  );
+  const claimed = readRecords();
+  const released = await resumeForeground(fixture, before.runId);
+  expect(released.status).toBe(1);
+  expect(released.output).toContain('the worktree it runs in is being removed');
+  expect(readRecords()).toEqual(claimed);
+  expect(readRunRow(fixture, before.runId)).toEqual(failedAgain);
 });

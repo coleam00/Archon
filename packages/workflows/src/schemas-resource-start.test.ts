@@ -189,6 +189,25 @@ describe('resource start receipt origin in run metadata', () => {
   });
 });
 
+describe('where a run is started again', () => {
+  test("is its record, or on a pull request's head what started it", async () => {
+    const { OPERATOR_START_BINDING_ID } = await import('./schemas/resource-start');
+    const { restartFrom } = await import('./schemas/restart-from');
+    const origin = (bindingId: unknown) => ({
+      resource_start: { receiptId: '0b6f3c1e-4a5d-4f6e-9a7b-1c2d3e4f5a6b', bindingId },
+    });
+    const head = { pr_head: { pr: { number: 7 } } };
+    expect(restartFrom({ metadata: null })).toBe('record');
+    expect(restartFrom({ metadata: origin(OPERATOR_START_BINDING_ID) })).toBe('record');
+    expect(restartFrom({ metadata: { ...head, ...origin(OPERATOR_START_BINDING_ID) } })).toBe(
+      'operator'
+    );
+    expect(restartFrom({ metadata: { ...head, ...origin('review') } })).toBe('binding');
+    expect(restartFrom({ metadata: head })).toBe('binding');
+    expect(restartFrom({ metadata: { ...head, ...origin(7) } })).toBe('binding');
+  });
+});
+
 describe('persisted records a newer binary may have written', () => {
   test('read with a field this binary does not know; a missing field still refuses', async () => {
     const {
@@ -278,13 +297,13 @@ describe('item mapping', () => {
     const mapping = { field: 'number', prefix: 'issue-' };
     expect(mappedItemKey(mapping, 42)).toEqual({ ok: true, key: 'issue-42' });
     expect(mappedItemKey({ field: 'id' }, 'abc')).toEqual({ ok: true, key: 'abc' });
-    for (const [value, reason] of [
-      [undefined, "field 'number' is missing"],
-      ['', "field 'number' is empty"],
-      [true, "field 'number' is not text or a number"],
-      ['x'.repeat(200), "field 'number' makes an item key longer than 200 characters"],
+    for (const [value, problem, reason] of [
+      [undefined, 'missing', "field 'number' is missing"],
+      ['', 'unusable', "field 'number' is empty"],
+      [true, 'unusable', "field 'number' is not text or a number"],
+      ['x'.repeat(200), 'unusable', "field 'number' makes an item key longer than 200 characters"],
     ] as const)
-      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, reason });
+      expect(mappedItemKey(mapping, value)).toEqual({ ok: false, problem, reason });
   });
 
   test("a run-ended or asks-settled file reads the item's answers; a linked one is refused", async () => {
@@ -316,6 +335,81 @@ describe('item mapping', () => {
     expect(linked.error?.issues.map(issue => issue.message)).toEqual([
       "A linked start is on a holder item, so it cannot read the item's answers; read them in the started stage",
     ]);
+  });
+
+  test('a clock names times, days and a zone, and stands with no other form or item', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const eight = { at: '08:00', days: 'weekdays', timeZone: 'Europe/Stockholm' };
+    const problems = (clock: unknown, beside: object = {}) =>
+      triggerConfigSchema
+        .safeParse({
+          version: 1,
+          sourceInstanceId: 'source',
+          binding: {
+            bindingId: 'b',
+            bindingRevision: null,
+            hostId: 'h',
+            runAsUserId: 'u',
+            resource: 'r',
+            overlap: 'queue',
+            launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+          },
+          clock,
+          ...beside,
+        })
+        .error?.issues.map(({ path }) => path.join('.')) ?? [];
+    for (const clock of [
+      eight,
+      { ...eight, at: ['07:00', '13:30'], days: ['monday', 'friday'], input: 'scheduled_for' },
+      { ...eight, days: { monthDay: 28 } },
+      { ...eight, days: { monthDay: 'last' }, timeZone: 'UTC' },
+    ])
+      expect(problems(clock)).toEqual([]);
+    for (const at of ['8:00', '24:00', '08:60', [], ['08:00', '08:00'], 8])
+      expect(problems({ ...eight, at })).toEqual(['clock.at']);
+    for (const days of ['mondays', [], ['monday', 'monday'], { monthDay: 29 }, { month_day: 1 }])
+      expect(problems({ ...eight, days })[0]).toStartWith('clock.days');
+    for (const timeZone of ['+01:00', 'Europe/Nowhere', ''])
+      expect(problems({ ...eight, timeZone })).toEqual(['clock.timeZone']);
+    expect(problems({ ...eight, limit: 1 })).toEqual(['clock']);
+    expect(problems(eight, { schedule: { intervalSeconds: 60, runAtLoad: false } })).toEqual([
+      'schedule',
+    ]);
+    expect(problems(eight, { on: { runFailed: { workflowName: 'w' } } })).toEqual(['on']);
+    expect(problems(eight, { item: { field: 'number' } })).toEqual(['item']);
+  });
+
+  test('attention names its gap, and stands with no other form or item', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const problems = (attention: unknown, beside: object = {}) =>
+      triggerConfigSchema
+        .safeParse({
+          version: 1,
+          sourceInstanceId: 'source',
+          binding: {
+            bindingId: 'b',
+            bindingRevision: null,
+            hostId: 'h',
+            runAsUserId: 'u',
+            resource: 'r',
+            overlap: 'queue',
+            launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+          },
+          attention,
+          ...beside,
+        })
+        .error?.issues.map(({ path }) => path.join('.')) ?? [];
+    const hourly = { minIntervalSeconds: 3600 };
+    expect(problems(hourly)).toEqual([]);
+    expect(problems({ ...hourly, input: 'changes' })).toEqual([]);
+    for (const gap of [{}, { minIntervalSeconds: 0 }, { minIntervalSeconds: '60' }])
+      expect(problems(gap)).toEqual(['attention.minIntervalSeconds']);
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    expect(problems(hourly, { clock })).toEqual(['attention']);
+    const schedule = { intervalSeconds: 60, runAtLoad: false };
+    expect(problems(hourly, { schedule })).toEqual(['schedule']);
+    expect(problems(hourly, { on: { runFailed: { workflowName: 'w' } } })).toEqual(['on']);
+    expect(problems(hourly, { item: { field: 'number' } })).toEqual(['item']);
   });
 
   test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
@@ -549,6 +643,10 @@ describe('why a binding started a run, in words', () => {
       [
         { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
         'binding b · trigger cron-nightly',
+      ],
+      [
+        { kind: 'timer', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · by its timer',
       ],
       // A trigger named like its binding (pack-generated files) is not repeated.
       [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],

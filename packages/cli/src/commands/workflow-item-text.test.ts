@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ItemRead } from '@archon/workflows/item-read';
+import type { ItemHeldBehind, ItemRead } from '@archon/workflows/item-read';
 import type { MetricCoverage, UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { itemReadLines } from './workflow-item-text';
@@ -119,6 +119,18 @@ const read: ItemRead = {
       answer: { decision: 'accept', text: 'scope ok' },
       by: { declared: 'triage-agent' },
       byProof: 'declared',
+      fromRun: null,
+    },
+    {
+      kind: 'attention',
+      runId: 'run-ask-1',
+      node: 'remind',
+      occurrence: 'pause-2',
+      at: '2026-11-01T09:35:00.000Z',
+      via: 'engine',
+      answer: { decision: 'expired', text: '' },
+      by: null,
+      byProof: null,
       fromRun: null,
     },
     {
@@ -330,6 +342,8 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
   expect(text).toContain('answered accept: scope ok by operator triage-agent (declared)');
+  expect(text).toContain('expired, nobody answered in time');
+  expect(text).not.toContain('answered expired');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));
@@ -518,27 +532,79 @@ test('an item a window listed prints no usage', () => {
   expect(itemReadLines(listed, SERVED).join('\n')).not.toContain('Usage:');
 });
 
-test('a start held behind a run whose owner is gone prints both actions on that run', () => {
+test('a start held behind a run whose owner is gone prints the moves of that run', () => {
   const holder = 'a1b2c3d4-0000-4000-8000-000000000001';
-  const heldBehind = {
+  const lost = {
     runId: holder,
     workflow: 'deliver',
     status: 'running',
     owner: 'unreachable',
   } as const;
-  const text = itemReadLines(
-    {
-      ...read,
-      // No run carries the holder, so only the start's own line can name it.
-      runs: [],
-      queued: [{ ...read.queued[0]!, requestId: 'req-queued', workflow: 'deliver', heldBehind }],
-    },
-    SERVED
-  ).join('\n');
+  const textOf = (heldBehind: ItemHeldBehind, questions: ItemRead['questions'] = []) =>
+    itemReadLines(
+      {
+        ...read,
+        // No run carries the holder, so only the start's own line can name it.
+        runs: [],
+        queued: [{ ...read.queued[0]!, requestId: 'req-queued', workflow: 'deliver', heldBehind }],
+        questions,
+      },
+      SERVED
+    ).join('\n');
+  const text = textOf(lost);
   expect(text).toContain('req-queued');
   expect(text).toContain(`waits behind run ${holder.slice(0, 8)}`);
   expect(text).toContain(`archon workflow resume --run ${holder}`);
   expect(text).toContain(`archon workflow abandon --run ${holder}`);
+
+  const stopRequested = { at: '2026-11-01T10:00:00.000Z', by: null };
+  for (const status of ['running', 'paused'] as const) {
+    const asked = textOf({ ...lost, status, stopRequested });
+    expect(asked).toContain(`archon workflow abandon --run ${holder}`);
+    expect(asked).not.toContain('resume');
+  }
+
+  // Paused and not lost itself: its sub-run is, and attention names what moves that one.
+  const paused = { ...lost, status: 'paused' } as const;
+  const waits = textOf(paused);
+  expect(waits).toContain(`archon workflow attention ${holder}`);
+  expect(waits).not.toContain('resume');
+  expect(waits).not.toContain('abandon');
+  // Paused and listed as lost, its finished sub-runs' process should have continued it.
+  const itself: ItemRead['questions'][number] = {
+    kind: 'owner_lost',
+    ref: holder,
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    observedStatus: 'paused',
+    run: {
+      id: holder,
+      workflow: 'deliver',
+      parentRunId: null,
+      fanOut: null,
+      context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+    },
+  };
+  expect(textOf(paused, [itself])).toContain(
+    'has lost its owner; continue it: archon workflow resume'
+  );
+
+  // The holder waits on a sub-run that never began: the read's own question ends that one.
+  const child = 'sub-run-1';
+  const neverBegan = {
+    ...itself,
+    ref: child,
+    observedStatus: 'pending',
+    run: { ...itself.run, id: child, parentRunId: holder },
+  } as const;
+  const behindPending = textOf(paused, [neverBegan]);
+  expect(behindPending).toContain(`archon workflow attention ${holder}`);
+  expect(behindPending).toContain(`archon workflow abandon --run ${child}`);
+  expect(behindPending).not.toContain(`abandon --run ${holder}`);
+  expect(behindPending).not.toContain('resume');
 });
 
 test('an admitted start shows the execute command only when nobody runs it', () => {
@@ -568,11 +634,12 @@ test('an admitted start shows the execute command only when nobody runs it', () 
       },
       SERVED
     ).join('\n');
-  const execute = `archon trigger execute ${requestId} --host host`;
+  const execute = `archon start execute ${requestId} --host host`;
   expect(textFor('starting', { host: 'here', pid: 4242 })).not.toContain('archon trigger');
   expect(textFor('unowned', null)).toContain(execute);
+  expect(textFor('unowned', null)).toContain(`archon workflow abandon --run ${requestId}`);
   const unknown = textFor('unknown', { host: 'elsewhere', pid: 4242 });
-  expect(unknown).toContain(`archon trigger inspect ${requestId}`);
+  expect(unknown).toContain(`archon start inspect ${requestId}`);
   expect(unknown).not.toContain(execute);
 });
 
@@ -601,8 +668,8 @@ test('a queued start behind an unreadable request names it instead of what would
   if (queued === undefined) throw new Error('no queued start');
   const lines = itemReadLines({ ...read, queued: [{ ...queued, blockedBy: 'q-head' }] }, SERVED);
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1, lines.indexOf('Links:'));
-  expect(section.join('\n')).toContain('request q-head ahead of it cannot be read');
-  expect(section.join('\n')).toContain('archon trigger withdraw --request q-head');
+  expect(section.join('\n')).toContain('start q-head ahead of it cannot be read');
+  expect(section.join('\n')).toContain('archon start withdraw --start q-head');
   expect(section.join('\n')).not.toContain('wake watcher');
 });
 
@@ -646,6 +713,7 @@ test('an item read prints a start waiting for capacity with the id that withdraw
 
 test('a withdrawn start is listed on its own, not as waiting', () => {
   const start = {
+    startId: null,
     receiptId: 'receipt-1',
     bindingId: 'build',
     workflow: 'build',
@@ -654,13 +722,14 @@ test('a withdrawn start is listed on its own, not as waiting', () => {
   const lines = itemReadLines({ ...read, queued: [], withdrawn: [start] }, SERVED);
   expect(lines[lines.indexOf('Waiting to start:') + 1]).toBe('  none');
   expect(lines[lines.indexOf('Withdrawn starts:') + 1]).toBe(
-    '  receipt receipt-1  build  binding build, received 2026-11-01T09:40Z'
+    '  the start of receipt receipt-1 (binding build)  build  binding build, received 2026-11-01T09:40Z'
   );
   expect(itemReadLines(read, SERVED)).not.toContain('Withdrawn starts:');
 });
 
 test('an unprepared start names what prepares it: the install hold, or its host', () => {
   const start = {
+    startId: null,
     receiptId: 'receipt-1',
     bindingId: 'build-after-answers',
     hostId: 'host',
@@ -737,6 +806,7 @@ test('the waiting section lists every open condition, and a hold only a person e
 
 test('a start being prepared names its owner and the recovery for when that process stopped', () => {
   const start = {
+    startId: null,
     receiptId: 'receipt-1',
     bindingId: 'build',
     hostId: 'host',
@@ -747,7 +817,7 @@ test('a start being prepared names its owner and the recovery for when that proc
   const text = itemReadLines({ ...read, queued: [], preparing: [start] }, SERVED).join('\n');
   expect(text).toContain('preparing since 2026-11-01T09:40Z (owner owner-1)');
   expect(text).toContain(
-    'archon trigger recover-preparation --receipt receipt-1 --binding build --owner owner-1 --yes'
+    'archon start recover-preparation --start receipt-1 --binding build --owner owner-1 --yes'
   );
   const lines = text.split('\n');
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1);
@@ -825,11 +895,11 @@ test("a run's refused starts print under it as its record, at its start limit an
   );
   expect(text).toContain('Its next stage was refused:');
   expect(text).toContain("its start of review was refused at start limit 'reviews'");
-  expect(text).toContain('archon trigger inspect receipt-limit');
-  expect(text).toContain('archon trigger inspect receipt-refused');
+  expect(text).toContain('archon start inspect receipt-limit');
+  expect(text).toContain('archon start inspect receipt-refused');
   // Each refusal reads as everywhere else: a refusal with its fix and the retry its refusal
   // recorded, a limit with its grant, as attention prints them.
   expect(text).toContain('set one: archon ai default <provider>');
-  expect(text).toContain('archon trigger retry --receipt receipt-refused --binding land');
-  expect(text).toContain('archon trigger retry --receipt receipt-limit --binding review --grant');
+  expect(text).toContain('archon start retry --start receipt-refused --binding land');
+  expect(text).toContain('archon start retry --start receipt-limit --binding review --grant');
 });

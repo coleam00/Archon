@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
-import { runAttentionLines } from './attention-text';
 import { checkoutInUseMessage } from './checkout-in-use-message';
 import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
@@ -10,6 +9,7 @@ import {
   pauseAnswer,
   pauseAnswerChoices,
   pauseAnswerCommands,
+  pauseAnswerLines,
   type AnswerablePause,
 } from './pause-answer';
 import {
@@ -18,6 +18,8 @@ import {
   pauseAnswerProblems,
   printedAnswers,
 } from './pause-answer-fixtures';
+import { rowNeeds } from './run-needs';
+import { runNeedLines } from './run-needs-text';
 import { isWorkflowWaitContext } from './schemas/run-wait';
 import { runAttention, type WorkflowRun } from './schemas/workflow-run';
 
@@ -30,7 +32,10 @@ function pauseNotice(run: WorkflowRun): string {
 }
 
 const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
-  ['run detail', run => runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n')],
+  [
+    'run detail',
+    run => runNeedLines(CLI_WORKFLOW_SURFACE, run, rowNeeds(run), { subRuns: 'always' }).join('\n'),
+  ],
   ['pause notice', pauseNotice],
   [
     'checkout in use',
@@ -155,6 +160,15 @@ describe('pauseAnswerChoices', () => {
     ).toEqual([
       'answer --ref r:p --choose a [--choose <id>]… [--text <text>]',
       'answer --ref r:p --choose other [--choose <id>]… --text <text>',
+    ]);
+  });
+
+  test('a question with a deadline ends with when its run goes on, and adds no choice', () => {
+    const deadline = '2026-12-01T12:00:00.000Z';
+    const lines = pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({ deadline }));
+    expect(lines).toEqual([
+      ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({})),
+      `If nobody answers by ${deadline}, the run goes on as \`expired\`.`,
     ]);
   });
 

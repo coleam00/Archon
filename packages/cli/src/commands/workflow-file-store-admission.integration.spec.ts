@@ -9,7 +9,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { triggerCommand } from './trigger';
+import { startCommand } from './start';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
   fixture,
@@ -43,8 +43,8 @@ test('a workflow that includes or runs another declaring its resource holds one 
   expect(readFileSync(join(f.project, 'inner-ran'), 'utf8')).toBe('inner\n');
   const listed = await workflow(f, ['runs'], { json: true });
   expect(
-    JSON.parse(listed.output).runs.map((r: { workflow_name: string; status: string }) => [
-      r.workflow_name,
+    JSON.parse(listed.output).runs.map((r: { workflow: string; status: string }) => [
+      r.workflow,
       r.status,
     ])
   ).toContainEqual(['outer', 'completed']);
@@ -75,13 +75,13 @@ test('a sub-run whose parent holds no slot on its resource waits for one', async
     return handed;
   };
   // Both are admitted: `orchestrate` declares no resource. Their executors then run side by
-  // side here, as two detached `trigger execute` processes would.
+  // side here, as two detached `start execute` processes would.
   const held = await start('held');
   const orchestrate = await start('orchestrate');
   let ranBeforeRelease = true;
   const result = await inProcess(async host => {
     const execute = ({ requestId, hostId }: { requestId: string; hostId: string }) =>
-      triggerCommand(host, 'execute', [requestId], { host: hostId });
+      startCommand(host, 'execute', [requestId], { host: hostId });
     const holding = execute(held);
     let orchestrated: Promise<unknown> | undefined;
     try {
@@ -100,7 +100,7 @@ test('a sub-run whose parent holds no slot on its resource waits for one', async
   const listed = await workflow(f, ['runs'], { json: true });
   expect(
     JSON.parse(listed.output)
-      .runs.map((r: { workflow_name: string; status: string }) => `${r.workflow_name}:${r.status}`)
+      .runs.map((r: { workflow: string; status: string }) => `${r.workflow}:${r.status}`)
       .sort()
   ).toEqual(['block:completed', 'held:completed', 'orchestrate:completed']);
   expect(readFileSync(join(f.project, 'inner-ran'), 'utf8')).toBe('inner\n');

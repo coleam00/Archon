@@ -30,11 +30,14 @@ export type UnmetHoldItemStore = Pick<
  * The conditions that need a person, as queue items for
  * `AttentionQueueSource.itemsWithoutRun`, but for one on an item that is closed itself
  * (`readMemberState`), where nothing more is waited for. A held work order with an open part
- * stays listed.
+ * stays listed. With `itemId`, those on that item.
  */
-export async function unmetHoldItems(store: UnmetHoldItemStore): Promise<UnmetHoldQueueItem[]> {
+export async function unmetHoldItems(
+  store: UnmetHoldItemStore,
+  itemId?: string
+): Promise<UnmetHoldQueueItem[]> {
   const items: UnmetHoldQueueItem[] = [];
-  for (const { hold: unmet, cause } of await store.listUnmetHolds()) {
+  for (const { hold: unmet, cause } of await store.listUnmetHolds(itemId)) {
     const { until, ...hold } = unmet;
     if (until === null || until.kind === 'unreadable' || hold.target.scope !== 'item') continue;
     const { item } = hold.target;

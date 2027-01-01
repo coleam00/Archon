@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import { mergeTokenUsage, type TokenUsage } from '@archon/providers/types';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -33,7 +34,7 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql',
   getDatabase: () => ({
     withTransaction: async <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> =>
@@ -1217,17 +1218,17 @@ describe('workflow-events', () => {
     test.each([...NODE_STATE_EVENT_TYPES])(
       'honors latest %s when hydrating earlier success',
       async eventType => {
-        const expected = {
-          node_started: { cached: false, active: true },
-          node_suspended: { cached: false, active: true },
-          node_completed: { cached: true, active: false },
-          node_failed: { cached: false, active: false },
-          node_skipped: { cached: false, active: false },
-          node_skipped_prior_success: { cached: true, active: false },
-          node_prior_cache_invalidated: { cached: false, active: false },
-          node_always_run_reset: { cached: false, active: false },
-          node_retry_scheduled: { cached: false, active: true },
-        } satisfies Record<NodeStateEventType, { cached: boolean; active: boolean }>;
+        const cached = {
+          node_started: false,
+          node_suspended: false,
+          node_completed: true,
+          node_failed: false,
+          node_skipped: false,
+          node_skipped_prior_success: true,
+          node_prior_cache_invalidated: false,
+          node_always_run_reset: false,
+          node_retry_scheduled: false,
+        } satisfies Record<NodeStateEventType, boolean>;
         const rows = [
           {
             step_name: 'consumer',
@@ -1249,9 +1250,8 @@ describe('workflow-events', () => {
         );
         const snapshot = await getDagResumeSnapshot('run-node-state-fold');
         expect(snapshot.completedNodeOutputs.get('consumer')).toEqual(
-          expected[eventType].cached ? { output: 'latest' } : undefined
+          cached[eventType] ? { output: 'latest' } : undefined
         );
-        expect(snapshot.unresolvedNodeStarts.has('consumer')).toBe(expected[eventType].active);
         expect(snapshot.failedNodes.has('consumer')).toBe(eventType === 'node_failed');
         expect(snapshot.tokens).toEqual({ input: 10, output: 1 });
         expect(snapshot.costUsd).toBe(2);
@@ -1384,7 +1384,7 @@ describe('workflow-events', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([started, suspended, deferred]));
       const running = await getDagResumeSnapshot('run-deferred');
       expect(running.completedNodeOutputs.size).toBe(0);
-      expect(running.unresolvedNodeStarts.has('group.review')).toBe(true);
+      expect(running.failedNodes.has('group.review')).toBe(false);
       expect([...running.unfinishedInvocations!.values()]).toEqual([
         executionMetadata(suspendedExecution),
       ]);
@@ -1438,7 +1438,6 @@ describe('workflow-events', () => {
         cachePartial: true,
       });
       expect(completed.completedNodeOutputs.get('group.review')?.output).toBe('done');
-      expect(completed.unresolvedNodeStarts.has('group.review')).toBe(false);
     });
 
     test('authoritative composed instance totals suppress deferred leaf usage', async () => {
@@ -1536,7 +1535,7 @@ describe('workflow-events', () => {
       expect(result.tokens).toBeUndefined();
       expect(result.costUsd).toBeUndefined();
       expect(result.fanOutSnapshots.size).toBe(0);
-      expect(result.unresolvedNodeStarts.size).toBe(0);
+      expect(result.failedNodes.size).toBe(0);
     });
 
     test('resumes past a corrupt deferred usage record with cost partial', async () => {
@@ -1692,7 +1691,7 @@ describe('workflow-events', () => {
       expect(result.fanOutSnapshots.has('fan')).toBe(false);
     });
 
-    test('tracks a durable start until the same step reaches a terminal event', async () => {
+    test('a start with no terminal event reads as neither finished nor failed', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
           { step_name: 'fan__a', event_type: 'node_started', data: {} },
@@ -1703,7 +1702,8 @@ describe('workflow-events', () => {
 
       const result = await getDagResumeSnapshot('run-starts');
 
-      expect(result.unresolvedNodeStarts).toEqual(new Set(['fan__a']));
+      expect([...result.completedNodeOutputs.keys()]).toEqual(['fan__b']);
+      expect(result.failedNodes.size).toBe(0);
     });
 
     test('throws on DB query error', async () => {

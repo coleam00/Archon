@@ -46,8 +46,8 @@ describe('PiProvider contract', () => {
 
   test('sendQuery installs PI_PACKAGE_DIR shim before Pi SDK loads', async () => {
     // Runtime-safety regression: Pi's config.js reads `getPackageJsonPath()` at
-    // its module init, which resolves to a non-existent path inside compiled
-    // archon binaries. The shim writes a stub package.json to tmpdir and sets
+    // its module init, which resolves to a non-existent path inside the
+    // compiled Pi plugin. The shim writes a stub package.json to tmpdir and sets
     // PI_PACKAGE_DIR so Pi's short-circuit kicks in. Must run BEFORE the
     // dynamic imports in sendQuery — we verify by calling the fast-fail "no
     // model" path (which returns before any Pi SDK logic executes) and

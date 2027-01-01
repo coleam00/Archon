@@ -22,11 +22,17 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { aiConfigTextResolver } from '../../references';
 import { resolveNodeProviderAndModel } from '../../provider-resolution';
-import { getEffectiveNodeRetryConfig, runBudgetedAttempt, runNodeRetryLoop } from '../../retry';
+import {
+  getEffectiveNodeRetryConfig,
+  runBudgetedAttempt,
+  runNodeRetryLoop,
+  runRetryBoundary,
+} from '../../retry';
 import {
   checkoutSnapshotExcludes,
   snapshotGuardedNode,
   assertCheckoutUntouched,
+  recordCheckoutViolation,
 } from '../../checkout-guard';
 import {
   type LayerNodeResult,
@@ -58,7 +64,7 @@ export async function dispatchAgentNode(
   const iteration = ctx.loopGroupPath.at(-1)?.iteration;
   // Agent nodes reach a provider, so AI-configuration text gets this
   // observation; the body prompt is substituted per attempt below.
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const {
     provider,
     model: resolvedNodeModel,
@@ -96,18 +102,13 @@ export async function dispatchAgentNode(
   const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
   const retriedOutput = await runNodeRetryLoop(
     node,
-    ctx.platform,
-    ctx.conversationId,
-    ctx.workflowRun,
-    ctx.deps.store,
-    ctx.stepNamePrefix + node.id,
     getEffectiveNodeRetryConfig(node),
     () =>
       runBudgetedAttempt(ctx, node, async reserve => {
         // Fresh per attempt: an attempt after a transient failure observes
         // artifacts published in the interval, and never reuses the
         // listing handed to AI-configuration substitution above.
-        const attemptListings = await writeInvocationListings(ctx);
+        const attemptListings = await writeInvocationListings(ctx, node);
         return executeAgentNode(
           ctx,
           node,
@@ -125,14 +126,23 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork, record: session.record }
         );
       }),
-    iteration
+    runRetryBoundary({
+      node,
+      platform: ctx.platform,
+      conversationId: ctx.conversationId,
+      workflowRun: ctx.workflowRun,
+      store: ctx.deps.store,
+      stepName: ctx.stepNamePrefix + node.id,
+      iteration,
+    })
   );
   const output = await assertCheckoutUntouched(
     ctx,
     node,
     checkoutExcludes,
     treeBefore,
-    retriedOutput
+    retriedOutput,
+    (violation, result) => recordCheckoutViolation(ctx, node, violation, result)
   );
 
   // Cold-resume surfacing: this node requested a session resume but the

@@ -46,6 +46,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `server.json`: where the running server listens
 - `server-records`: one record per running server
 - `event-watchers`: which process watches for events, and its last pass
+- `leftover-processes.json`: the processes that ended runs left running, as Archon last found them
 - `schedules`: timer definitions on Windows
 - `install.json`: the path and version of the installed `archon`
 - `telemetry-id`: the random id of anonymous telemetry

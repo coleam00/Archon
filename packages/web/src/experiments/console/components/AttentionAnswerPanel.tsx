@@ -1,7 +1,6 @@
 import { useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
 import * as skill from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import { runChanged } from '../lib/changes';
 import type { ItemAsk, Run } from '../primitives/run';
 
 type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
@@ -38,8 +37,7 @@ export function AttentionAnswerPanel({
 }): ReactElement {
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
     await skill.answerAttentionItem(attention.ref, choose, text);
-    invalidate('runs');
-    invalidate(K.run(run.id));
+    runChanged(run.id);
   };
   // Keyed: a draft, choice or error belongs to one question and must not show on the next.
   return <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} />;

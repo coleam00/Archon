@@ -121,7 +121,7 @@ export async function homeStatusCommand(
     render(report);
     if (report.failed.length > 0) {
       console.error(
-        `Could not read, check or remove ${String(report.failed.length)} path(s); what the next pass frees does not count them:`
+        `Could not read, check or remove ${String(report.failed.length)} path(s); the figures above may leave them out:`
       );
       for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
     }

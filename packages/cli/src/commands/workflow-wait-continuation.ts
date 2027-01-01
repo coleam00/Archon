@@ -16,7 +16,8 @@ import { getLog, resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from 
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
- * waits are excluded at the source: they are a decision, not a deadline.
+ * waits are excluded at the source: an answer continues them, and only a wake pass records
+ * the expiry of one with a deadline.
  */
 export interface DurableWaitCursor {
   stepName: string;
@@ -35,7 +36,7 @@ export interface PendingWaitContinuation {
  * Read the wait this process owns off a run row, if any.
  *
  * `undefined` means the run is not paused on a time, event or usage-limit wait — a terminal
- * run, or an `attention` wait, which has no deadline to enforce.
+ * run, or an `attention` wait, which this process does not wake.
  */
 export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefined {
   const wait = pendingWorkflowWaitDeadline(run);

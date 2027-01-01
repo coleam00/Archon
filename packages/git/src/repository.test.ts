@@ -77,7 +77,7 @@ describe('git utilities', () => {
       async (_cmd, args) => {
         if (args.includes('symbolic-ref')) return output('refs/heads/main\n');
         if (args.includes('rev-parse'))
-          return output(args.includes(`${remote}/main`) ? 'def67890\n' : 'abc12345\n');
+          return output(args.includes(`${remote}/main^{commit}`) ? 'def67890\n' : 'abc12345\n');
         return output();
       };
 
@@ -235,13 +235,8 @@ describe('git utilities', () => {
 
     test('returns branch_not_found when the remote branch is missing after the fetch', async () => {
       execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-        if (args.includes('origin/nonexistent')) {
-          throw Object.assign(new Error('git rev-parse failed'), {
-            code: 128,
-            stderr:
-              "fatal: ambiguous argument 'origin/nonexistent': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n",
-          });
-        }
+        if (args.includes('origin/nonexistent^{commit}'))
+          throw Object.assign(new Error('git rev-parse failed'), { code: 1, stderr: '' });
         return output();
       });
 
@@ -276,14 +271,13 @@ describe('git utilities', () => {
       }
     });
 
-    test('keeps text-only checkout failures unclassified', async () => {
+    test('a remote branch git cannot look up is not reported as missing', async () => {
       execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-        if (args.includes('fetch')) {
-          return output();
-        }
-        if (args.includes('origin/nonexistent')) {
-          throw new Error("fatal: ambiguous argument 'origin/nonexistent': unknown revision");
-        }
+        if (args.includes('origin/nonexistent^{commit}'))
+          throw Object.assign(new Error('git rev-parse failed'), {
+            code: 128,
+            stderr: "fatal: ambiguous argument 'origin/nonexistent': unknown revision",
+          });
         return output();
       });
 

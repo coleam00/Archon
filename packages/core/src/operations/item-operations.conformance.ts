@@ -55,7 +55,7 @@ export function itemConformance(host: ConformanceHost): void {
       // The one unknown_project refusal every surface answers, the HTTP item reads too.
       expect(await call('itemPrioritySet', target)).toEqual({
         ok: false,
-        refusal: unknownProjectRefusal('acem/web', { byKey: true }),
+        refusal: unknownProjectRefusal('acem/web'),
       });
       expect(await call('itemPriorityWithdraw', target)).toEqual(refused('unknown_project'));
       // The item read behind every run verb: a typo is not "no item".

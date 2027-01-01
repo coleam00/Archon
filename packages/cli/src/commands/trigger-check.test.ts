@@ -5,7 +5,7 @@
  * config lives, and reports a start that would be refused for its inputs, reading only.
  * `trigger schedule` and the wake watcher name one job per home, whatever `ARCHON_HOME`'s spelling.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -88,6 +88,10 @@ function hostForTest(): Promise<WorkflowHost> {
 const WORKFLOW =
   'name: stage\ndescription: A stage\ninputs:\n  a: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n';
 
+// Declares the outcome a run-ended binding starts `stage` on, and the asks an asks-settled one waits for.
+const PLAN =
+  'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
+
 /** A `bindings` entry as `trigger check` prints it. */
 type CheckedBinding = CheckedFireBinding;
 
@@ -102,6 +106,10 @@ async function fixture() {
   delete process.env.ARCHON_WEBHOOK_SOURCES;
   registerBuiltinProviders();
   setPlatformPolicies([]);
+  // One store for the whole fixture: its bindings run as a user it holds.
+  const host = await hostForTest();
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
+  if (!user) throw new Error('Expected a user');
   const scheduled: string[][] = [];
   // While set, the scheduler answers that it has loaded no job (launchd print, schtasks /Query).
   const scheduler = { unloaded: false };
@@ -109,6 +117,7 @@ async function fixture() {
     scheduled.push([executable, ...args]);
     if (scheduler.unloaded && (args[0] === 'print' || args[0] === '/Query'))
       throw new Error('not loaded');
+    return '';
   };
   // A job is validated by its scheduler's path rules, so the scheduler must be one whose
   // rules accept the host paths this fixture writes: Task Scheduler on Windows, launchd elsewhere.
@@ -136,7 +145,7 @@ async function fixture() {
       bindingId: 'timer',
       bindingRevision: null,
       hostId: 'host',
-      runAsUserId: 'user',
+      runAsUserId: user.id,
       resource: 'stage',
       overlap: 'queue',
       launch: { cwd: project, workflowName: 'stage', inputs, isolation: { kind: 'in-place' } },
@@ -144,10 +153,10 @@ async function fixture() {
     ...(schedule ? { schedule: { intervalSeconds: 1800, runAtLoad: false } } : {}),
   });
   /** A timer whose config file is outside the triggers directory, as `schedule install` leaves it. */
-  const installTimer = async (path: string, flag = '--binding'): Promise<void> => {
+  const installTimer = async (path: string, flag = '--binding', id = 'timer'): Promise<void> => {
     await installNativeSchedule(
       {
-        id: 'timer',
+        id,
         programArguments: ['/opt/archon/bin/archon', 'trigger', 'fire', flag, path],
         workingDirectory: project,
         archonHome,
@@ -174,7 +183,7 @@ async function fixture() {
     // A failing check reports and returns 1; a throw means it could not report, so it propagates.
     const { stdout, stderr } = await captureStreams(async () => {
       exitCode =
-        (await triggerCommand(operatorHost ?? (await hostForTest()), 'check', [], triggerOptions, {
+        (await triggerCommand(operatorHost ?? host, 'check', [], triggerOptions, {
           schedules,
         })) ?? 0;
     });
@@ -192,6 +201,8 @@ async function fixture() {
   return {
     root,
     archonHome,
+    host,
+    user,
     config,
     installTimer,
     check,
@@ -243,9 +254,6 @@ test.each(['--config', '--binding'])(
 );
 
 describe('tells a missing triggers directory, an empty one and registered bindings apart', () => {
-  // The ended workflow `plan` declares the outcome the run-ended binding below starts `stage` on.
-  const PLAN =
-    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
   const summary = (checked: object) => {
     const { directoryExists, counts } = checked as { directoryExists: boolean; counts: unknown };
     return { directoryExists, counts };
@@ -441,7 +449,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
   });
 
   test("a project's missing default branch names the command that changes it", async () => {
-    const { root, archonHome, config, check } = await fixture();
+    const { root, archonHome, host, config, check } = await fixture();
     const project = join(root, 'project');
     const remote = join(root, 'remote.git');
     const git = (...args: string[]): void => {
@@ -460,7 +468,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     git('-C', project, 'remote', 'add', 'origin', remote);
     git('-C', project, 'push', '-q', 'origin', 'dev');
 
-    const host = await hostForTest();
     const registered = await host.records.codebases.createCodebase({
       name: 'acme/widget',
       default_cwd: project,
@@ -484,7 +491,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       })
     );
 
-    const checked = await check({ operatorHost: host });
+    const checked = await check();
 
     expect(checked.exitCode).toBe(1);
     const evaluated = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
@@ -509,33 +516,49 @@ describe('a base whose remote cannot be read', () => {
     git('-C', project, 'add', '-A');
     git('-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
     git('-C', project, 'remote', 'add', 'origin', join(base.root, 'gone.git'));
-    const file = (id: string, on?: unknown) => {
+    const file = (id: string, form: object = {}, runAsUserId = base.user.id) => {
       const { schedule: _, ...config } = base.config({ a: 1 });
       return JSON.stringify({
         ...config,
         sourceInstanceId: id,
         binding: {
           ...config.binding,
+          runAsUserId,
           bindingId: id,
           launch: { ...config.binding.launch, isolation: { kind: 'default' } },
         },
-        ...(on === undefined ? {} : { on }),
+        ...form,
       });
     };
-    const register = (id: string, on?: unknown) =>
-      writeFile(join(base.archonHome, 'triggers', `${id}.json`), file(id, on));
-    return { ...base, file, register };
+    const register = (id: string, form?: object, runAsUserId?: string) =>
+      writeFile(join(base.archonHome, 'triggers', `${id}.json`), file(id, form, runAsUserId));
+    /** `check` with per-user GitHub on and no user connected. */
+    const checkPerUser = () =>
+      base.check({
+        operatorHost: {
+          ...base.host,
+          deps: {
+            ...base.host.deps,
+            isPerUserGitHubEnabled: () => true,
+            getUserGithubToken: async () => undefined,
+          },
+        },
+      });
+    return { ...base, file, register, checkPerUser };
   }
 
   test('no fix removes a binding or its timer', async () => {
     const { root, file, register, installTimer, check } = await unreadable();
     // It starts the workflow that ends it: a second problem, which removal would fix.
-    await register('ended', { runEnded: { workflowName: 'stage', outcome: 'done' } });
-    await register('failed', { runFailed: { workflowName: 'other' } });
-    await register('settled', { asksSettled: { workflowName: 'stage', settled: 'any' } });
+    await register('ended', { on: { runEnded: { workflowName: 'stage', outcome: 'done' } } });
+    await register('failed', { on: { runFailed: { workflowName: 'other' } } });
+    await register('settled', { on: { asksSettled: { workflowName: 'stage', settled: 'any' } } });
     await register('fire-only');
     const timer = join(root, 'timer.json');
-    await writeFile(timer, file('timer'));
+    await writeFile(
+      timer,
+      file('timer', { schedule: { intervalSeconds: 1800, runAtLoad: false } })
+    );
     await installTimer(timer);
 
     const checked = await check();
@@ -558,22 +581,12 @@ describe('a base whose remote cannot be read', () => {
   }, 30_000);
 
   test('with per-user GitHub on, the report tells an unconnected run-as user to connect, and holds no token', async () => {
-    const { register, check } = await unreadable();
-    await register('ended', { runEnded: { workflowName: 'other', outcome: 'done' } });
-    const host = await hostForTest();
+    const { register, checkPerUser } = await unreadable();
+    await register('ended', { on: { runEnded: { workflowName: 'other', outcome: 'done' } } });
     const previousToken = process.env.GH_TOKEN;
     process.env.GH_TOKEN = 'ghu_hosttoken';
     try {
-      const checked = await check({
-        operatorHost: {
-          ...host,
-          deps: {
-            ...host.deps,
-            isPerUserGitHubEnabled: () => true,
-            getUserGithubToken: async () => undefined,
-          },
-        },
-      });
+      const checked = await checkPerUser();
 
       const [entry] = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
       for (const text of [entry?.problems[0], entry?.fix]) {
@@ -587,6 +600,138 @@ describe('a base whose remote cannot be read', () => {
       else process.env.GH_TOKEN = previousToken;
     }
   }, 30_000);
+
+  test('with per-user GitHub on, no one is told to connect an unknown run-as user', async () => {
+    const { register, checkPerUser } = await unreadable();
+    const on = { runEnded: { workflowName: 'stage', outcome: 'done' } };
+    await register('ended', { on }, 'alice');
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    await register('clock', { clock }, 'alice');
+
+    const checked = await checkPerUser();
+
+    const { runEnded } = checked as unknown as { runEnded: CheckedBinding[] };
+    for (const entry of [runEnded[0], checked.bindings[0]]) {
+      expect(entry?.problems[0]).toContain("unknown run-as user 'alice'");
+      expect(entry?.fix).toContain('`archon trigger whoami`');
+    }
+    expect(JSON.stringify(checked)).not.toContain('archon auth github');
+  }, 30_000);
+});
+
+describe('a run-as user this install does not know', () => {
+  const FORMS: Record<string, object> = {
+    ended: { on: { runEnded: { workflowName: 'plan', outcome: 'planned' } } },
+    failed: { on: { runFailed: { workflowName: 'plan' } } },
+    settled: { on: { asksSettled: { workflowName: 'plan', settled: 'answered' } } },
+    'fire-only': {},
+  };
+  /** One file of each form and a timer's config outside the directory, all as `runAsUserId`. */
+  async function everyForm(
+    base: Awaited<ReturnType<typeof fixture>>,
+    runAsUserId: string,
+    pack?: object
+  ) {
+    const { schedule, ...rest } = base.config({ a: 1 });
+    const text = (id: string, form: object) =>
+      JSON.stringify({
+        ...rest,
+        sourceInstanceId: id,
+        binding: { ...rest.binding, bindingId: id, runAsUserId },
+        ...form,
+        pack,
+      });
+    for (const [id, form] of Object.entries(FORMS))
+      await writeFile(join(base.archonHome, 'triggers', `${id}.json`), text(id, form));
+    await writeFile(join(base.root, 'timer.json'), text('timer', { schedule }));
+  }
+  /** Every binding the check lists, whatever its form, by id. */
+  const entriesOf = (checked: object): CheckedBinding[] => {
+    const { runEnded, runFailed, asksSettled, bindings } = checked as Record<
+      'runEnded' | 'runFailed' | 'asksSettled' | 'bindings',
+      CheckedBinding[]
+    >;
+    return [...runEnded, ...runFailed, ...asksSettled, ...bindings].sort((a, b) =>
+      (a.bindingId ?? '').localeCompare(b.bindingId ?? '')
+    );
+  };
+
+  test('is a problem of a binding of every form, with the fix its file needs, and is not created', async () => {
+    const base = await fixture();
+    await writeFile(join(base.root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await base.installTimer(join(base.root, 'timer.json'));
+    const ids = ['ended', 'failed', 'fire-only', 'settled', 'timer'];
+
+    await everyForm(base, base.user.id);
+    const known = await base.check();
+    expect(entriesOf(known).map(({ bindingId, problems }) => [bindingId, problems])).toEqual(
+      ids.map(id => [id, []])
+    );
+    expect(known.exitCode).toBe(0);
+
+    await everyForm(base, 'alice');
+    const create = spyOn(base.host.records.users, 'findOrCreateUserByPlatformIdentity');
+    const unknown = await base.check();
+    expect(entriesOf(unknown).map(entry => entry.bindingId)).toEqual(ids);
+    for (const { problems, file, timer, fix } of entriesOf(unknown)) {
+      expect(problems).toEqual([expect.stringContaining("unknown run-as user 'alice'")]);
+      expect(fix).toContain('`archon trigger whoami`');
+      expect(fix).not.toContain('remove');
+      // A registration is never edited in place; a timer's config elsewhere is.
+      if (timer) expect(fix).toStartWith(`set runAsUserId in ${file} to`);
+      else
+        expect(fix).toContain(`in a copy of ${file} that keeps its name, then archon trigger add`);
+    }
+    expect(unknown.exitCode).toBe(1);
+
+    // An edit by hand would keep a pack's file from the pack's updates, so it is applied again.
+    await everyForm(base, 'alice', {
+      key: 'kit',
+      repository: 'github.com/acme/widgets',
+      binding: 'b',
+    });
+    const packed = entriesOf(await base.check());
+    expect(packed.map(entry => entry.bindingId)).toEqual(ids);
+    for (const { fix } of packed) {
+      expect(fix).toStartWith(
+        'archon pack bindings kit --repo github.com/acme/widgets --apply, with --run-as <user-id>'
+      );
+      expect(fix).not.toContain('remove');
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test('is reported beside a missing launch.cwd, for a file with `on` and one with `clock`', async () => {
+    const { root, archonHome, config, check } = await fixture();
+    const { binding, ...rest } = config({ a: 1 }, false);
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    for (const [id, form] of Object.entries({ ended: FORMS.ended, clock: { clock } }))
+      await writeFile(
+        join(archonHome, 'triggers', `${id}.json`),
+        JSON.stringify({
+          ...rest,
+          sourceInstanceId: id,
+          binding: {
+            ...binding,
+            bindingId: id,
+            runAsUserId: 'alice',
+            launch: { ...binding.launch, cwd: join(root, 'gone') },
+          },
+          ...form,
+        })
+      );
+
+    const entries = entriesOf(await check());
+
+    expect(entries.map(entry => entry.bindingId)).toEqual(['clock', 'ended']);
+    for (const { problems, fix } of entries) {
+      expect(problems).toEqual([
+        expect.stringContaining("unknown run-as user 'alice'"),
+        expect.stringContaining('does not exist'),
+      ]);
+      expect(fix).toContain('`archon trigger whoami`');
+    }
+  });
 });
 
 test('reports a timer that omits a required input, naming it', async () => {
@@ -643,6 +788,63 @@ test('reports an invalid timer config inside the triggers directory with how to 
   expect(broken?.problems[0]).toContain(removeByHand);
 });
 
+describe('an installed timer whose file has no `schedule`', () => {
+  const CLOCK = { clock: { at: '08:00', days: 'daily', timeZone: 'UTC' } };
+  test.each([
+    ['clock', 'triggers', CLOCK, ' besides its `clock`,'],
+    ['on', 'triggers', { on: { runFailed: { workflowName: 'plan' } } }, ' besides its `on`,'],
+    ['no start form', 'triggers', {}, ','],
+    ['clock, outside the triggers directory', 'elsewhere', CLOCK, ' besides its `clock`,'],
+  ])('is a problem until it is removed: %s', async (_, directory, form, besides) => {
+    const { root, archonHome, config, installTimer, check, schedules, removeByHand, timerPrefix } =
+      await fixture();
+    await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await mkdir(join(archonHome, directory), { recursive: true });
+    const path = join(archonHome, directory, 'rule.json');
+    await writeFile(path, JSON.stringify(config({ a: 1 })));
+    await installTimer(path);
+    expect((await check()).exitCode).toBe(0);
+
+    await writeFile(path, JSON.stringify({ ...config({ a: 1 }, false), ...form }));
+    const moved = await check();
+
+    expect(moved.exitCode).toBe(1);
+    const [leftover, ...others] = moved.bindings.filter(({ problems }) => problems.length > 0);
+    expect(others).toEqual([]);
+    expect(leftover).toMatchObject({ file: path, bindingId: 'timer' });
+    expect(leftover?.timer).toStartWith(timerPrefix);
+    expect(leftover?.problems).toEqual([
+      `timer ${leftover?.timer} still fires ${path}${besides} but the file has no \`schedule\``,
+    ]);
+    expect(leftover?.fix).toContain(removeByHand);
+    expect(leftover?.fix).not.toContain('trigger remove');
+
+    await removeNativeSchedule({ id: 'timer', archonHome }, schedules);
+    expect((await check()).exitCode).toBe(0);
+  });
+
+  test("is listed once per job, apart from the file's own problem and fix", async () => {
+    const { archonHome, config, installTimer, check } = await fixture();
+    const path = join(archonHome, 'triggers', 'fire-only.json');
+    await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
+    await installTimer(path, '--config', 'first');
+    await installTimer(path, '--config', 'second');
+
+    const [own, ...leftover] = (await check()).bindings;
+
+    expect(own).toMatchObject({
+      timer: null,
+      problems: [expect.stringContaining("does not declare input 'b'")],
+      fix: 'archon trigger remove timer',
+    });
+    expect(leftover).toHaveLength(2);
+    expect(new Set(leftover.map(({ timer }) => timer)).size).toBe(2);
+    // Each fix removes the job its own entry names.
+    for (const { timer, fix } of leftover)
+      expect(fix).toContain(basename(timer ?? '').replace(/\.[^.]+$/, ''));
+  });
+});
+
 test('a fire-only file may leave a required input to --inputs, but not pass an undeclared one', async () => {
   const { archonHome, config, check } = await fixture();
   const path = join(archonHome, 'triggers', 'fire-only.json');
@@ -657,6 +859,62 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
     problems: [expect.stringContaining("does not declare input 'b'")],
     fix: 'archon trigger remove timer',
   });
+});
+
+test('a clock rule must give every required input but the scheduled one', async () => {
+  const { archonHome, config, check } = await fixture();
+  const path = join(archonHome, 'triggers', 'clock.json');
+  const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+  const place = (clock: object) => writeFile(path, JSON.stringify({ ...config({}, false), clock }));
+  await place(clock);
+  expect((await check()).bindings[0]).toMatchObject({
+    clock,
+    problems: ["Workflow 'stage' requires input 'a'."],
+  });
+  await place({ ...clock, input: 'a' });
+  expect((await check()).bindings[0]).toMatchObject({ problems: [] });
+
+  // One that does not read is listed once, with what is wrong.
+  await place({ ...clock, timeZone: '+01:00' });
+  const broken = await check();
+  expect(broken.bindings).toEqual([]);
+  expect((broken as unknown as { unread: unknown }).unread).toEqual([
+    {
+      file: path,
+      reason: expect.stringContaining('clock.timeZone'),
+      fix: 'archon trigger remove timer',
+    },
+  ]);
+});
+
+test('an attention rule must name its gap, stand alone, be of a project and give every other input', async () => {
+  const { root, archonHome, host, config, check } = await fixture();
+  const path = join(archonHome, 'triggers', 'look.json');
+  const place = (attention: object, beside: object = {}) =>
+    writeFile(path, JSON.stringify({ ...config({}, false), attention, ...beside }));
+  const unread = async () => (await check()) as unknown as { unread: { reason: string }[] };
+  const gap = { minIntervalSeconds: 3600 };
+
+  await place(gap);
+  const project = join(root, 'project');
+  expect((await check()).bindings[0]).toMatchObject({
+    attention: gap,
+    problems: [expect.stringContaining('is not a registered project')],
+    fix: `archon project add --path ${project}`,
+  });
+  await host.records.codebases.createCodebase({ name: 'p', default_cwd: project, kind: 'folder' });
+  expect((await check()).bindings[0]?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  await place({ ...gap, input: 'a' });
+  expect((await check()).bindings[0]?.problems).toEqual([]);
+
+  await place({});
+  expect((await unread()).unread).toMatchObject([
+    { reason: expect.stringContaining('attention.minIntervalSeconds: must be the shortest time') },
+  ]);
+  await place(gap, { clock: { at: '08:00', days: 'daily', timeZone: 'UTC' } });
+  expect((await unread()).unread).toMatchObject([
+    { reason: expect.stringContaining('attention: A trigger has either a clock or attention') },
+  ]);
 });
 
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
@@ -704,6 +962,254 @@ test('reports the outcomes after which a stage a fire-only file starts would sto
   expect(checked.stops).toEqual([
     expect.objectContaining({ workflow: 'stage', outcome: 'replan' }),
   ]);
+});
+
+describe('a rule on each event of a workflow with two outcomes', () => {
+  /** `check` with one rule per event given, each starting `stage` with the ended run's `input`. */
+  const checkRules = async (events: Record<string, Record<string, unknown>>, input: string) => {
+    const { root, archonHome, config, check } = await fixture();
+    await writeFile(
+      join(root, 'project', '.archon', 'workflows', 'plan.yaml'),
+      PLAN.replace('description: Plan\n', 'description: Plan\ninputs:\n  issue: {}\n').replace(
+        'enum: [planned]',
+        'enum: [planned, blocked]'
+      )
+    );
+    for (const [event, fields] of Object.entries(events))
+      await writeFile(
+        join(archonHome, 'triggers', `${event}.json`),
+        JSON.stringify({
+          ...config({}, false),
+          sourceInstanceId: event,
+          on: { [event]: { workflowName: 'plan', ...fields, inputs: { a: { input } } } },
+        })
+      );
+    return (await check()) as unknown as Record<string, { problems: string[] }[]> & {
+      stops: { workflow: string; outcome: string }[];
+      exitCode: number;
+    };
+  };
+
+  test('an input the workflow does not declare is one sentence for all three', async () => {
+    const checked = await checkRules(
+      { runEnded: { outcome: 'planned' }, runFailed: {}, asksSettled: { settled: 'answered' } },
+      'isue'
+    );
+    for (const event of ['runEnded', 'runFailed', 'asksSettled'])
+      expect(checked[event]?.map(entry => entry.problems)).toEqual([
+        ["input 'a' reads 'isue', which 'plan' does not declare"],
+      ]);
+    expect(checked.exitCode).toBe(1);
+  });
+
+  test('a runFailed rule alone lists the outcomes nothing follows, and fails nothing', async () => {
+    const { stops, exitCode } = await checkRules({ runFailed: {} }, 'issue');
+    expect(stops.map(({ workflow, outcome }) => [workflow, outcome])).toEqual([
+      ['plan', 'planned'],
+      ['plan', 'blocked'],
+    ]);
+    expect(exitCode).toBe(0);
+  });
+});
+
+/** The whole report on valid and invalid rules of each kind, and on rules that collide. */
+test('reports every kind of `on` rule, alone and beside the others, entry by entry', async () => {
+  const { root, archonHome, user, check } = await fixture();
+  const project = join(root, 'project');
+  const gone = join(root, 'gone');
+  const pathOf = (id: string): string => join(archonHome, 'triggers', `${id}.json`);
+  const workflow = (name: string, extra = '') =>
+    writeFile(
+      join(project, '.archon', 'workflows', `${name}.yaml`),
+      `name: ${name}\ndescription: A stage\n${extra}nodes:\n  - id: one\n    bash: echo one\n`
+    );
+  await writeFile(join(project, '.archon', 'workflows', 'plan.yaml'), PLAN);
+  for (const stage of ['one', 'two', 'three']) await workflow(stage);
+  await workflow('fixed', 'worktree: { enabled: false }\n');
+
+  const plan = { workflowName: 'plan' };
+  const planned = { ...plan, outcome: 'planned' };
+  const answered = { ...plan, settled: 'answered' };
+  const withdrawn = { ...plan, settled: 'withdrawn' };
+  const inputs = { b: { input: 'i' } };
+  const shared = (event: string, id: string) =>
+    `binds the same ${event} to the same stage as ${pathOf(id)}: the stage starts once per file on the item`;
+  const chosen = (id: string) =>
+    `starts when option 'go' is chosen, as ${pathOf(id)} also does: both start on that answer`;
+  const inPlace = (checkout: string, run: string) => [
+    `workflow 'fixed' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: ${checkout}`,
+    `workflow 'fixed' runs in place (worktree.enabled: false), so it cannot take the ${run} run's checkout`,
+    "Workflow 'fixed' declares no inputs; a trigger cannot pass event-mapped input 'b'. Declare them under 'inputs:' in the workflow.",
+  ];
+  const noCheckout = `binding.launch.cwd '${gone}' does not exist, so this binding never starts; fix the path or remove the file`;
+  const unknownUser =
+    "the binding names unknown run-as user 'nobody', so this install refuses every new start of it";
+
+  /** What each file starts, on what, and the problems reported for it, by kind in file order. */
+  type Rule = {
+    starts: string;
+    on: Record<string, unknown>;
+    problems?: string[];
+    runAsUserId?: string;
+    cwd?: string;
+  };
+  const rules: Record<'runEnded' | 'runFailed' | 'asksSettled', Record<string, Rule>> = {
+    runEnded: {
+      'ended-1': { starts: 'one', on: planned, problems: [shared('outcome', 'ended-2')] },
+      'ended-2': { starts: 'one', on: planned, problems: [shared('outcome', 'ended-1')] },
+      'ended-3-linked': {
+        starts: 'one',
+        on: { ...planned, linked: { kind: 'part_of', holder: 'from' } },
+      },
+      'ended-4-self': {
+        starts: 'plan',
+        on: planned,
+        problems: [
+          "binding starts 'plan', the workflow whose end fires it: each run that completes with 'planned' starts another on the same item",
+        ],
+      },
+      'ended-5-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', outcome: 'x', inputs, checkout: 'ended-run' },
+        problems: [
+          "workflow 'fixed' declares no returns.outcome",
+          ...inPlace('ended-run', 'ended'),
+          "binding starts 'fixed', the workflow whose end fires it: each run that completes with 'x' starts another on the same item",
+        ],
+      },
+      'ended-6-outcome': {
+        starts: 'two',
+        on: { ...plan, outcome: 'plannned' },
+        problems: ["outcome 'plannned' is not one 'plan' completes with ('planned')"],
+      },
+      'ended-7-gone': { starts: 'one', on: planned, cwd: gone, problems: [noCheckout] },
+    },
+    runFailed: {
+      'failed-1': { starts: 'one', on: plan, problems: [shared('failure', 'failed-2')] },
+      'failed-2': { starts: 'one', on: plan, problems: [shared('failure', 'failed-1')] },
+      'failed-3-valid': { starts: 'two', on: plan },
+      'failed-4-self': {
+        starts: 'plan',
+        on: plan,
+        problems: [
+          "binding starts 'plan', the workflow whose failure fires it: each run that fails starts another on the same item",
+        ],
+      },
+      // Its definitions are not read, so only the user is reported.
+      'failed-5-unread': {
+        starts: 'two',
+        on: { workflowName: 'two' },
+        runAsUserId: 'nobody',
+        problems: [unknownUser],
+      },
+      'failed-6-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', inputs, checkout: 'ended-run' },
+        problems: [
+          "input 'b' reads 'i', which 'fixed' does not declare",
+          ...inPlace('ended-run', 'failed'),
+          "binding starts 'fixed', the workflow whose failure fires it: each run that fails starts another on the same item",
+        ],
+      },
+      'failed-7-missing': {
+        starts: 'three',
+        on: { workflowName: 'missing' },
+        problems: ["workflow 'missing' is not in this project"],
+      },
+    },
+    asksSettled: {
+      'settled-1': {
+        starts: 'one',
+        on: answered,
+        problems: [
+          shared('settlement', 'settled-2-any'),
+          chosen('settled-5-option'),
+          chosen('settled-6-option'),
+        ],
+      },
+      'settled-2-any': {
+        starts: 'one',
+        on: { ...plan, settled: 'any' },
+        problems: [
+          shared('settlement', 'settled-1'),
+          chosen('settled-5-option'),
+          chosen('settled-6-option'),
+        ],
+      },
+      'settled-3-valid': { starts: 'two', on: withdrawn },
+      // Starting the asking workflow again is the intended use.
+      'settled-4-self': { starts: 'plan', on: withdrawn },
+      'settled-5-option': {
+        starts: 'three',
+        on: { ...answered, option: 'go' },
+        problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-6-option')],
+      },
+      // Starts the same stage too: its option is what is reported, not the stage.
+      'settled-6-option': {
+        starts: 'three',
+        on: { ...answered, option: 'go' },
+        problems: [chosen('settled-1'), chosen('settled-2-any'), chosen('settled-5-option')],
+      },
+      'settled-7-invalid': {
+        starts: 'fixed',
+        on: { workflowName: 'fixed', settled: 'withdrawn', inputs, checkout: 'asking-run' },
+        problems: ["workflow 'fixed' declares no returns.asks", ...inPlace('asking-run', 'asking')],
+      },
+      'settled-8-gone': {
+        starts: 'one',
+        on: { ...answered, option: 'go' },
+        cwd: gone,
+        problems: [noCheckout],
+      },
+    },
+  };
+  const expected: Record<string, unknown> = {
+    counts: { runEnded: 7, runFailed: 7, asksSettled: 8 },
+  };
+  for (const [kind, files] of Object.entries(rules)) {
+    const entries: unknown[] = [];
+    expected[kind] = entries;
+    for (const [id, rule] of Object.entries(files)) {
+      const { starts, on, problems = [], runAsUserId = user.id, cwd = project } = rule;
+      const binding = {
+        bindingId: id,
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId,
+        resource: 'stage',
+        overlap: 'queue',
+        launch: { cwd, workflowName: starts, inputs: {}, isolation: { kind: 'default' } },
+      };
+      await writeFile(
+        pathOf(id),
+        JSON.stringify({ version: 1, sourceInstanceId: id, binding, on: { [kind]: on } })
+      );
+      const fix =
+        runAsUserId === user.id
+          ? `archon trigger remove ${id}`
+          : `set runAsUserId to a user this install knows (on the CLI: \`archon trigger whoami\` prints yours) in a copy of ${pathOf(id)} that keeps its name, then archon trigger add <copy>`;
+      entries.push({
+        file: pathOf(id),
+        sourceInstanceId: id,
+        bindingId: id,
+        hostId: 'host',
+        [kind]: on,
+        workflowName: starts,
+        cwd,
+        problems,
+        ...(problems.length > 0 ? { fix } : {}),
+      });
+    }
+  }
+
+  const checked = (await check()) as unknown as Record<string, unknown>;
+
+  expect(checked.exitCode).toBe(1);
+  expect(checked.unread).toEqual([]);
+  // As text, so the order of the keys counts too: of the report, the counts and each entry.
+  const text = (value: unknown): string => JSON.stringify(value, null, 2);
+  const reported = Object.entries(checked).filter(([key]) => key in expected);
+  expect(text(Object.fromEntries(reported))).toBe(text(expected));
 });
 
 /** A source plugin that observes, and describes each of its bindings. */
@@ -1049,14 +1555,10 @@ describe('trigger check on the event files', () => {
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {
   async function scheduleFixture() {
     const base = await fixture();
-    const host = await hostForTest();
-    const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
-    if (!user) throw new Error('No run-as user');
     // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.
     const path = join(base.root, "my $team's bindings", 'timer.json');
     await mkdir(dirname(path));
     const timerConfig = base.config({ a: 1 });
-    timerConfig.binding.runAsUserId = user.id;
     await writeFile(path, JSON.stringify(timerConfig));
     const alias = join(base.root, 'home-link');
     await symlink(base.archonHome, alias, 'junction');
@@ -1069,7 +1571,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       options: { binding?: string; config?: string } = { binding: path }
     ): Promise<Record<string, unknown>> => {
       const { stdout } = await captureStreams(() =>
-        triggerCommand(host, 'schedule', [operation], options, { schedules: base.schedules })
+        triggerCommand(base.host, 'schedule', [operation], options, { schedules: base.schedules })
       );
       return JSON.parse(stdout) as Record<string, unknown>;
     };

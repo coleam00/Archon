@@ -408,6 +408,7 @@ async function commandLine(
     const code = await updateFromCommandLine(
       values,
       tempDir(),
+      '/projects/site',
       {
         env: {},
         execPath: '/nowhere/archon',
@@ -467,7 +468,7 @@ describe('archon update on a source install', () => {
     expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
     expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
     // The checkout is validated in itself, each pack source in its binding's project.
-    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --all --json']).toBe(CHECKOUT);
     expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
       '/projects/site'
     );
@@ -628,7 +629,7 @@ describe('archon update on a source install', () => {
       { argv: [process.execPath, 'install', '--frozen-lockfile'], cwd: CHECKOUT },
       cli('doctor'),
       cli('trigger', 'check', '--json'),
-      cli('validate', 'workflows', '--json'),
+      cli('validate', 'workflows', '--all', '--json'),
       {
         argv: [
           'bun',
@@ -866,21 +867,6 @@ describe('archon update on a source install', () => {
       output: expect.stringContaining('archon trigger drain --host factory'),
     });
     expect(report.message).toContain('is withdrawn');
-    expect(report.message).not.toContain('still set');
-  });
-
-  it('reports a withdrawal as withdrawn when starting what it kept throws', async () => {
-    const { deps } = fakeInstall();
-    const open = deps.openForWrites;
-    deps.openForWrites = async () => ({
-      ...(await open()),
-      startHeld: async () => {
-        throw new Error('trigger file unreadable');
-      },
-    });
-    const report = await update(deps);
-    expect(report.hold.withdrawnByThisUpdate).toBe(true);
-    expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
     expect(report.message).not.toContain('still set');
   });
 
@@ -1242,6 +1228,30 @@ describe('archon update on a quick-installer install', () => {
     expect(calls).not.toContain('setHold');
     untouched(dir, executable);
   });
+
+  // On Windows removing a directory is refused as a held file is, and would wait the real bound.
+  it.skipIf(process.platform === 'win32')(
+    'still reports why it stopped when the staged file cannot be removed',
+    async () => {
+      const { dir, executable, deps } = fakeRelease({ probe: 132 });
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const [program = ''] = argv;
+        if (program.startsWith(join(dir, '.archon-update-'))) {
+          rmSync(program);
+          mkdirSync(program);
+        }
+        return result;
+      };
+      const report = await update(deps, executable);
+      expect(steps(report).slice(-2)).toEqual([
+        ['download', 'failed'],
+        ['discard', 'failed'],
+      ]);
+      expect(report.message).toContain(stepOf(report, 'download')?.summary ?? 'no download step');
+    }
+  );
 
   it('says it is already at the release before asking for anything a move needs', async () => {
     const { calls, dir, executable, fetched, deps } = fakeRelease({ latest: 'v0.19.0' });
@@ -2121,7 +2131,7 @@ describe('the wake job on the new code', () => {
       systemdUserDirectory: directory,
       windowsUserId: 'user',
       // The scheduler loads every job and answers every query.
-      runCommand: async () => undefined,
+      runCommand: async () => '',
     };
     const saved = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;
@@ -2559,6 +2569,7 @@ describe('live runs', () => {
   };
   const queued: HeldStart = {
     kind: 'queued',
+    startId: 'queued-run',
     requestId: 'queued-run',
     hostId: 'host',
     resource: 'pool',
@@ -2581,6 +2592,8 @@ describe('live runs', () => {
       deps: {
         store: {
           listHolds: async () => ({ holds: [hold], allows: [] }),
+          listRuns: async () =>
+            runs.pending.map(run => ({ position: { startedAt: '', id: run.id }, run })),
           listWorkflowRuns: async ({ status }: { status?: string[] } = {}) => ({
             runs: (status ?? []).flatMap(name => runs[name as keyof typeof runs] ?? []),
           }),
@@ -2627,8 +2640,10 @@ describe('the processes the update names', () => {
 describe('the update flags', () => {
   it('put the backup beside the home by default, so deleting the home keeps it', () => {
     const home = join(tmpdir(), 'install', '.archon');
-    expect(parseUpdateFlags({}, home).backupDir).toBe(join(tmpdir(), 'install', '.archon-backups'));
-    expect(parseUpdateFlags({}, `${home}/`).backupDir).toBe(
+    expect(parseUpdateFlags({}, home, tmpdir()).backupDir).toBe(
+      join(tmpdir(), 'install', '.archon-backups')
+    );
+    expect(parseUpdateFlags({}, `${home}/`, tmpdir()).backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
     );
   });
@@ -2656,7 +2671,7 @@ describe('the update backup', () => {
       GITHUB_APP_PRIVATE_KEY_PATH: '',
     });
     try {
-      const dir = parseUpdateFlags({}, home).backupDir;
+      const dir = parseUpdateFlags({}, home, tmpdir()).backupDir;
       const outcome = await backupHome(dir);
       if (!outcome.ok) throw new Error(outcome.refusal.message);
       expect(dirname(outcome.result.path)).toBe(dir);

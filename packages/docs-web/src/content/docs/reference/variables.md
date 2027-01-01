@@ -14,8 +14,8 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 
 | Variable | What it is |
 |---|---|
-| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with |
-| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:` |
+| `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with. Empty when there was none; to [require one](/reference/workflow-language/#require-a-message), declare an input `from: message` |
+| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:`. A name that the workflow's `inputs:` does not declare is refused when it loads, and an input without a value fails the node. [In `bash:`](#in-bash) it reads the environment; [in `script:`](#in-script) it is refused |
 | `$<id>.output` | All of node `<id>`'s output, as text |
 | `$<id>.output.<a>.<b>` | One field of an output that is a JSON object. Fields of objects only, no array index |
 | `$ARTIFACTS_DIR` | This run's own directory for files, outside the repository. It stays until the run's files are cleaned up |
@@ -25,7 +25,6 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$BASE_BRANCH` | The branch the work goes back to |
 | `$DOCS_DIR` | `docs.path` from the config, or `docs/` |
 | `$WORKFLOW_ID` | The run's id |
-| `$CONTEXT`, `$EXTERNAL_CONTEXT`, `$ISSUE_CONTEXT` | The issue or pull request text, when the run came from one. Else empty |
 | `$ADOPTED_RUN_DIR` | The files of the run this one continues with `--adopt`. An error otherwise |
 | `$LOOP_PREV_OUTPUT` | In a `loop:`, the last round's output. Empty in round one |
 | `$LOOP_PREV.<id>.output` | In a `loop_group:`, what body node `<id>` returned last round. Empty in round one, and when that round skipped the node |
@@ -35,8 +34,8 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 Three things to know:
 
 - A text is replaced once. When a message or an output itself contains `$plan.output`, it stays as written.
+- The question of a [wait](/guides/waits/) and its labels fill only `$WORKFLOW_ID`, `$ARTIFACTS_DIR` and `$STATE_DIR` of the run's variables, beside node outputs, `$LOOP_PREV` and `$INPUTS`. Every run has these three and a resume keeps them, so the question does not change while it waits. `archon validate workflows` warns about each other one.
 - There is no `$1` to `$9`. Declare inputs instead.
-- When a run has issue text and the prompt does not name `$CONTEXT`, Archon adds the text at the end of the prompt.
 
 ### `$BASE_BRANCH` fail fast
 
@@ -89,7 +88,9 @@ echo "$check.output.verdict"        # wrong: prints 'ok', with the quotes
 
 `archon validate workflows` warns about the wrong form.
 
-**Free text arrives as environment variables:** `$ARGUMENTS`, `$CONTEXT` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. An input `base-branch` is `$INPUTS_BASE_BRANCH`: upper case, with `_` for `-`. Archon never puts these texts into the script itself, so a message cannot run as code.
+**Free text arrives as environment variables:** `$ARGUMENTS` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. Archon never puts these texts into the script itself, so a message cannot run as code.
+
+**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value. Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. There `$INPUTS.base-branch` is refused and the workflow does not load. `until_bash` follows the same rules.
 
 ## In `script:`
 
@@ -110,9 +111,10 @@ Bind the value with `with:` and read it by name:
 
 `input()` always returns text: a value that is not text arrives as JSON, so parse it. In Python, read `os.environ['INPUTS_LIMIT']`.
 
-- `$ARGUMENTS`, `$CONTEXT` and `$INPUTS.x` are not replaced in a script. Read `process.env.ARGUMENTS`, or `input('x')`.
+- `$INPUTS.x` in a script is refused, in a comment too: the workflow does not load. Read `input('x')`.
+- `$ARGUMENTS` is not replaced in a script. Read `process.env.ARGUMENTS`.
 - A `$node.output` inside an inline script is pasted raw, without quotes. Output with a quote in it breaks the code. Use `with:`.
-- A script in a file is never rewritten, so there only `with:` and the environment work.
+- A script in a file is never rewritten, so there only `with:` and the environment work. `$INPUTS.x` is refused there too.
 
 ## Bind values with `with:`
 
@@ -187,7 +189,7 @@ A last node with `trigger_rule: all_done` runs after a failure too. It reads `$N
       if (node.state === 'failed') console.log(node.node_id, node.error);
 ```
 
-Each entry has `node_id`, `state` (`pending`, `running`, `completed`, `failed` or `skipped`), and the error, the reason for a skip, or the JSON output. A node in a loop has one entry for each round. The run still ends as failed. A dry run has no such file, so give this node a stub there.
+Each entry has `node_id`, `state` (`pending`, `running`, `completed`, `failed` or `skipped`), and the error, the reason for a skip, or the JSON output. The node that reads the file is `running`, also when it failed before a resume. A node in a loop has one entry for each round. The run still ends as failed. A dry run has this file [for the code it executes](/guides/testing-workflows/#dry-run).
 
 ## Large values
 

@@ -1,9 +1,13 @@
 import { changePlugin } from '@archon/core/plugins/change';
 import { brokenReceiptRepair } from '@archon/core/plugins/common';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
@@ -14,6 +18,7 @@ import { claudeDescriptor } from '@archon/providers';
 import { pluginCommand } from './plugin';
 import { stagingName, type PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { parsePluginRef } from '@archon/core/plugins/source';
+import { WrongUse } from '../utils/wrong-use';
 
 // A local stand-in for GitHub: the repository is served over git's dumb HTTP
 // protocol (so `git ls-remote` runs for real), next to the `releases/latest`
@@ -181,12 +186,12 @@ async function run(
 async function snapshot(dir: string): Promise<Record<string, string>> {
   let entries: string[];
   try {
-    entries = await readdir(dir, { recursive: true });
+    entries = await pluginFolderEntries(dir);
   } catch {
     return {};
   }
   const files: Record<string, string> = {};
-  for (const entry of entries.sort()) {
+  for (const entry of entries) {
     try {
       files[entry] = sha256(new Uint8Array(await readFile(join(dir, entry))));
     } catch (error) {
@@ -338,9 +343,8 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
 
   test('refuses malformed plugin ids and extra arguments before touching the network', async () => {
     const env = await environment();
-    for (const args of [['add', ID, 'owner/repo/other'], ['list', ID], ['add']]) {
-      expect((await run(env, args[0], ...args.slice(1))).err).toContain('Usage: archon plugin');
-    }
+    for (const [verb, ...args] of [['add', ID, 'owner/repo/other'], ['list', ID], ['add']])
+      await expect(pluginCommand(verb, args, env)).rejects.toBeInstanceOf(WrongUse);
     for (const target of ['owner', 'owner/../x', 'owner/repo/..', 'owner/repo@', '-x/repo']) {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }
@@ -456,6 +460,7 @@ describe('archon plugin check', () => {
       JSON.stringify({
         schemaVersion: 1,
         kind: 'workflow-pack',
+        owner: 'acme',
         name: 'hello-pack',
         description: 'Says hello',
         entrypoints: { hello: 'hello/hello.yaml' },
@@ -569,34 +574,61 @@ describe('archon plugin list --updates', () => {
   );
 });
 
+const OTHER = 'acme/other';
+
+/** A hand-written forge receipt for `id`, with the executable it names. */
+async function installOther(env: PluginCommandEnvironment, id = OTHER): Promise<void> {
+  const file = receiptPath(env.pluginsDir, id);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      manifest: {
+        schemaVersion: 1,
+        kind: 'forge',
+        name: 'forge-other',
+        description: 'x',
+        executable: 'archon-forge-other',
+      },
+      tag: 'v1.0.0',
+      commit: 'a'.repeat(40),
+      installedAt: new Date().toISOString(),
+      files: [{ path: 'archon-forge-other', sha256: 'b'.repeat(64) }],
+    })
+  );
+  await writeFile(join(env.pluginsDir, 'archon-forge-other'), 'other');
+}
+
+describe('archon plugin with an id in another case', () => {
+  test('a binary plugin is installed beside one whose owner differs only in case', async () => {
+    const env = await environment();
+    await installOther(env, 'Owner/other');
+    const added = await run(env, 'add', `${ID}@v2.0.0`);
+    expect(added.code, added.err).toBe(0);
+    const { out } = await run(env, 'list');
+    expect(out).toContain('Owner/other  forge  v1.0.0');
+    expect(out).toContain(`${ID}  forge  v2.0.0`);
+    expect(out).not.toContain('unreadable');
+  });
+
+  test('a binary plugin whose whole id differs only in case is refused, and nothing is written', async () => {
+    const env = await environment();
+    const installed = ID.replace('owner', 'OWNER');
+    await installOther(env, installed);
+    const before = await snapshot(env.pluginsDir);
+    const added = await run(env, 'add', `${ID}@v2.0.0`);
+    expect(added.code).toBe(1);
+    expect(added.err).toContain(
+      `${ID} and ${installed} differ only in case. Remove one first: archon plugin remove ${installed}`
+    );
+    expect(await snapshot(env.pluginsDir)).toEqual(before);
+  });
+});
+
 describe('archon plugin with an unreadable receipt', () => {
   const BROKEN = 'acme/broken';
-  const OTHER = 'acme/other';
-
-  /** A hand-written forge receipt for OTHER, with the executable it names. */
-  async function installOther(env: PluginCommandEnvironment): Promise<void> {
-    const file = receiptPath(env.pluginsDir, OTHER);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(
-      file,
-      JSON.stringify({
-        schemaVersion: 1,
-        id: OTHER,
-        manifest: {
-          schemaVersion: 1,
-          kind: 'forge',
-          name: 'forge-other',
-          description: 'x',
-          executable: 'archon-forge-other',
-        },
-        tag: 'v1.0.0',
-        commit: 'a'.repeat(40),
-        installedAt: new Date().toISOString(),
-        files: [{ path: 'archon-forge-other', sha256: 'b'.repeat(64) }],
-      })
-    );
-    await writeFile(join(env.pluginsDir, 'archon-forge-other'), 'other');
-  }
 
   test('list reports the broken receipt beside the valid plugins', async () => {
     const env = await environment();
@@ -606,7 +638,7 @@ describe('archon plugin with an unreadable receipt', () => {
     expect(listed.code).toBe(0);
     expect(listed.out.split('\n')).toEqual([
       `${OTHER}  forge  v1.0.0  ${'a'.repeat(12)}  archon any  executable archon-forge-other`,
-      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. Repair it: archon plugin update ${BROKEN}, or archon plugin remove ${BROKEN}`,
+      `${BROKEN}  unreadable  Invalid JSON in plugin receipt ${broken}. To reinstall it from GitHub: archon plugin update ${BROKEN}. If it is a pack from a folder: archon plugin remove ${BROKEN}, then archon plugin add <folder>`,
     ]);
   });
 

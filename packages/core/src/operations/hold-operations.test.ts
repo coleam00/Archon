@@ -27,6 +27,8 @@ function hold(id: string): Hold {
 function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
   return {
     kind: 'trigger',
+    startId: `start-of-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b',
     hostId,

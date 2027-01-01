@@ -16,7 +16,7 @@ describe('dry-run waits', () => {
     });
 
     expect(result.outcome).toBe('paused');
-    expect(createDryRunStubScaffold(workflow)).toEqual({});
+    expect(await createDryRunStubScaffold(workflow)).toEqual({});
     expect(result.trace).toEqual([
       {
         nodeId: 'delay',
@@ -27,6 +27,144 @@ describe('dry-run waits', () => {
     ]);
     expect(result.missingStubs).toEqual([]);
     expect(result.unusedStubs).toEqual([]);
+  });
+
+  test('refuses a stub a real time or event wait cannot return, naming what it would return', async () => {
+    const time = { duration_ms: 60_000 };
+    const until = { until: '2026-01-01T00:00:00Z' };
+    const event = { event: 'checks.done', deadline_ms: 5_000 };
+    const cases: [wait: object, stub: DryRunStubValue, reason: string][] = [
+      [time, { status: 'met', waited_ms: 60_000 }, `'status': Invalid option: expected one of`],
+      [time, { status: 'satisfied' }, 'can give {"status":"satisfied","waited_ms":60000}'],
+      [time, 'done', 'can give {"status":"satisfied","waited_ms":60000}'],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, note: 'x' },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [event, null, 'can give {"status":"expired","waited_ms":5000,"event":"checks.done"}'],
+      [time, { status: 'satisfied', waited_ms: 59_999 }, 'must be at least 60000'],
+      [time, { status: 'satisfied', waited_ms: 1e300 }, 'must be at least 60000'],
+      [time, { status: 'satisfied', waited_ms: 60_000.5 }, '"waited_ms":60000}'],
+      [
+        time,
+        { status: 'expired', waited_ms: 60_000 },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, event: 'checks.done' },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [
+        time,
+        { status: 'satisfied', waited_ms: 60_000, payload: 1 },
+        'it would give {"status":"satisfied","waited_ms":60000}',
+      ],
+      [until, { status: 'expired', waited_ms: 0 }, 'it would give {"status":"satisfied"'],
+      [until, { status: 'satisfied', waited_ms: -1 }, 'waited_ms'],
+      [
+        event,
+        { status: 'satisfied', waited_ms: 10 },
+        'it would give {"status":"satisfied","waited_ms":10,"event":"checks.done"}',
+      ],
+      [
+        event,
+        { status: 'satisfied', waited_ms: 10, event: 'other' },
+        'it would give {"status":"satisfied","waited_ms":10,"event":"checks.done"}',
+      ],
+      [
+        event,
+        { status: 'expired', waited_ms: 4_999, event: 'checks.done' },
+        'must be at least 5000',
+      ],
+      [
+        event,
+        { status: 'expired', waited_ms: 5_000, event: 'checks.done', payload: {} },
+        'it would give {"status":"expired","waited_ms":5000,"event":"checks.done"}',
+      ],
+    ];
+    for (const [wait, stub, reason] of cases) {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({ name: 'refused', nodes: [{ id: 'hold', wait }] }),
+        stubs: { hold: stub },
+      });
+      expect(result.trace).toMatchObject([
+        { nodeId: 'hold', state: 'failed', reason: expect.stringContaining(reason) },
+      ]);
+      expect(result.unusedStubs).toEqual([]);
+    }
+  });
+
+  test('settles an until stub the same whether its timestamp is past or to come', async () => {
+    for (const until of ['1999-01-01T00:00:00Z', '2999-01-01T00:00:00Z']) {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({ name: 'until', nodes: [{ id: 'hold', wait: { until } }] }),
+        stubs: { hold: '{"waited_ms":0,"status":"satisfied"}' },
+      });
+      expect(result.trace).toMatchObject([
+        {
+          state: 'stubbed',
+          reason: 'completed by stub',
+          output: '{"status":"satisfied","waited_ms":0}',
+        },
+      ]);
+    }
+  });
+
+  test('a stubbed wait fails on what the real wait refuses to render', async () => {
+    const run = async (wait: object) =>
+      (
+        await dryRunWorkflow({
+          workflow: makeTestWorkflow({
+            name: 'render',
+            nodes: [
+              { id: 'plan', prompt: 'plan' },
+              { id: 'hold', depends_on: ['plan'], wait },
+            ],
+          }),
+          stubs: { plan: ' ', hold: { status: 'satisfied', waited_ms: 0 } },
+        })
+      ).trace.at(-1);
+    expect(await run({ until: '$plan.output' })).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining("invalid 'until' timestamp after substitution"),
+    });
+    expect(await run({ event: '$plan.output', deadline_ms: 5 })).toMatchObject({
+      state: 'failed',
+      reason: "Wait node 'hold' resolved 'event' to an empty string",
+    });
+  });
+
+  test('a wait ending a loop body takes one stub per iteration', async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'poll',
+        nodes: [
+          {
+            id: 'poll',
+            loop_group: {
+              max_iterations: 3,
+              until_bash: '[ $hold.output.status = satisfied ]',
+              nodes: [{ id: 'hold', wait: { event: 'checks.done', deadline_ms: 5 } }],
+            },
+          },
+        ],
+      }),
+      execCode: true,
+      iterationStubs: {
+        hold: [
+          { status: 'expired', waited_ms: 5, event: 'checks.done' },
+          { status: 'satisfied', waited_ms: 1, event: 'checks.done' },
+        ],
+      },
+    });
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'hold').map(entry => entry.output)
+    ).toEqual([
+      '{"status":"expired","waited_ms":5,"event":"checks.done"}',
+      '{"status":"satisfied","waited_ms":1,"event":"checks.done"}',
+    ]);
   });
 
   test('resolves an attention wait message before pausing', async () => {
@@ -272,6 +410,16 @@ describe('dry-run waits', () => {
     expect(await preview({ wait: { attention: 'Look at $ARGUMENTS' } })).toBe('Look at $ARGUMENTS');
   });
 
+  test("a question previews the run's id where a real run fills it", async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'question-variables',
+        nodes: [{ id: 'ask', wait: { attention: 'See run $WORKFLOW_ID' } }],
+      }),
+    });
+    expect(result.trace.at(-1)?.resolvedText).toBe('See run dry-run');
+  });
+
   test('a stub answers an attention wait and routes on its decision', async () => {
     const workflow = makeTestWorkflow({
       name: 'attention-answer',
@@ -312,6 +460,39 @@ describe('dry-run waits', () => {
 
     const invalid = await run({ decision: 'maybe', text: '' });
     expect(invalid.outcome).toBe('failed');
+  });
+
+  test("a stub takes the 'expired' route only of a question with a deadline, and without text", async () => {
+    const outcome = async (wait: Record<string, unknown>, text = '') => {
+      const { outcome, trace } = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'attention-deadline',
+          nodes: [
+            { id: 'ask', wait: { attention: 'Ship it?', ...wait } },
+            {
+              id: 'remind',
+              bash: 'echo reminded',
+              depends_on: ['ask'],
+              when: "$ask.output.decision == 'expired'",
+            },
+          ],
+        }),
+        stubs: { ask: { decision: 'expired', text }, remind: 'reminded' },
+      });
+      return { outcome, reason: trace[0]?.reason, remind: trace[1]?.state };
+    };
+    const select = { form: 'select', options: [{ id: 'ship' }] };
+    for (const form of [{ form: 'approval' }, select]) {
+      expect(await outcome({ ...form, deadline_ms: 1000 })).toMatchObject({
+        outcome: 'completed',
+        remind: 'stubbed',
+      });
+      expect(await outcome({ ...form, deadline_ms: 1000 }, 'too late')).toMatchObject({
+        outcome: 'failed',
+        reason: expect.stringContaining('the engine records that answer without any'),
+      });
+      expect((await outcome(form)).outcome).toBe('failed');
+    }
   });
 
   test('a stub answer chooses only the options its wait declares', async () => {

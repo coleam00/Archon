@@ -132,7 +132,7 @@ async function validateFileScripts(
     workflow,
     targets,
     target => sources.get(target),
-    context.configuredEnvNames
+    context
   );
   if (validation.errors.length > 0) {
     return {

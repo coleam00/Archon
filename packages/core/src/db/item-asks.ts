@@ -138,9 +138,9 @@ function readAskOrThrow(row: AskRow): StoredItemAsk {
 /**
  * Open the asks a completed run left, inside the transaction that completes it, after
  * closing as `replaced` the asks still open from the same workflow on the same item.
- * Called only when that transaction won the run's change to `completed`. Completions of
- * one workflow on one item serialize, so an item has at most one open set per workflow:
- * the last committed.
+ * Called only when that transaction won the run's change to `completed`, and holds the item's
+ * turn (`takeItemTurn`): the later of two completions then sees the earlier set committed and
+ * closes it, so an item has at most one open set per workflow, the last committed.
  */
 export async function openItemAsksForCompletedRun(
   query: TransactionQuery,
@@ -158,14 +158,6 @@ export async function openItemAsksForCompletedRun(
       throw new Error(`Run '${runId}' left asks but has no item; an ask belongs to an item`);
     return;
   }
-  // Completions of one workflow on one item serialize here, so the later one's replace
-  // sees the earlier set committed and closes it. Under PostgreSQL READ COMMITTED, two
-  // overlapping completions would each miss the other's uncommitted insert and both sets
-  // would stay open. SQLite has one writer, taken by the run's status update.
-  if (getDatabaseType() === 'postgresql')
-    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      JSON.stringify(['item-asks', run.item_id, run.workflow_name]),
-    ]);
   const now = new Date().toISOString();
   await query(
     `UPDATE remote_agent_item_asks
@@ -191,10 +183,16 @@ function readAsks(rows: readonly AskRow[]): AttentionRead<StoredItemAsk>[] {
   });
 }
 
-export async function listOpenItemAsks(): Promise<AttentionRead<StoredItemAsk>[]> {
+/** The read behind `listOpenItemAsks`, named so a test can explain it. */
+export const openItemAsksSql = (
+  itemId?: string
+): string => `SELECT * FROM remote_agent_item_asks WHERE closed_as IS NULL${itemId === undefined ? '' : ' AND item_id = $1'}
+     ORDER BY created_at, run_id, position`;
+
+export async function listOpenItemAsks(itemId?: string): Promise<AttentionRead<StoredItemAsk>[]> {
   const result = await pool.query<AskRow>(
-    `SELECT * FROM remote_agent_item_asks WHERE closed_as IS NULL
-     ORDER BY created_at, run_id, position`
+    openItemAsksSql(itemId),
+    itemId === undefined ? [] : [itemId]
   );
   return readAsks(result.rows);
 }

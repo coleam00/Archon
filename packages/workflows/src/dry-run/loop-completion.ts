@@ -1,5 +1,7 @@
-import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
-import type { LoopNode } from '../schemas';
+import { exhaustionVerdict, loopCompletedNotice } from '../dag/loop-completion';
+import type { LoopGroupNode, LoopNode } from '../schemas';
+import type { LoopCompletionChannel } from '../schemas/loop';
+import type { LoopCheck } from './schemas';
 
 /** The completion channels a simulated loop may declare. */
 export type LoopChannels = Pick<LoopNode['loop'], LoopCompletionChannel>;
@@ -9,41 +11,27 @@ export type SimulatedCompletion =
   | { kind: 'field' }
   | { kind: 'assumed' }
   | { kind: 'bash' }
-  | { kind: 'incomplete' };
+  | { kind: 'incomplete'; check?: LoopCheck };
 
-export function loopIterationCompletes(
-  control: LoopChannels,
-  hydrated: { output: string; structuredOutput?: unknown },
-  bash: 'assumed' | 'incomplete' = 'assumed'
-): SimulatedCompletion {
-  let fieldComplete = false;
-  let assumed = false;
-  for (const { field } of LOOP_COMPLETION_CHANNELS) {
-    switch (field) {
-      case 'until_field': {
-        const payload = hydrated.structuredOutput;
-        fieldComplete =
-          control.until_field !== undefined &&
-          payload !== null &&
-          typeof payload === 'object' &&
-          (payload as Record<string, unknown>)[control.until_field] === true;
-        break;
-      }
-      case 'until_bash':
-        assumed = control.until_bash !== undefined && bash === 'assumed';
-        break;
-      default: {
-        const unhandled: never = field;
-        return unhandled;
-      }
-    }
-  }
-  if (fieldComplete) return { kind: 'field' };
-  if (assumed) return { kind: 'assumed' };
-  return { kind: 'incomplete' };
+/**
+ * How a loop that ran out of rounds ends, decided and worded by the run, and how its last
+ * executed check exited.
+ */
+export function exhaustedLoop(
+  node: LoopNode | LoopGroupNode,
+  lastCheck: LoopCheck | undefined
+): { completes: boolean; reason: string } {
+  const { max_iterations: limit } = node.kind === 'loop' ? node.loop : node.loop_group;
+  const verdict = exhaustionVerdict(node, { startIteration: 1, iterationLimit: limit });
+  const completes = verdict.kind === 'complete';
+  const said = completes
+    ? loopCompletedNotice(node, verdict.iterations, verdict.exhaustedAt)
+    : verdict.message;
+  const exit = lastCheck && ` (until_bash last exited ${String(lastCheck.exitCode)})`;
+  return { completes, reason: `${said}${exit ?? ''}` };
 }
 
-/** Trace reason for a simulated loop completion — see {@link loopIterationCompletes}. */
+/** Trace reason for a round that finished its loop. */
 export function completionReason(
   completion: SimulatedCompletion,
   control: LoopChannels,

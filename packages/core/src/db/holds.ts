@@ -37,6 +37,7 @@ import {
   type UnmetHoldCause,
 } from '@archon/workflows/schemas/hold';
 import type { ConditionInput, HoldWithdrawal } from '@archon/workflows/resource-start-store';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import { getDatabase } from './connection';
@@ -487,8 +488,8 @@ export async function setRunHold(runId: string, reason: string): Promise<Hold> {
     await lockAdmission(query);
     await query(
       `INSERT INTO remote_agent_run_holds (run_id, set_id, set_by, reason)
-         VALUES ($1, $2, 'engine', $3) ON CONFLICT (run_id) DO NOTHING`,
-      [runId, crypto.randomUUID(), reason]
+         VALUES ($1, $2, $3, $4) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, crypto.randomUUID(), ENGINE_RECORD_SURFACE, reason]
     );
     const hold = await readOwnHold(
       query,
@@ -674,10 +675,15 @@ export function listHolds(): Promise<Holds> {
 }
 
 /** See `IResourceStartStore.listUnmetHolds`. */
-export function listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]> {
+export function listUnmetHolds(itemId?: string): Promise<{ hold: Hold; cause: UnmetHoldCause }[]> {
   return readHoldsNow(async query => {
     const stored = await readStoredHolds(query);
-    const judged = await conditionJudge(query, stored, holdItemChains(query))(stored.holds);
+    // The judge keeps every stored hold: a condition can wait on another item's.
+    const asked =
+      itemId === undefined
+        ? stored.holds
+        : stored.holds.filter(({ target }) => target.scope === 'item' && target.item.id === itemId);
+    const judged = await conditionJudge(query, stored, holdItemChains(query))(asked);
     return judged.flatMap(({ hold, cause }) => (cause === null ? [] : [{ hold, cause }]));
   });
 }

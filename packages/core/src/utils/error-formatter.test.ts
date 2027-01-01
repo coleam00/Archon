@@ -23,8 +23,8 @@ function withEnv(key: string, value: string, run: () => void): void {
 
 test.each(ORDINARY_ERRORS)('both formatters show an ordinary error as written: %s', message => {
   expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ ${message}`);
-  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toBe(
-    `⚠️ AI error: ${message}. Try /reset if issue persists.`
+  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toStartWith(
+    `⚠️ AI error: ${message}. `
   );
 });
 
@@ -46,9 +46,8 @@ describe('classifyAndFormatError', () => {
   });
 
   describe('terminal status write failures', () => {
-    // #2910: this is the terminus for the orchestrator's /invoke-workflow and
-    // /workflow run dispatch paths — neither has a closer catch, so handleMessage's
-    // catch formats the error here. The retained run needs status recovery guidance.
+    // #2910: nothing closer catches the error of a run handled during a message, so
+    // handleMessage's catch formats it here. The retained run needs status recovery guidance.
     test('names the unrecorded status instead of the generic fallback', () => {
       const result = classifyAndFormatError(
         new TerminalStatusWriteError(new Error('SQLITE_BUSY: database is locked'))
@@ -60,10 +59,10 @@ describe('classifyAndFormatError', () => {
 
     test('spells the status command for the surface', () => {
       const result = classifyAndFormatError(new TerminalStatusWriteError(new Error('gone')), {
-        formatWorkflowCommand: command => `/archon-workflow ${command}`,
+        formatWorkflowCommand: command => `/runs ${command}`,
       });
-      expect(result).toContain('`/archon-workflow status`');
-      expect(result.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+      expect(result).toContain('`/runs status`');
+      expect(result.replaceAll('/runs ', '')).not.toContain('/workflow ');
     });
   });
 });
@@ -100,7 +99,10 @@ describe('formatProviderFailure', () => {
     ['rate_limited', 'The AI provider is rate limiting requests.'],
     ['overloaded', 'The AI provider is at capacity'],
     ['transient', 'The AI provider failed temporarily: Invalid API key. Try again.'],
-    ['unknown', 'AI error: Invalid API key. Try /reset if issue persists.'],
+    [
+      'unknown',
+      "AI error: Invalid API key. Archon cannot tell whether trying again will help. /reset helps only if the agent session itself is the problem, such as a full context window. It ends this conversation's paused and failed runs and removes their worktrees, with uncommitted files.",
+    ],
   ] as const)('%s failures get their own advice', (failureClass, expected) => {
     expect(
       formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' }, [])

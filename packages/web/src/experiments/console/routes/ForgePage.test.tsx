@@ -21,6 +21,8 @@ const PROJECT: Project = {
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks: [],
+  duplicateOf: null,
+  problem: null,
 };
 const WEB = 'https://forge.example/acme/archon';
 
@@ -112,7 +114,7 @@ describe('the forge tab', () => {
     expect(github).toContain('>247<');
     expect(github).toContain('waiting on GitHub');
     expect(github).toContain('· github 1');
-    // The header's bright border; borders.browser.test.tsx proves the class draws that colour.
+    // The header's bright border; tokens.test.ts checks the colour that class carries.
     const header = /class="([^"]*bg-\[image:var\(--brand-gradient-soft\)\][^"]*)"/.exec(github);
     expect(header?.[1].split(' ')).toContain('border-border-bright');
 

@@ -21,7 +21,11 @@ import {
 import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { clearRegistry, maintainedDescriptors, registerProvider } from '@archon/providers';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
@@ -30,6 +34,7 @@ const { providerCommand } = await import('./provider');
 const { pluginCommand } = await import('./plugin');
 const { installBinaryPlugin } = await import('@archon/core/plugins/binary');
 const { replacePlugin } = await import('@archon/core/plugins/install');
+const { withPluginMutationLock } = await import('@archon/core/plugins/mutation-lock');
 const { parsePluginRef } = await import('@archon/core/plugins/source');
 const { processProviderRegistration } = await import('@archon/core/providers/process-registration');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
@@ -106,7 +111,7 @@ async function environment(
   return env;
 }
 async function snapshot(env: PluginCommandEnvironment) {
-  const files = (await fs.readdir(env.pluginsDir, { recursive: true })).sort();
+  const files = await pluginFolderEntries(env.pluginsDir);
   const result: Record<string, string> = {};
   for (const file of files) {
     const path = join(env.pluginsDir, file);
@@ -138,9 +143,9 @@ async function assertUpgraded(env: PluginCommandEnvironment, provider: Maintaine
   expect(receipt.files[0].sha256).toBe(
     createHash('sha256').update(artifactFor(provider)).digest('hex')
   );
-  expect(
-    (await fs.readdir(env.pluginsDir, { recursive: true })).some(path => path.includes('.partial'))
-  ).toBe(false);
+  expect((await fs.readdir(env.pluginsDir)).filter(path => path.startsWith('.'))).toEqual([
+    '.mutation-lock.db',
+  ]);
 }
 
 beforeAll(async () => {
@@ -553,28 +558,30 @@ test.skipIf(windows)(
     await fs.mkdir(env.pluginsDir, { recursive: true });
     registerProvider(processProviderRegistration(descriptor, ['/loaded/acme']));
     try {
-      await installBinaryPlugin(
-        parsePluginRef('acme/provider'),
-        { kind: 'provider', manifest: manifest('acme'), tag: 'v2.0.0', commit: 'd'.repeat(40) },
-        [],
-        [],
-        undefined,
-        env,
-        async () => [
-          {
-            path: 'archon-provider-acme',
-            bytes,
-            sha256: createHash('sha256').update(bytes).digest('hex'),
-            label: 'acme',
-            digestSource: 'checksums.txt',
-          },
-        ]
+      await withPluginMutationLock(env.pluginsDir, () =>
+        installBinaryPlugin(
+          parsePluginRef('acme/provider'),
+          { kind: 'provider', manifest: manifest('acme'), tag: 'v2.0.0', commit: 'd'.repeat(40) },
+          [],
+          [],
+          undefined,
+          env,
+          async () => [
+            {
+              path: 'archon-provider-acme',
+              bytes,
+              sha256: createHash('sha256').update(bytes).digest('hex'),
+              label: 'acme',
+              digestSource: 'checksums.txt',
+            },
+          ]
+        )
       );
     } finally {
       clearRegistry();
     }
     const { receipts } = await scanReceipts(env.pluginsDir);
-    expect(receipts.map(({ id, tag }) => [id, tag])).toEqual([['acme/provider', 'v2.0.0']]);
+    expect(receipts).toMatchObject([{ id: 'acme/provider', tag: 'v2.0.0' }]);
   }
 );
 

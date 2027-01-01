@@ -4,7 +4,11 @@
  * (`./operator-operations`).
  */
 import type { itemConfigOperationEntries } from '@archon/core/operations/item-config-operations';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import {
+  inspectStartCommand,
+  startSubject,
+  withdrawCommand,
+} from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
 import { itemRunLine } from './run-operation-text';
 import { runConfigText } from './workflow-item-text';
@@ -19,9 +23,9 @@ type ItemConfigEntries = typeof itemConfigOperationEntries;
 function queuedOnNewConfig(key: string): string {
   return [
     '  To run a queued stage on the new config instead, read its workflow and inputs with',
-    '  `archon trigger inspect <request-id>` (`launch.run.workflow_name`, `launch.run.metadata.inputs`),',
-    `  withdraw it with \`${withdrawCommand('<request-id>')}\`, and start it by hand:`,
-    `  \`archon workflow run --workflow <workflow> --project <id|name> --item ${key} --input <name>=<value>...\`.`,
+    '  `archon start inspect <start-id>` (`workflow`, `binding.intent.launch.inputs`),',
+    `  withdraw it with \`${withdrawCommand({ startId: '<start-id>' })}\`, and start it by hand:`,
+    `  \`archon workflow run --workflow <workflow> --project <id|name|key> --item ${key} --input <name>=<value>...\`.`,
     "  Nothing starts a withdrawn start again by itself. A stage that runs on another run's checkout",
     "  starts again only with `--adopt <run-id>`, which runs on that run's models, not the new config.",
   ].join('\n');
@@ -48,7 +52,7 @@ export const ITEM_CONFIG_OPERATION_TEXT: {
         if (keeps.queued.length > 0) lines.push(queuedOnNewConfig(item.key));
         for (const start of keeps.preparing)
           lines.push(
-            `  Start ${start.receiptId} (${start.workflow ?? 'unreadable binding'}) was being prepared and may run on the config from before; \`archon trigger inspect ${start.receiptId}\` shows it.`
+            `  ${startSubject(start)} (${start.workflow ?? 'unreadable binding'}) was being prepared and may run on the config from before; \`${inspectStartCommand(start)}\` shows it.`
           );
       }
       for (const { key } of unread)

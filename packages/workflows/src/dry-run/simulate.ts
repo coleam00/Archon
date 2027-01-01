@@ -6,25 +6,17 @@ import {
   skipReasonForCause,
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
-import { observeCheckout } from '../checkout-observation';
-import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
-import type { NodeExecutionMetadata } from '../schemas/node-execution';
+import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
 import {
-  canSuspend,
-  isAgentNode,
-  isExecNode,
-  isLoopNode,
-  type DagNode,
-  type GraphPlan,
-  type NodeOutput,
-} from '../schemas';
-import {
+  DRY_RUN_ID,
   firstOperationalFailure,
-  hasAuthoredStub,
   recordFailed,
   recordSkipped,
+  recordsStructuredOutput,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
+import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
 import { simulateLoop } from './nodes/loop';
@@ -68,7 +60,7 @@ function isReached(
       return false;
     }
     if (node.when) {
-      // `ctx.inputs` mirrors the executor's `resolveRunInputs` (#2610): a `when:`
+      // `ctx.inputs` mirrors the executor's `RunDerived.inputs` (#2610): a `when:`
       // referencing `$INPUTS.<name>` branches on the same effective map a real run reads.
       const condition = evaluateCondition(node.when, outputs, ctx.inputs, {
         loopPrevOutputs: ctx.loopPrevOutputs,
@@ -107,8 +99,8 @@ function simulateNodeKind(
   node: DagNode,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number,
-  execution?: NodeExecutionMetadata
+  iteration: number | undefined,
+  execution: SimulatedExecution
 ): Promise<void> | void {
   switch (node.kind) {
     case 'loop':
@@ -132,8 +124,8 @@ async function simulateNode(
   node: DagNode,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number,
-  execution?: NodeExecutionMetadata
+  iteration: number | undefined,
+  execution: SimulatedExecution
 ): Promise<void> {
   if (!isReached(node, outputs, ctx, iteration)) return;
   if (node.kind === 'wait') {
@@ -169,7 +161,7 @@ async function simulateNode(
           invocationId,
           repoPath: ctx.execWorkspace,
           execContext: { kind: 'host' },
-          logContext: { workflowRunId: 'dry-run', nodeId: node.id, invocationId },
+          logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
         });
     }
   } catch (error) {
@@ -180,7 +172,7 @@ async function simulateNode(
       (error as Error).message,
       undefined,
       iteration,
-      error instanceof DryRunProbeOperationalError ? 'operational' : undefined
+      error instanceof DryRunProbeOperationalError ? { kind: 'operational' } : {}
     );
   }
 }
@@ -236,7 +228,7 @@ async function simulateLayerNode(
   ctx: DryRunContext,
   iteration?: number
 ): Promise<void> {
-  const execution = await simulatedExecution(node, ctx);
+  const execution: SimulatedExecution = { record: await simulatedExecution(node, ctx) };
   await simulateNode(node, outputs, ctx, iteration, execution);
   let result = outputs.get(node.id);
   try {
@@ -245,11 +237,13 @@ async function simulateLayerNode(
     recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
     result = outputs.get(node.id);
   }
-  if (ctx.execCode && result !== undefined && !ctx.generatedOutputs.has(result))
-    recordNodeOutcome(node, result, ctx);
+  if (ctx.execCode && result !== undefined) {
+    if (ctx.generatedOutputs.has(result)) ctx.unlistedNodes.add(simulatedNodePath(node.id, ctx));
+    else recordNodeOutcome(node, result, ctx);
+  }
   if (result?.state === 'failed') ctx.interactionAdmission?.failed(node.id);
-  if (execution !== undefined && result !== undefined && result.state !== 'skipped') {
-    const observed = { ...result, execution };
+  if (execution.record !== undefined && result !== undefined && result.state !== 'skipped') {
+    const observed = { ...result, execution: execution.record };
     if (ctx.generatedOutputs.has(result)) ctx.generatedOutputs.add(observed);
     outputs.set(node.id, observed);
   }
@@ -271,52 +265,24 @@ async function publishTypedOutput(
   };
   if (ctx.execCode && !ctx.generatedOutputs.has(result)) {
     const { source: _source, text, ...artifact } = recorded;
-    await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: 'dry-run' }, text);
+    await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: DRY_RUN_ID }, text);
   }
   ctx.typedOutputs.push({ recorded, output: result });
 }
 
 function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext): void {
   ctx.nodeOutcomes.push({
-    node_id: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+    node_id: simulatedNodePath(node.id, ctx),
     state: result.state,
     ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
     ...(result.state === 'failed' ? { error: result.error } : {}),
-    ...(result.state === 'skipped' ? { cause: result.cause } : {}),
+    ...(result.state === 'skipped'
+      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
+      : {}),
     ...(result.state === 'completed' &&
-    node.output_format !== undefined &&
+    recordsStructuredOutput(node) &&
     'structuredOutput' in result
       ? { output: result.structuredOutput }
       : {}),
   });
-}
-
-/**
- * The execution record a real run would give this node, when anything in the simulation
- * reads it: a node another binds with `$<node>.execution.checkoutStart`, or an exec node
- * that actually executes and receives `ARCHON_NODE_EXECUTION`. The checkout it observes
- * is the one executed code runs in. Stubbed nodes change nothing, so their start is the
- * checkout as the simulation reaches them.
- */
-async function simulatedExecution(
-  node: DagNode,
-  ctx: DryRunContext
-): Promise<NodeExecutionMetadata | undefined> {
-  const executes = isExecNode(node) && ctx.execCode && !hasAuthoredStub(node, ctx);
-  if (!executes && !ctx.checkoutProducers.has(node.id)) return undefined;
-  if (!isExecNode(node) && !isAgentNode(node) && !isLoopNode(node)) return undefined;
-  const checkoutStart = await observeCheckout(
-    ctx.execWorkspace,
-    { kind: 'host' },
-    { runId: 'dry-run', artifactsDir: ctx.artifactsDir }
-  );
-  return executionMetadata(
-    startNodeExecution({
-      runId: 'dry-run',
-      path: node.id,
-      node,
-      invocation: { ...newNodeInvocation(), checkoutStart },
-      checkoutStart,
-    })
-  );
 }

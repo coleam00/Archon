@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.json",
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"],
-  "references": [{ "path": "../paths" }]
+  "references": [{ "path": "../paths" }, { "path": "../provider-contract" }]
 }

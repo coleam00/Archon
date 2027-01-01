@@ -153,8 +153,7 @@ export async function writeNodeArtifact(
 }
 
 export type NodeArtifactReadScope =
-  | { readonly scope: 'current-run'; readonly runId: string }
-  | { readonly scope: 'resolved-scope' };
+  { readonly scope: 'current-run'; readonly runId: string } | { readonly scope: 'resolved-scope' };
 
 /**
  * Read all typed-artifact metadata entries from an artifacts dir by globbing

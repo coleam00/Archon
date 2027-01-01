@@ -72,7 +72,7 @@ export interface RunAiConfigurationOptions {
   codebaseId?: string;
   userId?: string;
   continuationRun?: WorkflowRun;
-  aiConfigurationRun?: WorkflowRun;
+  aiConfigurationRun?: Pick<WorkflowRun, 'metadata'>;
   inheritAiConfiguration?: boolean;
   runConfig?: WorkflowRunConfigInput;
   modelOverrideLayer?:

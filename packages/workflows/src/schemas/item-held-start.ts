@@ -4,12 +4,13 @@
  */
 import { z } from 'zod';
 import type { HeldStart, PreparingStart } from '../resource-start-store';
+import { startIdSchema } from './start-id';
 import type { WorkflowItem } from './workflow-run';
 
 /** A held `trigger` start on one item, as the item read lists it. */
 export type HeldItemStart = Pick<
   Extract<HeldStart, { kind: 'trigger' }>,
-  'receiptId' | 'bindingId' | 'hostId' | 'workflow' | 'receivedAt'
+  'startId' | 'receiptId' | 'bindingId' | 'hostId' | 'workflow' | 'receivedAt'
 >;
 
 /**
@@ -30,6 +31,7 @@ export type ItemNamingHeldStart = HeldItemStart & { itemKey: string } & (
  * binding's `overlap`. `workflow` is null when the stored binding does not read.
  */
 export const itemHeldStartSchema = z.object({
+  startId: startIdSchema,
   receiptId: z.string(),
   bindingId: z.string(),
   hostId: z.string().nullable(),
@@ -39,7 +41,7 @@ export const itemHeldStartSchema = z.object({
 export type ItemHeldStart = z.infer<typeof itemHeldStartSchema>;
 
 /**
- * A start on the item withdrawn before it ran (`archon trigger withdraw`): before it was
+ * A start on the item withdrawn before it ran (`archon start withdraw`): before it was
  * prepared, or from its queue. `workflow` is null when its stored launch does not read.
  */
 export const itemWithdrawnStartSchema = itemHeldStartSchema.omit({ hostId: true });
@@ -54,6 +56,7 @@ export type WithdrawnItemStart = z.infer<typeof itemWithdrawnStartSchema>;
 export const heldStartUnplacedSchema = z.object({
   type: z.literal('degraded'),
   reason: z.literal('held_start_unplaced'),
+  startId: startIdSchema,
   receiptId: z.string(),
   workflow: z.string().nullable(),
   message: z.string(),
@@ -70,6 +73,7 @@ export function unplacedHeldStarts(
           {
             type: 'degraded' as const,
             reason: 'held_start_unplaced' as const,
+            startId: start.startId,
             receiptId: start.receiptId,
             workflow: start.workflow,
             message: start.unplaced,
@@ -82,11 +86,12 @@ export function unplacedHeldStarts(
 /**
  * A start on the item from a trigger's binding that a process is preparing (`preparing`),
  * owned by `ownerId` since `claimedAt`. Nothing else prepares it until that process finishes.
- * If that process stopped, `archon trigger recover-preparation --receipt <receiptId> --binding
- * <bindingId> --owner <ownerId> --yes` returns it to pending; attention lists it as `preparation_lost`
+ * If that process stopped, `archon start recover-preparation --start <startId> --owner <ownerId>
+ * --yes` returns it to pending; attention lists it as `preparation_lost`
  * only when this process can prove the preparer gone.
  */
 export const itemPreparingStartSchema = z.object({
+  startId: startIdSchema,
   receiptId: z.string(),
   bindingId: z.string(),
   hostId: z.string().nullable(),
@@ -103,7 +108,8 @@ export function heldStartsOn(
 ): ItemHeldStart[] {
   return held
     .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
-    .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
+    .map(({ startId, receiptId, bindingId, hostId, workflow, receivedAt }) => ({
+      startId,
       receiptId,
       bindingId,
       hostId,
@@ -119,7 +125,8 @@ export function preparingStartsOn(
 ): ItemPreparingStart[] {
   return preparing
     .filter(start => start.item?.id === item.id)
-    .map(({ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
+    .map(({ startId, receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
+      startId,
       receiptId,
       bindingId,
       hostId,

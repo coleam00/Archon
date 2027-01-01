@@ -169,8 +169,8 @@ describe('run job escape', () => {
         }
         for (const argv of [
           [...program, 'trigger', 'fire', 'request-id', '--host', 'host-id'],
-          [...program, 'trigger', 'execute', 'request-id'],
-          [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id', '--extra'],
+          [...program, 'start', 'execute', 'request-id'],
+          [...program, 'start', 'execute', 'request-id', '--host', 'host-id', '--extra'],
           [...program, 'trigger', 'fire', '--host', 'host-id'],
           [...program, 'trigger', 'drain', '--host', 'host-id', '--extra'],
           [...program, 'trigger', 'drain', '--host', '-x'],
@@ -185,7 +185,7 @@ describe('run job escape', () => {
         }
         await expect(
           relayOutsideRunJob(pipe, {
-            argv: [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id'],
+            argv: [...program, 'start', 'execute', 'request-id', '--host', 'host-id'],
             cwd: process.cwd(),
             env: {},
           })

@@ -1,7 +1,9 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
-import { wf, mapOf, nodeById, inlinePrompt } from './include-expander.fixtures';
+import { wf, mapOf, nodeById, inlinePrompt, loopGroupNodes } from './include-expander.fixtures';
 import { itemAsksJsonSchema } from './schemas/item-ask';
+import { readEngineAsks } from './compiled-command';
+import { expandComposeInstance } from './dag/nodes/compose-fan-out/compose-fan-out-expansion';
 
 describe('expandWorkflowIncludes — returns drives primarySink (#2470)', () => {
   test('$blk.output resolves to the declared returns node (a non-sink); depends_on still waits on the sink', () => {
@@ -230,7 +232,67 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
     expect(errors).toHaveLength(0);
     const asksOf = (w: string, id: string) =>
       nodeById(workflows.get(w)!, id)?.output_format?.properties as Record<string, unknown>;
-    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema(options));
+    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema({ options }));
     expect(asksOf('check', 'verdict').asks).toEqual(itemAsksJsonSchema());
+    // The output check holds the node to the same workflow's declaration as its schema.
+    expect(readEngineAsks(nodeById(workflows.get('stage')!, 'chk__verdict')!)).toMatchObject({
+      asks: { options },
+    });
+  });
+
+  test('a returns node keeps its ask record through two includes, and in a fan-out instance', () => {
+    const block = wf(
+      'block',
+      [{ id: 'decide', prompt: 'decide', output_format: { type: 'object', properties: {} } }],
+      { returns: 'decide', result: { asks: 'open' } }
+    );
+    const middle = wf('middle', [{ id: 'inner', include: 'block' }]);
+    const top = wf('top', [
+      { id: 'outer', include: 'middle' },
+      { id: 'batch', include: 'block', fan_out: { items: '["x"]', as: 'item' } },
+    ]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(block, middle, top));
+    expect(errors).toHaveLength(0);
+    expect(readEngineAsks(nodeById(workflows.get('top')!, 'outer__inner__decide')!)).toHaveProperty(
+      'open'
+    );
+
+    const batch = nodeById(workflows.get('top')!, 'batch');
+    if (batch?.kind !== 'compose_fan_out') throw new Error('Expected the composed fan-out');
+    const instance = expandComposeInstance(
+      batch,
+      'x',
+      {},
+      workflows.get('block')!,
+      new Map(),
+      undefined
+    );
+    if ('error' in instance) throw new Error(instance.error);
+    expect(readEngineAsks(instance.nodes[0]!)).toHaveProperty('open');
+  });
+
+  test('an asks: true node in a loop body keeps its record when the loop is included', () => {
+    const loop = wf('loop', [
+      {
+        id: 'rounds',
+        loop_group: {
+          until_bash: 'true',
+          max_iterations: 1,
+          nodes: [
+            {
+              id: 'judge',
+              prompt: 'judge',
+              asks: true,
+              output_format: { type: 'object', properties: {} },
+            },
+          ],
+        },
+      },
+    ]);
+    const parent = wf('parent', [{ id: 'blk', include: 'loop' }]);
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(loop, parent));
+    expect(errors).toHaveLength(0);
+    const [judge] = loopGroupNodes(nodeById(workflows.get('parent')!, 'blk__rounds')) ?? [];
+    expect(readEngineAsks(judge!)).toEqual({ asks: {} });
   });
 });

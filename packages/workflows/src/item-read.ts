@@ -13,7 +13,6 @@ import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemSchema,
   isHeldByRun,
-  listAttentionQueue,
   type AttentionQueueSource,
 } from './attention-queue';
 import { compareAge } from './attention-query';
@@ -47,6 +46,7 @@ import {
   itemRunConfigViewSchema,
 } from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
+import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -55,7 +55,6 @@ import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
-import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -89,8 +88,9 @@ import {
 } from './schemas/run-metadata';
 import { capacityWaitSchema, readCapacityWaitNow } from './capacity-wait';
 import { readChangeSize } from './change-size';
-import { runFields, runFieldsSchema } from './run-fields';
+import { runFields, runFieldsSchema, runRowSpend, runRowSpendSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
+import { openInInstall, openPerItem, type OpenOn } from './item-open';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import {
@@ -131,15 +131,10 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * under the limit are counted in `used` and still run.
    */
   startLimit: z.string().nullable(),
-  /** The run row's stored totals: until the run ends, null or left from when it last stopped. */
-  spend: z.object({
-    usd: z.number().nullable(),
-    inputTokens: z.number().nullable(),
-    outputTokens: z.number().nullable(),
-  }),
+  spend: runRowSpendSchema,
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
-   * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
+   * item, and kept on a sub-run that was refused for it, which is cancelled.
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**
@@ -149,15 +144,15 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   capacityWait: capacityWaitSchema.nullable().optional(),
   /**
-   * An operator's pause: requested on a running run, which pauses once its running nodes
-   * finish, or the pause a paused run is in. Null otherwise.
+   * An operator's pause: requested on a running run, which pauses once what it runs now
+   * finishes, or the pause a paused run is in. Null otherwise.
    */
   operatorPause: operatorPauseSchema.nullable(),
   /**
    * The run completed with a readable `returns:` value: the value a `result_of` input
    * naming its workflow reads while it is the latest completed run. Read it with
-   * `runResult(id)` in `archon:script`, `archon workflow get <id> --json` at
-   * `terminal_record.returns.value`, or from the run detail API.
+   * `runResult(id)` in `archon:script`, or at `result.value` in `archon workflow get <id> --json`
+   * and the `runGet` operation.
    */
   hasResult: z.boolean(),
   /**
@@ -242,8 +237,8 @@ export const itemOpenWaitSchema = z.object({
  * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
- * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * --request <requestId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
+ * `queued` are the item's starts still waiting, which have no run yet; `archon start withdraw
+ * --start <startId>` withdraws one. `skipped` are its refused starts. `withdrawn` are
  * its starts withdrawn before they ran, which do not count toward `standing`. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
@@ -273,7 +268,7 @@ export const itemOpenWaitSchema = z.object({
  * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
  * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
  * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`trigger inspect`).
+ * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
@@ -315,6 +310,15 @@ export const windowItemSchema = z.object({
   ),
 });
 export type WindowItem = z.infer<typeof windowItemSchema>;
+
+/**
+ * What is recorded on an item, with its runs' own fields: a `WindowItem` without the parts read
+ * for each run and start. A reader of many items' figures (`item-metrics.ts`) stops here.
+ */
+export type ItemRecord = Omit<
+  WindowItem,
+  'project' | 'standing' | 'runs' | 'queued' | 'skipped' | 'withdrawn' | 'runLimit' | 'startLimits'
+> & { runs: z.infer<typeof runFieldsSchema>[] };
 
 export const itemRunSchema = windowItemRunSchema.extend({ spend: recordedSpendSchema });
 export type ItemRun = z.infer<typeof itemRunSchema>;
@@ -406,18 +410,13 @@ async function itemRun(
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
-  const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
     observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: {
-      usd: usage.costUsd ?? null,
-      inputTokens: usage.tokens?.input ?? null,
-      outputTokens: usage.tokens?.output ?? null,
-    },
+    spend: runRowSpend(run),
     heldBehind,
     capacityWait: await readCapacityWaitNow(source.store, run),
     operatorPause: operatorPause(run),
@@ -472,9 +471,9 @@ export async function readItem(
   projectKey: string,
   key: string
 ): Promise<ItemRead | null> {
-  const resolved = await readItemRuns(source.store, projectKey, key);
-  if (resolved === null) return null;
-  const placed = await placeItem(source, resolved.item, await readInstallFacts(source));
+  const found = await readItemRuns(source.store, projectKey, key);
+  if (found === null) return null;
+  const placed = await placeItem(source, found.item, await readOneItemFacts(source));
   if (placed === null) return null;
   const read = await placed.read();
   const usage = await readItemUsage(
@@ -494,40 +493,31 @@ export async function readItem(
 }
 
 /**
- * What an item read takes from the install as a whole, read once for any number of items:
- * the holds and allows set, the unprepared and preparing binding starts, the run limit and the
- * attention queue.
+ * What placing items takes from the install, for any number of items: the holds and allows set,
+ * the run limit and what is open, as `open` reads it.
  */
-export async function readInstallFacts(source: ItemReadSource) {
-  // Held starts before any item's queued starts and runs, the order a start moves through:
-  // one that moves on between two reads shows twice, never in neither.
-  const holds = await source.store.listHolds();
-  const held = await source.store.listAllHeldItemStarts();
-  const preparing = await source.store.listPreparingStarts();
-  const { itemsWithoutRun } = source;
+async function installFacts(source: ItemReadSource, open: () => OpenOn | Promise<OpenOn>) {
   return {
-    holds,
-    held,
-    preparing,
+    holds: await source.store.listHolds(),
     runLimit: await source.store.getRunLimit(),
-    // The one queue reader, so a question here reads as `workflow attention` lists it,
-    // `owner_lost` included: a run whose owner is gone is the item's to decide on. Its lost
-    // preparations come from the same read of the preparing starts as `preparing`.
-    queue: splitAttentionRead(
-      await listAttentionQueue({
-        ...source,
-        ...(itemsWithoutRun === undefined
-          ? {}
-          : { itemsWithoutRun: scope => itemsWithoutRun(scope, { preparing }) }),
-      })
-    ),
+    openOn: await open(),
     // Shared by every placement of this read, so a part is placed once (`readParts`).
     partsDone: new Map<string, boolean>(),
     // By item id, so an item placed as a row and again as a linked item is read once.
     itemReads: new Map<string, ReturnType<typeof readPlacementFacts>>(),
   };
 }
-type InstallFacts = Awaited<ReturnType<typeof readInstallFacts>>;
+type InstallFacts = Awaited<ReturnType<typeof installFacts>>;
+
+/** The facts a read of many items places them by. */
+export const readInstallFacts = (source: ItemReadSource): Promise<InstallFacts> =>
+  installFacts(source, () => openInInstall(source));
+
+/** The facts one item is placed by. */
+const readOneItemFacts = (source: ItemReadSource): Promise<InstallFacts> =>
+  installFacts(source, () =>
+    openPerItem(source, item => readItemRuns(source.store, item.projectKey, item.key))
+  );
 
 /**
  * The reads that place an item and do not depend on how it was reached: its runs, queued
@@ -627,8 +617,9 @@ type PlacedFacts = Pick<
 
 /**
  * Where the item stands, from the few reads that decide it (`facts`), and `read` for the rest
- * of the item. A reader of many items reads the rest only of those it shows whole
- * (`item-window.ts`), or of none (`item-list.ts`). Null when the item has gone from the store.
+ * of the item, built on `record` (`ItemRecord`). A reader of many items reads the rest only of
+ * those it shows whole (`item-window.ts`), or of none (`item-list.ts`). Null when the item has
+ * gone from the store.
  */
 export async function placeItem(
   source: ItemReadSource,
@@ -647,6 +638,7 @@ export async function placeItem(
   own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
   /** What the item was placed by: what is open on it, and its runs that could not be read. */
   facts: PlacedFacts;
+  record: () => Promise<ItemRecord>;
   read: () => Promise<WindowItem>;
   /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
@@ -657,9 +649,10 @@ export async function placeItem(
     install.holds.holds.length === 0
       ? []
       : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
-  const held = heldStartsOn(install.held, item);
-  const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  const preparing = preparingStartsOn(install.preparing, item);
+  const open = await install.openOn(item);
+  const held = heldStartsOn(open.held, item);
+  const unplacedHeld = unplacedHeldStarts(open.held, item.key);
+  const preparing = preparingStartsOn(open.preparing, item);
   const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
   install.itemReads.set(item.id, reading);
   const placing = await reading;
@@ -667,7 +660,7 @@ export async function placeItem(
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
   const tree = new Set(itemRunTree(found));
-  const { values, degraded } = install.queue;
+  const { values, degraded } = open.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
     .filter(question =>
@@ -713,7 +706,12 @@ export async function placeItem(
     // A merge row that does not read still says the change merged.
     merged: merge !== null,
     // An end row that does not read does not hold: the item stands as it would without it.
-    ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
+    ended:
+      end === null || 'type' in end
+        ? null
+        : end.via === ENGINE_RECORD_SURFACE
+          ? 'outcome'
+          : 'operator',
     parts,
     dependsOn,
   });
@@ -731,7 +729,7 @@ export async function placeItem(
       ...degraded.filter(report => tree.has(report.runId)),
     ]),
   };
-  const read = async (): Promise<WindowItem> => {
+  const record = async (): Promise<ItemRecord> => {
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
@@ -741,7 +739,6 @@ export async function placeItem(
       degraded: factsDegraded,
       ...itemFacts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
-    const terminalEvents = await completionEvents(source, own.values);
     const askReads = await source.store.listItemAsks(found.item.id);
     const asks = splitAttentionRead(askReads);
     // An unreadable ruling or ask is reported in `degraded`, so `unreadable` adds nothing here.
@@ -750,6 +747,23 @@ export async function placeItem(
       rulings,
       asks: askReads,
     });
+    return {
+      ...facts,
+      runs: own.values.map(runFields),
+      answers,
+      ...itemFacts,
+      // A paused item run the store could not read is in both reports, and an unreadable
+      // open ask in the queue's and the item's; list each run once.
+      degraded: [
+        ...distinctByRun([...facts.degraded, ...asks.degraded]),
+        ...factsDegraded,
+        ...unplacedHeld,
+      ],
+    };
+  };
+  const read = async (): Promise<WindowItem> => {
+    const recorded = await record();
+    const terminalEvents = await completionEvents(source, own.values);
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);
     const queued: ItemQueuedStart[] = [];
@@ -769,7 +783,7 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      ...facts,
+      ...recorded,
       project: await source.store.getProjectByKey(found.item.projectKey),
       standing,
       runs: await Promise.all(
@@ -789,19 +803,10 @@ export async function placeItem(
       withdrawn: await source.store.listWithdrawnItemStarts(found.item.id),
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
-      answers,
-      ...itemFacts,
-      // A paused item run the store could not read is in both reports, and an unreadable
-      // open ask in the queue's and the item's; list each run once.
-      degraded: [
-        ...distinctByRun([...facts.degraded, ...asks.degraded]),
-        ...factsDegraded,
-        ...unplacedHeld,
-      ],
     };
   };
   const run = own.values.find(({ id }) => id === standing.runId);
-  return { standing, run, own, facts, read, cut };
+  return { standing, run, own, facts, record, read, cut };
 }
 
 /**
@@ -823,7 +828,7 @@ export async function readWindowItemOfRun(
 ): Promise<WindowItem | null> {
   const item = await itemOfRun(source, runId);
   const placed =
-    item === null ? null : await placeItem(source, item, await readInstallFacts(source));
+    item === null ? null : await placeItem(source, item, await readOneItemFacts(source));
   return placed === null ? null : placed.read();
 }
 

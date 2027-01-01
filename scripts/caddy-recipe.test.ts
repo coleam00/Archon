@@ -180,3 +180,26 @@ test.skipIf(!composeAvailable)(
   },
   30000
 );
+
+// The form login's containers can outlive an update, and the new Caddyfile.example has no login.
+test.skipIf(!composeAvailable)(
+  'Compose refuses an .env that still sets up the removed form login',
+  async () => {
+    if (!dockerBinary) throw new Error('Compose is required');
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'form-login-')));
+    const compose = join(root, 'docker-compose.yml');
+    await copyFile(new URL('../docker-compose.yml', import.meta.url), compose);
+    const config = async (env: string): Promise<{ exitCode: number | null; stderr: string }> => {
+      await writeFile(join(root, '.env'), env);
+      const result = Bun.spawnSync(
+        [dockerBinary, 'compose', '-f', compose, '--profile', 'cloud', 'config', '--quiet'],
+        { env: { ...process.env, AUTH_PASSWORD_HASH: undefined }, stdout: 'pipe', stderr: 'pipe' }
+      );
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    };
+    expect(await config('DOMAIN=archon.example.com\n')).toMatchObject({ exitCode: 0 });
+    const refused = await config("AUTH_PASSWORD_HASH='$2b$12$abc'\n");
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr).toContain('AUTH_PASSWORD_HASH was removed');
+  }
+);

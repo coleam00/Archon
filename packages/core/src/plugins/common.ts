@@ -28,7 +28,7 @@ export interface InstalledPluginsEnvironment extends PluginEnvironment {
 
 /** What `archon plugin` needs, whatever its subcommand. */
 export interface PluginCommandEnvironment extends InstalledPluginsEnvironment {
-  /** Where `copy` and `check` resolve paths from: the working directory, or `--cwd`. */
+  /** Where `add`, `copy` and `check` resolve paths from: the working directory, or `--cwd`. */
   projectDir: string;
 }
 
@@ -66,7 +66,8 @@ export function brokenReceiptRepair(broken: BrokenReceipt): {
     return { message, repairs: broken.maintainedProvider ? ['remove'] : ['update', 'remove'] };
   }
   return {
-    message: `${message}. Repair it: archon plugin update ${id}, or archon plugin remove ${id}`,
+    // The receipt is what said where the plugin came from, so `update` can only go to GitHub.
+    message: `${message}. To reinstall it from GitHub: archon plugin update ${id}. If it is a pack from a folder: archon plugin remove ${id}, then archon plugin add <folder>`,
     repairs: ['update', 'remove'],
   };
 }

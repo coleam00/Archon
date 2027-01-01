@@ -136,6 +136,7 @@ export function matchesAttentionLabels(
 const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
   'no_waker',
   'unread_trigger_files',
+  'overdue_clock',
   'event_sources',
   'drain_failed',
   'unreadable_start',
@@ -143,16 +144,17 @@ const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
 
 /** An open item, or a started wait read from events, which has no kind. */
 type AttentionScoped =
-  | AttentionQueueItem
-  | (Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: undefined });
+  AttentionQueueItem | (Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: undefined });
 
 /**
- * An install kind, or a lost preparation whose binding does not read well enough to name its
- * project: no project's list would show it, and no drain reports it while it is `preparing`.
+ * An install kind, a failing search for processes ended runs left, or a lost preparation whose
+ * binding does not read well enough to name its project: no project's list would show it, and no
+ * drain reports it while it is `preparing`.
  */
-function isInstallWide(item: AttentionScoped): boolean {
+export function isInstallWide(item: AttentionScoped): boolean {
   if (item.kind === 'preparation_lost')
     return item.project === null && item.start.unread !== undefined;
+  if (item.kind === 'processes_left') return item.found.state === 'unreadable';
   return item.kind !== undefined && INSTALL_KINDS.has(item.kind);
 }
 

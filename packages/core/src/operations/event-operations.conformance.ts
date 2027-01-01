@@ -5,6 +5,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DAILY_AT_EIGHT, placeClockFile } from '../workflows/clock-rules.test-fixture';
 import { writeEventFiles } from '../workflows/event-files.test-fixture';
 import { readEventFiles } from '../workflows/event-files';
 import { eventWatcherRecorder } from '../workflows/event-watchers';
@@ -36,6 +37,8 @@ export function eventConformance(host: ConformanceHost): void {
     afterAll(async () => {
       await rm(events(), { recursive: true, force: true });
       await rm(join(triggers(), 'by-hand.json'), { force: true });
+      await rm(join(triggers(), 'daily.json'), { force: true });
+      await rm(join(triggers(), 'look.json'), { force: true });
     });
 
     test('lists each binding under its project with what starts it, and names what does not load', async () => {
@@ -83,6 +86,19 @@ export function eventConformance(host: ConformanceHost): void {
         })
       );
 
+      const daily = await placeClockFile(host.home, {
+        runAsUserId: 'operator',
+        name: 'daily',
+        cwd: host.home,
+      });
+
+      const look = await placeClockFile(host.home, {
+        runAsUserId: 'operator',
+        name: 'look',
+        cwd: host.home,
+        attention: { minIntervalSeconds: 3600 },
+      });
+
       const outcome = await host.call('eventList', {});
       if (!outcome.ok) throw new Error(JSON.stringify(outcome.refusal));
       const read = outcome.result as EventsRead;
@@ -111,6 +127,42 @@ export function eventConformance(host: ConformanceHost): void {
         workflow: 'unpack',
         command: `archon trigger fire --binding ${fire}`,
       });
+      // A clock rule shows its times and is not among those fired by hand.
+      const atEight = expect.stringMatching(/T08:00:00\+0[12]:00$/);
+      expect(own?.clocks).toEqual([
+        {
+          bindingId: 'daily',
+          file: daily,
+          workflow: 'weekly',
+          cwd: host.home,
+          pack: null,
+          timeZone: DAILY_AT_EIGHT.timeZone,
+          next: atEight,
+          last: {
+            scheduledFor: atEight,
+            standing: 'before_rule',
+            recordedAt: null,
+            startId: null,
+            receiptId: null,
+          },
+        },
+      ]);
+      // So does an attention rule, with its gap, before any process has looked at it.
+      expect(own?.attention).toEqual([
+        {
+          bindingId: 'look',
+          file: look,
+          workflow: 'weekly',
+          cwd: host.home,
+          pack: null,
+          minIntervalSeconds: 3600,
+          last: null,
+          waiting: 0,
+        },
+      ]);
+      const fired = own?.fires.map(({ bindingId }) => bindingId);
+      expect(fired).not.toContain('daily');
+      expect(fired).not.toContain('look');
       const unplaced = read.projects.find(({ project }) => project === null)?.events ?? [];
       const listed = new Map(unplaced.map(event => [event.bindingId, event]));
       expect(listed.get('quiet')).toMatchObject({

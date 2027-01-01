@@ -20,14 +20,17 @@
  * precedence: each pack resolves its includes within itself, and only its manifest
  * entrypoints are dispatchable, as `owner/plugin:<entrypoint>`.
  */
-import type { WorkflowLoadResult } from './schemas';
+import type { WorkflowLoadResult, WorkflowSource } from './schemas';
 import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
   WorkflowSourceUnavailableError,
   assertCapturedFilesPresent,
   isSourceReadFailure,
   liveSourceRoots,
   loadWorkflowSource,
   workflowSourceConfigForRoots,
+  workflowSourceConfigFrom,
+  type ConfigWithSourceSettings,
   type WorkflowSourceRoots,
 } from './workflow-source';
 import type { DiscoveryContext } from './workflow-discovery/context';
@@ -41,9 +44,8 @@ import {
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
 import { liveFiles } from './workflow-discovery/files';
-import { configEnvVarNames, configuredEnvNames } from './workflow-discovery/env-names';
+import { configuredEnvNames } from './workflow-discovery/env-names';
 // Re-exported here because this is the module callers already import to discover with.
-export { liveSourceRoots } from './workflow-source';
 export type { WorkflowSourceRoots } from './workflow-source';
 
 export { isValidWorkflowFolderSegment } from './packaged-workflow';
@@ -66,27 +68,24 @@ export async function discoverWorkflows(
   cwd: string | null,
   options: {
     loadDefaults?: boolean;
-    commandFolder?: string;
-    loadDefaultCommands?: boolean;
     /**
      * Roots to read workflows, commands, and scripts from, when that is not the working
      * directory. An executing run passes the roots of its frozen source capture, so the
      * graph a resume reloads — including any statically included global or bundled
-     * workflow — is the one the run started with. Defaults to reading `cwd` live, which
-     * is correct for every listing and in-place caller.
+     * workflow — is the one the run started with. Defaults to reading `cwd` live with
+     * default settings; `discoverWorkflowsWithConfig` supplies the project's own.
      */
     sourceRoots?: WorkflowSourceRoots;
     /**
      * Names (never values) from `.archon/config.yaml`'s `env:` section, threaded from
-     * `discoverWorkflowsWithConfig` — live or from a frozen capture's recorded source
-     * config.
+     * `discoverWorkflowsWithConfig`, which reads them off the roots.
      */
     envVarNames?: readonly string[];
     /** Continuing a run already admitted; see `ParseContext.admittedRun`. */
     admittedRun?: boolean;
   }
 ): Promise<WorkflowLoadResult> {
-  const roots = options.sourceRoots ?? liveSourceRoots(cwd);
+  const roots = options.sourceRoots ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const context: DiscoveryContext = {
     cwd,
     roots,
@@ -100,10 +99,6 @@ export async function discoverWorkflows(
           )
         : undefined,
     configuredEnvNames: configuredEnvNames(cwd, options.envVarNames),
-    commandScan: {
-      commandFolder: options.commandFolder,
-      loadDefaultCommands: options.loadDefaultCommands,
-    },
     allErrors: [],
     admittedRun: options.admittedRun,
     files: liveFiles,
@@ -113,13 +108,27 @@ export async function discoverWorkflows(
   // can never inherit the bundled file's warnings (see ParsedWorkflowFile).
   const workflowsByFile: ScopeFiles = new Map();
 
-  if (options.loadDefaults !== false) await loadBundledScope(context, workflowsByFile);
-  await loadGlobalScope(context, workflowsByFile);
+  if (options.loadDefaults !== false)
+    await labellingErrors(context, 'bundled', () => loadBundledScope(context, workflowsByFile));
+  await labellingErrors(context, 'global', () => loadGlobalScope(context, workflowsByFile));
   // Skipped when cwd is null — surfaces bundled + home scopes only, which is the right answer
   // for callers without a project context (e.g. UI listing workflows before any codebase is registered).
   if (cwd === null) return finishDiscovery(context, workflowsByFile, 'no_project_context');
-  await loadProjectScope(context, cwd, workflowsByFile);
+  await labellingErrors(context, 'project', () => loadProjectScope(context, cwd, workflowsByFile));
   return finishDiscovery(context, workflowsByFile);
+}
+
+/** Load one scope and label the errors it added to the context with that scope. */
+async function labellingErrors<T>(
+  context: DiscoveryContext,
+  source: WorkflowSource,
+  load: () => Promise<T>
+): Promise<T> {
+  const { allErrors } = context;
+  const before = allErrors.length;
+  const loaded = await load();
+  allErrors.push(...allErrors.splice(before).map(error => ({ ...error, source })));
+  return loaded;
 }
 
 /**
@@ -134,19 +143,24 @@ async function finishDiscovery(
 ): Promise<WorkflowLoadResult> {
   const { allErrors } = context;
   const verifiedFiles = context.capture?.verifiedFiles;
-  const installed = await discoverInstalled(context);
+  const installed = await labellingErrors(context, 'installed', () => discoverInstalled(context));
   for (const [filename, { workflow, source }] of workflowsByFile) {
     if (installed.reservedNames.has(workflow.name.toLowerCase())) {
       allErrors.push({
         filename: workflow.name,
         error: `The ${source} workflow named '${workflow.name}' is not loaded: that name belongs to an installed plugin. Rename it.`,
         errorType: 'validation_error',
+        source,
       });
       workflowsByFile.delete(filename);
     }
   }
+  // Read before expansion, which drops a file it refuses from the map.
+  const sourceByFile = new Map([...workflowsByFile].map(([file, { source }]) => [file, source]));
   const legacy = await expandScope(context, workflowsByFile);
-  allErrors.push(...legacy.errors);
+  allErrors.push(
+    ...legacy.errors.map(error => ({ ...error, source: sourceByFile.get(error.filename) }))
+  );
   await assertCapturedFilesPresent(verifiedFiles);
   const workflows = [...legacy.workflows, ...installed.workflows];
   if (context.roots.kind === 'captured') {
@@ -173,22 +187,18 @@ async function finishDiscovery(
 /**
  * Discover workflows with config-aware default loading.
  *
- * Wraps discoverWorkflows with the standard pattern: loadConfig supplies
- * defaults.loadDefaultWorkflows and the command settings. A config that fails to
- * load rejects the discovery with that error, so listing surfaces report it
- * instead of listing with defaults.
+ * Wraps discoverWorkflows with the standard pattern: without `sourceRoots`, `cwd` is read
+ * live under the settings loadConfig supplies. A config that fails to load rejects the
+ * discovery with that error, so listing surfaces report it instead of listing with
+ * defaults.
  *
- * When `cwd` is `null` (no project context), `loadConfig` is not invoked and
- * `loadDefaults` keeps its initial value of `true`. The per-project opt-out
- * is a project-scoped setting; without a project there is no config to read.
+ * When `cwd` is `null` (no project context), `loadConfig` is not invoked and the default
+ * settings hold. The per-project opt-out is a project-scoped setting; without a project
+ * there is no config to read.
  */
 export async function discoverWorkflowsWithConfig(
   cwd: string | null,
-  loadConfig: (cwd: string) => Promise<{
-    defaults?: { loadDefaultWorkflows?: boolean; loadDefaultCommands?: boolean };
-    commands?: { folder?: string };
-    envVars?: Record<string, string>;
-  }>,
+  loadConfig: (cwd: string) => Promise<ConfigWithSourceSettings>,
   /**
    * Where source is read from, when that is not `cwd`, and the settings that govern it.
    *
@@ -201,29 +211,19 @@ export async function discoverWorkflowsWithConfig(
   sourceRoots?: WorkflowSourceRoots,
   options: { admittedRun?: boolean } = {}
 ): Promise<WorkflowLoadResult> {
-  const sourceConfig = sourceRoots && workflowSourceConfigForRoots(sourceRoots);
-  let loadDefaults = sourceConfig?.load_default_workflows ?? true;
-  // Command-scan parity: pass the repo's configured command folder + loadDefaultCommands
-  // opt-out through so the include safety scan resolves the same command files the
-  // runtime/validator would (else it silently degrades to WARN on custom-folder repos).
-  let commandFolder = sourceConfig?.command_folder;
-  let loadDefaultCommands = sourceConfig?.load_default_commands;
-  // A frozen capture already recorded config.yaml's env: names (see workflow-source/roots.ts'
-  // workflowSourceConfigFrom); only the live branch below still needs to read them.
-  let envVarNames: readonly string[] | undefined = sourceConfig?.env_var_names;
-  if (cwd !== null && sourceConfig === undefined) {
-    const cfg = await loadConfig(cwd);
-    loadDefaults = cfg.defaults?.loadDefaultWorkflows ?? true;
-    commandFolder = cfg.commands?.folder;
-    loadDefaultCommands = cfg.defaults?.loadDefaultCommands;
-    envVarNames = configEnvVarNames(cfg);
-  }
+  const roots =
+    sourceRoots ??
+    liveSourceRoots(
+      cwd,
+      cwd === null
+        ? DEFAULT_WORKFLOW_SOURCE_CONFIG
+        : workflowSourceConfigFrom(await loadConfig(cwd))
+    );
+  const settings = workflowSourceConfigForRoots(roots);
   return discoverWorkflows(cwd, {
-    loadDefaults,
-    commandFolder,
-    loadDefaultCommands,
-    envVarNames,
-    sourceRoots,
+    loadDefaults: settings.load_default_workflows,
+    envVarNames: settings.env_var_names,
+    sourceRoots: roots,
     admittedRun: options.admittedRun,
   });
 }

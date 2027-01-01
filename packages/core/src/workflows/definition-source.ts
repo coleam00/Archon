@@ -15,10 +15,10 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  commitOf,
   ConfiguredBaseBranchNotFoundError,
   execFileAsync,
   fetchBranch,
-  GitFailure,
   getDefaultBranch,
   mergeBase,
   toBranchName,
@@ -52,6 +52,7 @@ import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
 import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
+import { type BindingCheck, bindingRefusal, type IsKnownUser } from './binding-acceptance';
 import { selectStartedWorkflow } from './binding-workflow';
 import {
   readRemoteAs,
@@ -60,6 +61,7 @@ import {
   remoteWasUnreadable,
   unreadableRemoteFix,
 } from './remote-read';
+import type { OnBindingFile } from './trigger-files';
 import type { Codebase } from '../schemas/codebase';
 
 const FETCH_TIMEOUT_MS = 60_000;
@@ -390,9 +392,8 @@ async function fetchBase(
         fetchBranch(repo, remote, toBranchName(branch), { timeout: FETCH_TIMEOUT_MS, env })
       );
     const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
-    const commit = (
-      await git(input.checkout, ['rev-parse', '--verify', `${local}^{commit}`])
-    ).trim();
+    const commit = await commitOf(repo, local);
+    if (commit === undefined) throw new Error(`${local} names no commit in ${input.checkout}.`);
     return { remote, branch, commit };
   } catch (error) {
     // The named branch is proven absent: the fix is the setting that named it.
@@ -408,21 +409,21 @@ async function fetchBase(
 }
 
 async function readHead(top: string, checkout: string): Promise<string> {
+  let head: string | undefined;
   try {
-    return (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim();
+    head = await commitOf(toRepoPath(top), 'HEAD');
   } catch (error) {
-    // With --quiet, git exits 1 without a message when HEAD is unborn, and also when its commit
-    // object is missing or its branch ref is broken: all read as "has no commit" below.
-    if (!(error instanceof GitFailure && error.code === 1))
-      throw new DefinitionSourceError(
-        `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
-        { cause: error }
-      );
     throw new DefinitionSourceError(
-      `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`,
+      `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
       { cause: error }
     );
   }
+  // Git answers alike for an unborn HEAD, a missing commit object and a broken branch ref.
+  if (head === undefined)
+    throw new DefinitionSourceError(
+      `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`
+    );
+  return head;
 }
 
 async function readMergeBase(
@@ -577,6 +578,8 @@ export function bindingDefinitionsPlan(
 export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'> {
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
+  /** Whether a binding's run-as user is known here (`knownUserIn`), as its start asks. */
+  isKnownUser: IsKnownUser;
   /**
    * What a binding's run-as user's GitHub identity is resolved with, as its start resolves it.
    * Called only when a base is read, once per operation, so it may start a host.
@@ -627,16 +630,11 @@ function readOnce<T>(
   return started;
 }
 
-/** What a check found wrong with one binding. */
-export interface BindingCheck {
-  problems: string[];
-  /** Set when the binding is not what is broken: it replaces the binding's own fix. */
-  fix?: string;
-}
-
-/** What `discoverBindingWorkflows` reads of a binding. */
-type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
-  launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+/** What `discoverBindingWorkflows` reads of a file and its binding. */
+type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
+  binding: Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
+    launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
+  };
 };
 
 /**
@@ -645,6 +643,9 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
  * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
  * is read as it is, and its run's pack settings are composed as the start composes them.
  *
+ * A binding its starts refuse (`bindingRefusal`) comes back refused before anything is read, so
+ * no one is told to give an unknown run-as user access to the remote.
+ *
  * A checkout outside git with no registered project is read as it is. When the base
  * cannot be composed and the workflow the binding starts pins itself in place, the
  * checkout is read as it is, as its start reads it. Any other composition failure comes
@@ -652,9 +653,12 @@ type CheckedBinding = Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
  * back to the checkout or to the credential of the process that checks.
  */
 export async function discoverBindingWorkflows(
-  { runAsUserId, launch }: CheckedBinding,
+  file: CheckedBinding,
   deps: BindingDefinitionsDeps
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: BindingCheck }> {
+  const { runAsUserId, launch } = file.binding;
+  const refusal = await bindingRefusal(file.binding, deps.isKnownUser, file);
+  if (refusal !== null) return { refused: { problems: [refusal.problem], fix: refusal.fix } };
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     return discoverWorkflowsWithConfig(root, deps.loadConfig);

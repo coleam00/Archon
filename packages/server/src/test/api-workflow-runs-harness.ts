@@ -115,9 +115,9 @@ type ListWorkflowRunsOptions = Parameters<
 export const mockListWorkflowRuns = mock<
   (_options?: ListWorkflowRunsOptions) => Promise<MockWorkflowRun[]>
 >(async () => []);
-export const mockFindOpenWorkRuns = mock<
-  typeof import('@archon/core/db/workflows')['findOpenWorkRuns']
->(async () => []);
+export const mockListOpenRunCandidates = mock<IWorkflowStore['listOpenRunCandidates']>(
+  async () => []
+);
 export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
 );
@@ -301,8 +301,11 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -380,15 +383,18 @@ export const mockAnswerAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['answerAttentionWait']
 >(async () => ({ answered: true }));
 
+export const mockGetWorkflowRunsByIds = mock(
+  async (_ids: readonly string[]): Promise<MockWorkflowRun[]> => []
+);
+
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
   requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
-  getWorkflowRunsByIds: mock(async () => []),
+  getWorkflowRunsByIds: mockGetWorkflowRunsByIds,
   listWorkflowRuns: mockListWorkflowRuns,
-  findOpenWorkRuns: mockFindOpenWorkRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
@@ -402,6 +408,11 @@ mock.module('@archon/core/db/workflows', () => ({
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
   labelAttentionWait: mock(async () => ({ labeled: false })),
+}));
+
+mock.module('@archon/core/db/workflow-run-lists', async () => ({
+  ...(await import('@archon/core/db/workflow-run-lists')),
+  listOpenRunCandidates: mockListOpenRunCandidates,
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
@@ -476,6 +487,22 @@ mock.module('@archon/core/db/resource-starts', () => ({
   listQueuedItemStarts: mockListQueuedItemStarts,
   listSkippedItemStarts: mockListSkippedItemStarts,
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
+}));
+const realRunRepairs = { ...(await import('@archon/core/db/run-repairs')) };
+export const mockRunsUnderRepair = mock<(typeof realRunRepairs)['runsUnderRepair']>(
+  async () => new Map()
+);
+mock.module('@archon/core/db/run-repairs', () => ({
+  ...realRunRepairs,
+  runsUnderRepair: mockRunsUnderRepair,
+}));
+const realItemFailures = { ...(await import('@archon/core/db/item-failures')) };
+export const mockReadFailureCarrier = mock<(typeof realItemFailures)['readFailureCarrier']>(
+  async () => null
+);
+mock.module('@archon/core/db/item-failures', () => ({
+  ...realItemFailures,
+  readFailureCarrier: mockReadFailureCarrier,
 }));
 // The item read reads the install hold; no hold is set here.
 const realHolds = { ...(await import('@archon/core/db/holds')) };

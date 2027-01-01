@@ -1,117 +1,120 @@
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
-import type { RunThroughput } from '@archon/workflows/throughput';
-import { printRunThroughput } from './workflow-throughput';
-import { printItemLine } from './workflow-run-items';
-import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { runThroughputLines } from './workflow-throughput';
 import * as archonPaths from '@archon/paths';
+import { listRunArtifacts, resolveRunArtifactsDir } from '@archon/paths/run-artifacts';
 import type { CliReaders } from '../utils/command-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
-  type RunOwnerObservation,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { join } from 'node:path';
 import type {
   RunWaitResult,
   UnknownOwnerLiveness,
 } from '@archon/core/services/run-attention-watch';
 import {
   displayedRunOutcome,
-  isScheduledWorkflowResume,
-  isWorkflowWaitContext,
   readRunStopReason,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
-import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
-import { printEventWaitLine } from './event-wait-text';
 import {
-  childBlockLines,
-  runAttentionLines,
-  stallActionsLine,
-  stalledCallLines,
-  unreadableRunLines,
-} from '@archon/workflows/attention-text';
-import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
+  pendingScheduledResume,
+  readWorkflowWaitContext,
+} from '@archon/workflows/schemas/run-wait';
+import type { NamedRunRead } from '@archon/core/workflows/run-read';
+import { readIgnoredKeys, type RunRead } from '@archon/workflows/run-document';
+import { eventWaitLines } from './event-wait-text';
+import {
+  firstFailedNodeState,
+  terminalReason,
+  type getTerminalRecord,
+} from '@archon/workflows/terminal-record';
+import { shortError } from '@archon/workflows/short-error';
 import type {
   WorkflowRun,
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
+import type { RunNeeds } from '@archon/workflows/run-needs';
+import { failedRunWayOnLines } from '@archon/workflows/run-failed-text';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
+import { waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
+import { waitedRunIdNeedsText, type RunNeedsReaders } from './workflow-run-needs';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import {
   endedStartLines,
   type MissingTarget,
   missingRunLines,
-  missingStartFields,
-  type ReturnedStart,
-  type WaitingTarget,
+  missingRunRefusal,
 } from './run-target';
-import {
-  describeUnqueuedStart,
-  describeWaitingStart,
-  unqueuedStartName,
-} from './queued-start-text';
-import type { CapacityWait } from '@archon/workflows/capacity-wait';
+import { missingStartField, type StartInWait } from '@archon/core/workflows/start-state';
+import { readListedProject } from '@archon/core/operations/listed-projects';
+import { readWaitingStart, waitingStartDocument } from '@archon/core/workflows/waiting-start-read';
+import { startLabel, waitingStartLines } from './queued-start-text';
 import { capacityWaitLines } from './capacity-wait-text';
-import { printDefinitions } from './workflow-definitions-text';
+import { definitionLines } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
 } from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
-import { printRefusedStart, stallMessageLine } from './workflow-run-output';
-import { printRequestedBy, type RequestedBy } from '../utils/requested-by';
+import { refusedStartLines, stallMessageLine } from './workflow-run-output';
 import {
   formatFanOutOutcome,
   fetchVerboseEvents,
-  printLoopRounds,
-  printVerboseNodes,
+  loopRoundLines,
+  verboseNodeLines,
 } from './workflow-node-summaries';
 
-function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
-  for (const notice of notices) {
+function printLines(lines: readonly string[]): void {
+  for (const line of lines) console.log(line);
+}
+
+function noticeLines(notices: readonly RecordedWorkflowNotice[]): string[] {
+  return notices.map(notice => {
     const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
-    console.log(
-      `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
-    );
-  }
+    return `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`;
+  });
+}
+
+/** The item line of a printed run, or nothing for a run on none. */
+function printItemLine(itemKey: string | null | undefined): void {
+  if (itemKey != null) console.log(`  Item:   ${itemKey}`);
 }
 
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
-  notice?: RecordedWorkflowNotice,
-  owner?: RunOwnerObservation | null
+  notice: RecordedWorkflowNotice | undefined,
+  ownerText: string | undefined,
+  needs: RunNeeds
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
   console.log(`  Status: ${runStatusText(run)}`);
-  // Only a run reported unreachable has a move to name; `unknown` has none.
-  const ownerLine =
-    owner === 'unreachable'
-      ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
-      : (owner ?? null);
-  if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
-  const limit = await readRunLimit(host.deps.store, run);
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
-  printEventWaitLine(run);
-  await printStallMessages(host, run);
+  if (ownerText !== undefined) console.log(`  Owner:  ${ownerText}`);
+  const lines = runNeedLines(CLI_WORKFLOW_SURFACE, run, needs, {
+    // The sub-runs are listed beside their parent.
+    subRuns: 'when_quiet',
+    ownerLostSaid: ownerText !== undefined,
+  });
+  for (const line of lines) console.log(`  ${line}`);
+  printLines(eventWaitLines(run));
+  await printStallMessages(host, run.id, needs);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
-  printDefinitions(run);
+  printLines(definitionLines(run));
   console.log(runTimeLine(run));
   // The run's own latest account of what it is doing or did.
-  if (notice !== undefined) printNotices([notice]);
+  if (notice !== undefined) printLines(noticeLines([notice]));
   if (run.active_nodes.length > 0) {
     console.log(
       `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}`
@@ -119,22 +122,25 @@ export async function printStatusRun(
   }
 
   if (verbose) {
-    const { events, failed } = await fetchVerboseEvents(host, run.id, false);
-    if (failed) {
-      console.log('  (node events unavailable — see logs)');
-    }
-    printVerboseNodes(events);
+    const events = await fetchVerboseEvents(host, run.id);
+    if (events === undefined) console.log('  (node events unavailable — see logs)');
+    else printLines(verboseNodeLines(events));
   }
 
   console.log('');
 }
 
 /** The engine's messages to a running run's stalled sessions: a CLI fact, not advice. */
-async function printStallMessages(host: CliReaders, run: DashboardWorkflowRun): Promise<void> {
-  const attention = runAttention(run);
-  if (attention?.kind !== 'stalled_tool_calls') return;
-  const stalledSteps = new Set(attention.calls.map(call => call.nodeId));
-  for (const line of await stallMessageStatusLines(host, run.id, stalledSteps)) console.log(line);
+async function printStallMessages(
+  host: CliReaders,
+  runId: string,
+  { items }: RunNeeds
+): Promise<void> {
+  const stalledSteps = new Set(
+    items.flatMap(item => (item.kind === 'stalled' ? [item.run.node] : []))
+  );
+  if (stalledSteps.size === 0) return;
+  for (const line of await stallMessageStatusLines(host, runId, stalledSteps)) console.log(line);
 }
 
 /** The engine's latest message to each step that has stalled calls now; other steps' history is left out. */
@@ -161,26 +167,28 @@ async function stallMessageStatusLines(
 
 /**
  * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
- * run, with how its start ended when it had one. `runId` is null for a start that was never queued.
+ * run, with how its start ended when it had one. `runId` is null for a start an
+ * older binary recorded without an id.
  */
 export type WaitOutcome =
   | Exclude<RunWaitResult, { kind: 'not_found' }>
-  | { kind: 'deadline'; runId: string | null; observedStatus: WaitingTarget['kind'] }
+  | { kind: 'deadline'; runId: string | null; observedStatus: StartInWait['kind'] }
   | { kind: 'not_found'; runId: string | null; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
+  host: RunNeedsReaders,
   runId: string,
   resolvedId: string,
   result: WaitOutcome,
   json: boolean | undefined
 ): Promise<void> {
   if (json) await writeJsonLine(waitOutcomePayload(runId, resolvedId, result));
-  else console.log(formatWaitOutcome(resolvedId, result));
+  else console.log(await waitOutcomeText(host, resolvedId, result));
 }
 
 /**
  * The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it,
- * null for a start on an item that was never queued.
+ * null for a start on an item that an older binary recorded without an id.
  */
 export function waitOutcomePayload(
   runId: string | null,
@@ -192,8 +200,8 @@ export function waitOutcomePayload(
       ok: false,
       runId,
       action: 'wait',
-      error: 'not_found',
-      ...missingStartFields(result),
+      ...missingStartField(result),
+      refusal: missingRunRefusal(resolvedId, result),
     } as const;
   return {
     ok: true,
@@ -201,19 +209,31 @@ export function waitOutcomePayload(
     runId: resolvedId,
     result: result.kind,
     ...(result.kind === 'attention' ? { attention: result.attention } : {}),
-    ...(result.kind === 'deadline' || result.kind === 'owner_lost'
-      ? { observedStatus: result.observedStatus }
-      : {}),
+    ...('observedStatus' in result ? { observedStatus: result.observedStatus } : {}),
+    ...(result.kind === 'owner_elsewhere' ? { elsewhere: result.elsewhere } : {}),
   } as const;
 }
 
 /**
- * The human-readable answer: the run and what it needs, or why there is no run. `name` says what
- * was waited on when it has no run id (`unqueuedStartName`).
+ * The human-readable answer: the run and what it needs, as `workflow get` says it, or why there is
+ * no run. `name` says what was waited on when it has no run id (`startLabel`).
  */
-export function formatWaitOutcome(
+export async function waitOutcomeText(
+  host: RunNeedsReaders,
   watchedRunId: string | null,
   result: WaitOutcome,
+  name?: string
+): Promise<string> {
+  if (result.kind !== 'attention') return otherOutcomeText(watchedRunId, result, name);
+  const { attention } = result;
+  return attention.kind === 'terminal'
+    ? `Run ${watchedRunId} ${attention.status}.`
+    : waitedRunIdNeedsText(host, watchedRunId, attention.runId);
+}
+
+function otherOutcomeText(
+  watchedRunId: string | null,
+  result: Exclude<WaitOutcome, { kind: 'attention' }>,
   name = `run ${watchedRunId}`
 ): string {
   switch (result.kind) {
@@ -230,41 +250,11 @@ export function formatWaitOutcome(
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
-        'The run was not changed. After verifying its work has stopped, run: ' +
-        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', result.runId)
+        (result.lost.id === result.runId ? '' : `It ${waitsOnLostText(result.lost)}. `) +
+        `The run was not changed. After verifying its work has stopped, ${ownerLostMovesText(result.lost)}`
       );
-    case 'attention':
-      break;
-  }
-  const attention = result.attention;
-  switch (attention.kind) {
-    case 'stalled_tool_calls':
-      return [
-        `Run ${attention.runId} is still running; tool calls need attention:`,
-        ...stalledCallLines(attention).map(line => `  ${line}`),
-        `Inspect with archon workflow logs ${attention.runId}`,
-        stallActionsLine(attention.runId),
-      ].join('\n');
-    case 'terminal':
-      return `Run ${watchedRunId} ${attention.status}.`;
-    case 'attention':
-      return [
-        `Run ${watchedRunId} needs attention: ${attention.message}`,
-        ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
-      ].join('\n');
-    case 'blocked_on_children':
-      // Unreachable through the waiter, which resolves every child before returning.
-      return [`Run ${watchedRunId}:`, ...childBlockLines(attention)].join('\n');
-    case 'usage_limit':
-      return (
-        `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +
-        `${attention.resumeAt}.`
-      );
-    case 'unreadable':
-      return [
-        `Run ${attention.runId}:`,
-        ...unreadableRunLines(CLI_WORKFLOW_SURFACE, attention),
-      ].join('\n');
+    case 'owner_elsewhere':
+      return waitedElsewhereText(watchedRunId, result.elsewhere);
   }
 }
 
@@ -301,32 +291,38 @@ export function announceWaitAttached(
   });
 }
 
-/** Say on stderr that the wait is waiting for a start that was never queued, so it has no run id. */
-export function announceWaitUnqueued(
-  workflow: string | null,
-  start: ReturnedStart['start'],
-  json?: boolean
-): Promise<void> {
-  const { lines, json: fields } = describeUnqueuedStart(workflow, start);
-  const text = `\n${lines.join('\n')}`;
-  const name = unqueuedStartName(workflow, start.receiptId);
-  return announceWaiting({ runId: null, name }, 'pending', json, text, { start: fields });
-}
-
-/** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
+/**
+ * Say on stderr that the wait is waiting for a start's run, and what the start waits for: under
+ * `--json` as `workflow get --json` describes the start.
+ */
 export async function announceWaitStart(
-  store: Parameters<typeof describeWaitingStart>[0],
-  target: WaitingTarget,
+  host: CliReaders,
+  waiting: StartInWait,
   json?: boolean
 ): Promise<void> {
-  const start = await describeWaitingStart(store, target);
-  const text = `\n${start.lines.join('\n')}`;
-  return announceWaiting(target.request.id, target.kind, json, text, { start: start.json });
+  const start = await readWaitingStart(host.deps.store, waiting);
+  const waited =
+    waiting.kind === 'queued'
+      ? waiting.request.id
+      : (waiting.startId ?? {
+          runId: null,
+          name: startLabel(waiting.workflow, { ...waiting.start, startId: null }),
+        });
+  const text = `\n${waitingStartLines(start).join('\n')}`;
+  const fields = json
+    ? {
+        start: waitingStartDocument(
+          start,
+          await readListedProject(host.records.codebases, waiting.codebaseId)
+        ),
+      }
+    : {};
+  return announceWaiting(waited, waiting.kind, json, text, fields);
 }
 
 function announceWaiting(
   waited: string | { runId: null; name: string },
-  observedStatus: WorkflowRunStatus | WaitingTarget['kind'],
+  observedStatus: WorkflowRunStatus | StartInWait['kind'],
   json: boolean | undefined,
   text: string,
   fields: Record<string, unknown>
@@ -397,27 +393,11 @@ export function describeRunStopReason(metadata: Record<string, unknown>): string
 }
 
 /**
- * Leave-behind view (#2747): what a run concluded and what it left undone —
- * outcome, branch, worktree (live or gone), adoption chain, and its artifact
- * file list. Artifacts resolve through the persisted `output_root` and are
- * read-only here: the adopting run references them via `$ADOPTED_RUN_DIR`, it
- * never writes into them.
+ * The artifact files a run left, as `workflow get` prints them: cut at a display cap, with what
+ * the walk left out, so a reader is never quietly handed a partial list (#3450).
  */
-export interface LeaveBehind {
-  branch?: string;
-  worktree?: string;
-  worktreeLive?: boolean;
-  adopted_from?: string;
-  adopted_by: string[];
-  artifactFiles: string[];
-  artifactFilesOmitted: ArtifactOmissions;
-}
-
-/**
- * What the artifact walk left out of `artifactFiles`, so a reader is never
- * quietly handed a partial list (#3450).
- */
-interface ArtifactOmissions {
+export interface LeftArtifacts {
+  files: string[];
   /** Files under the engine's own artifacts child, summarized rather than listed. */
   internalFiles: number;
   /** The display cap stopped the listing before the run's files ran out. */
@@ -426,133 +406,33 @@ interface ArtifactOmissions {
   unreadable: string[];
 }
 
-/**
- * The run's `$ARTIFACTS_DIR`, or null when its output location cannot be resolved.
- *
- * #3097: route the persisted `output_root` through the shared resolver so the
- * same `ARCHON_HOME` containment check every other persisted-root reader
- * enforces applies here. An unresolvable root (out-of-tree persisted value with
- * no codebase row to re-derive from) yields the same null-root refusal the
- * transcript reader exposes.
- */
-export async function resolveRunArtifactsDir(
+/** The run's `$ARTIFACTS_DIR`, or null when its output location cannot be resolved. */
+export async function findRunArtifactsDir(
   host: CliReaders,
   run: WorkflowRun
 ): Promise<string | null> {
   const codebase = run.codebase_id
     ? await host.records.codebases.getCodebase(run.codebase_id)
     : null;
-  const root = archonPaths.resolveRunStorageRoot(run, codebase);
-  return root ? archonPaths.getRunArtifactsDirForRoot(root, run.id) : null;
+  return resolveRunArtifactsDir(run, codebase);
 }
 
-export async function buildLeaveBehind(host: CliReaders, run: WorkflowRun): Promise<LeaveBehind> {
-  const leaveBehind: LeaveBehind = {
-    adopted_by: [],
-    artifactFiles: [],
-    artifactFilesOmitted: { internalFiles: 0, truncated: false, unreadable: [] },
+/** How many artifact files `workflow get` lists; the rest are reported as truncated (#2747). */
+const LEAVE_BEHIND_FILE_CAP = 200;
+
+export async function readLeftArtifacts(
+  host: CliReaders,
+  run: WorkflowRun
+): Promise<LeftArtifacts> {
+  const artifactsDir = await findRunArtifactsDir(host, run);
+  if (!artifactsDir) return { files: [], internalFiles: 0, truncated: false, unreadable: [] };
+  const listing = await listRunArtifacts(artifactsDir, { engineFiles: 'count' });
+  return {
+    files: listing.paths.slice(0, LEAVE_BEHIND_FILE_CAP),
+    internalFiles: listing.engineFiles,
+    truncated: listing.paths.length > LEAVE_BEHIND_FILE_CAP,
+    unreadable: listing.unreadable.map(({ path }) => path),
   };
-
-  if (run.working_path) {
-    leaveBehind.worktree = run.working_path;
-    leaveBehind.worktreeLive = existsSync(run.working_path);
-  }
-  if (run.adopted_from_run_id) leaveBehind.adopted_from = run.adopted_from_run_id;
-  leaveBehind.adopted_by = (await host.deps.store.findAdoptingRuns(run.id)).map(r => r.id);
-
-  // Branch from the isolation record that owned the working path, if any.
-  if (run.codebase_id && run.working_path) {
-    try {
-      const envs = await host.records.isolation.listByCodebase(run.codebase_id);
-      const env = envs.find(e => e.working_path === run.working_path);
-      if (env) leaveBehind.branch = env.branch_name;
-    } catch (error) {
-      getLog().debug({ err: error as Error }, 'cli.workflow_get_branch_lookup_failed');
-    }
-  }
-
-  // Artifact file list — operator-facing files, capped for display.
-  const artifactsDir = await resolveRunArtifactsDir(host, run);
-  if (artifactsDir) {
-    try {
-      const listing = listArtifactFiles(artifactsDir);
-      leaveBehind.artifactFiles = listing.files;
-      leaveBehind.artifactFilesOmitted = listing.omitted;
-    } catch (error) {
-      getLog().debug({ err: error as Error }, 'cli.workflow_get_artifact_walk_failed');
-    }
-  }
-  return leaveBehind;
-}
-
-/**
- * The operator-facing files under `dir`, relative and capped for display (#2747).
- *
- * The engine writes its own bookkeeping under `RUN_ARTIFACTS_ENGINE_SUBDIR` —
- * one typed-artifact listing per node invocation, node-output spills — which on
- * a pack run outnumbers the reports a person reads and used to consume the whole
- * cap. Those files are counted rather than listed (#3450); their content is
- * already reachable through the engine's own `nodes/` sidecars.
- *
- * The walk stays exhaustive so the counts are true: it is the same tree the
- * console's artifacts route already walks in full on every run page. Each
- * directory yields its own files before its subdirectories, sorted, so the cap
- * and the human preview fall on nested content rather than on whichever entries
- * `readdir` happened to return first — a run's reports sit at the top level.
- */
-export function listArtifactFiles(dir: string, maxFiles = 200): ArtifactListing {
-  const files: string[] = [];
-  const omitted: ArtifactOmissions = { internalFiles: 0, truncated: false, unreadable: [] };
-  const walk = (current: string, prefix: string, internal: boolean): void => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(current, { withFileTypes: true });
-    } catch (error) {
-      // A directory that is simply gone dropped nothing an operator could open.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') omitted.unreadable.push(prefix);
-      return;
-    }
-    // Order only matters where entries reach the list; inside the engine's child
-    // they are counted, and a pack run leaves hundreds of them there.
-    if (!internal) entries.sort((left, right) => left.name.localeCompare(right.name));
-    const relative = (entry: Dirent): string => (prefix ? `${prefix}/${entry.name}` : entry.name);
-    const isEngineOwned = (entry: Dirent): boolean =>
-      internal || archonPaths.isRunArtifactsEngineEntry(prefix, entry.name);
-    for (const entry of entries) {
-      if (entry.isDirectory()) continue;
-      if (isEngineOwned(entry)) omitted.internalFiles++;
-      else if (files.length >= maxFiles) omitted.truncated = true;
-      else files.push(relative(entry));
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      walk(join(current, entry.name), relative(entry), isEngineOwned(entry));
-    }
-  };
-  walk(dir, '', false);
-  return { files, omitted };
-}
-
-interface ArtifactListing {
-  files: string[];
-  omitted: ArtifactOmissions;
-}
-
-/**
- * Pull the dropped-key warnings out of a run's event log (#2213).
- *
- * The engine records them once at run start as `workflow_parse_warnings`,
- * whatever surface started the run — so this is the read path for a run that
- * had no conversation to post into (CLI, REST) or whose chat delivery failed.
- */
-export function readParseWarningEvents(events: readonly WorkflowEventRow[]): string[] {
-  const out: string[] = [];
-  for (const event of events) {
-    if (event.event_type !== 'workflow_parse_warnings') continue;
-    const raw: unknown = (event.data as Record<string, unknown> | null)?.warnings;
-    if (Array.isArray(raw)) out.push(...raw.filter((w): w is string => typeof w === 'string'));
-  }
-  return out;
 }
 
 type TerminalRecord = ReturnType<typeof getTerminalRecord>;
@@ -570,69 +450,92 @@ export function runTimeLine(run: {
   return `  Ended:  ${formatAge(run.completed_at)} ago (ran ${formatDuration(ran)})`;
 }
 
+/** What the text of `workflow get` says beside the run that was read. */
+export interface RunDetailFacts {
+  transcriptPath: string | null;
+  /** Undefined when they could not be listed. */
+  artifacts: LeftArtifacts | undefined;
+  verbose: boolean | undefined;
+}
+
 /** The text view of `workflow get`, in its fixed line order. */
-export function printRunDetail(
-  run: WorkflowRun,
-  detail: {
-    transcriptPath: string | null;
-    terminalRecord: TerminalRecord;
-    leaveBehind: LeaveBehind | undefined;
-    events: WorkflowEventRow[];
-    verbose: boolean | undefined;
-    requestedBy?: RequestedBy;
-    throughput?: RunThroughput;
-    usage: RunUsageReport;
-    /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
-    limit?: LimitFailure;
-    /** The resource a run ready to continue waits for (`readCapacityWaitNow`). */
-    capacityWait?: CapacityWait;
-  }
-): void {
-  const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
-  console.log(`  ID:     ${run.id}`);
-  console.log(`  Name:   ${run.workflow_name}`);
-  printRequestedBy(detail.requestedBy);
-  console.log(`  Path:   ${run.working_path ?? '(none)'}`);
-  console.log(`  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`);
-  printDefinitions(run);
-  console.log(`  Transcript: ${transcriptPath ?? '(unavailable)'}`);
-  console.log(`  Status: ${runStatusText(run)}`);
+export function runDetailLines(
+  { read, needs }: Extract<NamedRunRead, { kind: 'run' }>,
+  { transcriptPath, artifacts, verbose }: RunDetailFacts
+): string[] {
+  const { run, events, terminalRecord } = read;
   const outcome = displayedRunOutcome(run);
-  if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
-  printRefusedStart(run);
-  printReason(terminalRecord);
-  console.log(runTimeLine(run));
-  for (const line of formatUsageReport(detail.usage)) console.log(line);
-  printRunThroughput(detail.throughput);
-  printRunPauseLines(run, detail);
-  printNotices(readWorkflowNotices(events));
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
   const stopped = run.status === 'failed' ? describeRunStopReason(run.metadata) : null;
-  if (stopped) {
-    console.log(`  Stopped: ${stopped}`);
-  }
   const runError = typeof run.metadata.error === 'string' ? run.metadata.error : undefined;
-  if (runError) {
-    console.log(`  Error:  ${runError}`);
-  }
-  printTerminalRecord(terminalRecord);
-  if (leaveBehind) printLeaveBehind(leaveBehind);
-  if (verbose) {
-    const parseWarnings = readParseWarningEvents(events);
-    if (parseWarnings.length > 0) {
-      console.log(`  Ignored keys (${String(parseWarnings.length)}):`);
-      for (const w of parseWarnings) console.log(`    - ${w}`);
-    }
-    printVerboseNodes(events);
-    printLoopRounds(run, events);
-  }
+  return [
+    `  ID:     ${run.id}`,
+    `  Name:   ${run.workflow_name}`,
+    ...requestedByLines(read.requestedBy),
+    `  Path:   ${run.working_path ?? '(none)'}`,
+    `  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`,
+    ...definitionLines(run),
+    `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
+    `  Status: ${runStatusText(run)}`,
+    ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),
+    ...refusedStartLines(run),
+    // Why a run that failed, or completed with a failed outcome, ended that way.
+    ...terminalReason(terminalRecord).map(reason => `  Reason: ${reason}`),
+    runTimeLine(run),
+    ...formatUsageReport(read.usage),
+    ...runThroughputLines(read.throughput),
+    ...pauseLines(run, needs, read.capacityWait),
+    ...noticeLines(readWorkflowNotices(events)),
+    ...(stopped ? [`  Stopped: ${stopped}`] : []),
+    ...(runError ? [`  Error:  ${runError}`] : []),
+    ...failedNodeErrorLines(terminalRecord, runError),
+    ...wayOnLines(run.id, read.wayOn),
+    ...terminalRecordLines(terminalRecord),
+    ...leaveBehindLines(read, artifacts),
+    ...(verbose ? verboseLines(run, events) : []),
+  ];
 }
 
-/** Why a run that failed, or completed with a failed outcome, ended that way. */
-function printReason(terminalRecord: TerminalRecord | null): void {
-  for (const reason of terminalReason(terminalRecord)) console.log(`  Reason: ${reason}`);
+function verboseLines(run: WorkflowRun, events: RunRead['events']): string[] {
+  const ignored = readIgnoredKeys(events);
+  return [
+    ...(ignored.length === 0
+      ? []
+      : [
+          `  Ignored keys (${String(ignored.length)}):`,
+          ...ignored.map(warning => `    - ${warning}`),
+        ]),
+    ...verboseNodeLines(events),
+    ...loopRoundLines(run, events),
+  ];
+}
+
+/** How a failed run goes on, in the words attention and the run's document use. */
+function wayOnLines(runId: string, wayOn: RunRead['wayOn']): string[] {
+  if (wayOn === undefined) return ['  Next: (unavailable)'];
+  if (wayOn === null) return [];
+  return ['  Next:', ...failedRunWayOnLines(runId, wayOn).map(line => `    ${line}`)];
+}
+
+/** The run and node that asked for this run's start, when one did and its receipt reads. */
+function requestedByLines(origin: RunRead['requestedBy']): string[] {
+  if (!origin) return [];
+  const node = origin.nodePath ? ` (node ${origin.nodePath})` : '';
+  return [`  Requested by: run ${origin.runId}${node}`];
+}
+
+/**
+ * The whole error of the node the reason is taken from, where the reason shortened it and the
+ * run's own error does not hold it, such as on a run an older version recorded.
+ */
+function failedNodeErrorLines(terminalRecord: TerminalRecord, runError = ''): string[] {
+  if (terminalRecord?.status !== 'failed') return [];
+  const failed = firstFailedNodeState(terminalRecord);
+  if (failed?.error === undefined || runError.includes(failed.error)) return [];
+  if (shortError(failed.error, terminalRecord.run_id) === failed.error) return [];
+  return [`  Error of node '${failed.node_id}': ${failed.error}`];
 }
 
 /**
@@ -641,53 +544,45 @@ function printReason(terminalRecord: TerminalRecord | null): void {
  * resume. A run ready to continue while other runs keep it out of its resource is past its wait,
  * so the resource is all it waits for.
  */
-function printRunPauseLines(
+function pauseLines(
   run: WorkflowRun,
-  { limit, capacityWait }: { limit?: LimitFailure; capacityWait?: CapacityWait }
-): void {
-  if (capacityWait) {
-    for (const line of capacityWaitLines(capacityWait)) console.log(`  ${line}`);
-    return;
-  }
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
-  // Any wait beside an operator pause is history.
-  if (operatorPause(run)?.state === 'paused') return;
-  printWaitLines(run);
-  const scheduledResume = run.metadata.scheduled_resume;
-  if (
-    run.status === 'failed' &&
-    isScheduledWorkflowResume(scheduledResume) &&
-    scheduledResume.triggeredAt === undefined
-  ) {
-    console.log(
-      `  Resume: scheduled for ${scheduledResume.resumeAt} (attempt ${String(scheduledResume.attempt)}/${String(scheduledResume.maxAttempts)})`
-    );
-  }
+  needs: RunNeeds,
+  capacityWait: RunRead['capacityWait']
+): string[] {
+  if (capacityWait) return capacityWaitLines(capacityWait).map(line => `  ${line}`);
+  const needed = runNeedLines(CLI_WORKFLOW_SURFACE, run, needs, { subRuns: 'always' });
+  const resume = pendingScheduledResume(run);
+  return [
+    ...needed.map(line => `  ${line}`),
+    ...waitLines(run),
+    ...(resume === undefined
+      ? []
+      : [
+          `  Resume: scheduled for ${resume.resumeAt} (attempt ${String(resume.attempt)}/${String(resume.maxAttempts)})`,
+        ]),
+  ];
 }
 
 /** The waits the shared attention lines do not describe: event, time, and an attention wait's occurrence or answer. */
-function printWaitLines(run: WorkflowRun): void {
-  // The wait of a run asked to stop is withdrawn.
-  if (runStopRequest(run) !== undefined) return;
-  const waitMeta = run.metadata.wait;
-  if (run.status !== 'paused' || !isWorkflowWaitContext(waitMeta)) return;
-  switch (waitMeta.kind) {
+function waitLines(run: WorkflowRun): string[] {
+  // A wait beside an operator's pause is history, and the wait of a run asked to stop is withdrawn.
+  if (operatorPause(run)?.state === 'paused' || runStopRequest(run) !== undefined) return [];
+  const wait = run.status === 'paused' ? readWorkflowWaitContext(run.metadata.wait) : undefined;
+  switch (wait?.kind) {
     case 'attention': {
       const attention = runAttention(run);
-      console.log(
+      return [
         attention?.kind === 'attention'
           ? `  Occurrence: ${attention.occurrence}`
-          : `  Wait:   answered via ${String(waitMeta.answeredVia)} at ${String(waitMeta.answeredAt)}; awaiting continuation`
-      );
-      return;
+          : `  Wait:   answered via ${String(wait.answeredVia)} at ${String(wait.answeredAt)}; awaiting continuation`,
+      ];
     }
-    case 'quota':
-      return;
     case 'event':
-      printEventWaitLine(run);
-      return;
+      return eventWaitLines(run);
     case 'time':
-      console.log(`  Wait:   until ${waitMeta.resumeAt}`);
+      return [`  Wait:   until ${wait.resumeAt}`];
+    default:
+      return [];
   }
 }
 
@@ -702,71 +597,80 @@ function terminalFanOutLines(nodes: NonNullable<TerminalRecord>['nodes']): strin
 }
 
 const ARTIFACT_PREVIEW_LIMIT = 20;
+const TRUNCATED_LINE = '    Artifact list truncated at the display cap';
+const internalFilesLines = (count: number): string[] =>
+  count === 0 ? [] : [`    Engine-internal artifact files (not listed): ${String(count)}`];
+const previewLines = (paths: readonly string[]): string[] =>
+  paths.slice(0, ARTIFACT_PREVIEW_LIMIT).map(path => `      - ${path}`);
 
-function printTerminalArtifacts(artifacts: NonNullable<TerminalRecord>['artifacts']): void {
+function terminalArtifactLines(artifacts: NonNullable<TerminalRecord>['artifacts']): string[] {
   const files = artifacts.files.filter(
     file => !archonPaths.isRunArtifactsEngineEntry('', file.path.split('/')[0])
   );
-  const internalFiles = artifacts.files.length - files.length;
-  console.log(`    Artifacts observed: ${String(artifacts.files.length)}`);
-  for (const file of files.slice(0, ARTIFACT_PREVIEW_LIMIT)) console.log(`      - ${file.path}`);
-  if (internalFiles > 0) {
-    console.log(`    Engine-internal artifact files (not listed): ${String(internalFiles)}`);
-  }
-  if (files.length > ARTIFACT_PREVIEW_LIMIT) {
-    console.log('    Artifact list truncated at the display cap');
-  }
-  for (const limitation of artifacts.limitations) {
-    console.log(
-      `    Inventory limitation: ${limitation.kind}${limitation.code ? ` ${limitation.code}` : ''} (${limitation.path})`
-    );
-  }
+  return [
+    `    Artifacts observed: ${String(artifacts.files.length)}`,
+    ...previewLines(files.map(({ path }) => path)),
+    ...internalFilesLines(artifacts.files.length - files.length),
+    ...(files.length > ARTIFACT_PREVIEW_LIMIT ? [TRUNCATED_LINE] : []),
+    ...artifacts.limitations.map(
+      limitation =>
+        `    Inventory limitation: ${limitation.kind}${limitation.code ? ` ${limitation.code}` : ''} (${limitation.path})`
+    ),
+  ];
 }
 
-function printTerminalRecord(terminalRecord: TerminalRecord): void {
-  if (terminalRecord) {
-    console.log('  Terminal record:');
-    if (terminalRecord.first_failed_node) {
-      console.log(`    First failed node: ${terminalRecord.first_failed_node}`);
-    }
-    terminalFanOutLines(terminalRecord.nodes).forEach(line => console.log(line));
-    console.log(`    Selected return: ${terminalRecord.returns.availability}`);
-    printTerminalArtifacts(terminalRecord.artifacts);
-  } else {
-    console.log('  Terminal record: (unavailable)');
-  }
+function terminalRecordLines(terminalRecord: TerminalRecord): string[] {
+  if (!terminalRecord) return ['  Terminal record: (unavailable)'];
+  const { first_failed_node: failed, nodes, returns, artifacts } = terminalRecord;
+  return [
+    '  Terminal record:',
+    ...(failed ? [`    First failed node: ${failed}`] : []),
+    ...terminalFanOutLines(nodes),
+    `    Selected return: ${returns.availability}`,
+    ...terminalArtifactLines(artifacts),
+  ];
 }
 
-function printLeaveBehind(leaveBehind: LeaveBehind): void {
-  console.log('  Leave-behind:');
-  if (leaveBehind.branch) console.log(`    Branch: ${leaveBehind.branch}`);
-  if (leaveBehind.worktree) {
-    console.log(
-      `    Worktree: ${leaveBehind.worktree} (${leaveBehind.worktreeLive ? 'live' : 'gone'})`
-    );
-  }
-  if (leaveBehind.adopted_from) console.log(`    Adopted from: ${leaveBehind.adopted_from}`);
-  for (const a of leaveBehind.adopted_by) console.log(`    Adopted by: ${a}`);
-  printLeaveBehindArtifacts(leaveBehind);
+/**
+ * What a run left (#2747): its branch, its worktree, the runs before and after it, and its
+ * artifact files. Without the runs after it or the files nothing is said: a part of the list
+ * would read as all of it.
+ */
+function leaveBehindLines(
+  { run, checkout, continuedBy }: RunRead,
+  artifacts: LeftArtifacts | undefined
+): string[] {
+  if (continuedBy === undefined || artifacts === undefined) return [];
+  return [
+    '  Leave-behind:',
+    ...(checkout.branch ? [`    Branch: ${checkout.branch}`] : []),
+    ...(checkout.path
+      ? [`    Worktree: ${checkout.path} (${checkout.exists ? 'live' : 'gone'})`]
+      : []),
+    ...(run.adopted_from_run_id ? [`    Adopted from: ${run.adopted_from_run_id}`] : []),
+    ...continuedBy.map(({ id }) => `    Adopted by: ${id}`),
+    ...leftArtifactLines(artifacts),
+  ];
 }
 
-function printLeaveBehindArtifacts(leaveBehind: LeaveBehind): void {
-  if (leaveBehind.artifactFiles.length > 0) {
-    console.log(
-      `    Artifacts (${String(leaveBehind.artifactFiles.length)} files under $ARTIFACTS_DIR):`
-    );
-    for (const f of leaveBehind.artifactFiles.slice(0, ARTIFACT_PREVIEW_LIMIT))
-      console.log(`      - ${f}`);
-    if (leaveBehind.artifactFiles.length > ARTIFACT_PREVIEW_LIMIT) console.log('      …');
-  }
-  const omitted = leaveBehind.artifactFilesOmitted;
-  if (omitted.internalFiles > 0) {
-    console.log(
-      `    Engine-internal artifact files (not listed): ${String(omitted.internalFiles)}`
-    );
-  }
-  if (omitted.truncated) console.log('    Artifact list truncated at the display cap');
-  for (const path of omitted.unreadable) {
-    console.log(`    Unreadable artifact directory: ${path === '' ? '$ARTIFACTS_DIR' : path}`);
-  }
+function leftArtifactLines({
+  files,
+  internalFiles,
+  truncated,
+  unreadable,
+}: LeftArtifacts): string[] {
+  return [
+    ...(files.length === 0
+      ? []
+      : [
+          `    Artifacts (${String(files.length)} files under $ARTIFACTS_DIR):`,
+          ...previewLines(files),
+          ...(files.length > ARTIFACT_PREVIEW_LIMIT ? ['      …'] : []),
+        ]),
+    ...internalFilesLines(internalFiles),
+    ...(truncated ? [TRUNCATED_LINE] : []),
+    ...unreadable.map(
+      path => `    Unreadable artifact directory: ${path === '' ? '$ARTIFACTS_DIR' : path}`
+    ),
+  ];
 }

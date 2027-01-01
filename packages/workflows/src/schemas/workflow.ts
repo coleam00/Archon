@@ -20,7 +20,7 @@ import { workflowResourceSchema } from './resource-name';
 import { rejectRetiredThinking, type EffortLevel } from './effort';
 import { modelRefSchema, type WorkflowModelRef } from './model-binding';
 import type { WorkflowPackMember } from './pack-settings';
-import { declaredAskOptionsSchema } from './ask-option';
+import { askDeclarationFields } from './ask-option';
 import { workflowDisplaySchema } from './display';
 
 // ---------------------------------------------------------------------------
@@ -130,46 +130,57 @@ export type WorkflowRunBudget = z.infer<typeof workflowRunBudgetSchema>;
  *  - `required` — a caller MUST supply this via `with:`; a bare top-level run
  *    of a workflow with an unsatisfied required input fails before any cost.
  *  - `default`  — value used when a caller omits the input (mutually exclusive
- *    with `required: true`; the loader drops any key that declares both).
- *  - `description` — human documentation only, unused by the engine.
+ *    with `required: true`; the loader refuses an input that declares both).
+ *  - `description` — documentation for whoever starts the workflow. The engine only repeats
+ *    it, when it refuses a start that lacks the message (`missingInputsText`).
  *
  * This is declarative metadata the engine needs to wire and validate `with:`
  * against — it coordinates, it does not compute (Workflow Language Constitution).
  */
-export const workflowInputSpecSchema = z.object({
-  session: z.boolean().optional(),
-  required: z.boolean().optional(),
-  // Any JSON-compatible value (#2637): a boolean/number/array default keeps its
-  // logical type through the input contract instead of arriving as text.
-  default: jsonValueSchema.optional(),
-  description: z.string().optional(),
-  /**
-   * Fill this input, when the run is not supplied it, with the result of the latest
-   * completed run of the named workflow on the run's item: the value its `returns:` node
-   * completed with, or `null` when there is no such run or it has no readable result.
-   * Resolved once when the run starts; a run on no item is refused.
-   */
-  result_of: z.string().min(1).optional(),
-  /**
-   * With `result_of`: read the latest completed run of that workflow on the item whose
-   * result holds at the commit this run's checkout started on, as `{ commit, result }`, or
-   * `null`. Never the latest run in its place (#5769).
-   */
-  at: z.literal('checkout').optional(),
-  /**
-   * Fill this input, when the run is not supplied it, with every completed run of the named
-   * workflow on the run's item, oldest first: each run's id, when it completed, its result
-   * (as `result_of` reads it) and the asks it left with their answers. Resolved once when
-   * the run starts; a run on no item is refused.
-   */
-  history_of: z.string().min(1).optional(),
-  /**
-   * With `history_of`: count only the runs that completed after the last completed run of
-   * this workflow on the item. Without it, or before that workflow has completed on the
-   * item, every run counts.
-   */
-  reset_on: z.string().min(1).optional(),
-});
+export const workflowInputSpecSchema = z.object(
+  {
+    session: z.boolean().optional(),
+    required: z.boolean().optional(),
+    // Any JSON-compatible value (#2637): a boolean/number/array default keeps its
+    // logical type through the input contract instead of arriving as text. Except a number
+    // default of an input that is also a pack setting: `parseInputs` makes it its written text.
+    default: jsonValueSchema.optional(),
+    description: z.string().optional(),
+    /**
+     * `message`: the start's message (`$ARGUMENTS`) fills this input when it is not given
+     * directly, and blank text is no value for it. At most one input of a workflow takes it.
+     * `suppliedWithMessage` in workflow-inputs.ts holds the rule.
+     */
+    from: z.literal('message').optional(),
+    /**
+     * Fill this input, when the run is not supplied it, with the result of the latest
+     * completed run of the named workflow on the run's item: the value its `returns:` node
+     * completed with, or `null` when there is no such run or it has no readable result.
+     * Resolved once when the run starts; a run on no item is refused.
+     */
+    result_of: z.string().min(1).optional(),
+    /**
+     * With `result_of`: read the latest completed run of that workflow on the item whose
+     * result holds at the commit this run's checkout started on, as `{ commit, result }`, or
+     * `null`. Never the latest run in its place (#5769).
+     */
+    at: z.literal('checkout').optional(),
+    /**
+     * Fill this input, when the run is not supplied it, with every completed run of the named
+     * workflow on the run's item, oldest first: each run's id, when it completed, its result
+     * (as `result_of` reads it) and the asks it left with their answers. Resolved once when
+     * the run starts; a run on no item is refused.
+     */
+    history_of: z.string().min(1).optional(),
+    /**
+     * With `history_of`: count only the runs that completed after the last completed run of
+     * this workflow on the item. Without it, or before that workflow has completed on the
+     * item, every run counts.
+     */
+    reset_on: z.string().min(1).optional(),
+  },
+  "must be a mapping of keys, such as '{ required: true }', or nothing"
+);
 
 export type WorkflowInputSpec = z.infer<typeof workflowInputSpecSchema>;
 
@@ -236,9 +247,9 @@ export const workflowBaseSchema = z.object({
   persist_sessions: z.boolean().optional(),
   tags: z.array(z.string().min(1)).optional(),
   /**
-   * External capabilities this workflow needs. When it includes `github`, the
-   * run is hard-blocked at invocation (before any worktree/clone/AI cost) if
-   * the originating user has not connected their GitHub identity. Only enforced
+   * External capabilities this workflow needs. When it includes `github`, a start or
+   * a resume is refused (before any worktree/clone/AI cost) if the user the run runs as
+   * has not connected their GitHub identity (`unmetRequirement`). Only enforced
    * when per-user GitHub is enabled; a no-op for solo PAT installs.
    */
   requires: z.array(workflowRequirementSchema).optional(),
@@ -258,8 +269,8 @@ export const workflowBaseSchema = z.object({
    * sub-run child. Selecting by id (not text) works for every node type,
    * including a non-sink node.
    *
-   * Authored as `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, waits?: <field>, ends?: [<outcome>], summary?: <field> }`. The
-   * loader keeps the node id here and the rest of the declaration in `result`.
+   * Authored as `returns: <id>` or `returns: { node: <id>, ... }`, whose other keys are
+   * `workflowResultContractSchema`'s. The loader keeps the node id here and those in `result`.
    */
   returns: z.string().min(1).optional(),
   /**
@@ -301,28 +312,23 @@ export const workflowResultContractSchema = z.strictObject({
    * with an `enum`. Its value is the outcome the run completed with, written once, in
    * the write that completes the run.
    */
-  outcome: z.string().min(1).optional(),
+  outcome: z.string().trim().min(1).optional(),
   /**
    * A property of the returns node's output that holds the decisions the run leaves for
    * an operator. The engine defines its schema (`schemas/item-ask.ts`) and adds it to the
    * node's `output_format`; the asks a completed top-level run leaves open on its item in
    * the write that completes it. A workflow that declares it runs on an item.
    */
-  asks: z.string().min(1).optional(),
-  /**
-   * The one set of options every ask of the workflow offers, with `asks`. An answer's option
-   * id routes what starts next, so the workflow owns the ids, what each does and what it
-   * costs; the model writes no options and recommends a declared id or none
-   * (`schemas/item-ask.ts`). Without it, each ask carries the options the model wrote.
-   */
-  options: declaredAskOptionsSchema.optional(),
+  asks: z.string().trim().min(1).optional(),
+  /** What every ask of the workflow is, with `asks`: `options`, `names` and `other`. */
+  ...askDeclarationFields,
   /**
    * A property of the returns node's output that holds what the run's item now waits for
    * outside Archon. The engine defines its schema (`schemas/item-wait.ts`) and adds it to
    * the node's `output_format`; the waits a completed top-level run leaves open on its item
    * in the write that completes it. A workflow that declares it runs on an item.
    */
-  waits: z.string().min(1).optional(),
+  waits: z.string().trim().min(1).optional(),
   /**
    * The outcomes that finish the run's item: each one of the values `outcome` can take (the
    * enum's values, or `succeeded`/`failed` for a boolean). A top-level run on an item that
@@ -330,14 +336,20 @@ export const workflowResultContractSchema = z.strictObject({
    * end `archon item end` records, whatever it starts and even when it leaves an ask or a
    * wait (`itemFate`).
    */
-  ends: z.array(z.string().min(1)).min(1).optional(),
+  ends: z.array(z.string().trim().min(1)).min(1).optional(),
+  /**
+   * The outcomes the author means to stop the run's item. It only keeps `archon validate
+   * workflows` from warning about them (`declaredStops`): the run still records the stop and
+   * the attention queue still lists it (`itemFate` does not read this).
+   */
+  stops: z.array(z.string().trim().min(1)).min(1).optional(),
   /**
    * A string property of the returns node's output, as one line: the attention queue shows
    * it when the run's item stops (its ending started no step, left no ask or wait and ended
    * nothing), and an end the run records gives it as its reason. Declared, never read from
    * a property by its name.
    */
-  summary: z.string().min(1).optional(),
+  summary: z.string().trim().min(1).optional(),
 });
 
 export type WorkflowResultContract = z.infer<typeof workflowResultContractSchema>;
@@ -547,6 +559,13 @@ export interface DeclaredWorkflowConfig {
   readonly effort?: EffortLevel;
 }
 
+/** The run-owned fields of one included workflow that its including workflow drops. */
+export interface IncludeDroppedFields {
+  readonly block: string;
+  /** `unset`: what applies instead, in words that follow the field's name. */
+  readonly fields: readonly { readonly field: string; readonly unset: string }[];
+}
+
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {
   readonly workflow: ResolvedWorkflow;
@@ -557,6 +576,11 @@ export interface WorkflowWithSource {
    * expanded graph (#2756). Never hard-fails.
    */
   readonly parseWarnings?: readonly string[];
+  /**
+   * What this workflow's includes drop and it does not set itself. Only `archon validate
+   * workflows` reports it, so it is no parse warning, which every other surface prints.
+   */
+  readonly droppedByIncludes?: readonly IncludeDroppedFields[];
   /** What the author declared at workflow level, for display. @see DeclaredWorkflowConfig */
   readonly declared?: DeclaredWorkflowConfig;
 }
@@ -583,9 +607,11 @@ export interface NodeLoadProblem {
 
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /** The scope the error came from, which discovery sets. In-process only: the API omits it. */
+  readonly source?: WorkflowSource;
   /**
    * The per-node problems `error` reports, when the failing check knows its node: node
-   * schema validation and an empty command file. Other load errors name no node.
+   * schema validation, an undeclared input and an empty command file. Other load errors name no node.
    */
   readonly problems?: readonly NodeLoadProblem[];
 };

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { getProjectStoragePaths } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { stateDocumentNameSchema } from '@archon/workflows/state-document-store';
 import { stateCommand, type StateCommandOptions } from './state';
 import {
   createScratchWorkflowStore,
@@ -51,12 +52,13 @@ async function fixture() {
     op: string,
     input = '',
     flags: Partial<Omit<StateCommandOptions, 'cwd'>> = {},
-    override: NodeJS.ProcessEnv = env
+    override: NodeJS.ProcessEnv = env,
+    args = ['review/123']
   ) =>
     stateCommand(
       host,
       op,
-      ['review/123'],
+      args,
       { cwd: root, ...flags },
       {
         env: override,
@@ -231,6 +233,37 @@ test('get on a deleted document returns the revision a recreating put must name'
   expect(await invoke('put', '{"a":2}', { ifRevision: String(revision) })).toBe(0);
   expect(output.at(-1)).toMatchObject({ revision: 3, value: { a: 2 } });
 });
+test('get reports one moment when another run creates the document while it reads', async () => {
+  const { invoke, output, store } = await fixture();
+  // Whichever read comes first, the document is created right after it.
+  const create = async (): Promise<void> => {
+    if ((await original.listStateRevisions(project, 'review/123')).length > 0) return;
+    await original.putStateDocument({
+      scope: project,
+      name: 'review/123',
+      value: ['theirs'],
+      ifRevision: 0,
+      writer: { kind: 'surface', via: 'cli' },
+    });
+  };
+  const original = { ...store };
+  store.getStateDocument = async (scope, name) => {
+    const row = await original.getStateDocument(scope, name);
+    await create();
+    return row;
+  };
+  store.listStateRevisions = async (scope, name, options) => {
+    const rows = await original.listStateRevisions(scope, name, options);
+    await create();
+    return rows;
+  };
+  expect(await invoke('get')).toBe(0);
+  const read = output.at(-1) as { revision: number };
+  expect(read).toMatchObject({ revision: 0, value: null });
+  expect(read).not.toHaveProperty('deleted');
+  // So a creating write from what was read is refused instead of replacing theirs.
+  expect(await invoke('put', '["mine"]', { ifRevision: String(read.revision) })).toBe(3);
+});
 test('mismatched store, absent project and invalid identity refuse without writes', async () => {
   const { invoke, output, store, env } = await fixture();
   expect(await invoke('put', '{}', { ifRevision: '0' }, { ...env, WORKFLOW_ID: 'missing' })).toBe(
@@ -311,6 +344,78 @@ test('usage, cap and patch errors have distinct codes and write nothing', async 
     )
   ).toBe(4);
   expect(await store.listStateRevisions(project, 'review/123')).toEqual([]);
+});
+test('a refused name is answered with the name and the rule of its schema', async () => {
+  const { invoke, output, store, env } = await fixture();
+  for (const name of ['review/Fix_Login', 'Bad Name', 'review//1', '', 'x'.repeat(201)]) {
+    const rule = stateDocumentNameSchema.safeParse(name).error?.issues[0]?.message;
+    expect(rule).toContain('1 to 200 characters of [a-z0-9._-]');
+    const refusal = { ok: false, error: `Invalid document name '${name}': ${rule}`, code: 1 };
+    expect(await invoke('get', '', {}, env, [name])).toBe(1);
+    expect(output.at(-1)).toEqual(refusal);
+    expect(await invoke('put', '{}', { ifRevision: '0' }, env, [name])).toBe(1);
+    expect(output.at(-1)).toEqual(refusal);
+  }
+  expect(await store.listStateDocuments(project)).toEqual([]);
+});
+test('a refused flag value is answered with the flag and what it accepts', async () => {
+  const { invoke, output, env } = await fixture();
+  const refusal = async (op: string, flags: Partial<StateCommandOptions>, args?: string[]) => {
+    expect(await invoke(op, '{}', flags, env, args)).toBe(1);
+    return (output.at(-1) as { error: string }).error;
+  };
+  expect(await refusal('list', { prefix: 'Bad X' }, [])).toStartWith(
+    "Invalid --prefix 'Bad X': expected at most 200 characters of [a-z0-9._-] and slashes"
+  );
+  expect(await refusal('log', { limit: '0' })).toBe("Invalid --limit '0': expected at least 1");
+  for (const limit of ['ten', '0x10', '1e1', ' 5'])
+    expect(await refusal('log', { limit })).toBe(
+      `--limit <n> takes a whole number, not '${limit}'.`
+    );
+  expect(await refusal('put', { ifRevision: '-1' })).toBe(
+    "Invalid --if-revision '-1': expected a whole number"
+  );
+  expect(await refusal('put', { ifRevision: '9007199254740993' })).toStartWith(
+    "Invalid --if-revision '9007199254740993': "
+  );
+});
+test('a refused value says what is wrong with it and never repeats it', async () => {
+  const { invoke, output, store } = await fixture();
+  expect(await invoke('put', 'null', { ifRevision: '0' })).toBe(4);
+  expect(output.at(-1)).toEqual({
+    ok: false,
+    error:
+      "Cannot put 'review/123': a state document cannot hold null; `archon state delete` removes one",
+    code: 4,
+  });
+  expect(await invoke('put', '{"secret":1e999}', { ifRevision: '0' })).toBe(1);
+  expect(output.at(-1)).toEqual({
+    ok: false,
+    error: 'Invalid value on stdin: expected a JSON value whose numbers are finite',
+    code: 1,
+  });
+  expect(await store.listStateRevisions(project, 'review/123')).toEqual([]);
+});
+test('stored data that does not parse is not blamed on the arguments or the input', async () => {
+  const { invoke, output, store } = await fixture();
+  for (const damaged of [
+    () => stateDocumentNameSchema.parse('Stored Name'),
+    () => JSON.parse('{'),
+  ]) {
+    const read = spyOn(store, 'listStateRevisions').mockImplementation(async () => {
+      damaged();
+      return [];
+    });
+    expect(await invoke('get')).toBe(1);
+    read.mockRestore();
+    expect(output.at(-1)).toEqual({
+      ok: false,
+      error: 'Archon could not read its own stored data',
+      code: 1,
+    });
+  }
+  expect(await invoke('put', '{', { ifRevision: '0' })).toBe(1);
+  expect(output.at(-1)).toEqual({ ok: false, error: 'Invalid JSON input', code: 1 });
 });
 test('an operator write records the CLI surface in the registered folder project', async () => {
   const { host, root, output } = await fixture();

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
 import { fetchCommentHistory, hasMention, stripMention } from './webhook-intake';
-import type { GitHubApi } from './types';
+import type { GitHubApi } from './conversation-api';
 import * as log from './log';
 
 // Failure paths log at error level; keep them out of the test output.
@@ -16,12 +16,10 @@ afterAll(() => {
   getLogSpy.mockRestore();
 });
 
-type ListComments = GitHubApi['rest']['issues']['listComments'];
+type ListComments = GitHubApi['listComments'];
 
-function makeListCommentsMock(
-  data: Awaited<ReturnType<ListComments>>['data'] = []
-): Mock<ListComments> {
-  return mock(async () => ({ data }));
+function makeListCommentsMock(data: Awaited<ReturnType<ListComments>> = []): Mock<ListComments> {
+  return mock(async () => data);
 }
 
 describe('bot mention detection', () => {
@@ -37,59 +35,23 @@ describe('bot mention detection', () => {
 
 describe('fetchCommentHistory', () => {
   function fetchHistory(listComments: Mock<ListComments>): Promise<string[]> {
-    const octokit = { rest: { issues: { listComments } } } as unknown as GitHubApi;
-    return fetchCommentHistory((_owner, _repo, fn) => fn(octokit), 'owner', 'repo', 123);
+    const api = { listComments } as unknown as GitHubApi;
+    return fetchCommentHistory((_owner, _repo, call) => call(api), 'owner', 'repo', 123);
   }
 
-  test('should fetch and format comment history', async () => {
-    const mockListComments = makeListCommentsMock([
-      // API returns in desc order (newest first) because direction: 'desc'
-      { user: { login: 'user3' }, body: 'Third comment' },
-      { user: { login: 'user2' }, body: 'Second comment' },
-      { user: { login: 'user1' }, body: 'First comment' },
+  test('formats the comments as they come, in full, and names a missing author unknown', async () => {
+    const long = 'a'.repeat(5000);
+    const listComments = makeListCommentsMock([
+      { author: 'user1', body: long },
+      { author: null, body: 'Second comment' },
+      { author: 'helper[bot]', body: '' },
     ]);
-
-    const history = await fetchHistory(mockListComments);
-
-    expect(mockListComments).toHaveBeenCalledWith({
-      owner: 'owner',
-      repo: 'repo',
-      issue_number: 123,
-      per_page: 20,
-      sort: 'created',
-      direction: 'desc',
-    });
-
-    // Should return in chronological order (oldest first) after reverse
-    expect(history).toEqual([
-      'user1: First comment',
-      'user2: Second comment',
-      'user3: Third comment',
+    expect(await fetchHistory(listComments)).toEqual([
+      `user1: ${long}`,
+      'unknown: Second comment',
+      'helper[bot]: ',
     ]);
-  });
-
-  test('should preserve full comment content without truncation', async () => {
-    const longBody = 'a'.repeat(5000);
-    const history = await fetchHistory(
-      makeListCommentsMock([{ user: { login: 'user1' }, body: longBody }])
-    );
-
-    expect(history).toHaveLength(1);
-    expect(history[0]).toBe(`user1: ${longBody}`);
-    expect(history[0]).toHaveLength(5007); // 'user1: ' (7 chars) + 5000 chars
-  });
-
-  test('should handle comments without user or body (null and undefined)', async () => {
-    const history = await fetchHistory(
-      makeListCommentsMock([
-        { user: null, body: 'Comment without user' },
-        { user: { login: 'user1' }, body: null },
-        { user: { login: 'user2' } }, // body property not present (undefined)
-      ])
-    );
-
-    // Reversed from desc order, handles null user, null body, and undefined body
-    expect(history).toEqual(['user2: ', 'user1: ', 'unknown: Comment without user']);
+    expect(listComments).toHaveBeenCalledWith({ owner: 'owner', repo: 'repo', issue_number: 123 });
   });
 
   test('should return empty array on API error', async () => {

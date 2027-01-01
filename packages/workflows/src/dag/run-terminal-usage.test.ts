@@ -17,6 +17,7 @@ import {
 } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { ITEM_ASKS_DESCRIPTION, itemAsksJsonSchema } from '../schemas/item-ask';
+import { offeredAskOptions } from '../schemas/ask-option';
 import { readCompletedAsks } from '../completed-asks';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -1722,6 +1723,12 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     artifacts: [],
   };
 
+  /** The ask with the catch-all option the engine reserves written into it. */
+  const withOther = {
+    ...anAsk,
+    options: [...anAsk.options, { id: 'other', does: 'Say what to do.', cost: 'Your time.' }],
+  };
+
   const mockStructuredResult = (value: Record<string, unknown>): void => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: JSON.stringify(value) };
@@ -1729,17 +1736,28 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     });
   };
 
+  /** Why node `id` failed, as its event records it. */
+  const nodeFailure = (store: MockWorkflowStore, id: string): string | undefined => {
+    const failed = persistedEvents(store).find(
+      event => event.event_type === 'node_failed' && event.step_name === id
+    );
+    return failed === undefined ? undefined : String(failed.data?.error);
+  };
+
   const run = async (
     store: MockWorkflowStore,
     options: {
       asks?: boolean;
+      names?: string[];
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
       nodes?: DagNode[];
+      provider?: string;
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
       dagOptions({
+        ...(options.provider === undefined ? {} : { workflowProvider: options.provider }),
         deps: { ...createMockDeps(store), asksCheckout: options.asksCheckout },
         conversationId: 'conv-asks',
         cwd: testDir,
@@ -1747,7 +1765,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
           name: 'leaves-asks',
           nodes: options.nodes ?? [resultNode],
           returns: 'decide',
-          ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
+          ...(options.asks === false ? {} : { result: { asks: 'asks', names: options.names } }),
         },
         workflowRun: options.workflowRun ?? makeWorkflowRun('asks-run'),
       })
@@ -1867,7 +1885,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await runVerdict(refused);
     const sent = (mockSendQueryDag.mock.calls[0]?.[3] as { outputFormat?: { schema: unknown } })
       ?.outputFormat?.schema as { properties: Record<string, unknown> };
-    expect(sent.properties.asks).toEqual(itemAsksJsonSchema(options));
+    expect(sent.properties.asks).toEqual(itemAsksJsonSchema({ options }));
     expect(step(refused, 'node_failed')).toBeDefined();
     expect(step(refused, 'node_completed')).toBeUndefined();
     expect(prompts()).not.toContain('decide');
@@ -1890,6 +1908,86 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const empty = createMockStore();
     await run(empty);
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
+  });
+
+  it("has the agent correct an ask that offers the reserved 'other', then opens it as corrected", async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+    mockSendQueryDag.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        sessionId: 'asks-session',
+        structuredOutput: { summary: 'done', asks: [withOther] },
+      };
+    });
+    const store = createMockStore();
+    await run(store, { provider: 'codex' });
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(2);
+    const [correction, , session] = mockSendQueryDag.mock.calls[1]!;
+    expect(session).toBe('asks-session');
+    expect(correction).toContain("/asks: [0].options[2].id 'other' is reserved");
+    const opened = store.completeWorkflowRun.mock.calls[0]?.[3]?.asks;
+    expect(opened).toEqual([anAsk]);
+    expect(offeredAskOptions(opened![0]!).map(option => option.id)).toEqual([
+      'keep',
+      'drop',
+      'other',
+    ]);
+  });
+
+  it.each([
+    ['after its 3 corrections', 'codex', 4],
+    ['at once on a provider Archon does not ask again', 'claude', 1],
+  ])(
+    "fails the node naming an 'other' that stays, %s, and opens no ask",
+    async (_case, provider, calls) => {
+      mockStructuredResult({ summary: 'done', asks: [withOther] });
+      const store = createMockStore();
+      await run(store, { provider });
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(calls);
+      expect(nodeFailure(store, 'decide')).toContain(
+        "/asks: [0].options[2].id 'other' is reserved"
+      );
+      expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
+
+  it("fails an asks: true node that offers 'other' before a later node reads it", async () => {
+    mockStructuredResult({ summary: 'done', asks: [withOther] });
+    const store = createMockStore();
+    await run(store, {
+      nodes: [
+        { ...resultNode, id: 'verdict', source: { kind: 'inline', prompt: 'judge' }, asks: true },
+        { ...resultNode, depends_on: ['verdict'] },
+      ],
+    });
+    expect(nodeFailure(store, 'verdict')).toContain("[0].options[2].id 'other' is reserved");
+    expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['judge']);
+  });
+
+  it('refuses at completion an ask stored before the node check existed', () => {
+    const workflow = { name: 'asks-wf', returns: 'decide', result: { asks: 'asks' } };
+    const stored = { asks: [withOther] };
+    const outputs = new Map<string, NodeOutput>([
+      ['decide', { state: 'completed', output: JSON.stringify(stored), structuredOutput: stored }],
+    ]);
+    expect(readCompletedAsks(workflow, { parent_run_id: null }, outputs)).toEqual({
+      kind: 'invalid',
+      error: expect.stringContaining(
+        "returns.asks 'asks' on node 'decide': [0].options[2].id 'other' is reserved"
+      ),
+    });
+  });
+
+  it('fails naming the name when two asks the run leaves carry it, and opens neither', async () => {
+    const named = { ...anAsk, name: 'route' };
+    mockStructuredResult({ summary: 'done', asks: [named, named] });
+    const store = createMockStore();
+    await run(store, { names: ['route', 'scope'] });
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(nodeFailure(store, 'decide')).toContain(
+      "/asks: [1].name 'route' is already the name of another ask"
+    );
   });
 
   it('completes with the waits the run leaves, and fails naming the field when two name one event', async () => {
@@ -2055,8 +2153,8 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  it('fails the run naming the field when an ask does not hold together, and opens none', async () => {
-    // Valid JSON Schema, but the recommendation names no option: only the engine's check sees it.
+  it('fails the node naming the field when an ask does not hold together, and opens none', async () => {
+    // Valid JSON Schema, but the recommendation names no option: only the ask rules see it.
     mockStructuredResult({
       summary: 'done',
       asks: [{ ...anAsk, recommendation: { option: 'neither', why: 'x' } }],
@@ -2065,24 +2163,20 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await run(store);
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      "returns.asks 'asks' on node 'decide': [0].recommendation.option names 'neither'"
+    expect(nodeFailure(store, 'decide')).toContain(
+      "/asks: [0].recommendation.option names 'neither'"
     );
   });
 
   it('fails the run naming the field when the asks value has the wrong type, and opens none', async () => {
     // The node's own output check refuses it. Its node_failed error is what `workflow get`
-    // prints as the run's reason (`terminalReason`); the run-level summary is the generic
-    // one every node failure has.
+    // prints as the run's reason (`terminalReason`).
     mockStructuredResult({ summary: 'done', asks: 'keep the flag' });
     const store = createMockStore();
     await run(store);
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    const failed = store.createWorkflowEvent.mock.calls
-      .map(([event]) => event)
-      .find(event => event.event_type === 'node_failed' && event.step_name === 'decide');
-    expect(String(failed?.data?.error)).toContain('/asks');
+    expect(nodeFailure(store, 'decide')).toContain('/asks');
   });
 
   it('leaves an earlier open set alone when the returns node was skipped', () => {
@@ -2138,6 +2232,12 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const store = createMockStore();
     await run(store, { workflowRun: makeWorkflowRun('asks-child', { parent_run_id: 'parent' }) });
     expect(store.completeWorkflowRun.mock.calls[0]?.[3]).toBeUndefined();
+
+    // A parent may pass them on, so they are held to the same rules.
+    mockStructuredResult({ summary: 'done', asks: [withOther] });
+    const refused = createMockStore();
+    await run(refused, { workflowRun: makeWorkflowRun('asks-child', { parent_run_id: 'parent' }) });
+    expect(nodeFailure(refused, 'decide')).toContain("[0].options[2].id 'other' is reserved");
   });
 });
 

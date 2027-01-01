@@ -19,6 +19,7 @@ import {
   terminalArtifactsFor,
   type TerminalRecordEvent,
 } from './terminal-record';
+import type { NodeOutcome, NodeOutcomesListing } from './schemas/node-outcomes';
 import { fanOutOutcome } from './schemas/fan-out-outcome';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
@@ -639,6 +640,36 @@ describe('node outcomes observation', () => {
       ...(eventType === 'node_failed' ? { error: 'boom' } : {}),
     });
   });
+
+  it('lists the reading invocation as running, and only that one', () => {
+    const round = (iteration: number): Frame[] => [{ groupId: 'group', iteration }];
+    const ownFailure = invocation('node_failed', 'group.check', round(2), { error: 'second' });
+    const buildFailure = node('node_failed', 'build', { error: 'boom' });
+    const events = [
+      ownFailure,
+      invocation('node_failed', 'group.check', round(1), { error: 'first' }),
+      buildFailure,
+    ];
+    const reader = { path: 'group.check', loopPath: round(2) };
+    const recorded = buildNodeOutcomes(run, events);
+    const read = buildNodeOutcomes(run, events, reader);
+
+    const isReader = (entry: NodeOutcome): boolean => entry.loop_group_path?.[0]?.iteration === 2;
+    expect(recorded.nodes.find(isReader)).toMatchObject({ state: 'failed', error: 'second' });
+    expect(read.nodes.find(isReader)).toEqual({
+      node_id: 'group.check',
+      state: 'running',
+      loop_group_path: round(2),
+    });
+    const others = (listing: NodeOutcomesListing): NodeOutcome[] =>
+      listing.nodes.filter(entry => !isReader(entry));
+    expect(others(read)).toEqual(others(recorded));
+
+    // The reader's own failure was the earliest; without it, another node's is.
+    const failures = [ownFailure, buildFailure];
+    expect(buildNodeOutcomes(run, failures).first_failed_node).toBe('group.check');
+    expect(buildNodeOutcomes(run, failures, reader).first_failed_node).toBe('build');
+  });
 });
 
 type Frame = { groupId: string; iteration: number };
@@ -1020,16 +1051,31 @@ describe('why a run that ended needs a look', () => {
       status: 'failed',
       error: 'run stopped',
       first_failed_node: 'build',
-      nodes: [{ node_id: 'build', state: 'failed', error: 'exit 2: tsc failed\nstack…' }],
+      nodes: [
+        { node_id: 'build', state: 'failed', error: 'exit 2: tsc failed\nstack…\nrun bun install' },
+      ],
     });
-    expect(terminalReason(failed)).toEqual(['exit 2: tsc failed']);
+    expect(terminalReason(failed)).toEqual(['exit 2: tsc failed stack… run bun install']);
     expect(terminalReason({ ...failed!, nodes: [] })).toEqual(['run stopped']);
     // The node's recorded kind leads its reason: the name a retry policy targets.
     const kinded = {
       ...failed!,
       nodes: [{ ...failed!.nodes[0]!, failure_kind: 'schema_unmet' as const }],
     };
-    expect(terminalReason(kinded)).toEqual(['(schema_unmet) exit 2: tsc failed']);
+    expect(terminalReason(kinded)).toEqual([
+      '(schema_unmet) exit 2: tsc failed stack… run bun install',
+    ]);
+  });
+
+  it('a long error keeps its start and its end, and says how to read what is left out', () => {
+    const failedWith = (error: string) => terminalReason(record({ status: 'failed', error }));
+    const atLimit = `${'s'.repeat(300)}${'e'.repeat(300)}`;
+    expect(failedWith(atLimit)).toEqual([atLimit]);
+    const long = `${'s'.repeat(200)}${'m'.repeat(733)}${'e'.repeat(400)}`;
+    expect(failedWith(long)).toEqual([
+      `${'s'.repeat(200)} …[733 characters left out; all of it: archon workflow get run-1]… ${'e'.repeat(400)}`,
+    ]);
+    expect(failedWith(' \n ')).toEqual([]);
   });
 
   it('a run that needs no look, and a run with no record, give none', () => {

@@ -1,4 +1,5 @@
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { STATUS_PAGE } from '../utils/status-page';
 import { inputFlagRows, OPERATION_FLAG_ROWS, operationEntry } from './options';
 import type { HelpGroup } from './types';
 
@@ -62,34 +63,18 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status [--json]',
       description: 'Show running/paused workflows for this project',
-      prints:
-        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, { runs, ownerFilter, scopeFallback, holds, heldStarts }',
+      prints: `each active run with its owner and what it waits for, after any holds and the starts they keep:
+the newest ${String(STATUS_PAGE)}, or with --lost every lost one;
+with --json, the document of \`workflow runs --json\` for these runs, with ownerFilter, holds and
+heldStarts, and on each run notice, attentionItems, waits and unread. When there are more runs,
+total counts them, next is not null, and the rest, with the same project or --all, is
+\`workflow runs --status running --status paused --after <next> --json\``,
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs [--json]',
-      description:
-        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
-      prints:
-        "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
-      scopedFlags: [
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per run and model across listed runs',
-        },
-        {
-          spec: '--verbose, -v',
-          description: "With --json: add each run's per-node state and attention",
-        },
-        {
-          spec: '--item-of <run-id>',
-          description: "Read the item a run belongs to (its root run's item), as --item reads it",
-        },
-      ],
-    },
+    operationEntry(
+      'runList',
+      "List this project's runs, newest start first; to ask what failed since a time, use --since"
+    ),
     operationEntry(
       'runListEnded',
       'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
@@ -97,18 +82,42 @@ export const workflowHelp: HelpGroup = {
     {
       kind: 'command',
       command: 'workflow',
-      subcommand: 'get',
-      spec: 'workflow get <run-id> [--json]',
-      description: 'Show detail for a single run (any status)',
+      subcommand: 'runs',
+      spec: 'workflow runs --item <key> [--json]',
+      description: 'Read one item of this project',
       prints:
-        "the run's status, usage, attention, outcome and what it leaves behind;\nwith --json, the run's record with the same facts as one JSON document",
+        "the item's runs, questions, answers and merge; with --json, the item as one JSON document",
       scopedFlags: [
-        { spec: '--verbose, -v', description: 'Add the per-node summary and each loop round' },
+        { spec: '--item <key>', description: "Read the item's runs, open questions and answers" },
+      ],
+    },
+    {
+      kind: 'command',
+      command: 'workflow',
+      subcommand: 'runs',
+      spec: 'workflow runs --item-of <run-id> [--json]',
+      description: 'Read the item a run belongs to',
+      prints: 'what --item prints',
+      scopedFlags: [
         {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per recorded agent attempt and run',
+          spec: '--item-of <run-id>',
+          description: "Read the item a run belongs to (its root run's item), as --item reads it",
         },
       ],
+    },
+    operationEntry(
+      'runGet',
+      "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
+    ),
+    {
+      kind: 'command',
+      command: 'workflow',
+      subcommand: 'get',
+      spec: 'workflow get <run-id> --events [--json]',
+      description: "Read one run's raw events",
+      prints:
+        'with --json, { ok, runId, events }: every event row as stored;\nwithout it, what workflow get prints',
+      scopedFlags: [{ spec: '--events', description: "With --json: the run's raw event rows" }],
     },
     {
       kind: 'command',
@@ -146,7 +155,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'attention',
       spec: 'workflow attention [<run-id>] [--json]',
       description:
-        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project)',
+        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project; outside a registered one the whole\ninstall, except that --wait refuses)',
       prints:
         "the items, the counts, or one run's item; with --watch, each change as it happens;\nwith --json, { ok, action, ... } as one JSON document, or with --watch one per line",
       scopedFlags: [
@@ -163,14 +172,16 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --count-by: count the attention waits opened since then, answered or\n' +
             'still open, by the labels each opened with, and how many carried a\n' +
-            'recommendation and were answered as recommended',
+            'recommendation and were answered as recommended; one that expired counts\n' +
+            'as not answered',
         },
         {
           spec: '--watch',
           description:
             'Stream what needs someone until stopped: open items first, then items that\n' +
             'open, change or close, and runs that fail or lose their owner\n' +
-            'A degraded warning means coverage may have gaps:\n' +
+            'It says when it cannot read, and when it reads again. Any other degraded\n' +
+            'warning means coverage may have gaps:\n' +
             'https://archon.diy/getting-started/operate/#stream-the-queue',
         },
         {
@@ -191,7 +202,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runPause',
-      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
+      "Request a pause before a running run's next node, loop round or list item\nWhat is running finishes first, a loop or list inside a round or an item and a\nsub-run included; a run with nothing left to start completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are"
     ),
     operationEntry(
       'runResume',
@@ -255,6 +266,10 @@ export const workflowHelp: HelpGroup = {
     operationEntry(
       'runReleaseContainer',
       "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it"
+    ),
+    operationEntry(
+      'runEndProcesses',
+      'End processes an ended run left running, as a processes_left attention item lists them;\none whose process id now belongs to another process is left alone\nCheck the list first: the run id is inherited, so a window or process someone opened later\nfrom one of these is listed too'
     ),
     operationEntry(
       'runDeleteOld',

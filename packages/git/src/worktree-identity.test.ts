@@ -409,6 +409,24 @@ describe('git utilities', () => {
       ).rejects.toThrow(/not a git-worktree reference/);
     });
 
+    test.each([
+      ['timeout', 'there', 'ownership_unverified'],
+      ['unclassified', 'there', 'ownership_unverified'],
+      ['unclassified', 'gone', 'not_repository'],
+      ['not_repository', 'there', 'not_repository'],
+    ] as const)(
+      'when git fails with %s and the linked directory is %s, the kind is %s',
+      async (failure, target, kind) => {
+        const linked = join(testDir, 'linked');
+        if (target === 'there') await realMkdir(linked);
+        await writeFile(join(testDir, '.git'), `gitdir: ${linked}\n`);
+        execSpy.mockRejectedValue(new git.GitFailure(failure, 'git failed'));
+        await expect(
+          git.verifyWorktreeOwnership(git.toWorktreePath(testDir), git.toRepoPath(testDir))
+        ).rejects.toMatchObject({ kind });
+      }
+    );
+
     test('preserves original error via `cause` chain on fs errors', async () => {
       await expect(
         git.verifyWorktreeOwnership(

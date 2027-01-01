@@ -1,7 +1,13 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowCommandRoute } from './workflow';
 import { runResumeOwner, runWorkflowDryRun, runWorkflowTry } from './workflow-run';
+import { WrongUse } from '../utils/wrong-use';
+
+const track = trackTempRoots();
 
 /** A `workflow <subcommand>` route invoked from `/launch`, whose gate moved it to `/repo`. */
 function route(positionals: string[], values: Record<string, unknown>) {
@@ -64,21 +70,22 @@ describe('workflow try', () => {
 
 describe('workflow dry-run', () => {
   test('traces in the checkout, with --config and --input-file paths read from --cwd', async () => {
+    const launch = track(await mkdtemp(join(tmpdir(), 'archon-dry-run-route-')));
+    await writeFile(join(launch, 'notes.md'), 'the notes\n');
     const { context, commands } = route(['dry-run', 'probe'], {
       message: 'hello',
       config: 'config.yaml',
       'input-file': ['notes=notes.md'],
       input: ['diff=D1'],
     });
-    expect(await runWorkflowDryRun(context)).toBe(0);
+    expect(await runWorkflowDryRun({ ...context, cwd: launch })).toBe(0);
     expect(commands.workflowDryRunCommand).toHaveBeenCalledWith(
       '/repo',
       'probe',
       'hello',
       expect.objectContaining({
-        configPath: resolve('/launch', 'config.yaml'),
-        inputFiles: { notes: resolve('/launch', 'notes.md') },
-        inputs: ['diff=D1'],
+        configPath: join(launch, 'config.yaml'),
+        inputs: { diff: 'D1', notes: 'the notes\n' },
       })
     );
   });
@@ -90,12 +97,10 @@ describe('workflow dry-run', () => {
   });
 
   test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
-    'refuses %j with its usage',
+    'refuses %j as a wrong use',
     async positionals => {
       const { context, commands } = route(positionals, {});
-      const { code, message } = await refusal(() => runWorkflowDryRun(context));
-      expect(code).toBe(1);
-      expect(message).toStartWith('Usage: archon workflow dry-run <name>');
+      await expect(runWorkflowDryRun(context)).rejects.toBeInstanceOf(WrongUse);
       expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
     }
   );

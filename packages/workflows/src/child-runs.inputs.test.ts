@@ -16,6 +16,7 @@ import type { WorkflowDeps } from './deps';
 import type { IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
+import { missingInputsText } from './workflow-inputs';
 
 /** Inputs, returns and typed values cross the parent/child run boundary (#2470, #2637). */
 // ---------------------------------------------------------------------------
@@ -270,6 +271,64 @@ nodes:
       cancel_reason: 'precondition_failed',
     });
     expect(String(slots[0].error)).toStartWith(refusal);
+  });
+
+  const messageChild = { name: 'child-declares', inputs: { style: { from: 'message' as const } } };
+  const needsMessage = missingInputsText(messageChild, ['style'], () => '');
+  it.each([
+    { label: 'no input', node: '', error: `Node 'sub': ${needsMessage}` },
+    {
+      label: 'an input that resolves to spaces',
+      node: "input: '$ARGUMENTS'",
+      goal: '  ',
+      error: `Node 'sub': ${needsMessage}`,
+    },
+    { label: 'input:', node: "input: '$ARGUMENTS'", got: 'style=goal' },
+    { label: 'with:', node: 'with: { style: loud }', got: 'style=loud' },
+    { label: 'a fan-out item', node: `fan_out: { items: '["a"]' }`, got: 'style=a' },
+    {
+      label: 'the item under its own name',
+      node: `fan_out: { items: '["a"]', as: style }`,
+      got: 'style=a',
+    },
+  ])('a child that needs a message, started with $label', async ({ node, goal, error, got }) => {
+    await writeDeclaringChild(
+      '  style: { required: true, from: message }',
+      'echo "style=$INPUTS_STYLE"'
+    );
+    await writeWorkflow(
+      'parent-message',
+      `
+name: parent-message
+description: starts a child that needs a message
+nodes:
+  - id: sub
+    workflow: child-declares
+    ${node}
+`
+    );
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-message'),
+      goal ?? 'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    expect(result.success).toBe(error === undefined);
+    if (error !== undefined) {
+      const failed = store.events.find(e => e.event_type === 'node_failed');
+      expect(failed?.data?.error).toBe(error);
+      expect(childRun(store)).toBeUndefined();
+      return;
+    }
+    const emitted = store.events.find(
+      e => e.workflow_run_id === childRun(store)?.id && e.event_type === 'node_completed'
+    );
+    expect(String(emitted?.data?.node_output)).toContain(got);
   });
 
   it('fails the node on a with: key the child does not declare', async () => {
@@ -543,31 +602,28 @@ nodes:
     expect(prompts.some(p => p.includes('ran the SLOW path'))).toBe(false);
   });
 
-  it('FAILS the node when a when: references an input the run does not carry', async () => {
+  it('FAILS the node when a when: reads a declared input that has no value', async () => {
     await writeWorkflow(
-      'child-when-unknown-input',
+      'child-when-unset-input',
       `
-name: child-when-unknown-input
-description: branches on a misspelled input
+name: child-when-unset-input
+description: branches on an input nobody gave
 inputs:
-  mode:
-    default: slow
+  mode: {}
 nodes:
   - id: gated
     prompt: "should never run"
-    when: "$INPUTS.mdoe == 'fast'"
+    when: "$INPUTS.mode == 'fast'"
 `
     );
     await writeWorkflow(
-      'parent-when-unknown-input',
+      'parent-when-unset-input',
       `
-name: parent-when-unknown-input
-description: supplies the declared input
+name: parent-when-unset-input
+description: leaves the declared input out
 nodes:
   - id: sub
-    workflow: child-when-unknown-input
-    with:
-      mode: fast
+    workflow: child-when-unset-input
 `
     );
 
@@ -579,19 +635,18 @@ nodes:
       platform,
       'conv-plat',
       cwd,
-      await discover('parent-when-unknown-input'),
+      await discover('parent-when-unset-input'),
       'goal',
       { conversationId: 'conv-db' }
     );
 
-    // Loud, not a silent skip: the typo fails the node rather than resolving to ''.
+    // Loud, not a silent skip: the node fails rather than comparing ''.
     expect(result.success).toBe(false);
     expect(prompts.some(p => p.includes('should never run'))).toBe(false);
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(sent).toContain("Unknown input '$INPUTS.mdoe'");
-    expect(sent).toContain('Did you mean $INPUTS.mode?');
+    expect(sent).toContain("'$INPUTS.mode' is declared but has no value");
   });
 
   it('reconstitutes $INPUTS from the child run row on a COLD resume (no parent in the loop)', async () => {
@@ -714,6 +769,92 @@ nodes:
     expect(prompts.some(p => p.includes('$INPUTS.diff'))).toBe(false);
   });
 
+  // Including writes the caller's value, or its own reference, into `items` at load; a direct
+  // run resolves the reference from the run's inputs. One file must mean the same either way.
+  it.each(['include', 'workflow'])(
+    'fans out a %s: node over an input, alone and included',
+    async kind => {
+      await writeWorkflow(
+        'blk',
+        `
+name: blk
+description: echoes its item
+mutates_checkout: false
+inputs:
+  item: { required: true }
+returns: say
+nodes:
+  - id: say
+    bash: printf '%s' "did:$INPUTS_ITEM"
+`
+      );
+      await writeWorkflow(
+        'spread',
+        `
+name: spread
+description: one item for each area
+inputs:
+  areas: { required: true }
+returns: fan
+nodes:
+  - id: fan
+    ${kind}: blk
+    fan_out: { items: $INPUTS.areas, as: item }
+`
+      );
+      await writeWorkflow(
+        'outer-literal',
+        `
+name: outer-literal
+description: includes it with a literal list
+nodes:
+  - id: inner
+    include: spread
+    with: { areas: ["a", "b"] }
+`
+      );
+      await writeWorkflow(
+        'outer-forward',
+        `
+name: outer-forward
+description: includes it with its own input
+inputs:
+  xs: { required: true }
+nodes:
+  - id: inner
+    include: spread
+    with: { areas: $INPUTS.xs }
+`
+      );
+
+      const fanOutput = async (name: string, inputs?: Record<string, string[]>) => {
+        const store = new InMemoryStore();
+        const result = await executeWorkflow(
+          makeDeps(store),
+          makePlatform(),
+          'conv-plat',
+          cwd,
+          await discover(name),
+          'goal',
+          { conversationId: 'conv-db' },
+          { baseBranch: 'main', ...(inputs ? { inputs } : {}) }
+        );
+        expect(result.success).toBe(true);
+        return store.events.find(
+          e =>
+            e.workflow_run_id === result.workflowRunId &&
+            e.event_type === 'node_completed' &&
+            (e.step_name === 'fan' || e.step_name === 'inner__fan')
+        )?.data?.node_output;
+      };
+
+      const expected = '["did:a","did:b"]';
+      expect(await fanOutput('spread', { areas: ['a', 'b'] })).toBe(expected);
+      expect(await fanOutput('outer-literal')).toBe(expected);
+      expect(await fanOutput('outer-forward', { xs: ['a', 'b'] })).toBe(expected);
+    }
+  );
+
   it('fixes the supplied values and the declared defaults on the row when a top-level run starts', async () => {
     await writeWorkflow(
       'direct-persist',
@@ -828,6 +969,68 @@ nodes:
     expect(sendQuery).toHaveBeenCalledTimes(1);
     expect(sendQuery.mock.calls[0]?.[0]).toContain('original shared prompt');
     expect(sendQuery.mock.calls[0]?.[3]?.outputFormat).toEqual({ type: 'json_schema', schema });
+  });
+
+  // `admittedRun` stands in for the older version that still loaded this workflow (#8977).
+  it('a run that started before $CONTEXT was refused resumes with empty text', async () => {
+    const { prepareWorkflowSource, resolveContinuationWorkflow } = await import('./run-source');
+    await mkdir(join(cwd, '.archon', 'commands'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'commands', 'fix.md'), 'From a file: $CONTEXT.');
+    await writeWorkflow(
+      'names-context',
+      `
+name: names-context
+description: gated prompts that name the retired variable
+nodes:
+  - id: gate
+    wait: { attention: Continue?, form: approval }
+  - id: inline
+    prompt: "Fix this: $CONTEXT."
+    depends_on: [gate]
+  - id: file
+    command: fix
+    depends_on: [inline]
+`
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const agent = deps.getAgentProvider('claude');
+    const sendQuery = mock(agent.sendQuery.bind(agent));
+    deps.getAgentProvider = () => ({ ...agent, sendQuery });
+    const start = [deps, makePlatform(), 'conv-plat', cwd] as const;
+    const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
+    const admitted = await discoverWorkflows(cwd, {
+      sourceRoots: prepared.roots,
+      loadDefaults: false,
+      admittedRun: true,
+    });
+    await executeWorkflow(
+      ...start,
+      admitted.workflows[0].workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', preparedSource: prepared }
+    );
+    const [run] = [...store.runs.values()];
+    expect(run.status).toBe('paused');
+    run.metadata = { ...run.metadata, github_context: 'recorded by an older version' };
+
+    store.answerWait(run.id);
+    const approved = (await store.getWorkflowRun(run.id))!;
+    const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
+    const hydrated = await hydrateResumableRun(deps, approved);
+    const resumed = await executeWorkflow(
+      ...start,
+      continuation!.workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { ...hydrated!, baseBranch: 'main' }
+    );
+    expect(resumed).toMatchObject({ success: true });
+    expect(sendQuery.mock.calls.map(([prompt]) => prompt)).toEqual([
+      'Fix this: .',
+      'From a file: .',
+    ]);
   });
 
   it('reconstitutes directly-supplied inputs on a COLD resume of a top-level run', async () => {

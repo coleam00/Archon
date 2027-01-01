@@ -49,6 +49,10 @@ export const settledOutcomeSchema = z.union([
     message: z.string(),
   }),
   outcome({ kind: z.literal('run_limit_full'), message: z.string() }),
+  /** The run's user lacks a connection its workflow requires; a later wake retries a paused run. */
+  outcome({ kind: z.literal('requirement_unmet'), message: z.string() }),
+  /** Git does not link the run's worktree to its project; a later wake retries a paused run. */
+  outcome({ kind: z.literal('checkout_unlinked'), message: z.string() }),
   outcome({ kind: z.literal('failed'), error: z.string() }),
 ]);
 export type SettledOutcome = z.infer<typeof settledOutcomeSchema>;

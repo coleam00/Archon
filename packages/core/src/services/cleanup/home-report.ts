@@ -3,11 +3,15 @@
  * retention pass would free.
  *
  * Read-only: this module removes, moves and records nothing, and it reads the store opened
- * for inspection (`openStoreForInspection`). It composes the cleanup service's own reads,
- * so the report cannot disagree with them:
+ * for inspection (`openStoreForInspection`). The pass's dry run and the orphan scan may open a
+ * folder that an ended run locked, and put its mode back (`removalCandidate`). It composes the
+ * cleanup service's own reads, so the report cannot disagree with them:
  * - what the next pass frees is `runRetentionPass`'s dry run, never applied;
  * - files no recorded run owns are `findOrphanRunFiles`'s;
- * - every size is `pathBytes`, the walk removal measures with;
+ * - every size is `pathBytes`, the walk removal measures with; the paths the dry run counted
+ *   keep the size it gave them and are not read again, since it can look into a folder that
+ *   an ended run locked and the other reads cannot. A path this report's own walks cannot
+ *   read is listed in `failed` and the rest is counted, where removal's walk fails;
  * - whether a path is where its name says is `containment`'s answer, the one discovery, the
  *   orphan scan and retention read; a path that is not is listed and never measured;
  * - whether a path may be removed is `removalCandidate`'s answer, which every removal, the
@@ -197,19 +201,11 @@ export async function readHomeReport(
   const home = getArchonHome();
   const globalWorktreesPath = getArchonWorktreesPath();
   const storeInHome = storage.paths.filter(path => isPathInside(home, path));
-  const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
+  const { bytes: globalWorktrees } = await measure(globalWorktreesPath);
   const measured = projects.map(project => project.root);
-  const other =
-    (await measure(home, {
-      // A directory discovery could not list is already in `failed`; walking it again would
-      // fail the whole home's walk and lose every readable byte beside it.
-      skip: new Set([
-        ...measured,
-        globalWorktreesPath,
-        ...storeInHome,
-        ...workspace.unread.map(entry => entry.path),
-      ]),
-    })) ?? 0;
+  const { bytes: other } = await measure(home, {
+    skip: new Set([...measured, globalWorktreesPath, ...storeInHome]),
+  });
   const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
@@ -238,19 +234,44 @@ export async function readHomeReport(
   };
 }
 
-/** `pathBytes` that records a failure in `failed` and returns undefined, rather than throw. */
+/** What could be read of a path, and whether that was all of it. */
+interface Measured {
+  bytes: number;
+  complete: boolean;
+}
+
+/**
+ * `pathBytes` that counts what it can read and lists each path it cannot in `failed`, once:
+ * discovery or a project's own read may have listed the same path already.
+ */
 function measurer(
   failed: RetentionReport['failed']
-): (path: string, walk?: Parameters<typeof pathBytes>[1]) => Promise<number | undefined> {
+): (path: string, walk?: { links?: string[]; skip?: ReadonlySet<string> }) => Promise<Measured> {
   return async (path, walk) => {
-    try {
-      return await pathBytes(path, walk);
-    } catch (error) {
-      failed.push({ path, error: `not measured: ${describeError(error)}` });
-      return undefined;
-    }
+    const unread = new Map<string, unknown>();
+    const bytes = await pathBytes(path, { ...walk, unread });
+    for (const [at, error] of unread)
+      if (!failed.some(entry => entry.path === at))
+        failed.push({ path: at, error: `not measured: ${describeError(error)}` });
+    return { bytes, complete: unread.size === 0 };
   };
 }
+
+/** `measurer`'s walk of a path in a project: what it skips, and the links it adds to. */
+type MeasureInProject = (
+  path: string,
+  walk: { links: string[]; skip: ReadonlySet<string> }
+) => Promise<Measured>;
+
+/** What the pass's dry run found it can free of a project. */
+type FreedByPass = Omit<RetentionReport['projects'][number], 'root' | 'bytes'>;
+
+const NOTHING_FREED: FreedByPass = {
+  runs: 0,
+  byKind: { artifacts: 0, logs: 0, source: 0 },
+  runPaths: [],
+  sourceEntries: [],
+};
 
 /** What `readHomeReport` hands each project. */
 interface ProjectContext {
@@ -258,7 +279,7 @@ interface ProjectContext {
   now: number;
   retention: RetentionReport | undefined;
   eventsByRoot: ReadonlyMap<string, number>;
-  measure: (path: string, walk: { links: string[] }) => Promise<number | undefined>;
+  measure: MeasureInProject;
   failed: RetentionReport['failed'];
 }
 
@@ -278,7 +299,10 @@ async function reportProject(
     return undefined;
   }
   if (typeof where === 'object') return { path: root, linksTo: where.linksTo };
-  const project = await measureProject(root, measure, failed);
+  const eligible = retention?.projects.find(entry => entry.root === root) ?? NOTHING_FREED;
+  // What the pass frees, already measured by its dry run.
+  const counted = new Set([...eligible.runPaths, ...eligible.sourceEntries]);
+  const project = await measureProject(root, counted, measure, failed);
   if (project === undefined) return undefined;
   const { categories } = project;
   let orphans: OrphanRunFiles | undefined;
@@ -291,10 +315,11 @@ async function reportProject(
     });
     for (const kind of ['artifacts', 'logs', 'source'] as const) categories[kind].complete = false;
   }
-  const eligible = retention?.projects.find(entry => entry.root === root);
-  fillParts(categories, eligible, orphans);
-  // A run path the scan could not classify is listed nowhere, so its bytes stay in `held`.
-  for (const { path, file, error } of orphans?.failed ?? []) {
+  fillParts(categories, eligible, counted, orphans);
+  // A run path the scan could not classify is listed nowhere, so its bytes stay in `held`,
+  // unless the pass counted it.
+  const unclassified = (orphans?.failed ?? []).filter(({ path }) => !counted.has(path));
+  for (const { path, file, error } of unclassified) {
     failed.push({ path, error: `not classified: ${error}` });
     categories[file].complete = false;
   }
@@ -305,9 +330,9 @@ async function reportProject(
     root,
     key,
     project: await store.getProjectByKey(key),
-    total: project.total,
+    total: Object.values(categories).reduce((sum, bytes) => sum + bytes.total, 0),
     categories,
-    eligibleRuns: eligible?.runs ?? 0,
+    eligibleRuns: eligible.runs,
     events: eventsByRoot.get(root) ?? 0,
     outside: project.outside,
   };
@@ -334,19 +359,24 @@ async function eventsByProject(
   return eventsByRoot;
 }
 
-/** A project's eligible, orphan, recent and held parts, from the pass and the orphan scan. */
+/**
+ * A project's eligible, orphan, recent and held parts, from the pass and the orphan scan. The
+ * eligible bytes, of the paths in `counted`, join the totals here: `measureProject` skips them.
+ */
 function fillParts(
   categories: Record<HomeCategory, CategoryBytes>,
-  eligible: RetentionReport['projects'][number] | undefined,
+  eligible: FreedByPass,
+  counted: ReadonlySet<string>,
   orphans: OrphanRunFiles | undefined
 ): void {
-  for (const kind of ['artifacts', 'logs', 'source'] as const)
-    categories[kind].eligible = eligible?.byKind[kind] ?? 0;
+  for (const kind of ['artifacts', 'logs', 'source'] as const) {
+    categories[kind].eligible = eligible.byKind[kind];
+    categories[kind].total += categories[kind].eligible;
+  }
   // The pass's sweep frees a store entry no link names today; the orphan scan lists it too.
   // It is counted once, as eligible, where the pass frees it.
-  const swept = new Set(eligible?.sourceEntries ?? []);
   for (const orphan of orphans?.orphans ?? [])
-    if (!swept.has(orphan.path)) categories[orphan.file].orphan += orphan.bytes;
+    if (!counted.has(orphan.path)) categories[orphan.file].orphan += orphan.bytes;
   for (const recent of orphans?.deferred.paths ?? [])
     categories[recent.file].recent += recent.bytes;
   // Files written between two reads can make the parts exceed the whole.
@@ -374,18 +404,16 @@ function sumCategories(projects: readonly HomeProject[]): Record<HomeCategory, C
 /**
  * A project's categories, from its top-level entries: a category's directory is its
  * total, and every other entry, with the root's own, is `other`, so the categories add up
- * to the project. A category directory that links elsewhere is listed, and counts as
- * the link itself, and so is any link under the project that leads out of the workspaces
- * root, such as one inside a worktree.
+ * to the project. Paths in `counted` are left out, for `fillParts` to add. A category
+ * directory that links elsewhere is listed, and counts as the link itself, and so is any link
+ * under the project that leads out of the workspaces root, such as one inside a worktree.
  */
 async function measureProject(
   root: string,
-  measure: (path: string, walk: { links: string[] }) => Promise<number | undefined>,
+  counted: ReadonlySet<string>,
+  measure: MeasureInProject,
   failed: RetentionReport['failed']
-): Promise<
-  | { total: number; categories: Record<HomeCategory, CategoryBytes>; outside: LinkedPath[] }
-  | undefined
-> {
+): Promise<{ categories: Record<HomeCategory, CategoryBytes>; outside: LinkedPath[] } | undefined> {
   const categories = emptyCategories();
   const outside: LinkedPath[] = [];
   let names: string[];
@@ -394,7 +422,7 @@ async function measureProject(
     names = await readdir(root);
   } catch (error) {
     // A root the pass or event rows name may have no directory: nothing is on disk for it.
-    if (isMissingPathError(error)) return { total: 0, categories, outside };
+    if (isMissingPathError(error)) return { categories, outside };
     failed.push({ path: root, error: `not measured: ${describeError(error)}` });
     return undefined;
   }
@@ -423,9 +451,9 @@ async function measureProject(
       // Measured all the same: a link counts as the link, never what it names.
       if (where !== 'contained') outside.push({ path, linksTo: where.linksTo });
     }
-    const bytes = await measure(path, { links });
-    if (bytes === undefined) categories[category].complete = false;
-    else categories[category].total += bytes;
+    const { bytes, complete } = await measure(path, { links, skip: counted });
+    categories[category].total += bytes;
+    categories[category].complete &&= complete;
   }
   try {
     for (const link of await linksOutOfWorkspace(links))
@@ -433,6 +461,5 @@ async function measureProject(
   } catch (error) {
     failed.push({ path: root, error: `links not checked: ${describeError(error)}` });
   }
-  const total = Object.values(categories).reduce((sum, bytes) => sum + bytes.total, 0);
-  return { total, categories, outside };
+  return { categories, outside };
 }

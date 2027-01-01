@@ -17,7 +17,8 @@ import {
   heldRunOf,
 } from './attention-queue';
 import { emitWorkflowNotice } from './workflow-notice';
-import { pauseAtAttention, stalledCall } from './store-conformance/fixtures';
+import { waitedOnElsewhere } from './owner-observation';
+import { blockOnChildren, pauseAtAttention, stalledCall } from './store-conformance/fixtures';
 import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
@@ -111,7 +112,10 @@ const answer = (pauseId: string) => ({
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
   store: IWorkflowStore,
-  options: Partial<AttentionWatchOptions> & { bookmarkIntervalMs?: number } = {},
+  options: Partial<AttentionWatchOptions> & {
+    bookmarkIntervalMs?: number;
+    readCheckIntervalMs?: number;
+  } = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
   lines: AttentionStreamLine[];
@@ -1309,6 +1313,110 @@ describe('watchAttentionQueue', () => {
     await stream.close();
   });
 
+  test('a sub-run on another host opens as time passes, outlasts its own events and closes when seen', async () => {
+    const store = await makeStore();
+    const parentId = await running(store);
+    const child = await store.createWorkflowRun({
+      workflow_name: 'item',
+      user_message: '',
+      parent_run_id: parentId,
+    });
+    await store.claimPendingWorkflowRun(child.id);
+    await store.updateWorkflowRun(child.id, {
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    });
+    await blockOnChildren(store, parentId, [child.id]);
+    await store.recordOwnerSeen(child.id);
+    let passed = 0;
+    const stream = await watch(
+      store,
+      {},
+      {
+        ...host,
+        ownerElsewhere: {
+          runs: () => store.listUnfinishedRuns(),
+          elsewhere: (run, now) => waitedOnElsewhere(store, run, now + passed),
+        },
+      }
+    );
+    try {
+      await stream.next(line => line.type === 'ready');
+      await Bun.sleep(30);
+      expect(stream.lines.some(line => line.type === 'attention')).toBe(false);
+
+      passed = 10 * 60_000;
+      expect(await stream.next(attentionOf(child.id))).toMatchObject({
+        snapshot: false,
+        parentRunId: parentId,
+        item: { kind: 'owner_elsewhere', owner: { host: 'other-host', pid: 7 } },
+      });
+      // An event of the run says nothing about its process.
+      await emitWorkflowNotice(store, {
+        runId: child.id,
+        node: 'work',
+        text: 'still building',
+        labels: {},
+      });
+      await stream.next(ofRun(child.id, 'notice'));
+      await Bun.sleep(30);
+      expect(stream.lines.filter(attentionOf(child.id))).toHaveLength(1);
+      expect(stream.lines.some(ofRun(child.id, 'resolved'))).toBe(false);
+
+      passed = 0;
+      expect(await stream.next(ofRun(child.id, 'resolved'))).toMatchObject({ ref: child.id });
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a stall gives way to its quiet process on another host, and comes back when that is seen', async () => {
+    const store = await makeStore();
+    const parentId = await running(store);
+    const child = await store.createWorkflowRun({
+      workflow_name: 'item',
+      user_message: '',
+      parent_run_id: parentId,
+    });
+    await store.claimPendingWorkflowRun(child.id);
+    await store.updateWorkflowRun(child.id, {
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    });
+    await blockOnChildren(store, parentId, [child.id]);
+    await store.recordOwnerSeen(child.id);
+    await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
+    let passed = 0;
+    const quietHost: AttentionWatchHost = {
+      ...host,
+      ownerElsewhere: {
+        runs: () => store.listUnfinishedRuns(),
+        elsewhere: (run, now) => waitedOnElsewhere(store, run, now + passed),
+      },
+    };
+    /** The kinds a reader of `lines` holds open. */
+    const held = (lines: readonly AttentionStreamLine[]): string[] => {
+      const open = new Map<string, string>();
+      for (const line of lines)
+        if (line.type === 'attention') open.set(line.item.ref, line.item.kind);
+        else if (line.type === 'resolved') open.delete(line.ref);
+      return [...open.values()];
+    };
+    const stream = await watch(store, {}, quietHost);
+    const holds = (kind: string) =>
+      stream.next(() => isDeepStrictEqual(held(stream.lines), [kind]));
+    try {
+      await holds('stalled');
+      passed = 10 * 60_000;
+      await holds('owner_elsewhere');
+      const joined = await watch(store, {}, quietHost);
+      await joined.close();
+      expect(held(joined.lines)).toEqual(['owner_elsewhere']);
+      passed = 0;
+      await holds('stalled');
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('terminal and owner_lost reach a label-filtered stream for every run in scope', async () => {
     const store = await makeStore();
     const orphan = await running(store);
@@ -1405,11 +1513,13 @@ describe('watchAttentionQueue', () => {
         },
       }
     );
-    expect(await stream.next(ofRun(orphan, 'owner_lost'))).toMatchObject({
+    const lost = await stream.next(ofRun(orphan, 'owner_lost'));
+    expect(lost).toMatchObject({
       observedStatus: 'running',
       project: { key: '_cwd/alpha' },
       item: 'issue-7',
     });
+    expect(lost).not.toHaveProperty('stopRequested');
     await Bun.sleep(30);
     await stream.close();
     expect(stream.lines.filter(line => line.type === 'owner_lost')).toHaveLength(1);
@@ -1420,6 +1530,23 @@ describe('watchAttentionQueue', () => {
     await portless.next(ofRun(healthy, 'terminal'));
     await portless.close();
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
+  });
+
+  test('the line of a lost run that was asked to stop carries the request and offers no resume', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const stopRequested = { at: '2026-12-07T04:00:00.000Z', by: 'ana' };
+    const stream = await watch(
+      store,
+      {},
+      { ...host, ownerLoss: async () => ({ observedStatus: 'running', stopRequested }) }
+    );
+    expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({
+      stopRequested,
+      cause: expect.stringContaining('once its processes are gone'),
+      moves: [{ action: 'abandon', via: 'server' }],
+    });
+    await stream.close();
   });
 
   /** What the stream said about stalls, in order: each open and each close, by ref. */
@@ -1903,6 +2030,131 @@ describe('watchAttentionQueue', () => {
     await stream.close();
   });
 
+  test.each(['fails', 'hangs'] as const)(
+    'every level says once that a read %s, and that it reads again after what opened meanwhile',
+    async how => {
+      const store = await makeStore();
+      const failing: IWorkflowStore = Object.create(store);
+      let down = false;
+      let reads = 0;
+      const released = Promise.withResolvers<void>();
+      failing.readWorkflowEventsAfter = async (cursor, options) => {
+        reads += 1;
+        if (down && how === 'fails') throw new Error('private store detail');
+        if (down) await released.promise;
+        return store.readWorkflowEventsAfter(cursor, options);
+      };
+      const stream = await watch(failing, { readCheckIntervalMs: 20 });
+      try {
+        down = true;
+        await stream.next(line => line.type === 'degraded');
+        const { runId } = await pausedAtAsk(store);
+        await Bun.sleep(200);
+        expect(stream.lines.map(line => line.type)).toEqual(['ready', 'degraded']);
+        down = false;
+        released.resolve();
+        await stream.next(line => line.type === 'reading');
+        // The third read from here starts only after two healthy polls finished.
+        const recoveredAt = reads;
+        while (reads < recoveredAt + 3) await Bun.sleep(5);
+        const head = await store.getWorkflowEventHead();
+        for (const level of ['quiet', 'notices', 'protocol'] as const) {
+          const read = attentionWatchReader(level);
+          const shown = stream.lines.flatMap(line => read(line) ?? []);
+          expect(shown.filter(line => line.type !== 'ready')).toEqual([
+            { type: 'degraded', reason: 'not_reading', cursor: expect.any(String), needs: 'look' },
+            expect.objectContaining({ type: 'attention', needs: 'answer' }),
+            { type: 'reading', cursor: head, needs: 'nothing' },
+          ]);
+        }
+        expect(stream.lines.some(attentionOf(runId))).toBe(true);
+      } finally {
+        await stream.close();
+      }
+    }
+  );
+
+  test('a watch whose first read hangs says so before ready', async () => {
+    const store = await makeStore();
+    const hanging: IWorkflowStore = Object.create(store);
+    const released = Promise.withResolvers<void>();
+    hanging.getWorkflowEventHead = async () => {
+      await released.promise;
+      return store.getWorkflowEventHead();
+    };
+    const lines: AttentionStreamLine[] = [];
+    const starting = watchAttentionQueue(hanging, host, line => void lines.push(line), {
+      scope: { kind: 'all' },
+      pollIntervalMs: 5,
+      readCheckIntervalMs: 5,
+    });
+    while (lines.length === 0) await Bun.sleep(5);
+    expect(lines).toEqual([{ type: 'degraded', reason: 'not_reading' }]);
+    released.resolve();
+    const stream = await starting;
+    while (lines.length < 3) await Bun.sleep(5);
+    await stream.close();
+    expect(lines.map(line => line.type)).toEqual(['degraded', 'ready', 'reading']);
+  });
+
+  test('an idle watch, a read the next one repairs and a slow reader are not reported', async () => {
+    const store = await makeStore();
+    const failing: IWorkflowStore = Object.create(store);
+    let fail = false;
+    failing.readWorkflowEventsAfter = (cursor, options) => {
+      if (!fail) return store.readWorkflowEventsAfter(cursor, options);
+      fail = false;
+      return Promise.reject(new Error('database unavailable'));
+    };
+    const lines: AttentionStreamLine[] = [];
+    const stream = await watchAttentionQueue(
+      failing,
+      host,
+      async line => {
+        if (line.type === 'attention') await Bun.sleep(400);
+        lines.push(line);
+      },
+      { scope: { kind: 'all' }, pollIntervalMs: 5, readCheckIntervalMs: 50 }
+    );
+    await Bun.sleep(300);
+    fail = true;
+    await Bun.sleep(100);
+    expect(fail).toBe(false);
+    await pausedAtAsk(store);
+    await Bun.sleep(600);
+    await stream.close();
+    expect(lines.map(line => line.type)).toEqual(['ready', 'attention']);
+  });
+
+  test('a busy watch that cannot read the items no run holds says so', async () => {
+    const store = await makeStore();
+    let failing = false;
+    const stream = await watch(
+      store,
+      { readCheckIntervalMs: 50 },
+      {
+        ...host,
+        itemsWithoutRun: async () => {
+          if (failing) throw new Error('database unavailable');
+          return [];
+        },
+      }
+    );
+    try {
+      failing = true;
+      const lost = stream.next(line => line.type === 'degraded');
+      while (!stream.lines.some(line => line.type === 'degraded')) {
+        const runId = await running(store);
+        await store.failWorkflowRun(runId, 'failed');
+        await Bun.sleep(5);
+        if (stream.lines.filter(line => line.type === 'terminal').length > 500) break;
+      }
+      expect(await lost).toMatchObject({ reason: 'not_reading' });
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('an idle stream sends a bookmark at the feed position', async () => {
     const store = await makeStore();
     await running(store);
@@ -2077,6 +2329,7 @@ describe('items runs stopped', () => {
     pausedAt: '2026-11-13T00:00:00.000Z',
     stoppedIn: { runId, workflow: 'wf', outcome: null },
     summary: null,
+    restart: 'record',
   });
   /**
    * A source that narrows its stops to a scope the way the queue does: the stops of the shown
@@ -2103,6 +2356,7 @@ describe('items runs stopped', () => {
     state.host = {
       ...host,
       itemsWithoutRun: async scope => {
+        if (scope !== undefined && 'item' in scope) throw new Error('a watch reads no one item');
         state.scopes.push(scope);
         if (scope === undefined) {
           state.duringWhole();
@@ -2192,6 +2446,60 @@ describe('items runs stopped', () => {
       expect(source.scopes).toHaveLength(3);
     } finally {
       await stream.close();
+    }
+  });
+
+  test('with an attention signal, a move whose read failed is read again without another', async () => {
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      source.stops = [];
+      source.failScoped = true;
+      move();
+      await ticks(source.scopes, 1);
+      source.failScoped = false;
+      await stream.next(about('stopped:r1', 'resolved'));
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a stop its move did not name shows at the sweep, with no other move', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      // As a withdrawn restart does: the move is read by a scope that does not cover the stop.
+      source.stops = [stop('r1')];
+      move();
+      await ticks(source.scopes, 1);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      setSystemTime(new Date(start + 30_000));
+      await stream.next(about('stopped:r1', 'attention'));
+      // The sweep owes nothing, so a quiet install is not read again.
+      const read = source.scopes.length;
+      setSystemTime(new Date(start + 90_000));
+      await Bun.sleep(50);
+      expect(source.scopes).toHaveLength(read);
+    } finally {
+      await stream.close();
+      setSystemTime();
     }
   });
 

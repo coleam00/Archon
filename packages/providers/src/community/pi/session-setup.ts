@@ -1,13 +1,14 @@
 /**
  * Builds the Pi AgentSession a turn prompts: the in-memory settings seed, the
- * ResourceLoader (with extension provider re-registration), and the session itself,
- * with extension flags, extension binding and the post-binding model lookup.
+ * ResourceLoader, and the session itself, with extension flags, extension binding and
+ * the post-binding model lookup.
  *
  * This module imports Pi-dependent siblings, so ./turn.ts loads it dynamically
  * (see the lazy-load note in ./provider.ts). The Pi SDK itself arrives as a parameter.
  */
 import { isAbsolute } from 'node:path';
 import { createLogger } from '@archon/paths';
+import type { ProviderFailureClass } from '@archon/provider-contract';
 import type { DefaultResourceLoader, ExtensionError } from '@earendil-works/pi-coding-agent';
 import type { MessageChunk } from '../../types';
 import { ClassifiedProviderError } from '../../shared/failure';
@@ -18,7 +19,7 @@ import { freshPiToolNames } from './options-translator';
 import { getUserModelsStorePath } from './request-auth';
 import {
   createPiResourceLoader,
-  getOrCreateReloadedExtensionLoader,
+  loadPiExtensions,
   type PiResourceLoaderOptions,
 } from './resource-loader';
 import {
@@ -100,25 +101,18 @@ export interface PiResources {
   resourceLoader: DefaultResourceLoader;
   /** Absolute paths of the loaded extensions, for attributing their errors. */
   extensionPaths: string[];
-  /** Providers the loaded extensions registered on this turn's ModelRegistry. */
+  /** Model providers the extensions asked to register while loading; Pi may refuse one. */
   extensionProviderNames: Set<string>;
 }
 
 /**
- * Build the ResourceLoader. When extensions are ON we MUST reuse a
- * process-cached, already-reloaded loader: Pi's `reload()` re-invokes every
- * installed extension factory from scratch and the 2nd reload in a process
- * deadlocks on the first call's never-torn-down state (issue #1877 — see the
- * doc on getOrCreateReloadedExtensionLoader). When extensions are OFF there
- * is no re-entrancy hazard, so a fresh per-call loader can reload safely.
- * That reload is still required for Pi to discover its native context files.
- * Both paths take the same options so they can't drift.
+ * Build and reload the ResourceLoader: the reload is what discovers Pi's native context
+ * files, and the extensions when they are on.
  */
 export async function loadPiResources(
   cwd: string,
   loaderOptions: PiResourceLoaderOptions,
   enableExtensions: boolean,
-  modelRegistry: ModelRegistry,
   signal: AbortSignal | undefined
 ): Promise<PiResources> {
   if (!enableExtensions) {
@@ -126,44 +120,16 @@ export async function loadPiResources(
     await resourceLoader.reload();
     return { resourceLoader, extensionPaths: [], extensionProviderNames: new Set() };
   }
-  const { loader, providerRegistrations } = await getOrCreateReloadedExtensionLoader(
-    cwd,
-    loaderOptions,
-    signal
-  );
-  const extensionPaths = loader
-    .getExtensions()
-    .extensions.flatMap(extension => [extension.path, extension.resolvedPath])
-    .filter(isAbsolute);
-  // Re-apply the load-time extension provider registrations to THIS call's
-  // fresh ModelRegistry (issue #2064). Extension factories run only during
-  // the single cached reload(), and the SDK drains their queued
-  // registerProvider() calls into the FIRST session's registry only — so
-  // without this, the 2nd+ sendQuery in a process (e.g. DAG node 2) never
-  // sees extension models (pi-cursor's `cursor/*`) and LOOKUP-2 fails.
-  // registerProvider() is a documented upsert, so the first call receiving
-  // the same configs again via its own bindCore() flush is harmless.
-  const extensionProviderNames = new Set<string>();
-  for (const { name, config, extensionPath } of providerRegistrations) {
-    extensionProviderNames.add(name);
-    try {
-      modelRegistry.registerProvider(name, config);
-    } catch (err) {
-      // Intentional non-fatal fallback mirroring the SDK's own bindCore()
-      // flush (per-entry try/catch + emitted extension error): one broken
-      // extension config must not fail nodes that use other providers.
-      // If the model this node actually needs is missing, LOOKUP-2 below
-      // still throws the loud, actionable "Pi model not found" error.
-      getLog().warn(
-        { err, piExtensionProvider: name, extensionPath },
-        'pi.extension_provider_reapply_failed'
-      );
-    }
-  }
-  if (providerRegistrations.length > 0) {
-    getLog().debug({ count: providerRegistrations.length }, 'pi.extension_providers_reapplied');
-  }
-  return { resourceLoader: loader, extensionPaths, extensionProviderNames };
+  const resourceLoader = await loadPiExtensions(cwd, loaderOptions, signal);
+  const { extensions, runtime } = resourceLoader.getExtensions();
+  return {
+    resourceLoader,
+    extensionPaths: extensions
+      .flatMap(extension => [extension.path, extension.resolvedPath])
+      .filter(isAbsolute),
+    // Read now: creating the session registers the queued providers and clears the queue.
+    extensionProviderNames: new Set(runtime.pendingProviderRegistrations.map(({ name }) => name)),
+  };
 }
 
 /** Everything `openPiSession` builds the session from. */
@@ -239,6 +205,7 @@ export async function* openPiSession(
         }
       : {}),
   });
+  warnRefusedProviders(request);
 
   // Given neither `tools` nor `noTools`, Pi 1.3+ restores a reopened
   // session's tools from its transcript, so an unrestricted node would
@@ -258,6 +225,21 @@ export async function* openPiSession(
   const uiBridge = await bindPiExtensions(session, request.extensions, request.extensionTurn);
   if (!request.model) await setExtensionModel(session, request);
   return { session, uiBridge };
+}
+
+/**
+ * Creating the session registered the extensions' providers on the turn's model runtime. Pi
+ * reports a registration it refuses before Archon can listen, so compare the names instead. A
+ * refusal does not fail the turn: a turn that needs the provider fails at its model lookup.
+ */
+function warnRefusedProviders({ resources, modelRegistry }: PiSessionRequest): void {
+  const registered = new Set(modelRegistry.getRegisteredProviderIds());
+  for (const name of resources.extensionProviderNames) {
+    if (registered.has(name)) continue;
+    // The host forwards a plugin's log record only when it carries a contract enum value.
+    const failureClass: ProviderFailureClass = 'misconfigured';
+    getLog().warn({ piExtensionProvider: name, failureClass }, 'pi.extension_provider_refused');
+  }
 }
 
 /**

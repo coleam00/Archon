@@ -63,10 +63,21 @@ export function writeStderr(text: string | Uint8Array): Promise<void> {
  * Serialize `value` as pretty-printed JSON and write it to stdout as one
  * newline-terminated document, waiting for full delivery.
  *
- * Every `--json` CLI path must use this instead of
+ * A `--json` CLI path uses this, or `writeNdjsonLine` for a stream, instead of
  * `console.log(JSON.stringify(...))` so a piped consumer can never receive a
  * truncated document.
  */
-export function writeJsonLine(value: unknown): Promise<void> {
-  return writeStdout(`${JSON.stringify(value, null, 2)}\n`);
+export function writeJsonLine(value: unknown, stdout = writeStdout): Promise<void> {
+  return stdout(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+/**
+ * Write `value` as JSON on a single line, with the same guaranteed delivery: for a stream that
+ * promises one document per line, such as `workflow wake --watch --json`.
+ */
+export function writeNdjsonLine(
+  value: unknown,
+  stdout: (text: string) => Promise<void> = writeStdout
+): Promise<void> {
+  return stdout(`${JSON.stringify(value)}\n`);
 }

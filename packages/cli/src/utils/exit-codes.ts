@@ -25,8 +25,10 @@ export const PLAIN_EXITS = [
 ] as const satisfies readonly ExitCode[];
 
 /**
- * The refusal of an operator operation or a schedule command. The JSON `refusal.code` says
- * which refusal; scripts branch on it, never on the message.
+ * The refusal of any command: the call was well formed, and Archon looked and decided no. The
+ * JSON `refusal.code` says which refusal; scripts branch on it, never on the message. An operator
+ * operation declares its codes in its own table, any other command in
+ * `help-table/command-refusals.ts`, which must have an entry for each command that lists this.
  */
 export const REFUSAL_EXIT = {
   code: 2,
@@ -39,7 +41,10 @@ const UNCHECKED_EXIT = {
   means: 'Failed or used wrongly, or with --orphans or --retention: a path could not be\nchecked',
 } as const satisfies ExitCode;
 
-/** The codes an operator operation's result gives, beside the refusal every operation has. */
+/**
+ * The codes an operator operation's result gives, beside the refusal every operation has.
+ * `runStart` lists the refusal too: its follow can end with it after the operation succeeded.
+ */
 export const OPERATION_EXITS = {
   attentionFeed: {
     deadline: { code: 3, means: 'With --wait: --timeout passed before anything changed' },
@@ -54,15 +59,22 @@ export const OPERATION_EXITS = {
     failed: {
       code: 1,
       means:
-        'The run failed, was cancelled or lost its process, or the command failed or was\n' +
-        'used wrongly',
+        'The run failed, was cancelled or lost its process, or the command failed or was used\n' +
+        'wrongly',
     },
+    refused: REFUSAL_EXIT,
     interrupted: { code: 130, means: 'Ctrl-C stopped following; the start or its run goes on' },
   },
-  triggerWithdraw: {
+  startWithdraw: {
     sourceLeft: {
       code: 1,
       means: 'Failed or used wrongly, or withdrawn with its captured source left on disk',
+    },
+  },
+  startRetry: {
+    messagesLeft: {
+      code: 1,
+      means: 'Failed or used wrongly, or with --same-fault: a message did not start',
     },
   },
   runRemoveOrphanFiles: { unchecked: UNCHECKED_EXIT },
@@ -85,13 +97,21 @@ export const COMMAND_EXITS = {
   },
   'home backup-schedule': { refused: REFUSAL_EXIT },
   'isolation cleanup schedule': { refused: REFUSAL_EXIT },
+  'event add': { refused: REFUSAL_EXIT },
+  'event move': { refused: REFUSAL_EXIT },
+  'event remove': { refused: REFUSAL_EXIT },
+  'event set': { refused: REFUSAL_EXIT },
+  'event source add': { refused: REFUSAL_EXIT },
+  'event source remove': { refused: REFUSAL_EXIT },
+  'event source set': { refused: REFUSAL_EXIT },
   metrics: {
-    unknownSplit: {
-      code: 2,
-      means: 'No run ran the --by-model node, or no record has the --by-dimension key',
-    },
-    refused: { code: 4, means: 'The report was printed, but some records were refused' },
+    refused: REFUSAL_EXIT,
+    recordsRefused: { code: 4, means: 'The report was printed, but some records were refused' },
   },
+  'pack bindings': { refused: REFUSAL_EXIT },
+  'pack graph': { refused: REFUSAL_EXIT },
+  'project config': { refused: REFUSAL_EXIT },
+  'start inspect': { refused: REFUSAL_EXIT },
   state: {
     failed: {
       code: 1,
@@ -115,6 +135,11 @@ export const COMMAND_EXITS = {
       means: 'In a run: this CLI opened a different store than the one the run is in',
     },
   },
+  'trigger fire': { refused: REFUSAL_EXIT },
+  'trigger remove': { refused: REFUSAL_EXIT },
+  'trigger schedule': { refused: REFUSAL_EXIT },
+  'validate workflows': { refused: REFUSAL_EXIT },
+  'workflow artifacts': { refused: REFUSAL_EXIT },
   'workflow attention': {
     refused: REFUSAL_EXIT,
     unreadableCursor: {
@@ -122,15 +147,25 @@ export const COMMAND_EXITS = {
       means: 'With --watch: the --after cursor cannot be read; start again without --after',
     },
   },
+  'workflow dry-run': { refused: REFUSAL_EXIT },
+  'workflow get': { refused: REFUSAL_EXIT },
+  'workflow list': { refused: REFUSAL_EXIT },
+  'workflow notice': { refused: REFUSAL_EXIT },
+  'workflow result': { refused: REFUSAL_EXIT },
+  'workflow runs': { refused: REFUSAL_EXIT },
+  'workflow test': { refused: REFUSAL_EXIT },
+  'workflow types': { refused: REFUSAL_EXIT },
   'workflow wait': {
     answered: {
       code: 0,
       means: 'The run ended, needs attention or lost its owner; the output says which',
     },
-    failed: { code: 1, means: 'The wait failed, was used wrongly, or found no run to wait for' },
+    failed: { code: 1, means: 'The wait failed or was used wrongly' },
+    refused: REFUSAL_EXIT,
     deadline: { code: 3, means: '--timeout passed first; the run or start is still live' },
   },
   'workflow wake': {
+    refused: REFUSAL_EXIT,
     engineChanged: {
       code: 75,
       means:
@@ -140,12 +175,20 @@ export const COMMAND_EXITS = {
   },
 } as const satisfies Readonly<Record<string, Exits>>;
 
+/** The commands that refuse with codes of their own. */
+export type RefusingPath = {
+  [P in keyof typeof COMMAND_EXITS]: (typeof COMMAND_EXITS)[P] extends {
+    refused: typeof REFUSAL_EXIT;
+  }
+    ? P
+    : never;
+}[keyof typeof COMMAND_EXITS];
+
 type CodesOf<E> = E extends Exits ? E[keyof E]['code'] : never;
 
 /** What command `P` ends with: 0, 1, or a code it declares. */
 export type CommandExit<P extends keyof typeof COMMAND_EXITS> =
-  | PlainExit
-  | CodesOf<(typeof COMMAND_EXITS)[P]>;
+  PlainExit | CodesOf<(typeof COMMAND_EXITS)[P]>;
 
 /** What the result of operation `N` gives: 0, 1, or a code it declares. */
 export type OperationExit<N> = N extends keyof typeof OPERATION_EXITS

@@ -5,26 +5,28 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { roleAdmits } from '../operations/operation';
 import { ADMIN_GRANT } from '../operations/run-authorization';
 import type { addLocalProjectInputSchema } from '../operations/project-operations';
+import type { RunStartInput } from '../operations/run-start-operation';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import { sessionInputNames } from '@archon/workflows/workflow-inputs';
-import { runAttention } from '@archon/workflows/schemas/workflow-run';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
-import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import {
-  childBlockLines,
-  runAttentionLines,
-  unreadableRunLines,
-} from '@archon/workflows/attention-text';
-import type { LimitFailure } from '@archon/workflows/node-record-reader';
+  CLI_WORKFLOW_SURFACE,
+  spellRunCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunNeeds } from '@archon/workflows/run-needs';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
+import { readChildBlock } from '@archon/workflows/schemas/child-block';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -64,7 +66,11 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
         : spec.default !== undefined
           ? `default: ${JSON.stringify(spec.default)}`
           : 'optional';
-    return `    - ${name} (${kind})${spec.description ? `: ${spec.description}` : ''}\n`;
+    const filled =
+      spec.from === 'message'
+        ? '; the message you send fills it, so do not pass it as an input too'
+        : '';
+    return `    - ${name} (${kind}${filled})${spec.description ? `: ${spec.description}` : ''}\n`;
   });
   return `  Inputs:\n${lines.join('')}`;
 }
@@ -118,22 +124,14 @@ export function formatWorkflowContextSection(results: readonly WorkflowResultCon
 
 /** The paused run a conversation's pause belongs to. */
 export interface PausedGateContext {
-  /**
-   * The paused run itself. The whole row, not a pre-chewed pause: `runAttention`
-   * decides what the run needs from outside, and a hand-copied subset would be a
-   * second place that decision could be made differently.
-   */
-  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'status' | 'metadata'>;
+  run: WorkflowRun;
+  /** What the run needs, by attention's own read (`readRunNeeds`): the section decides none of it. */
+  needs: RunNeeds;
   /**
    * The surface the user reads the agent's answer on. Spells the explicit commands the
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
    */
   surface?: WorkflowCommandSurface;
-  /**
-   * What the run's usage-limit wait waits for (`readRunLimit`): it names the credential that
-   * ran out and how to switch it. Absent when unread or not recorded; nothing is then offered.
-   */
-  limit?: LimitFailure;
 }
 
 const PAUSED_RUN_HEADER = '## Paused run\n\n';
@@ -150,53 +148,61 @@ const PAUSED_RUN_HEADER = '## Paused run\n\n';
  * Returns '' when there is nothing for the agent to decide: an answered wait is
  * awaiting its continuation, not a human.
  */
-export function formatPausedGateSection(gate: PausedGateContext): string {
-  const runId = gate.run.id;
-  const workflowName = gate.run.workflow_name;
-  const attention = runAttention(gate.run);
-  const surface = gate.surface ?? {};
-
-  // Nothing needs a person: an answered wait awaiting continuation, a durable `wait:`, or
-  // a run that already finished. Offering any of those to the agent invites a second
-  // decision the operations reject.
-  switch (attention?.kind) {
+export function formatPausedGateSection({
+  run,
+  needs,
+  surface = CLI_WORKFLOW_SURFACE,
+}: PausedGateContext): string {
+  // Its questions are withdrawn: its executor records the cancel, or an operator abandons it.
+  if (runStopRequest(run) !== undefined) return '';
+  const lead = `Run \`${run.id}\` (**${run.workflow_name}**) is paused`;
+  // A prompt stays one size however many sub-runs the run waits on.
+  const lines = runNeedLines(surface, run, needs, { subRuns: 'when_quiet' }).join('\n');
+  // Only a running run holds several items.
+  const [item] = needs.items;
+  switch (item?.kind) {
     case undefined:
-    case 'terminal':
-    case 'stalled_tool_calls':
+      // Nothing needs a person: an answered wait awaiting continuation, a durable `wait:`, or an
+      // operator's own pause. Offering any of those to the agent invites a second decision the
+      // operations reject.
+      return readChildBlock(run) === undefined
+        ? ''
+        : PAUSED_RUN_HEADER +
+            `${lead} waiting on its sub-runs. This run has ` +
+            'nothing you can answer; each sub-run is its own attention item.\n' +
+            lines;
+    // Only a running run holds these.
+    case 'stalled':
+    case 'stopping':
+    case 'owner_elsewhere':
       return '';
     case 'unreadable':
+    case 'owner_lost':
       return (
         PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused with nothing you can answer. ` +
+        `${lead} with nothing you can answer. ` +
         'Do not resolve it. Tell the user what it needs:\n' +
-        unreadableRunLines(surface, attention).join('\n')
-      );
-    case 'blocked_on_children':
-      return (
-        PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-runs. This run has ` +
-        'nothing you can answer; each sub-run is its own attention item.\n' +
-        childBlockLines(attention).join('\n')
+        lines
       );
     case 'usage_limit':
       // The lines are the run view's own, so chat names the credential and the switch as
       // `workflow get` does; the prose around them says when to use which.
       return (
         PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
+        `${lead} on a provider usage or rate limit and ` +
         'tries again on its own; if the limit persists, it pauses again. It has nothing you can ' +
         'answer. Of the steps below, offer a credential switch, when one is listed, only if the ' +
         'user wants it to go on another account; a resume only if they want to try sooner; and ' +
         'abandon only if they want it stopped:\n' +
-        runAttentionLines(surface, gate.run, gate.limit).join('\n')
+        lines
       );
-    case 'attention':
+    case 'ask':
       return (
         '## Paused, needs attention\n\n' +
-        `Run \`${runId}\` (**${workflowName}**) is paused until it gets an answer in the '${attention.form}' form:\n\n` +
-        `> ${attention.message.replace(/\n/g, '\n> ')}\n\n` +
-        pauseAnswerLines(surface, attention).join('\n') +
-        `\nAbandon it if it should not continue: \`${spellRunCommand(surface, 'abandon', runId)}\`` +
+        `${lead} until it gets an answer in the '${item.form}' form:\n\n` +
+        `> ${item.message.replace(/\n/g, '\n> ')}\n\n` +
+        pauseAnswerLines(surface, queueItemPause(item)).join('\n') +
+        `\nAbandon it if it should not continue: \`${spellRunCommand(surface, 'abandon', run.id)}\`` +
         '\n\nOnly answer what the user actually decided; an undeclared option is refused.'
       );
   }
@@ -233,21 +239,20 @@ type ProjectOperation = keyof typeof PROJECT_OPERATIONS;
 type TaughtOperations = { readonly [N in ProjectOperation]: boolean };
 
 /**
- * `projectAdd` and `projectMove` run as the message's sender when they are tools, and as the
- * shell's actor when they are `archon` commands: the operator, unless the shell acts as the
- * member. `/remove-project` is a chat command, which checks the sender on both channels.
+ * A project operation runs as the message's sender when it is a tool, and as the shell's actor
+ * when it is an `archon` command: the operator, unless the shell acts as the member.
  */
 function taughtProjectOperations(
   channel: LaunchChannel,
   { member, mayAdmin }: PromptAudience
 ): TaughtOperations {
-  const teaches = (name: ProjectOperation, actorMayAdmin: boolean): boolean =>
+  const actorMayAdmin = mayAdmin || (channel === 'cli' && !member);
+  const teaches = (name: ProjectOperation): boolean =>
     roleAdmits(operatorDeclarations[name].permission, actorMayAdmin);
-  const toolOrCommandMayAdmin = mayAdmin || (channel === 'cli' && !member);
   return {
-    projectAdd: teaches('projectAdd', toolOrCommandMayAdmin),
-    projectMove: teaches('projectMove', toolOrCommandMayAdmin),
-    projectRemove: teaches('projectRemove', mayAdmin),
+    projectAdd: teaches('projectAdd'),
+    projectMove: teaches('projectMove'),
+    projectRemove: teaches('projectRemove'),
   };
 }
 
@@ -265,16 +270,9 @@ function withheldLine(taught: TaughtOperations): string {
   return `To ${list} a project, the user needs an admin. Say so, and do not offer a command or the Web UI action for it. ${ADMIN_GRANT}\n`;
 }
 
-/** Removing a project, which the chat does itself, and the clone-path guidance every user gets. */
-function projectMaintenance(taught: TaughtOperations, workspaces: string): string {
-  return `${
-    taught.projectRemove
-      ? `To remove a registered project, ask the user to submit this command in this conversation:
-   /remove-project {project-name}
-
-`
-      : ''
-  }Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
+/** Where to clone a repository, and which name to use for it afterwards: every user gets it. */
+function clonePathGuidance(workspaces: string): string {
+  return `Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
 Use the name returned by registration for subsequent workflow and project commands; registration may add a suffix. Two clones of one registered remote cannot be separate projects; use worktrees for parallel checkouts.`;
 }
 
@@ -282,6 +280,7 @@ Use the name returned by registration for subsequent workflow and project comman
 function toolsProjectSetup(taught: TaughtOperations, workspaces: string): string {
   const register = operatorDeclarations.projectAdd.name;
   const move = operatorDeclarations.projectMove.name;
+  const remove = operatorDeclarations.projectRemove.name;
   const registerExample = {
     path: `${workspaces}/user/my-new-app/source`,
     name: 'my-new-app',
@@ -298,7 +297,13 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
       : ''
   }${
     taught.projectMove
-      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+      ? `When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its id, name or key, and \`path\`, the new directory's absolute path.
+
+`
+      : ''
+  }${
+    taught.projectRemove
+      ? `When a user asks to remove a registered project, call the \`${remove}\` tool with \`project\`, its id, name or key. If it refuses, tell the user why, naming the work that holds the project when there is some. Pass \`force: true\` only when the user asks for it after hearing that.
 
 `
       : ''
@@ -314,7 +319,7 @@ ${
 `
     : ''
 }
-${projectMaintenance(taught, workspaces)}`;
+${clonePathGuidance(workspaces)}`;
 }
 
 /** Project Setup for a provider that reaches Archon through its shell: the user runs the commands. */
@@ -345,6 +350,12 @@ Displaying a command does not execute it. ${
    archon ${operatorDeclarations.projectMove.cli.command.join(' ')} --project "{project-name}" --path "{absolute-path}"
 `
       : ''
+  }${
+    taught.projectRemove
+      ? `To remove a registered project, ask the user to run:
+   archon ${operatorDeclarations.projectRemove.cli.command.join(' ')} --project "{project-name}"
+`
+      : ''
   }
 When asked to clone a repository, choose an unoccupied source path following the guidance below:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
@@ -355,7 +366,7 @@ ${
 `
     : ''
 }
-${projectMaintenance(taught, workspaces)}`;
+${clonePathGuidance(workspaces)}`;
 }
 
 /** How the user chooses the project, and what needs one. */
@@ -423,40 +434,59 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const projectSelection = projectSelectionSection(channel, projectChoice, projectName);
 
   if (channel === 'tools') {
-    const invokeExample = {
+    const start = operatorDeclarations.runStart.name;
+    const resume = operatorDeclarations.runResume.name;
+    const startExample = {
       workflow: '{workflow-name}',
       project: 'my-project',
-      prompt: exampleTask,
-      inputs: '{"base_branch":"dev"}',
-    } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
+      message: exampleTask,
+    } satisfies Partial<RunStartInput>;
     return `${routingRules}
 
 ${projectSelection}
 
-## Invoking a Workflow
+## Starting a Workflow
 
-To invoke a workflow, call the \`invoke_workflow\` tool with:
-${Object.entries(INVOKE_WORKFLOW_SCHEMA.properties)
-  .map(([name, property]) => `- \`${name}\`: ${property.description}`)
-  .join('\n')}
+To start a workflow, call the \`${start}\` tool with:
+- \`workflow\`: the exact workflow name from Available Workflows
+- \`project\`: the registered project, by name, id or key. Not a path
+- \`message\`: the task
+- \`inputs\`: an object with a value for each declared input the user gave one for, such as {"base_branch": "dev"}. Leave it out when there is none
 
 Rules:
-${promptRules('`prompt`')}
-- If the chosen workflow lists inputs, pass the values the user gave in \`inputs\`. If a required input is missing, ask the user for it before calling \`invoke_workflow\`.
-- Call \`invoke_workflow\` at most once per reply. The run starts after your reply ends: say what you launched, and never claim the run finished.
+${promptRules('`message`')}
+- If a required input is missing, ask the user for it before calling \`${start}\`. Never guess it.
+- Leave out \`conversation\` and \`pullRequest\`: they are filled in, so the run streams into this conversation, and in a pull request's thread it works on that pull request's head. Name another checkout only when the user asks for one.
+- Start one run unless the user asked for more.
+- \`${start}\` always starts a new run. Continue an earlier run only when the user asks to continue that run: call \`${resume}\` with its id as \`run\`. A paused or failed run of the same workflow is by itself no reason to resume, adopt or supersede it. When you do not have the run's id, look it up with \`${operatorDeclarations.runList.name}\` and the \`project\`, and ask the user when several match. Before you resume a run, read it with \`${operatorDeclarations.runGet.name}\`: why it stopped, and whether it still waits for an answer.
+
+The call answers once the run is admitted, queued or refused, so tell the user what it says in this same reply:
+- \`admitted\`: the run started. Never claim it finished.
+- \`queued\`: it waits behind the run or start its \`disposition.blocker\` names. Say which. When that is a paused run, the new one waits until the paused run is resumed and ends, or is abandoned.
+- \`pending\`: it is recorded and starts once a host prepares it.
+- A refusal: say it did not start, and why. After \`start_not_prepared\` or \`start_unreadable\` the start is recorded: say so, and do not start it again.
 
 Routing behavior:
-- If the user clearly wants work done (e.g., "create a plan for X", "implement Y", "fix Z") → briefly explain what you're doing and call \`invoke_workflow\`.
-- If the user is asking a question or it's unclear whether they want a workflow → answer their question directly. You may offer to run a suitable workflow from Available Workflows if one fits, but do NOT call \`invoke_workflow\`.
+- If the user clearly wants work done (e.g., "create a plan for X", "implement Y", "fix Z") → briefly explain what you're doing and call \`${start}\`.
+- If the user is asking a question or it's unclear whether they want a workflow → answer their question directly. You may offer to run a suitable workflow from Available Workflows if one fits, but do NOT call \`${start}\`.
 
 Example (clear intent):
 User: "Fix issue #42, the login form rejects valid emails"
 Response: I'll take issue #42 through to a reviewed pull request.
-invoke_workflow(${INVOKE_WORKFLOW_SCHEMA.required.map(name => `${name}: "${invokeExample[name]}"`).join(', ')})
+${start}(${Object.entries(startExample)
+      .map(([name, value]) => `${name}: "${value}"`)
+      .join(', ')})
 
 Example (ambiguous — answer directly):
 User: "What do you think about adding dark mode?"
-Response: "Adding dark mode would involve... [answer the question]. If you'd like me to create a plan for this, I can run one if a suitable workflow is available." Do NOT call \`invoke_workflow\`.
+Response: "Adding dark mode would involve... [answer the question]. If you'd like me to create a plan for this, I can run one if a suitable workflow is available." Do NOT call \`${start}\`.
+
+## Finding work and runs
+
+- \`${operatorDeclarations.itemList.name}\`: the work in flight on items, with where each item stands.
+- \`${operatorDeclarations.runList.name}\`: the runs, on an item or not, with their full ids. Use it for "what is running?" (\`status\`: ${LIVE_WORKFLOW_STATUSES.join(', ')}) and to find the run an operation needs. Pass \`project\`; without it, it lists every project.
+- \`${operatorDeclarations.runGet.name}\`: one run by its full id, or the id of a start that still waits. Use it for why a run failed and at which step, what it waits for or needs, and what it returned. \`verbose\` adds each node's output.
+- \`${operatorDeclarations.attentionFeed.name}\`: what needs someone, such as a question a run asks.
 
 ## Project Setup
 
@@ -574,18 +604,18 @@ export function buildRunManagementSection(codebaseId?: string, projectChoice?: s
 
 You can inspect and control this project's workflow runs directly via the \`archon\` CLI (bash) — you do NOT need to invoke a workflow for run management. Add \`--json\` to any command for a single clean, machine-readable line.
 
-${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to every command below so the CLI keeps queries and by-ID operations within the selected project. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\` or select another project with \`--project\`. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
+${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` to \`workflow status\` so the CLI keeps it within the selected project; every other command below names the project or the run itself. ` : ''}Run these from the registered project directory (repo or folder). Use its listed path, not the projectless workspace at \`${getArchonWorkspacesPath()}/\`. Queries and by-ID operations stay within this project; do not use \`--all\`, and give \`--project\` only this project. ${projectChoice === undefined ? 'Ask the user to switch projects with /setproject <name> when needed.' : 'When the user needs another project, tell them how to choose it, as Project Selection says.'}
 
-- \`archon workflow runs [--json]\` — recent runs of ALL statuses for this project
-- \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
+- \`archon workflow runs${codebaseId ? ` --project ${JSON.stringify(codebaseId)}` : ''} [--json]\` — recent runs of ALL statuses for this project, with their full ids (the \`${operatorDeclarations.runList.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`)
+- \`archon workflow get <run-id> [--json]\` — one run: why it failed and at which step, how a failed run goes on, what it waits for or needs, and what it returned; \`--verbose\` adds each node's output (the \`${operatorDeclarations.runGet.name}\` operation; it takes no \`--${CHAT_PROJECT_ID_ARG}\`: it reads the run it names, so name only a run of this project). Read a run with it before you resume it
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
 - \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
-- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`scheduled\` a waker continues it, so do not resume; on \`not_scheduled\` (no waker runs on this install) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run stays stranded; on \`waker_unknown\` (whether a waker runs cannot be known), read the run with \`archon workflow get <run-id>\` first and run its \`continuation.resumeCommand\` only if it is still paused.
+- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`scheduled\` a waker continues it, so do not resume; on \`not_scheduled\` (no waker runs on this install) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run stays stranded; on \`waker_unknown\` (whether a waker runs cannot be known), read the run first (\`${operatorDeclarations.runGet.name}\`, \`archon workflow get <run-id>\`) and run its \`continuation.resumeCommand\` only if it is still paused.
 - \`archon workflow resume --run <run-id> [--json]\` — continue a failed or paused run, skipping completed nodes: it hands the run to a background process and returns once that process has claimed it; follow it with \`archon workflow logs <run-id> --follow\` or \`archon workflow wait <run-id>\`. A refusal carries a \`code\`, and \`final: true\` means resuming again cannot work until something else changes the run. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow cancel --run <run-id> [--json]\` — stop a run that has not ended, or withdraw a pending one: its process is stopped first when it executes nothing else, and is otherwise asked to stop the run and its unfinished sub-runs at its next status check and to record them cancelled itself; it refuses (pointing at abandon) when no process executes the run, as for most paused runs. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`
 
-When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
+When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. \`archon <command> --help\` has every flag, and the \`archon-cli\` skill, if it is loaded, says how to act for the user.`;
 }
 
 /**

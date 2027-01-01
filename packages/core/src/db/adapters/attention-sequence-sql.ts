@@ -42,12 +42,14 @@ interface CountedTable {
  * requests and the items' changes too, and
  * a run hold keeps an ended run's slots and checkout occupied (`liveAdmissionRunsSql`).
  *
- * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows. When
+ * A run's `last_activity_at` (`updateWorkflowActivity`) and `owner_seen_at` (`recordOwnerSeen`)
+ * change while it runs well. An item shows them only once its owner on another host was not seen
+ * for a while, which no write announces: the host's observer finds it. When
  * an awaited pull request was read, and how often it failed, changes on every read; what an item
  * shows of it changes with its other columns (`asks_since` when the failures need a person).
  */
 export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
-  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at'] },
+  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at', 'owner_seen_at'] },
   { table: 'remote_agent_items' },
   { table: 'remote_agent_item_links' },
   { table: 'remote_agent_item_priorities' },
@@ -93,6 +95,11 @@ export const ATTENTION_SEQUENCE_EXCLUDED_TABLES: readonly UncountedTable[] = [
     table: 'remote_agent_conversations',
     reason: 'only its platform id and type are read, which never change',
   },
+  {
+    table: 'remote_agent_kept_messages',
+    reason:
+      'a message is kept, and removed once started or withdrawn, in the transaction of a counted receipt or binding write; the cleanup sweep removes only what no entry shows',
+  },
 ];
 
 /** The statement the watcher reads, per dialect: the value alone, never the list. */
@@ -103,8 +110,8 @@ export const ATTENTION_SEQUENCE_READ_SQL: Record<IDatabase['dialect'], string> =
 
 /**
  * The one statement that advances the sequence outside the triggers, per dialect: a host's
- * observer runs it in the transaction that records a changed observation, so its owner gone,
- * `no_waker` and unread trigger files wake waiters as a counted write does. PostgreSQL
+ * observer runs it in the transaction that records a changed observation, so the kinds
+ * it probes (`../attention-wakes.ts`) wake waiters as a counted write does. PostgreSQL
  * announces it as the trigger function does; NOTIFY is delivered only if the writer commits.
  */
 export const ATTENTION_SEQUENCE_ADVANCE_SQL: Record<IDatabase['dialect'], string> = {

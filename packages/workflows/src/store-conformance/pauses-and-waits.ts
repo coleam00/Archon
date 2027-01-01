@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   executionClaim,
   WorkflowNotResumableError,
+  WorkflowRunPauseConflictError,
   continuablePauseCursor,
   deadlineWaitCursor,
   type IWorkflowStore,
@@ -17,6 +18,10 @@ import {
 } from '../schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from '../schemas/pause-cause';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '../schemas/continuation-give-up';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  continuationRefusal,
+} from '../schemas/continuation-refusal';
 import { heldRunOf, listAttentionQueue } from '../attention-queue';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
@@ -25,6 +30,7 @@ import {
   wait,
   attentionWait,
   answeredAttention,
+  questionDue,
   attentionAnswer,
   schedule,
   failWithSchedule,
@@ -35,6 +41,10 @@ import {
   rejection,
 } from './fixtures';
 
+/** `minutes` after `wait` is due. */
+const at = (minutes: number): string =>
+  new Date(Date.parse(wait.resumeAt) + minutes * 60_000).toISOString();
+
 export function describePausesAndWaitsConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('pauses and waits', () => {
     let harness: WorkflowStoreHarness;
@@ -43,6 +53,23 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       harness = getHarness();
       store = harness.store;
     });
+    /** A run paused on a wait due `minutes` after `wait` is. */
+    const waiting = async (kind: 'time' | 'event' | 'quota', minutes: number) => {
+      const { id } = await running(store);
+      const timed = {
+        owner: 'node' as const,
+        nodeId: wait.nodeId,
+        pauseId: `${kind}-1`,
+        waitingSince: wait.waitingSince,
+        resumeAt: at(minutes),
+      };
+      await store.pauseWorkflowRunForWait(
+        id,
+        kind === 'event' ? { ...timed, kind, event: 'ready' } : { ...timed, kind },
+        { kind: 'started', stepName: wait.nodeId }
+      );
+      return id;
+    };
 
     test('preserves private loop owner cursors through durable pause storage', async () => {
       const bodySessionCursors = { owner: { sessionId: 'O', provider: 'codex' } };
@@ -117,17 +144,31 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect((await store.getWorkflowRun(run.id))?.metadata.wait).toBeUndefined();
     });
 
+    test('refuses to pause a run that is no longer running, changing nothing', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id);
+      const before = await store.getWorkflowRun(run.id);
+      const events = await store.listWorkflowEvents(run.id);
+      const refusal = await rejection(pauseAtAttention(store, run.id));
+      expect(refusal).toBeInstanceOf(WorkflowRunPauseConflictError);
+      expect(refusal).toMatchObject({
+        runId: run.id,
+        message: `Workflow run not found or not in running state (id: ${run.id})`,
+      });
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+      expect(await store.listWorkflowEvents(run.id)).toEqual(events);
+    });
+
     test('refuses unknown wait fields without changing the run or events', async () => {
       const run = await running(store);
       const before = await store.getWorkflowRun(run.id);
       const events = await store.listWorkflowEvents(run.id);
       const future = { ...wait, futureField: true };
-      await expect(
-        store.pauseWorkflowRunForWait(run.id, future, {
-          kind: 'started',
-          stepName: 'wait',
-        })
-      ).rejects.toThrow();
+      const mixed = { ...wait, event: 'checks.complete' };
+      for (const refused of [future, mixed])
+        await expect(
+          store.pauseWorkflowRunForWait(run.id, refused, { kind: 'started', stepName: 'wait' })
+        ).rejects.toThrow();
       expect(await store.getWorkflowRun(run.id)).toEqual(before);
       expect(await store.listWorkflowEvents(run.id)).toEqual(events);
     });
@@ -258,13 +299,14 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         'wait_continued',
       ]);
       await store.resumeWorkflowRun(run.id);
-      expect(
-        await store.clearWorkflowWaitContext(
-          run.id,
-          { ...wait, resumeAt: schedule.deadlineAt },
-          completion
-        )
-      ).toEqual({ cleared: false });
+      for (const older of [
+        { ...wait, resumeAt: schedule.deadlineAt },
+        { ...wait, pauseId: 'older' },
+      ]) {
+        expect(await store.clearWorkflowWaitContext(run.id, older, completion)).toEqual({
+          cleared: false,
+        });
+      }
       const results = await eight(() => store.clearWorkflowWaitContext(run.id, wait, completion));
       expect(results.filter(result => result.cleared)).toHaveLength(1);
       const winner = results.find(result => result.cleared);
@@ -413,23 +455,41 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await store.cancelWorkflowRun(cancelled.id)).toEqual({ cancelled: true });
       expect(await due(new Date(Date.parse(limit.resumeAt) + 1000))).not.toContain(cancelled.id);
     });
-    test('due continuations come earliest first, so a limit keeps the most overdue', async () => {
-      const later = await running(store);
-      await store.pauseWorkflowRunForWait(
-        later.id,
-        { ...wait, resumeAt: new Date(Date.parse(wait.resumeAt) + 60_000).toISOString() },
-        { kind: 'started', stepName: 'wait' }
-      );
-      const earlier = await running(store);
-      await store.pauseWorkflowRunForWait(earlier.id, wait, { kind: 'started', stepName: 'wait' });
-      const now = new Date(Date.parse(wait.resumeAt) + 120_000);
-      expect((await store.listDueWorkflowContinuations(now, 1)).map(run => run.id)).toEqual([
-        earlier.id,
-      ]);
-      expect((await store.listDueWorkflowContinuations(now, 10)).map(run => run.id)).toEqual([
-        earlier.id,
-        later.id,
-      ]);
+    test('due time, event and quota waits and older quota schedules come in due order, and no other run does', async () => {
+      const released = async (metadata: Record<string, unknown>) => {
+        const { id } = await running(store, { metadata });
+        expect(
+          await store.releaseRunForUnreadableSource(id, {
+            claimId: executionClaim((await store.getWorkflowRun(id))?.metadata ?? {}),
+            nodeId: 'check',
+            path: '/capture/project/.archon/scripts',
+            error: 'EACCES',
+            retryAt: at(4),
+          })
+        ).toEqual({ released: true });
+        return id;
+      };
+      // Created in another order than they are due.
+      const source = await released({});
+      const quota = await waiting('quota', 3);
+      const event = await waiting('event', 2);
+      const time = await waiting('time', 1);
+      const scheduled = await running(store);
+      await failWithSchedule(store, scheduled.id);
+
+      for (const kind of ['time', 'event', 'quota'] as const) await waiting(kind, 60);
+      const triggered = await running(store);
+      await failWithSchedule(store, triggered.id);
+      await store.updateWorkflowRun(triggered.id, {
+        metadata: { scheduled_resume: { ...schedule, triggeredAt: schedule.resumeAt } },
+      });
+      await released({ isolation: 'container' });
+
+      const due = async (limit: number): Promise<string[]> =>
+        (await store.listDueWorkflowContinuations(new Date(at(10)), limit)).map(run => run.id);
+      expect(await due(50)).toEqual([scheduled.id, time, event, quota, source]);
+      // A limit keeps the most overdue.
+      expect(await due(1)).toEqual([scheduled.id]);
     });
     test('a run whose checkout is gone is due no more, while a source give-up stays due', async () => {
       const giveUp = (reason?: 'checkout_gone') => ({
@@ -490,6 +550,44 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await rejection(store.resumeWorkflowRun(run.id, cursor))).toBeInstanceOf(
         WorkflowNotResumableError
       );
+    });
+    test('a deferral records why the run was refused, and the next one or a resume clears it', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
+      const paused = await store.getWorkflowRun(run.id);
+      const cursor = { kind: 'wait' as const, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
+      const refusal = continuationRefusal(paused?.metadata ?? {}, {
+        kind: 'requirement_unmet',
+        message: 'not connected',
+      });
+      const recorded = async () => {
+        const row = await store.getWorkflowRun(run.id);
+        return row === null ? undefined : row.metadata[CONTINUATION_REFUSED_METADATA_KEY];
+      };
+      const defer = (at: typeof cursor, refused?: typeof refusal) =>
+        store.deferWorkflowContinuation(run.id, schedule.deadlineAt, at, refused);
+
+      await defer({ ...cursor, nodeId: 'other' }, refusal);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      expect(await recorded()).toEqual(refusal);
+      await defer(cursor);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      await store.resumeWorkflowRun(run.id, cursor);
+      expect(await recorded()).toBeUndefined();
+    });
+    test('a question with a deadline is due from then on, among the timed rows until it is answered', async () => {
+      const due = async (now: Date): Promise<string[]> =>
+        (await store.listDueWorkflowContinuations(now, 10)).map(run => run.id);
+      const question = await running(store);
+      await pauseAtAttention(store, question.id, questionDue(at(1)));
+      const [earlier, later] = [await waiting('time', 0), await waiting('time', 2)];
+      expect(await due(new Date(Date.parse(at(1)) - 1))).toEqual([earlier]);
+      const now = new Date(at(3));
+      expect(await due(now)).toEqual([earlier, question.id, later]);
+      expect(await store.expireAttentionWait(question.id, 'ask-1', now)).toEqual({ expired: true });
+      expect(await due(now)).toEqual([earlier, later, question.id]);
     });
     test('a pause an older version recorded is never due, and listing attention leaves it unchanged', async () => {
       // An answered approval gate and an event wait from before pause ids: shapes 0.20 no
@@ -559,18 +657,9 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       await pauseAtAttention(store, asked.id);
       await store.answerAttentionWait(asked.id, attentionAnswer('use-dev'));
       // Due later than that stale schedule, so only the answered-pause rule puts it first.
-      const timedAt = new Date(Date.parse(schedule.resumeAt) + 60_000).toISOString();
-      const timed = await running(store);
-      await store.pauseWorkflowRunForWait(
-        timed.id,
-        { ...wait, resumeAt: timedAt },
-        { kind: 'started', stepName: 'wait' }
-      );
-      const now = new Date(Date.parse(timedAt) + 1000);
-      expect((await store.listDueWorkflowContinuations(now, 10)).map(run => run.id)).toEqual([
-        timed.id,
-        asked.id,
-      ]);
+      const timed = await waiting('time', 1);
+      const due = await store.listDueWorkflowContinuations(new Date(at(2)), 10);
+      expect(due.map(run => run.id)).toEqual([timed, asked.id]);
     });
     test('a pause is due and gives back its slot exactly when the host continues it', async () => {
       const eventWait: WorkflowWaitContext = {

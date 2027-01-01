@@ -9,7 +9,6 @@
 import type { WorktreeStatusBreakdown } from '@archon/isolation';
 import { isBranchMerged, isPatchEquivalent, toBranchName, toRepoPath } from '@archon/git';
 import type { RepoPath, BranchName } from '@archon/git';
-import type { PrLookup } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
 import {
   getRegisteredPlatformPolicies,
@@ -22,10 +21,12 @@ import * as conversationDb from '../db/conversations';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
 import { ConversationNotFoundError } from '../types';
+import { branchPullRequestReads } from './branch-pull-requests';
 import { getLog } from './cleanup/log';
 import { cleanupFailureMessage } from './cleanup/unverified-checkout';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
+import { sweepKeptMessages } from '../db/kept-messages';
 import { sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
 import { sweepScheduledEnvironment, type CleanupReport } from './cleanup/scheduled-sweep';
@@ -139,7 +140,8 @@ export async function onConversationClosed(
  * 1. Find and remove merged branches
  * 2. Find and remove stale environments
  * 3. Delete old inactive sessions
- * 4. Remove the files of ended runs past `retention.days`, keeping their rows
+ * 4. Remove the kept content of messages no refusal needs any more
+ * 5. Remove the files of ended runs past `retention.days`, keeping their rows
  */
 export async function runScheduledCleanup(): Promise<CleanupReport> {
   // Fail before any sweep can mutate rows, even when there are no environments.
@@ -158,7 +160,7 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     getLog().info({ count: environments.length }, 'active_environments_found');
     const sweep = {
       staleDays: STALE_THRESHOLD_DAYS,
-      prStateCache: new Map<string, PrLookup>(),
+      readBranchPullRequests: branchPullRequestReads(),
       remoteTips: sweepRemoteTips(),
       report,
     };
@@ -186,6 +188,14 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     const err = error as Error;
     getLog().error({ err: error }, 'session_cleanup_failed');
     report.errors.push({ id: 'session-cleanup', error: err.message });
+  }
+
+  try {
+    await sweepKeptMessages();
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err: error }, 'kept_message_cleanup_failed');
+    report.errors.push({ id: 'kept-message-cleanup', error: err.message });
   }
 
   try {

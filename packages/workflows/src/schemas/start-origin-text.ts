@@ -1,4 +1,5 @@
-import type { RunStartOrigin, StartCause } from './resource-start';
+import { z } from 'zod';
+import { runStartOriginSchema, type RunStartOrigin, type StartCause } from './resource-start';
 
 /**
  * What caused a start, in words. A run is referenced by its first 8 characters, as every
@@ -19,6 +20,8 @@ export function startCauseText(cause: StartCause): string {
       return `restart of run ${cause.runId.slice(0, 8)}`;
     case 'operator_start':
       return 'started by an operator';
+    case 'timer':
+      return 'by its timer';
     case 'receipt':
       return `trigger ${cause.sourceInstanceId}`;
   }
@@ -38,4 +41,13 @@ export function startOriginText(origin: RunStartOrigin): string {
   return cause === null || named
     ? `binding ${bindingId}`
     : `binding ${bindingId} · ${startCauseText(cause)}`;
+}
+
+/** Why a binding started a run, as a list carries it: the cause, and the same in words. */
+export const startOriginWithTextSchema = runStartOriginSchema.extend({ text: z.string() });
+
+export function startOriginWithText(
+  origin: RunStartOrigin
+): z.infer<typeof startOriginWithTextSchema> {
+  return { ...origin, text: startOriginText(origin) };
 }

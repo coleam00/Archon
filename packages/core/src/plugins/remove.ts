@@ -1,8 +1,9 @@
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { isBinaryReceipt, type PluginManifest } from '@archon/plugin-manifest';
+import { join, resolve } from 'node:path';
+import { isBinaryReceipt, packRevision, type PluginManifest } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { PluginEnvironment } from './common';
+import { changeInstalledFiles } from './publish';
 import type { PluginRef } from './source';
 
 interface RemoveResult {
@@ -12,7 +13,7 @@ interface RemoveResult {
   report: string[];
 }
 
-/** Removes the files an installed plugin wrote. */
+/** Removes the files an installed plugin wrote. Call it under the plugin mutation lock. */
 export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<RemoveResult> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const brokenSelf = broken.find(entry => entry.id === ref.id);
@@ -27,14 +28,15 @@ export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Prom
   }
   const receipt = receipts.find(candidate => candidate.id === ref.id);
   if (!receipt) throw new Error(`${ref.id} is not installed`);
-  let removed: string;
-  if (isBinaryReceipt(receipt)) {
-    for (const file of receipt.files) await rm(join(env.pluginsDir, file.path), { force: true });
-    removed = receipt.files.map(file => file.path).join(', ');
-  } else {
-    removed = packTreePath(env.pluginsDir, receipt.id, receipt.commit);
-    await rm(removed, { recursive: true, force: true });
-  }
-  await rm(receiptPath(env.pluginsDir, ref.id));
-  return { kind: receipt.manifest.kind, report: [`Removed ${ref.id}: ${removed}`] };
+  const files = isBinaryReceipt(receipt)
+    ? receipt.files.map(file => file.path)
+    : [packTreePath(env.pluginsDir, receipt.id, packRevision(receipt))];
+  await changeInstalledFiles(env.pluginsDir, {
+    leaving: [
+      ...files.map(file => resolve(env.pluginsDir, file)),
+      receiptPath(env.pluginsDir, ref.id),
+    ],
+    staged: [],
+  });
+  return { kind: receipt.manifest.kind, report: [`Removed ${ref.id}: ${files.join(', ')}`] };
 }

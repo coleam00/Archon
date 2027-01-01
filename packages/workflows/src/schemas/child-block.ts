@@ -3,9 +3,8 @@
  * reader of that fact: attention, the resume hooks, the continuation cursor and the
  * abandon-strand detector all go through `readChildBlock`.
  */
-import { pauseContextsAreHistory } from './pause-cause';
 import { isTerminalRunStatus, type WorkflowRunStatus } from './run-status';
-import { readWorkflowWaitContext } from './run-wait';
+import { pausedWait } from './run-wait';
 
 /** What a run blocked on children waits for. A `workflow:` node's one child is a list of one. */
 export interface ChildBlock {
@@ -18,16 +17,14 @@ export interface ChildBlock {
 /**
  * The children a paused run is blocked on, if it is: its `children` wait. It does not
  * describe the pause once an operator paused the run, asked it to stop, or its source was released
- * (`pauseContextsAreHistory`). A sub-run block an older version recorded as an approval
+ * (`pausedWait`). A sub-run block an older version recorded as an approval
  * gate is not read; `runAttention` reports such a run.
  */
 export function readChildBlock(run: {
   status: WorkflowRunStatus;
   metadata?: Record<string, unknown>;
 }): ChildBlock | undefined {
-  if (run.status !== 'paused' || run.metadata === undefined) return undefined;
-  if (pauseContextsAreHistory({ status: run.status, metadata: run.metadata })) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait({ status: run.status, metadata: run.metadata ?? {} });
   return wait?.kind === 'children'
     ? {
         nodeId: wait.nodeId,

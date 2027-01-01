@@ -51,17 +51,33 @@ function readMetrics(
  * The predicate must stay textually equal to idx_workflow_events_metrics, with the event
  * type as a literal: a partial index serves only a query whose WHERE clause contains the
  * index's own terms, and SQLite's `INDEXED BY` fails the query outright when it can't.
+ * `name` narrows it to the outputs that carry the metric, and is added to `params`.
  */
-export const metricRecordsSql = (dialect: SqlDialect): string =>
-  `SELECT e.id, e.workflow_run_id, e.step_name, e.created_at, e.data, r.workflow_name, r.codebase_id
+export function metricRecordsSql(dialect: SqlDialect, params: unknown[], name?: string): string {
+  const named =
+    name === undefined
+      ? ''
+      : `AND ${dialect.jsonArrayHasName('e.data', 'structured_output.metrics', params.push(name))}`;
+  return `SELECT e.id, e.workflow_run_id, e.step_name, e.created_at, e.data, r.workflow_name, r.codebase_id
      FROM remote_agent_workflow_events e${dialect.indexedBy('idx_workflow_events_metrics')}
      JOIN remote_agent_workflow_runs r ON r.id = e.workflow_run_id
      WHERE e.event_type = 'node_completed'
        AND ${dialect.jsonText('e.data', 'structured_output.metrics')} IS NOT NULL
+       ${named}
      ORDER BY COALESCE(e.event_order, 0) ASC, e.created_at ASC, e.id ASC`;
+}
 
-export async function listMetricRecords(): Promise<MetricRecordRow[]> {
-  const result = await pool.query<MetricCompletionRow>(metricRecordsSql(getDialect()));
+/** See `IMetricRecordStore`. */
+export async function listMetricRecords({
+  name,
+}: {
+  name?: string;
+} = {}): Promise<MetricRecordRow[]> {
+  const params: unknown[] = [];
+  const result = await pool.query<MetricCompletionRow>(
+    metricRecordsSql(getDialect(), params, name),
+    params
+  );
   return result.rows.map(row => {
     const data = readData(row.data);
     return {

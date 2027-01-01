@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
-import { loadStoreSelection } from '@archon/core/config/store-selection';
+import {
+  assertFileStoreConfiguration,
+  loadStoreSelection,
+} from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type {
   GitCredentialRunStore,
@@ -13,11 +16,10 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { StartedRun } from './install-hosts';
 import { trackerExit } from './tracker-exit';
 import {
-  engineChangedSinceLoad,
   type LoadedEngine,
   loadedEngine,
   recordLoadedEngine,
-} from './engine-fingerprint';
+} from '@archon/paths/engine-fingerprint';
 
 /**
  * A host that executes workflows: it can start, resume or pause runs, so this process owes
@@ -38,7 +40,7 @@ export interface CliWorkflowExecution {
 }
 
 /**
- * `executorHost` is set only in a `trigger execute --host <hostId>` process: a drain of
+ * `executorHost` is set only in a `start execute --host <hostId>` process: a drain of
  * that host handed it its run, so its run end drains that host too, beside the hosts the
  * install covers (`installHosts`). No other process has a host of its own here.
  */
@@ -65,6 +67,7 @@ export async function createCliWorkflowHost(
   // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
+    await assertFileStoreConfiguration();
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
     host = await createFileWorkflowHost(getFileStoreRoot(), wrapStore);
   } else {
@@ -98,7 +101,7 @@ async function serveGitCredentials(
 /**
  * Start the starts this process wrote, each on the host its binding names, as `trigger fire`
  * starts its receipt: only these receipts are prepared, so other work on a host waits for its
- * drain. Each admitted run starts in its own detached `trigger execute` process. A failure on
+ * drain. Each admitted run starts in its own detached `start execute` process. A failure on
  * one host does not keep the others from starting; the runs started and the failures are returned.
  */
 export async function startWrittenStarts(
@@ -128,7 +131,6 @@ export async function startWrittenStarts(
         ...host,
         hostId,
         startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
-        engineChanged: engineChangedSinceLoad,
       },
       receiptIds
     ).catch((error: unknown) => {
@@ -147,7 +149,7 @@ export async function startWrittenStarts(
  */
 export function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart' | 'run_start' | 'item_order'
+  operation: 'start_retry' | 'trigger_retry_hand_off' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const { failures } = await startWrittenStarts(host, written);
@@ -163,10 +165,19 @@ export function startedHere(
       `${operation}.start_failed`
     );
     const unrecorded = unrecordedFaults(failures);
-    if (unrecorded.length > 0)
-      throw new Error(
-        `The start is recorded as receipt ${receiptIds.join(', ')}, but whether it began is not known. Do not start it again. See where it stands: ${receiptIds.map(id => `archon trigger inspect ${id}`).join('; ')}. The cause: ${drainFailureReasons(unrecorded)}`
+    if (unrecorded.length === 0) return;
+    const [{ readRecordedStarts }, { inspectStartCommand, startSubject }] = await Promise.all([
+      import('@archon/workflows/recorded-starts'),
+      import('@archon/workflows/start-commands'),
+    ]);
+    const starts = await Promise.all(written.map(one => readRecordedStarts(host.deps.store, one)));
+    const recorded = starts
+      .flat()
+      .map(
+        start =>
+          `${startSubject(start)} is recorded, but whether it began is not known. Do not start it again. See where it stands: ${inspectStartCommand(start)}.`
       );
+    throw new Error(`${recorded.join(' ')} The cause: ${drainFailureReasons(unrecorded)}`);
   };
 }
 

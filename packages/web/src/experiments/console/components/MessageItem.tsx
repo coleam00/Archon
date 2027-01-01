@@ -16,6 +16,17 @@ interface MessageItemProps {
   variant?: 'chat' | 'log';
 }
 
+/**
+ * Code by where it sits, since a class name does not tell a block from inline code: the
+ * highlighter puts its own class first, and a block without a language has none. In a block, the
+ * `pre` draws the frame, so the highlighter theme's padding and background are taken off.
+ */
+const CODE = [
+  '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-surface-inset [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-px',
+  '[&_:not(pre)>code]:text-console-12 [&_:not(pre)>code]:text-text-primary',
+  '[&_pre>code]:bg-transparent! [&_pre>code]:p-0!',
+].join(' ');
+
 const MD_COMPONENTS: Components = {
   a: ({ href, children }) => (
     <a
@@ -27,17 +38,6 @@ const MD_COMPONENTS: Components = {
       {children}
     </a>
   ),
-  code: ({ className, children }) => {
-    const isBlock = className?.startsWith('language-');
-    if (isBlock) {
-      return <code className={className}>{children}</code>;
-    }
-    return (
-      <code className="rounded bg-surface-inset px-1 py-px font-mono text-console-12 text-text-primary">
-        {children}
-      </code>
-    );
-  },
   h1: ({ children }) => (
     <h1 className="mt-2 mb-1.5 text-console-14 font-semibold text-text-primary">{children}</h1>
   ),
@@ -58,7 +58,7 @@ const MD_COMPONENTS: Components = {
   ),
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded border border-border bg-surface-inset p-2 text-console-12 leading-relaxed">
+    <pre className="my-2 overflow-x-auto rounded border border-border bg-surface-inset p-2 text-console-12 leading-relaxed text-text-primary">
       {children}
     </pre>
   ),
@@ -73,11 +73,11 @@ const MD_COMPONENTS: Components = {
 export function MessageMarkdown({ content, log }: { content: string; log: boolean }): ReactElement {
   return (
     <div
-      className={
+      className={`${CODE} ${
         log
           ? 'max-w-none font-mono text-console-12 leading-[1.7] text-text-secondary'
           : 'max-w-none text-console-15 leading-[1.62] text-text-primary'
-      }
+      }`}
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks]}

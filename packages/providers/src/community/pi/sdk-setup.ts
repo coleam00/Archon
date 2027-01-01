@@ -1,5 +1,5 @@
 /**
- * Prepares the Pi SDK to load and run inside a compiled Archon binary: the
+ * Prepares the Pi SDK to load and run inside the compiled Pi plugin: the
  * `PI_PACKAGE_DIR` shim Pi's config.js needs before its first import, and the
  * once-per-process registration of the backends and OAuth flows Bun's `--compile`
  * cannot follow (see the lazy-load note in ./provider.ts).
@@ -18,15 +18,13 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Write a minimal package.json to a stable tmpdir and set `PI_PACKAGE_DIR`
  * so Pi's `config.js` short-circuits its `dirname(process.execPath)` walk
- * (which fails inside a compiled archon binary). Pi only reads three
+ * (which fails inside the compiled Pi plugin). Pi only reads three
  * optional fields from that package.json — `piConfig.name`, `piConfig.configDir`,
  * and `version` — so the stub is genuinely minimal. Idempotent: the file is
- * only written once per host (existsSync check), and the env var is set on
- * every call so multiple PiProvider instances stay consistent.
+ * only written once per host (existsSync check).
  *
- * Done on each sendQuery rather than at module load so (a) the file write
- * is paid only when Pi is actually used, and (b) the env var can't get
- * clobbered between registration and invocation.
+ * Done before each Pi import rather than at module load, so the file write is
+ * paid only when Pi is actually used.
  */
 export function ensurePiPackageDirShim(): void {
   const shimDir = join(tmpdir(), 'archon-pi-shim');
@@ -74,13 +72,13 @@ export type BedrockRegistrar = () => Promise<void>;
  * a computed-specifier indirection (`importNodeOnlyApi('./bedrock-converse-stream.ts')`
  * in pi-ai's `bedrock-converse-stream.lazy.js`) that Bun cannot resolve, so
  * `bedrock-converse-stream.js` + `@aws-sdk/client-bedrock-runtime` never get
- * bundled and a compiled Archon binary fails with `Cannot find module … /$bunfs/…`
+ * bundled and the compiled Pi plugin fails with `Cannot find module … /$bunfs/…`
  * on any `amazon-bedrock/*` model (issue #2154).
  *
  * Pi fixed the identical bug in their own binary (earendil-works/pi#2349,
  * PR #2350): `setBedrockProviderModule()` is checked FIRST inside the loader,
  * and is fed the module via the static `@earendil-works/pi-ai/bedrock-provider`
- * subpath, which Bun DOES bundle. Archon compiles its own CLI and never runs
+ * subpath, which Bun DOES bundle. Archon compiles its own Pi plugin and never runs
  * Pi's bun entrypoint (`bun/register-bedrock.js`), so we mirror that shim here.
  *
  * The two subpaths match Pi's own 0.80.6 `bun/register-bedrock.js` shim exactly:

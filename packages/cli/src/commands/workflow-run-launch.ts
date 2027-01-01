@@ -1,7 +1,7 @@
 import { cliUserIdOf } from '../utils/cli-user';
-import { recordWorktreeAdoption } from '@archon/isolation';
 import type { ExecutionContext } from '@archon/isolation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { verifyRunWorktree } from '@archon/core/workflows/run-worktree';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import {
@@ -154,11 +154,8 @@ async function bindResumableRun(
   // Reuse the working path from the resumable run (checked to exist during selection).
   if (resumable.working_path) workspace.workingCwd = resumable.working_path;
 
-  // Look up the isolation environment that owns this working path (if any)
-  const allEnvs = await host.records.isolation.listByCodebase(codebase.id);
-  const matchingEnv = allEnvs.find(e => e.working_path === workspace.workingCwd);
+  const matchingEnv = await verifyRunWorktree(host.records.isolation, resumable, codebase);
   if (matchingEnv) {
-    await recordWorktreeAdoption(host.records.isolation, matchingEnv, codebase.default_cwd);
     workspace.isolationEnvId = matchingEnv.id;
     getLog().info(
       { envId: workspace.isolationEnvId, workingPath: workspace.workingCwd },

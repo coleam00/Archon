@@ -1,6 +1,17 @@
 // @archon-test-isolated
 import { buildInstanceSnapshots } from '../../../fan-out-identity';
-import { limitFailure, readNodeRecordEvent } from '../../../node-record-reader';
+import { limitFailure, readNodeRecordEvent, type LimitFailure } from '../../../node-record-reader';
+import {
+  liveUsageLimits,
+  releasedUsageLimitRuns,
+  usageLimitHolder,
+  type CredentialChoiceReader,
+} from '../../../provider-usage-limits';
+import {
+  START_PROVIDERS_METADATA_KEY,
+  type PreparedWorkflowLaunch,
+} from '../../../schemas/prepared-launch';
+import type { WorkflowConfig } from '../../../deps';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { workflowRunStatusSchema } from '../../../schemas/workflow-run';
@@ -33,6 +44,38 @@ import { type RunChildWorkflowFn } from '../../child-run';
 import type { DagNode, WorkflowNodeSession } from '../../../schemas';
 import type { IWorkflowStore } from '../../../store';
 import { captureWorkflowSource, capturedSourceRoots } from '../../../workflow-source';
+
+/** Stored credentials for both providers, and the limits their nodes record when they run out. */
+const quotaConfig: WorkflowConfig = {
+  ...minimalConfig,
+  workflows: { autoResumeOnQuotaReset: true },
+  credentialSources: [
+    { provider: 'claude', vendor: 'anthropic', source: 'archon', name: 'work', scope: 'install' },
+    { provider: 'codex', vendor: 'openai', source: 'archon', name: 'team', scope: 'install' },
+  ],
+};
+const onWork: LimitFailure = {
+  provider: 'claude',
+  credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+};
+const onTeam: LimitFailure = {
+  provider: 'codex',
+  credential: { vendor: 'openai', source: 'archon', name: 'team' },
+};
+
+/** A run's recorded node failures, as `limitFailure` reads them. */
+const failedRecords = (store: ReturnType<typeof createMockStore>, runId: string) =>
+  new Map([
+    [
+      runId,
+      persistedEvents(store)
+        .filter(event => event.event_type === 'node_failed')
+        .map(event => ({ step_name: event.step_name ?? null, data: event.data ?? {} })),
+    ],
+  ]);
+
+const limitedOn = (store: ReturnType<typeof createMockStore>, runId: string, nodeId: string) =>
+  limitFailure(failedRecords(store, runId), runId, nodeId);
 
 describe('executeDagWorkflow -- composed fan-out (include + fan_out, #2512)', () => {
   let testDir: string;
@@ -791,7 +834,7 @@ ${
       'and a codex all_done node hit the same limit',
       [
         '  - id: record',
-        "    prompt: 'record $work.output'",
+        "    prompt: 'record failure'",
         '    provider: codex',
         '    depends_on: [work]',
         '    trigger_rule: all_done',
@@ -846,7 +889,7 @@ ${
             ],
           },
           workflowRun: makeWorkflowRun('compose-quota-run'),
-          config: { ...minimalConfig, workflows: { autoResumeOnQuotaReset: true } },
+          config: quotaConfig,
         })
       );
 
@@ -856,16 +899,180 @@ ${
         expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: resetAt }),
         { kind: 'started', stepName: 'fan' }
       );
-      // The fan-out is bound to no provider and no record says whose limit it forwarded, so
-      // its wait names none: never the provider of another node that hit an equal limit.
-      const failedRecords = persistedEvents(store)
-        .filter(event => event.event_type === 'node_failed')
-        .map(event => ({ step_name: event.step_name ?? null, data: event.data ?? {} }));
-      expect(
-        limitFailure(new Map([['compose-quota-run', failedRecords]]), 'compose-quota-run', 'fan')
-      ).toBeUndefined();
+      // The wait names whose limit the fan-out forwarded: never the provider of another node
+      // that hit an equal limit.
+      expect(limitedOn(store, 'compose-quota-run', 'fan')).toEqual(onWork);
+      // The fan-out keeps its own error beside the forwarded failure.
+      const fan = eventsOf(store).find(
+        e => e.event_type === 'node_failed' && e.step_name === 'fan'
+      );
+      expect(fan?.data.error).toContain("composed fan_out node 'fan' (join: all_success)");
     }
   );
+
+  /** A block whose item `a` runs on claude and item `b` on codex. */
+  const twoProviderBlock = [
+    'name: compose-blk',
+    'description: test block',
+    'mutates_checkout: false',
+    'nodes:',
+    '  - id: pick',
+    "    bash: 'echo $INPUTS.item'",
+    '  - id: on-claude',
+    "    prompt: 'ask claude'",
+    '    depends_on: [pick]',
+    '    when: "$pick.output == \'a\'"',
+    '  - id: on-codex',
+    "    prompt: 'ask codex'",
+    '    provider: codex',
+    '    depends_on: [pick]',
+    '    when: "$pick.output == \'b\'"',
+  ].join('\n');
+
+  const fanOver = (items: string[]): DagNode => ({
+    id: 'fan',
+    kind: 'compose_fan_out',
+    include: 'compose-blk',
+    fan_out: { items: JSON.stringify(items), as: 'item', max_parallel: 1, join: 'all_success' },
+  });
+
+  const loopGroup = (nodes: DagNode[]): DagNode =>
+    ({
+      id: 'group',
+      kind: 'loop_group',
+      loop_group: { until_bash: 'false', max_iterations: 2, fresh_context: false, nodes },
+    }) as DagNode;
+
+  /** Run `nodes` with every provider turn ending in a usage limit that resets at `resetAt(prompt)`. */
+  const runLimited = async (
+    runId: string,
+    nodes: DagNode[],
+    resetAt: (prompt: string) => string
+  ): Promise<ReturnType<typeof createMockStore>> => {
+    mockSendQueryDag.mockImplementation(async function* (prompt) {
+      yield {
+        type: 'result',
+        isError: true,
+        failure: {
+          class: 'quota_exhausted',
+          evidence: "You've hit your session limit",
+          resetAt: resetAt(prompt),
+        },
+      };
+    });
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: { name: 'compose-parent', nodes },
+        workflowRun: makeWorkflowRun(runId),
+        config: quotaConfig,
+      })
+    );
+    return store;
+  };
+
+  for (const [last, expected] of [
+    ['claude', onWork],
+    ['codex', onTeam],
+  ] as const) {
+    it(`names the provider of the failure it waits for when items fail on two (${last} resets last)`, async () => {
+      await writeBlock(twoProviderBlock);
+      const sooner = new Date(Date.now() + 10 * 60_000).toISOString();
+      const later = new Date(Date.now() + 60 * 60_000).toISOString();
+      const store = await runLimited('two-providers', [fanOver(['a', 'b'])], prompt =>
+        prompt.includes(`ask ${last}`) ? later : sooner
+      );
+      expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
+        'two-providers',
+        expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: later }),
+        { kind: 'started', stepName: 'fan' }
+      );
+      expect(limitedOn(store, 'two-providers', 'fan')).toEqual(expected);
+    });
+  }
+
+  it('names the provider of a limit hit in a fan-out inside a loop group', async () => {
+    await writeBlock(twoProviderBlock);
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const store = await runLimited('fan-in-group', [loopGroup([fanOver(['b'])])], () => resetAt);
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
+      'fan-in-group',
+      expect.objectContaining({ kind: 'quota', nodeId: 'group', resumeAt: resetAt }),
+      { kind: 'started', stepName: 'group' }
+    );
+    expect(limitedOn(store, 'fan-in-group', 'group')).toEqual(onTeam);
+  });
+
+  it('names the provider of a limit hit in a loop group inside a fan-out item', async () => {
+    await writeBlock(
+      [
+        'name: compose-blk',
+        'description: test block',
+        'mutates_checkout: false',
+        'nodes:',
+        '  - id: cycle',
+        '    loop_group:',
+        '      max_iterations: 2',
+        "      until_bash: 'false'",
+        '      nodes:',
+        '        - id: work',
+        "          prompt: 'work on $INPUTS.item'",
+        '          provider: codex',
+      ].join('\n')
+    );
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const store = await runLimited('group-in-fan', [fanOver(['a'])], () => resetAt);
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
+      'group-in-fan',
+      expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: resetAt }),
+      { kind: 'started', stepName: 'fan' }
+    );
+    expect(limitedOn(store, 'group-in-fan', 'fan')).toEqual(onTeam);
+  });
+
+  it('a limit hit in a fan-out holds new starts on its provider until a credential switch releases it', async () => {
+    await writeBlock(twoProviderBlock);
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const store = await runLimited('fan-limit', [fanOver(['a'])], () => resetAt);
+    const paused = [
+      {
+        id: 'fan-limit',
+        status: 'paused' as const,
+        codebase_id: null,
+        metadata: { wait: store.pauseWorkflowRunForWait.mock.calls[0]?.[1] },
+      },
+    ];
+    const failures = async () => failedRecords(store, 'fan-limit');
+    const defaultIs =
+      (name: string): CredentialChoiceReader =>
+      () => ({ kind: 'named', name });
+    const startOn = (provider: string): PreparedWorkflowLaunch => ({
+      version: 2,
+      run: {
+        id: 'new-start',
+        workflow_name: 'build',
+        codebase_id: 'codebase',
+        user_message: '',
+        metadata: { [START_PROVIDERS_METADATA_KEY]: [provider] },
+      },
+      execution: { cwd: testDir, conversationId: 'c', isolation: { kind: 'in-place' } },
+    });
+
+    const live = await liveUsageLimits(paused, Date.now(), failures, defaultIs('work'));
+    expect(live.limits).toEqual([
+      { ...onWork, runId: 'fan-limit', codebaseId: null, resumeAt: resetAt },
+    ]);
+    expect(usageLimitHolder(live, startOn('claude'))?.runId).toBe('fan-limit');
+    expect(usageLimitHolder(live, startOn('codex'))).toBeUndefined();
+
+    const released = async (name: string) => [
+      ...(await releasedUsageLimitRuns(paused, Date.now(), failures, defaultIs(name))),
+    ];
+    expect(await released('work')).toEqual([]);
+    expect(await released('personal')).toEqual(['fan-limit']);
+  });
 
   it('preserves the first instance deadline through a mixed-reset fan-out join and wait', async () => {
     await writeBlock(
@@ -992,6 +1199,7 @@ ${
 
     expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(limitedOn(store, 'compose-mixed-run', 'fan')).toBeUndefined();
   });
 
   it('refuses runtime composed fan-out resolution after the capture changes', async () => {
@@ -1775,5 +1983,58 @@ ${
       expect(event.data.cost_usd).toBe(0.02);
       expect(event.data.aggregate).toBe(true);
     }
+  });
+
+  it('stores what an item spent when its last step was skipped because the one before it was', async () => {
+    await writeBlock(
+      `name: compose-blk
+description: paid work, then steps that may skip
+mutates_checkout: false
+nodes:
+  - id: work
+    prompt: Work.
+  - id: classify
+    depends_on: [work]
+    bash: echo no
+  - id: gated
+    depends_on: [classify]
+    when: "$classify.output == 'yes'"
+    bash: echo gated
+  - id: last
+    depends_on: [gated]
+    bash: echo last
+`
+    );
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'done' };
+      yield { type: 'result', cost: 0.02 };
+    });
+    const store = createMockStore();
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: {
+          name: 'compose-parent',
+          nodes: [
+            {
+              id: 'fan',
+              kind: 'compose_fan_out',
+              include: 'compose-blk',
+              fan_out: { items: '["a"]', as: 'item', max_parallel: 1, join: 'all_success' },
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('compose-skipped-last-cost'),
+      })
+    );
+
+    const completed = eventsOf(store).filter(e => e.event_type === 'node_completed');
+    expect(completed.find(e => e.step_name === 'fan')?.data.structured_output).toEqual(['']);
+    expect(completed.find(e => e.data.type === 'compose_fan_out_instance')?.data.cost_usd).toBe(
+      0.02
+    );
+    expect(runUsageWrites(store).map(write => write.total_cost_usd)).toEqual([0.02]);
   });
 });

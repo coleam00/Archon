@@ -6,8 +6,9 @@ import * as skill from '../skills';
 import { countTerminalNodes } from '../primitives/event';
 import { runDetailPath, runPhaseStart } from '../primitives/run';
 import type { RunStatus } from '../lib/run-status';
-import { ENDED_BY_WORKFLOW_LABEL, statusLabel, workflowEnding } from '../lib/run-status';
-import { formatElapsed, elapsedSince, formatCost } from '../lib/format';
+import { runStatusLabel, statusGlyph, statusLabel } from '../lib/run-status';
+import { formatElapsed, elapsedSince } from '../lib/format';
+import { ReportedCost } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface ConsoleWorkflowResultCardProps {
@@ -16,21 +17,6 @@ interface ConsoleWorkflowResultCardProps {
   /** The orchestrator's summary prose (the message content). Rendered as the body. */
   summary: string;
 }
-
-// Only terminal statuses get a dedicated glyph/label — this is a *completion* card.
-// A still-`running`/`paused` run reaches here only in a brief race (the card mounts
-// before getRun reflects completion); those fall back to the generic glyph + label.
-const RESULT_GLYPH: Partial<Record<RunStatus, string>> = {
-  completed: '✓',
-  failed: '✕',
-  cancelled: '◌',
-};
-
-const RESULT_LABEL: Partial<Record<RunStatus, string>> = {
-  completed: 'Workflow complete',
-  failed: 'Workflow failed',
-  cancelled: 'Workflow cancelled',
-};
 
 interface AccentTheme {
   bar: string;
@@ -120,14 +106,15 @@ export function ConsoleWorkflowResultCard({
   }
 
   const { completed, total } = countTerminalNodes(data?.nodes ?? []);
-  const glyph = RESULT_GLYPH[run.status] ?? '•';
+  const state = runStatusLabel(run);
+  // A plain status reads as a sentence, "Workflow failed"; a state with its own label is shown as it is.
   const label =
-    workflowEnding(run) !== null
-      ? ENDED_BY_WORKFLOW_LABEL
-      : (RESULT_LABEL[run.status] ?? `Workflow ${statusLabel[run.status].toLowerCase()}`);
+    state !== statusLabel[run.status]
+      ? state
+      : run.status === 'completed'
+        ? 'Workflow complete'
+        : `Workflow ${state.toLowerCase()}`;
   const duration = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-  const cost =
-    run.costUsd !== null ? `Reported cost ${formatCost(run.costUsd)} (may be partial)` : null;
   const accent = ACCENT_BY_STATUS[run.status] ?? FALLBACK_ACCENT;
 
   return (
@@ -145,7 +132,7 @@ export function ConsoleWorkflowResultCard({
         className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg text-console-17 font-semibold"
         style={{ background: accent.badgeBg, color: accent.badgeFg }}
       >
-        {glyph}
+        {statusGlyph[run.status]}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-console-14 font-bold leading-[1.35]">
@@ -159,7 +146,7 @@ export function ConsoleWorkflowResultCard({
             {workflowName}
           </span>
           <RunOutcomeBadge outcome={run.outcome} />
-          {run.status === 'failed' ? (
+          {state === statusLabel.failed ? (
             <span
               className="rounded-full border px-1.75 py-0.5 font-mono text-console-11 font-semibold uppercase tracking-console-badge"
               style={{
@@ -178,11 +165,10 @@ export function ConsoleWorkflowResultCard({
               {completed}/{total} nodes
             </span>
           ) : null}
-          {cost !== null ? (
-            <span className="rounded-full bg-surface-hover px-2 py-0.5 font-mono text-console-10 text-text-tertiary">
-              {cost}
-            </span>
-          ) : null}
+          <ReportedCost
+            cost={run.cost}
+            className="rounded-full bg-surface-hover px-2 py-0.5 font-mono text-console-10 text-text-tertiary"
+          />
           {run.projectId !== null ? (
             <button
               type="button"

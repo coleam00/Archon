@@ -19,7 +19,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
-import { readOpenWorkRuns } from '../operations/open-work';
+import { readOpenRuns } from '../operations/open-work';
 import {
   ask,
   completeWithAsks,
@@ -107,7 +107,7 @@ async function stoppedRefs(harness: Harness): Promise<string[]> {
 }
 
 async function openWorkIds(harness: Harness, limit = 50): Promise<string[]> {
-  const runs = await readOpenWorkRuns(harness.store, {
+  const runs = await readOpenRuns(harness.store, {
     codebaseId: CONFORMANCE_CODEBASE_ID,
     limit,
   });
@@ -293,7 +293,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(Date.parse(recorded.at)).toBeGreaterThanOrEqual(before);
       expect(Date.parse(recorded.at)).toBeLessThanOrEqual(Date.now());
       expect(await stoppedRefs(harness)).toEqual([]);
-      // Ending changes no run, and the stop stays recorded, so a binary that predates ends
+      // Ending changes no completed run, and the stop stays recorded, so a binary that predates ends
       // still lists it.
       expect(await harness.store.getWorkflowRunStatus(latest)).toBe('completed');
       expect((await harness.store.listStoppedItemRuns()).map(run => 'id' in run && run.id)).toEqual(

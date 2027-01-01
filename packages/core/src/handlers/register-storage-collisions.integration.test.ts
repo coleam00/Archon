@@ -10,6 +10,7 @@
  */
 import { describe, test, expect, mock, afterEach, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   access,
   mkdir,
@@ -1281,7 +1282,9 @@ describe('project storage collisions', () => {
       repository_url: 'https://github.com/acme/fork.git',
       default_cwd: join(root, 'removed-worktree'),
     });
-    await expect(registerRepository(repo)).rejects.toThrow('/remove-project "acme/fork"');
+    await expect(registerRepository(repo)).rejects.toThrow(
+      '\n  archon project remove --project acme/fork\n'
+    );
 
     await deleteProject(gone);
     const registered = await registerRepository(repo);
@@ -2001,6 +2004,103 @@ describe('cloning a registered project again', () => {
     expectCompleteCheckout(source);
     await expect(access(getProjectSourcePath('team', 'renamed'))).rejects.toThrow();
   });
+});
+
+describe('removing a project', () => {
+  const remove = async (codebaseId: string, options: { force?: boolean }) => {
+    const project = await getCodebase(codebaseId);
+    if (!project) throw new Error(`codebase ${codebaseId} missing`);
+    const removal = await deleteProject(project, options);
+    expect(await getCodebase(codebaseId)).toBeNull();
+    return removal;
+  };
+  const note = async (directory: string): Promise<string> => {
+    await mkdir(directory, { recursive: true });
+    const file = join(directory, 'note.md');
+    await writeFile(file, 'keep');
+    return file;
+  };
+  /** A project cloned from a URL that Git reads from a local repository. */
+  const addByUrl = async (root: string, url = 'https://github.com/acme/widget.git') => {
+    const upstream = join(root, 'upstream');
+    if (!existsSync(upstream)) commitEmpty(await gitCheckout(upstream));
+    return withIsolatedGitConfig(root, async () => {
+      execFileSync('git', [
+        'config',
+        '--global',
+        `url.${pathToFileURL(upstream).href}.insteadOf`,
+        url,
+      ]);
+      return cloneRepository(codebases, url);
+    });
+  };
+
+  test.each([{ force: false }, { force: true }])(
+    'keeps a folder and a repository registered in place inside the workspaces ($force)',
+    async options => {
+      const root = await makeHome();
+      const mine = join(root, '.archon', 'workspaces', 'mine');
+
+      const folderFile = await note(join(mine, 'notes'));
+      const folder = await registerFolder(dirname(folderFile));
+      expect(await remove(folder.codebaseId, options)).toEqual({
+        keptCheckout: dirname(folderFile),
+      });
+      expect(await readFile(folderFile, 'utf8')).toBe('keep');
+
+      const repo = await gitCheckout(join(mine, 'repo'));
+      const untracked = await note(repo);
+      const repository = await registerRepository(repo);
+      expect(await remove(repository.codebaseId, options)).toEqual({ keptCheckout: repo });
+      expect(await readFile(untracked, 'utf8')).toBe('keep');
+      await access(join(repo, '.git'));
+    }
+  );
+
+  test("keeps a folder registered inside another project's clone", async () => {
+    const root = await makeHome();
+    const clone = await addByUrl(root);
+    const file = await note(join(clone.defaultCwd, 'docs'));
+    const folder = await registerFolder(dirname(file));
+    await remove(folder.codebaseId, {});
+    expect(await readFile(file, 'utf8')).toBe('keep');
+    expect(await getCodebase(clone.codebaseId)).not.toBeNull();
+  });
+
+  test('deletes the clone of a project added by URL', async () => {
+    const root = await makeHome();
+    const clone = await addByUrl(root);
+    expect(clone.defaultCwd).toBe(getProjectSourcePath('acme', 'widget'));
+    await access(join(clone.defaultCwd, '.git'));
+    expect(await remove(clone.codebaseId, {})).toEqual({});
+    await expect(access(clone.defaultCwd)).rejects.toThrow('ENOENT');
+  });
+
+  // The storage key of these clones does not name the directory they are in.
+  test.each([
+    ['https://dev.azure.com/org/proj/_git/My%20Service', '_git', 'My%20Service'],
+    ['https://git.sr.ht/~sircmpwn/scdoc', '~sircmpwn', 'scdoc'],
+  ])(
+    'deletes the clone of %s, also once renamed, and clones it again',
+    async (url, owner, repo) => {
+      const root = await makeHome();
+      const source = getProjectSourcePath(owner, repo);
+      for (const rename of [false, true]) {
+        const clone = await addByUrl(root, url);
+        expect(clone).toMatchObject({ defaultCwd: source, alreadyExisted: false });
+        if (rename) await codebases.renameCodebase(clone.codebaseId, 'service');
+        // A clone that went missing is made again where it was.
+        await rm(source, { recursive: true });
+        expect(await addByUrl(root, url)).toMatchObject({
+          defaultCwd: source,
+          alreadyExisted: true,
+        });
+        await access(join(source, '.git'));
+        expect(await remove(clone.codebaseId, {})).toEqual({});
+        await expect(access(source)).rejects.toThrow('ENOENT');
+      }
+    }
+  );
 });
 
 describe('clone sources the remote parser does not read', () => {

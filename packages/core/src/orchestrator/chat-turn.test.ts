@@ -15,7 +15,6 @@ import {
   mockAddMessage,
   mockCaptureChatTurn,
   mockDiscoverWorkflowsWithConfig,
-  mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
@@ -25,7 +24,7 @@ import {
   mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
-  mockDeleteCodebase,
+  mockSelectConversationProject,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateConversation,
@@ -314,9 +313,10 @@ describe('stale session ID clearing on error_during_execution', () => {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
-    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
-      '⚠️ AI error: max output tokens exceeded. Try /reset if issue persists.',
-    ]);
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    expect(platform.sendMessage.mock.calls[0]?.[1]).toStartWith(
+      '⚠️ AI error: max output tokens exceeded. '
+    );
   });
 
   // A provider names its session before its result, so a turn stopped before any result
@@ -516,8 +516,6 @@ describe('assistant command examples are ordinary text', () => {
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockGetPausedWorkflowRun.mockReset();
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
   });
 
   for (const nativeTools of [false, true]) {
@@ -534,12 +532,12 @@ describe('assistant command examples are ordinary text', () => {
           errors: [],
         });
         mockCaptureChatTurn.mockClear();
-        mockDeleteCodebase.mockClear();
+        mockSelectConversationProject.mockClear();
         mockUpdateSession.mockClear();
         const chunks = [
           'Example:\n/invoke-work',
           String.raw`flow assist --project my-project --prompt "Fix the \"login\" bug"` + '\n',
-          '/remove-project "demo project"\n',
+          '/setproject "demo project"\n',
           'Following answer.',
         ];
         mockSendQuery.mockImplementationOnce(async function* () {
@@ -562,7 +560,6 @@ describe('assistant command examples are ordinary text', () => {
         });
         const platform = {
           ...makePlatform(),
-          emitRetract: mock(async () => {}),
           sendStructuredEvent: mock<NonNullable<IPlatformAdapter['sendStructuredEvent']>>(
             async () => {}
           ),
@@ -580,8 +577,7 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
           expect(start.written).toHaveLength(0);
-          expect(mockDeleteCodebase).not.toHaveBeenCalled();
-          expect(platform.emitRetract).not.toHaveBeenCalled();
+          expect(mockSelectConversationProject).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
             expect(platform.sendStructuredEvent.mock.calls.map(c => c[1].type)).toEqual([
@@ -1017,7 +1013,7 @@ describe('TokenUsage axis seam guard', () => {
   beforeEach(() => mockCaptureChatTurn.mockClear());
 
   function report(result: ChatTurn['result'], outcome: 'completed' | 'failed' = 'completed') {
-    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, stopped: false, result };
+    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, result };
     reportChatTurn(turn, { outcome, platform: 'web', provider: 'claude', durationMs: 123 });
     expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
     expect(turn.reported).toBe(true);

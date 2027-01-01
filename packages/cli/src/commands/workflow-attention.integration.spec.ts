@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { answered } from '../test-support/answered';
 import { getLog } from './workflow-shared';
 import { heldRunOf } from '@archon/workflows/attention-queue';
 import * as chatScope from '../workflow-scope';
@@ -92,7 +93,7 @@ async function captured(command: () => Promise<number>): Promise<{ code: number;
     return true;
   }) as typeof process.stdout.write);
   try {
-    const code = await command();
+    const code = await answered(command());
     // The test logger shares stdout; the command's own output is its last document.
     return { code, json: JSON.parse(chunks.at(-1) ?? '') };
   } finally {
@@ -196,10 +197,13 @@ test('the queue scopes by project the way archon state names it, across a rename
     (await list(scratchDir, { project: 'beta' })).map(item => heldRunOf(item)?.id).sort()
   ).toEqual([current, renamed].sort());
 
+  // A directory in no registered project reads the whole install, its own run included.
   const scratch = await list(scratchDir);
-  expect(scratch.map(item => heldRunOf(item)?.id)).toEqual([unregistered]);
+  expect(scratch.map(item => heldRunOf(item)?.id).sort()).toEqual(
+    [current, renamed, unregistered].sort()
+  );
   const scratchKey = await stateKey(scratchDir);
-  expect(scratch[0]?.project).toEqual({
+  expect(scratch.find(item => heldRunOf(item)?.id === unregistered)?.project).toEqual({
     key: scratchKey,
     codebaseId: null,
     name: scratchKey.slice(scratchKey.lastIndexOf('/') + 1),
@@ -219,10 +223,9 @@ test('the queue scopes by project the way archon state names it, across a rename
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(scratchKey, { byKey: true }),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(scratchKey, { byKey: true }),
+        message: unknownProjectMessage(scratchKey),
       },
     },
   });
@@ -296,6 +299,21 @@ test('the queue scopes by project the way archon state names it, across a rename
     ok: true,
     runId: unregistered,
     item: { run: { id: unregistered }, revision: 2, labels: { class: 'ci-other' } },
+  });
+
+  const missing = crypto.randomUUID();
+  expect(
+    await captured(() =>
+      workflowAttentionCommand(host, scratchDir, missing, { json: true, labels: [] })
+    )
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      runId: missing,
+      action: 'attention',
+      refusal: { code: 'unknown_run', message: `Workflow run not found: ${missing}` },
+    },
   });
 
   const conflicting = await captured(() =>
@@ -708,7 +726,12 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
 
   const own = await watch();
   expect(own.code).toBe(0);
-  expect(runsOf(own.lines)).toEqual([[alpha, alphaProject]]);
+  expect(runsOf(own.lines)).toEqual(
+    expect.arrayContaining([
+      [alpha, alphaProject],
+      [beta, betaProject],
+    ])
+  );
   // An unregistered directory's key names no codebase: `--project` refuses it, and `--all`
   // reaches its run.
   expect(
@@ -725,10 +748,9 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
     json: {
       ok: false,
       action: 'attention',
-      error: unknownProjectMessage(betaKey, { byKey: true }),
       refusal: {
         code: 'unknown_project',
-        message: unknownProjectMessage(betaKey, { byKey: true }),
+        message: unknownProjectMessage(betaKey),
       },
     },
   });
@@ -761,6 +783,111 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
       })
     )
   ).toEqual({ code: 4, json: { type: 'error', error: 'cursor_invalid', needs: 'look' } });
+});
+
+test('a directory in no registered project reads the whole install and says so', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-fallback-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const directory = (name: string): string => {
+    mkdirSync(join(root, name));
+    return realpathSync(join(root, name));
+  };
+  const register = async (name: string) =>
+    await host.records.codebases.createCodebase({
+      name,
+      default_cwd: directory(name),
+      kind: 'folder',
+    });
+  const busy = await register('busy');
+  const idle = await register('idle');
+  const scratch = directory('scratch');
+  const run = await store.createWorkflowRun({
+    workflow_name: 'ci',
+    user_message: '',
+    codebase_id: busy.id,
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.pauseWorkflowRunForWait(
+    run.id,
+    {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: new Date().toISOString(),
+      message: 'Retry?',
+      pauseId: `pause-${run.id}`,
+      form: 'approval',
+    },
+    { kind: 'started', stepName: 'ask' }
+  );
+  const note = '(not a registered project — showing the whole install)';
+  type ReadOptions = Partial<Parameters<typeof workflowAttentionCommand>[3]>;
+  const read = (cwd: string, opts: ReadOptions) =>
+    workflowAttentionCommand(host, cwd, undefined, { labels: [], ...opts });
+
+  const reads: ReadOptions[] = [
+    {},
+    { countBy: 'project' },
+    { countBy: 'project', since: '1h' },
+    { notices: true, since: '1h' },
+  ];
+  for (const [cwd, opts, scopeFallback] of [
+    [scratch, {}, true],
+    [scratch, { all: true }, false],
+    [scratch, { project: 'idle' }, false],
+    [idle.default_cwd, {}, false],
+  ] as const) {
+    for (const shape of reads) {
+      const { code, json } = await captured(() => read(cwd, { json: true, ...shape, ...opts }));
+      expect(code).toBe(0);
+      expect(json).toMatchObject({
+        ok: true,
+        scopeFallback,
+        ...(scopeFallback ? { scope: { kind: 'all' } } : {}),
+      });
+      const log = spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        expect(await read(cwd, { ...shape, ...opts })).toBe(0);
+        expect(log.mock.calls.flat().includes(note)).toBe(scopeFallback);
+      } finally {
+        log.mockRestore();
+      }
+    }
+  }
+  const listed = await captured(() => read(scratch, { json: true }));
+  expect(listed.json).toMatchObject({ items: [{ run: { id: run.id } }] });
+  const own = await captured(() => read(idle.default_cwd, { json: true }));
+  expect(own.json).toMatchObject({ scope: { project: { codebaseId: idle.id } }, items: [] });
+
+  // stdout stays the stream, so the watch says it on stderr.
+  const errors: string[] = [];
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(((
+    chunk: string,
+    done?: (error?: Error | null) => void
+  ) => {
+    errors.push(String(chunk));
+    done?.();
+    return true;
+  }) as typeof process.stderr.write);
+  try {
+    const quiet = await streamed(
+      () => read(scratch, { json: true, watch: true }),
+      lines => lines.length > 0
+    );
+    expect(quiet.lines).toMatchObject([{ type: 'attention', item: { run: { id: run.id } } }]);
+    expect(errors.join('')).toContain(`${note}\n`);
+    errors.length = 0;
+    const scoped = await streamed(
+      () => read(idle.default_cwd, { json: true, watch: true, protocol: true }),
+      lines => lines.some(line => line.type === 'ready')
+    );
+    expect(scoped.lines.some(line => line.type === 'attention')).toBe(false);
+    expect(errors.join('')).not.toContain(note);
+  } finally {
+    stderr.mockRestore();
+  }
 });
 
 /** The text a long-running command writes until `stopWhen` holds. */
@@ -915,7 +1042,7 @@ test.each([
 test.each(['beta', 'scratch'])(
   'selected chat scope governs every run query from %s',
   async cwdName => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const root = track(mkdtempSync(join(tmpdir(), 'chat-query-scope-')));
     process.env.ARCHON_HOME = join(root, 'home');
     const host = await createHost();
@@ -965,13 +1092,10 @@ test.each(['beta', 'scratch'])(
       await workflowStatusCommand(host, cwd, { json: true });
       return 0;
     });
-    expect(status.json).toMatchObject({ runs: [{ id: alpha.run.id }], scopeFallback: false });
-    for (const open of [false, true]) {
-      const result = await captured(() => workflowRunsCommand(host, cwd, { json: true, open }));
-      expect(result.code).toBe(0);
-      const runs = (result.json as { runs: { id: string }[] }).runs.map(run => run.id).sort();
-      expect(runs).toEqual((open ? [alpha.failed.id] : [alpha.run.id, alpha.failed.id]).sort());
-    }
+    expect(status.json).toMatchObject({
+      project: { id: alpha.project.id },
+      runs: [{ id: alpha.run.id }],
+    });
     for (const project of [
       undefined,
       alpha.project.id,
@@ -1014,16 +1138,6 @@ test.each(['beta', 'scratch'])(
       { item: { run: { id: alpha.run.id } } },
     ]);
     await expect(workflowStatusCommand(host, cwd, { all: true })).rejects.toThrow('--all');
-    for (const open of [false, true]) {
-      const refused = await captured(() =>
-        workflowRunsCommand(host, cwd, {
-          json: true,
-          all: true,
-          open,
-        })
-      );
-      expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-    }
     for (const mode of [{}, { countBy: 'project' }, { watch: true }]) {
       for (const selection of [
         { all: true },
@@ -1048,13 +1162,11 @@ test.each(['beta', 'scratch'])(
 test.each(['', 'missing-project'])(
   'invalid selected chat scope %j refuses every run query',
   async scope => {
-    const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
+    const { workflowStatusCommand } = await import('./workflow-query');
     const host = await createHost();
     scopeSpy.mockReturnValue(scope);
     await expect(workflowStatusCommand(host, process.cwd())).rejects.toThrow('registered project');
     const queries = [
-      () => workflowRunsCommand(host, process.cwd(), { json: true }),
-      () => workflowRunsCommand(host, process.cwd(), { json: true, open: true }),
       ...[{}, { countBy: 'project' }, { watch: true }].map(
         mode => () =>
           workflowAttentionCommand(host, process.cwd(), undefined, {
@@ -1215,8 +1327,12 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   for (const env of [{}, node(run, other), node('00000000-0000-4000-8000-000000000001')])
     expect(await notice(env)).toMatchObject({ code: 1, json: { ok: false, action: 'notice' } });
   expect(await notice(node(run), 'two\nlines')).toMatchObject({
-    code: 1,
-    json: { reason: 'invalid', error: 'A notice is one line' },
+    code: 2,
+    json: {
+      ok: false,
+      action: 'notice',
+      refusal: { code: 'invalid', message: 'A notice is one line' },
+    },
   });
   expect(await store.listWorkflowNoticeRows()).toEqual([]);
 
@@ -1303,10 +1419,16 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   // A run past its ceiling is refused, and so is one that is no longer running.
   for (let emitted = 3; emitted < WORKFLOW_NOTICE_LIMITS.perRun; emitted++)
     expect((await notice(node(run))).code).toBe(0);
-  expect(await notice(node(run))).toMatchObject({ code: 1, json: { reason: 'run_limit' } });
+  expect(await notice(node(run))).toMatchObject({
+    code: 2,
+    json: { refusal: { code: 'run_limit' } },
+  });
   expect(await store.listWorkflowNoticeRows()).toHaveLength(WORKFLOW_NOTICE_LIMITS.perRun);
   await store.completeWorkflowRun(other, { duration_ms: 1 });
-  expect(await notice(node(other))).toMatchObject({ code: 1, json: { reason: 'run_not_running' } });
+  expect(await notice(node(other))).toMatchObject({
+    code: 2,
+    json: { refusal: { code: 'run_not_running' } },
+  });
 });
 
 test.each([
@@ -1648,6 +1770,69 @@ test('due continuations no waker passes are one item in every scope, with the co
   expect(await listed()).toContain(`  ${later.id}  deliver`);
   await recordWakePass('once', true, []);
   expect(await listed()).not.toContain('no waker');
+});
+
+test('a question shows its deadline, and past it waits for a waker without being answered by the read', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const ask = async (occurrence: string, deadlineAt?: string): Promise<string> => {
+    const { id } = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+    await store.claimPendingWorkflowRun(id);
+    await store.pauseWorkflowRunForWait(
+      id,
+      {
+        owner: 'node',
+        nodeId: 'ask',
+        kind: 'attention',
+        form: 'approval',
+        message: 'Ship it?',
+        pauseId: occurrence,
+        waitingSince: new Date().toISOString(),
+        ...(deadlineAt === undefined ? {} : { deadlineAt }),
+      },
+      { kind: 'started', stepName: 'ask' }
+    );
+    return id;
+  };
+  const read = async () => {
+    const options = { labels: [], all: true };
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    try {
+      expect(await workflowAttentionCommand(host, root, undefined, options)).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    const { json } = await captured(() =>
+      workflowAttentionCommand(host, root, undefined, { ...options, json: true })
+    );
+    return { text: lines.join('\n'), items: (json as { items: AttentionQueueItem[] }).items };
+  };
+  const ahead = new Date(Date.now() + 3_600_000).toISOString();
+  await ask('timed', ahead);
+  const open = await ask('open');
+  const first = await read();
+  expect(first.text.split('If nobody answers by')).toHaveLength(2);
+  expect(first.text).toContain(`If nobody answers by ${ahead}, the run goes on as \`expired\`.`);
+  const deadlines = first.items.map(item =>
+    item.kind === 'ask' ? [item.run?.occurrence, item.deadline] : [item.kind]
+  );
+  expect(deadlines.sort()).toEqual([
+    ['open', undefined],
+    ['timed', ahead],
+  ]);
+
+  const overdue = await ask('overdue', new Date(Date.now() - 1000).toISOString());
+  const waker = (await read()).items.find(item => item.kind === 'no_waker');
+  expect(waker?.kind === 'no_waker' && waker.continuations.map(run => run.runId)).toEqual([
+    overdue,
+  ]);
+  for (const id of [overdue, open])
+    expect((await store.getWorkflowRun(id))?.metadata.wait).not.toHaveProperty('answer');
 });
 
 test('a due run the wake pass gave up on is not listed as waiting for a waker', async () => {

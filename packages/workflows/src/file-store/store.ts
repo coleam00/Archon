@@ -13,14 +13,8 @@ import {
   type ResourceCapacityOverride,
   resumeRefusal,
 } from '../resource-start-store';
-import {
-  NODE_STATE_EVENT_TYPES,
-  WorkflowResourceBusyError,
-  foldActiveNodeIds,
-  foldQueuedNodes,
-  queuedNodesOf,
-  pauseCursorMatches,
-} from '../store';
+import { WorkflowResourceBusyError, pauseCursorMatches } from '../store';
+import { createFileRunList, listedRuns } from './run-list';
 import { createFileStateDocumentStore } from './state-documents';
 import { fileStoreEventRetention } from './snapshot';
 import { createHash } from 'node:crypto';
@@ -30,7 +24,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
-import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -99,7 +92,7 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      ? new ResumeCheckoutReleasedError(run, true)
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
@@ -281,6 +274,7 @@ export async function createFileWorkflowStore(
   }
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
+    ...createFileRunList(root, getCodebase),
     getCodebase,
     // The host's codebase document is validated whole, so this read has no laxer form.
     getProjectIdentity: getCodebase,
@@ -325,7 +319,7 @@ export async function createFileWorkflowStore(
             workingPath: path,
           });
           if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
-            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
           checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -339,6 +333,7 @@ export async function createFileWorkflowStore(
     recordPendingRunConversation: (id, conversations) =>
       write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
+    recordOwnerSeen: id => write([id], view => view.recordOwnerSeen(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
     resumeWorkflowRun: async (id, cursor, use) => {
@@ -413,14 +408,14 @@ export async function createFileWorkflowStore(
       write([id], view => view.failWorkflowRun(id, error, options), await observedRun(id)),
     cancelWorkflowRun: async (id, event, options) =>
       write([id], view => view.cancelWorkflowRun(id, event, options), await observedRun(id)),
-    cancelFanOutRun: async (id, reason) =>
-      write([id], view => view.cancelFanOutRun(id, reason), await observedRun(id)),
+    cancelFanOutRun: async (id, reason, options) =>
+      write([id], view => view.cancelFanOutRun(id, reason, options), await observedRun(id)),
     listResumableRunsForConversation: id =>
       query('all', view => view.listResumableRunsForConversation(id)),
-    cancelResumableRunsForConversation: async (id, assertMayCancel) =>
+    cancelResumableRunsForConversation: async (id, assertMayCancel, usage) =>
       write(
         'all',
-        view => view.cancelResumableRunsForConversation(id, assertMayCancel),
+        view => view.cancelResumableRunsForConversation(id, assertMayCancel, usage),
         await observed(await store.listResumableRunsForConversation(id))
       ),
     claimWriteback: id => write([id], view => view.claimWriteback(id)),
@@ -460,7 +455,8 @@ export async function createFileWorkflowStore(
       query([id], view => view.listWorkflowEvents(id, options), true),
     listEventsForRuns: (ids, types, options) =>
       query(ids, view => view.listEventsForRuns(ids, types, options), true),
-    listMetricRecords: () => query('all', view => view.listMetricRecords(), true),
+    listMetricRecords: metricQuery =>
+      query('all', view => view.listMetricRecords(metricQuery), true),
     listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
@@ -473,7 +469,6 @@ export async function createFileWorkflowStore(
     findWorkflowRunsByIdPrefix: (prefix, codebase) =>
       query('all', view => view.findWorkflowRunsByIdPrefix(prefix, codebase)),
     findAdoptingRuns: id => query('all', view => view.findAdoptingRuns(id)),
-    findOpenWorkRuns: options => query('all', view => view.findOpenWorkRuns(options)),
     getItemRuns: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -577,47 +572,25 @@ export async function createFileWorkflowStore(
     listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
-      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
-      const admission = createAdmissionTransaction(root);
-      result.runs = await Promise.all(
-        result.runs.map(async run => {
-          const events = await eventsFor([run.id]);
-          const active = new Set<string>();
-          const queued = new Map<string, string>();
-          for (const event of events) {
-            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
-            if (type) foldActiveNodeIds(active, event.step_name, type);
-            foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
-          }
-          // The receipt stays the one owner of why a start happened; this only reads it.
-          const origin = readResourceStartOrigin(run.metadata);
-          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
-          return {
-            ...run,
-            start_origin: origin
-              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
-              : null,
-            active_nodes: [...active],
-            queued_nodes: queuedNodesOf(queued, active),
-          };
-        })
-      );
-      return result;
+      const listed = listedRuns(root);
+      return { ...result, runs: await Promise.all(result.runs.map(listed)) };
     },
     listDueWorkflowContinuations: async (now, limit = 25) => {
       const due = await query('all', view => view.listDueWorkflowContinuations(now));
       const kept = await keptFromSlot(due);
       return due.filter(run => !kept.has(run.id)).slice(0, limit);
     },
-    deferWorkflowContinuation: (id, retry, cursor) =>
-      write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
+    deferWorkflowContinuation: (id, retry, cursor, refused) =>
+      write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
     answerAttentionWait: (id, answered) =>
       write([id], view => view.answerAttentionWait(id, answered)),
+    expireAttentionWait: (id, pauseId, now) =>
+      write([id], view => view.expireAttentionWait(id, pauseId, now)),
     labelAttentionWait: (id, labelWrite) =>
       write([id], view => view.labelAttentionWait(id, labelWrite)),
-    listAttentionQueueRows: () => query('all', view => view.listAttentionQueueRows()),
+    listAttentionQueueRows: runIds => query('all', view => view.listAttentionQueueRows(runIds)),
     listEndedRuns: ended => query('all', view => view.listEndedRuns(ended)),
-    listUnfinishedRuns: () => query('all', view => view.listUnfinishedRuns()),
+    listUnfinishedRuns: runIds => query('all', view => view.listUnfinishedRuns(runIds)),
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),
     // Cleanup archives logs without hydrating current-state events.

@@ -37,11 +37,12 @@ import { readdir, readFile, stat } from 'fs/promises';
 import type { z } from 'zod';
 import { isAbsolute, join, sep } from 'path';
 import { inputEnvKeyCollision } from './loader/workflow-fields';
+import { numbersAsWritten, parseYaml } from './loader/yaml';
 import { parsePackBindings } from './pack-bindings';
 import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import type { JsonValue } from './output-ref';
-import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE } from './schemas/node-bindings';
 import type { ResolvedWorkflow } from './schemas';
 import type { PackBinding } from './schemas/pack-bindings';
 import {
@@ -55,7 +56,7 @@ import {
   type WorkflowPack,
   type WorkflowPackMember,
 } from './schemas/pack-settings';
-import { defaultRunInputs } from './workflow-inputs';
+import { defaultRunInputs, requiresCallerValue } from './workflow-inputs';
 import { workflowNoticeDataSchema } from './workflow-notice';
 import { PACK_SETTINGS_DIR, packSettingsKey, splitInstalledPackKey } from './pack-key';
 import { createLogger } from '@archon/paths';
@@ -120,14 +121,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseYamlText(text: string): unknown {
-  return Bun.YAML.parse(text.replaceAll('\r\n', '\n'));
-}
-
 /**
  * A setting's value as its text, or the reason it is not one. YAML booleans are accepted
- * for a `bool` only; any other non-string (a YAML number, say) is refused rather than
- * stringified, because YAML has already changed it (`1.10` reads as `1.1`).
+ * for a `bool` only; any other non-string is refused rather than stringified. A number has
+ * already lost what was written (`1.10` reads as 1.1): a settings file and a pack's `default:`
+ * hand over its text instead (`numbersAsWritten`), and any other source, such as the JSON of a
+ * trigger file, has none left to read.
  */
 export function packSettingValue(
   spec: PackSettingSpec,
@@ -180,7 +179,7 @@ function topLevelMappings<K extends string, S extends string = never>(
   const allowed = [...keys, ...scalars].map(key => `'${key}:'`).join(', ');
   let raw: unknown;
   try {
-    raw = parseYamlText(text);
+    raw = parseYaml(text);
   } catch (error) {
     return fail(`not valid YAML: ${(error as Error).message}`);
   }
@@ -204,15 +203,20 @@ function topLevelMappings<K extends string, S extends string = never>(
 }
 
 /** One validated setting declaration; its default already checked against its type. */
-function parseSettingSpec(name: string, rawSpec: unknown, fail: Fail): PackSettingSpec {
+function parseSettingSpec(
+  name: string,
+  rawSpec: unknown,
+  asWritten: ReturnType<typeof numbersAsWritten>,
+  fail: Fail
+): PackSettingSpec {
   if (!INPUT_NAME_PATTERN.test(name)) {
-    fail(
-      `input '${name}' is not a valid name: start with a letter or underscore, then letters, digits, underscores or hyphens`
-    );
+    fail(`input '${name}' is not a valid name: ${INPUT_NAME_RULE}`);
   }
-  // Assigning `__proto__` to a plain object sets its prototype, so the value would vanish.
-  if (name === '__proto__') fail(`'__proto__' cannot be a setting name`);
-  const parsed = packSettingSpecSchema.safeParse(rawSpec ?? {});
+  const authored =
+    isPlainObject(rawSpec) && Object.hasOwn(rawSpec, 'default')
+      ? { ...rawSpec, default: asWritten(rawSpec.default, 'inputs', name, 'default') }
+      : (rawSpec ?? {});
+  const parsed = packSettingSpecSchema.safeParse(authored);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue?.path.length ? ` at '${issue.path.join('.')}'` : '';
@@ -295,10 +299,11 @@ export function parsePackDeclaration(text: string, label: string): PackDeclarati
     'deprecated',
     'groups',
   ]);
+  const asWritten = numbersAsWritten(text);
   const settings: Record<string, PackSettingSpec> = {};
   const warnings: string[] = [];
   for (const [name, rawSpec] of Object.entries(declared.inputs ?? {})) {
-    settings[name] = parseSettingSpec(name, rawSpec, fail);
+    settings[name] = parseSettingSpec(name, rawSpec, asWritten, fail);
     for (const key of ignoredSettingKeys(rawSpec)) {
       warnings.push(`${label}: input '${name}': unknown key '${key}' is ignored`);
     }
@@ -461,26 +466,35 @@ export async function readProjectPackSettings(
 }
 
 /**
- * Check project values without requiring inputs that an invocation may supply, and that
- * each `file` setting the workflow reads names a file that exists. This is the file check
- * a fresh run makes at start ({@link resolveRunStartInputs}), on the same settings with
- * the same resolution, so a value validate accepts starts and one it reports is refused.
+ * Every reason a start of `workflow` would be refused for its pack's settings, one message
+ * each: the project's values, each `required` setting without a value, and each `file`
+ * setting the workflow reads whose value names no file. These are the checks a fresh run
+ * makes at start ({@link resolveRunStartInputs}), on the same settings with the same
+ * resolution, so what validate accepts starts and what it reports is refused.
+ *
+ * @param supplied the inputs the start is known to pass. Their values are known only then, so
+ *   only the project's own values are checked for them. An input the workflow itself requires
+ *   counts as passed: no start gets this far without it.
  */
 export async function validateProjectPackSettings(
   source: PackSettingsSource,
   files: SettingFiles,
-  workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>
+  workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>,
+  supplied: readonly string[] = []
 ): Promise<string[]> {
   const pack = workflow.pack;
   if (pack === undefined) return [];
   const errors: string[] = [];
   const path = settingsFileLabel(source, packSettingsFile(pack));
-  const refused = new Set<string>();
+  // Settings whose value is already reported, or known only at the start.
+  const settled = new Set(supplied);
+  for (const [name, spec] of Object.entries(workflow.inputs ?? {}))
+    if (requiresCallerValue(spec)) settled.add(name);
   let values: Record<string, string>;
   try {
     values = await readProjectValues(source, pack, pack.settings ?? {}, (detail, name) => {
       errors.push(`${path}: ${detail}`);
-      refused.add(name);
+      settled.add(name);
     });
   } catch (error) {
     if (!(error instanceof PackSettingsError)) throw error;
@@ -488,8 +502,10 @@ export async function validateProjectPackSettings(
     return errors;
   }
   const layers = startValueLayers(workflow, values, undefined);
+  const missing = missingRequiredSettings(pack, layers).filter(name => !settled.has(name));
+  if (missing.length > 0) errors.push(requiredSettingsMessage(source, pack, missing));
   for (const finding of await fileSettingFindings(files, pack, layers)) {
-    if (!refused.has(finding.setting)) errors.push(fileSettingMessage(source, pack, finding));
+    if (!settled.has(finding.setting)) errors.push(fileSettingMessage(source, pack, finding));
   }
   return errors;
 }
@@ -648,6 +664,7 @@ async function readProjectValues(
   const text = await readOptionalFile(join(source.root, file), fail);
   const settings =
     text === undefined ? undefined : topLevelMappings(text, ['settings'], fail).settings;
+  const asWritten = numbersAsWritten(text ?? '');
   const known = Object.keys(declared).sort();
   const declaredList = known.length > 0 ? known.map(n => `'${n}'`).join(', ') : 'no settings';
   const values: Record<string, string> = {};
@@ -657,7 +674,7 @@ async function readProjectValues(
       report(`unknown setting '${name}'; pack '${pack.key}' declares ${declaredList}`, name);
       continue;
     }
-    const checked = packSettingValue(spec, rawValue);
+    const checked = packSettingValue(spec, asWritten(rawValue, 'settings', name));
     if ('error' in checked) {
       report(`setting '${name}' ${checked.error}`, name);
       continue;
@@ -731,7 +748,12 @@ async function resolveStartValues(
     (values, [, layer]) => ({ ...values, ...layer }),
     {}
   );
-  if (pack !== undefined) assertRequiredSettings(source, pack, merged, settingsMismatch);
+  const missing = pack === undefined ? [] : missingRequiredSettings(pack, layers);
+  if (pack !== undefined && missing.length > 0) {
+    // The project's values may sit in a file under another key: then the fix is a rename.
+    const mismatch = settingsMismatch ? ` ${settingsMismatch.message}` : '';
+    throw new PackSettingsError(`${requiredSettingsMessage(source, pack, missing)}${mismatch}`);
+  }
   return {
     inputs: Object.keys(merged).length > 0 ? merged : undefined,
     ...(settingsMismatch ? { settingsMismatch } : {}),
@@ -740,23 +762,24 @@ async function resolveStartValues(
 }
 
 /**
- * A `required` setting has no default of its own: the project file, a same-named workflow
- * input default, or a value supplied to the run must set it. When the project's values sit
- * in a file under another key, the refusal names that file too, so the fix is a rename
- * rather than a second file.
+ * The `required` settings no layer sets. Such a setting has no default of its own: the project
+ * file, a same-named workflow input default, or a value supplied to the run must set it.
  */
-function assertRequiredSettings(
+function missingRequiredSettings(pack: WorkflowPack, layers: StartValueLayers): string[] {
+  return Object.entries(pack.settings ?? {})
+    .filter(
+      ([name, spec]) =>
+        spec.required === true && !layers.some(([, values]) => Object.hasOwn(values, name))
+    )
+    .map(([name]) => name);
+}
+
+function requiredSettingsMessage(
   source: PackSettingsSource,
   pack: WorkflowPack,
-  values: Readonly<Record<string, unknown>>,
-  mismatch: MisnamedPackSettings | undefined
-): void {
-  const missing = Object.entries(pack.settings ?? {})
-    .filter(([name, spec]) => spec.required === true && !Object.hasOwn(values, name))
-    .map(([name]) => `'${name}'`);
-  if (missing.length === 0) return;
+  missing: readonly string[]
+): string {
   const plural = missing.length === 1 ? '' : 's';
-  throw new PackSettingsError(
-    `${settingsFileLabel(source, packSettingsFile(pack))}: pack '${pack.key}' requires setting${plural} ${missing.join(', ')}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.${mismatch ? ` ${mismatch.message}` : ''}`
-  );
+  const names = missing.map(name => `'${name}'`).join(', ');
+  return `${settingsFileLabel(source, packSettingsFile(pack))}: pack '${pack.key}' requires setting${plural} ${names}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.`;
 }

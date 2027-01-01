@@ -1,13 +1,17 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * (`archon trigger list` and `start inspect`). Both the receipt read and the host's
  * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
  * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
-import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import {
+  refusalRedelivers,
+  storedBindingRefusalSchema,
+} from '@archon/workflows/schemas/binding-refusal';
+import {
+  startIdOf,
   startWithdrawalSchema,
   startWithdrawn,
   validateStartReceiptLimit,
@@ -22,31 +26,30 @@ import type {
 import type {
   ResourceStartBindingIntent,
   ResourceStartDisposition,
+  ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CLAIMABLE_START_BINDING_STATUSES,
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
-  OWED_START_BINDING_STATUSES,
-  RESTART_SOURCE_ACTOR,
+  readResourceStartOrigin,
   resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
 import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
-import type { OpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { actRead } from './item-act';
-import { storedStartCause } from './item-step';
+import { isMessageKept } from './kept-messages';
 import { isNotAUuid } from './not-a-uuid';
-import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
+import { retryingReceiptSql } from './retry-chain';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
-import { liveRunCondition } from './workflow-run-reads';
+import { readableLaunch } from './unreadable-queue';
 
 export interface RequestRow {
   id: string;
@@ -142,6 +145,10 @@ function readForgeRefusal(stored: unknown): ForgeRefusal | null {
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
+/** The start's id from its row, with its request's id when the read joined it (`request_id`). */
+const rowStartId = (row: Record<string, unknown>): string | null =>
+  startIdOf({ requestId: textOrNull(row.request_id), recordedId: textOrNull(row.start_id) });
+
 function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
   // Null when the join found no request, or one with a status this binary does not know.
   const requestStatus = resourceStartRequestStatusSchema.safeParse(row.request_status).data ?? null;
@@ -165,12 +172,23 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
       launch: null,
     });
   }
+  const retriedBy = textOrNull(row.retried_by);
+  const replaced =
+    row.replaced_at == null
+      ? undefined
+      : { at: toIsoTimestamp(row.replaced_at as string | Date), by: String(row.replaced_by) };
   return {
     receiptId: String(row.receipt_id),
     bindingId: String(row.binding_id),
     bindingRevision: textOrNull(row.binding_revision),
     hostId: textOrNull(row.host_id),
-    status: row.preparation_status as StartBindingInspection['status'],
+    // A retry that committed beside the close stands: the start reads as refused and retried.
+    status:
+      replaced && retriedBy !== null
+        ? 'rejected'
+        : (row.preparation_status as StartBindingInspection['status']),
+    startId: rowStartId(row),
+    codebaseId: textOrNull(row.codebase_id),
     ownerId: textOrNull(row.preparation_owner),
     error: textOrNull(row.preparation_error),
     forgeRefusal: readForgeRefusal(row.forge_refusal),
@@ -180,7 +198,8 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     disposition: requestDisposition,
     withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
     ...withdrawalOf(row),
-    retriedBy: textOrNull(row.retried_by),
+    ...(replaced && retriedBy === null ? { replaced } : {}),
+    retriedBy,
     ...refusalOf(row.refusal),
   };
 }
@@ -209,17 +228,6 @@ function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   return refusal.success ? { refusal: refusal.data } : {};
 }
 
-/**
- * The receipt that retries binding `b`'s refusal: one whose `retries` names `b`'s receipt and
- * which carries `b`'s binding. The retry's once-key admits at most one. One text for the
- * receipt reads (`retriedBy`) and the refused-start listing, which lists a retried refusal as
- * its retry.
- */
-export const retryingReceiptSql = `SELECT CAST(rr.id AS TEXT) FROM remote_agent_start_receipts rr
-                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
-                         WHERE rr.retries_receipt_id = b.receipt_id
-                           AND rb.binding_id = b.binding_id`;
-
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
             r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind,
             (${retryingReceiptSql} LIMIT 1) AS retried_by
@@ -246,6 +254,16 @@ async function receiptRow(id: string): Promise<ReceiptRow | undefined> {
   }
 }
 
+/** Mark the refusals among `bindings` of receipt `id` that its message starts, while it is kept. */
+async function markMessageKept(id: string, bindings: StartBindingInspection[]): Promise<void> {
+  const fromMessage = bindings.filter(
+    entry => entry.status === 'rejected' && refusalRedelivers(entry.refusal)
+  );
+  if (fromMessage.length === 0) return;
+  if (await isMessageKept((sql, params) => getDatabase().query(sql, params), id))
+    for (const entry of fromMessage) entry.messageKept = true;
+}
+
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
   const row = await receiptRow(id);
   if (!row) return null;
@@ -254,9 +272,14 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
   const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
   for (const entry of bindings.rows.map(readBindingRow)) {
     if ('document' in entry)
-      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+      damagedBindings.push({
+        bindingId: entry.bindingId,
+        startId: entry.startId,
+        error: entry.error.message,
+      });
     else readable.push(entry);
   }
+  await markMessageKept(id, readable);
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
@@ -278,6 +301,38 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
     bindings: readable,
     damagedBindings,
   };
+}
+
+/** See `IResourceStartStore.findStart`. */
+export async function findStart(id: string): Promise<ResourceStartRunMetadata | null> {
+  const db = getDatabase();
+  try {
+    const recorded = await db.query<{ receipt_id: string; binding_id: string }>(
+      `SELECT CAST(receipt_id AS TEXT) AS receipt_id, binding_id
+         FROM remote_agent_start_receipt_bindings WHERE start_id = $1`,
+      [id]
+    );
+    const [row] = recorded.rows;
+    if (row) return { receiptId: row.receipt_id, bindingId: row.binding_id };
+    const requests = await db.query<{
+      receipt_id: string | null;
+      binding_id: string | null;
+      launch: unknown;
+    }>(
+      `SELECT CAST(receipt_id AS TEXT) AS receipt_id, binding_id, launch
+         FROM remote_agent_resource_start_requests WHERE id = $1`,
+      [id]
+    );
+    const [request] = requests.rows;
+    if (request === undefined) return null;
+    if (request.receipt_id !== null && request.binding_id !== null)
+      return { receiptId: request.receipt_id, bindingId: request.binding_id };
+    // A request that was sent back is detached from its binding; its launch still names it.
+    return readResourceStartOrigin(readableLaunch(request.launch)?.run.metadata) ?? null;
+  } catch (error) {
+    if (isNotAUuid(error)) return null;
+    throw error;
+  }
 }
 
 export async function listStartReceipts(
@@ -321,56 +376,6 @@ export async function listStartReceipts(
 }
 
 /**
- * See `IStartAcceptanceStore.openRestarts`. One statement, so a start moving from its binding to
- * a request to a run is seen in one snapshot. A start sent back to preparation left its old
- * request withdrawn and detached, so what is owed is read from the binding first. An acceptance
- * passes its own `query`, to read inside its transaction.
- */
-export async function openRestarts(
-  runIds: readonly string[],
-  query: TransactionQuery = (sql, params) => getDatabase().query(sql, params)
-): Promise<ReadonlyMap<string, OpenRestart>> {
-  const open = new Map<string, OpenRestart>();
-  if (runIds.length === 0) return open;
-  const params: unknown[] = [RESTART_SOURCE_ACTOR];
-  const owed = `b.preparation_status IN (${sqlInList(params, OWED_START_BINDING_STATUSES)})`;
-  const { rows } = await query<{
-    id: string;
-    source_actor: unknown;
-    status: OpenRestart['status'];
-    request_id: string | null;
-  }>(
-    `SELECT CAST(r.id AS TEXT) AS id, r.source_actor, CAST(q.id AS TEXT) AS request_id,
-            CASE WHEN ${owed} THEN 'pending' ELSE q.status END AS status
-       FROM remote_agent_start_receipts r
-       JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
-       LEFT JOIN remote_agent_resource_start_requests q
-         ON q.receipt_id = b.receipt_id AND q.binding_id = b.binding_id
-       LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id
-      WHERE r.source_instance_id = $1
-        AND (${owed} OR q.status = 'queued'
-          OR (q.status = 'admitted' AND ${liveRunCondition('w')}))
-      ORDER BY r.received_at, r.id`,
-    params
-  );
-  for (const row of rows) {
-    const cause = storedStartCause({
-      id: row.id,
-      sourceInstanceId: RESTART_SOURCE_ACTOR,
-      sourceActor: row.source_actor,
-    });
-    if (cause?.kind !== 'restart' || !runIds.includes(cause.runId) || open.has(cause.runId))
-      continue;
-    open.set(cause.runId, {
-      receiptId: row.id,
-      status: row.status,
-      runId: row.status === 'pending' ? null : row.request_id,
-    });
-  }
-  return open;
-}
-
-/**
  * Each row is decoded on its own, so one unreadable row cannot hide every pending start on the
  * host: it comes back as a damaged entry naming its receipt and binding, and reading goes on
  * until `limit` bindings are found, since damaged entries do not count toward it.
@@ -409,7 +414,7 @@ export async function listPendingStartBindings(options: {
 /** One binding row, or the damaged entry naming it when it does not read. */
 function readBindingRow(
   row: Record<string, unknown>
-): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string; startId: string | null }) {
   try {
     return inspectBinding(row);
   } catch (cause) {
@@ -420,6 +425,7 @@ function readBindingRow(
       document: `remote_agent_start_receipt_bindings(${receiptId}, ${bindingId})`,
       receiptId,
       bindingId,
+      startId: rowStartId(row),
       error: new Error(
         `Unreadable start binding '${bindingId}' of receipt '${receiptId}': ${cause instanceof Error ? cause.message : String(cause)}; repair or remove that row of remote_agent_start_receipt_bindings`,
         { cause }

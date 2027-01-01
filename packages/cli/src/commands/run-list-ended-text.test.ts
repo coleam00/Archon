@@ -12,7 +12,7 @@ const run = (over: Partial<EndedRun>): EndedRun => ({
   startedAt: '2026-12-01T10:00:00.000Z',
   completedAt: '2026-12-01T11:00:00.000Z',
   cancelledByNode: null,
-  project: 'web',
+  project: { id: 'cb-1', name: 'web', key: 'acme/web' },
   item: null,
   parentRunId: null,
   ...over,

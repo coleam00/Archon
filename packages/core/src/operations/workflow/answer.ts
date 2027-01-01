@@ -27,8 +27,7 @@ import {
  * wait recommends, and free text.
  */
 export type AttentionAnswerRequest =
-  | { choose: readonly string[]; text?: string }
-  | { recommended: true; text?: string };
+  { choose: readonly string[]; text?: string } | { recommended: true; text?: string };
 
 /**
  * An answer that does not fit the form of the wait or ask it answers: the caller's

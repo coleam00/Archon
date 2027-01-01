@@ -6,7 +6,7 @@
  * Status classes are kept separate from accent/primary classes: a primary CTA
  * must never collide with the "running" signal.
  */
-import { REPAIR_LABEL, type Run } from '../primitives/run';
+import { stuckLabel, type Run } from '../primitives/run';
 import { formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
@@ -20,12 +20,17 @@ export const statusLabel: Record<RunStatus, string> = {
   cancelled: 'Cancelled',
 };
 
-/** The label of a run its own `cancel:` node ended: no operator stopped it, so not `Cancelled`. */
-export const ENDED_BY_WORKFLOW_LABEL = 'Ended by the workflow';
+export const statusGlyph: Record<RunStatus, string> = {
+  running: '•',
+  paused: '•',
+  completed: '✓',
+  failed: '✕',
+  cancelled: '◌',
+};
 
 /**
  * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
- * A surface that names such a run asks here instead of repeating the condition.
+ * For a surface that shows the node or the reason; the run's label is `runStatusLabel`'s.
  */
 export function workflowEnding(
   run: Pick<Run, 'status' | 'cancelledByNode'>
@@ -43,14 +48,16 @@ export function workflowEnding(
  * has room for a full line and attributes SIGINT to the operator there, while
  * `Interrupted` is equally true of a supervisor's SIGTERM.
  *
+ * A run its own `cancel:` node ended is not `Cancelled`: no operator stopped it.
+ *
  * Deliberately the second copy of the CLI's wording rather than a shared builder: the web
  * client depends on no `@archon/*` package, and these are display strings that do not have
  * to be byte-identical to be correct.
  *
- * Because this is the ONE label function, the reason reaches the detail header, the
- * active-run card and the dock with none of them opting in, and without the "System" event
- * toggle that used to be the console's only account of why a run stopped and is off by
- * default.
+ * Because this is the ONE label function, a new label is added here and nowhere else: a
+ * surface showing a run's state calls it and keeps no words of its own. One that needs to know
+ * whether the label is only the plain status compares it with `statusLabel[run.status]`
+ * and never names a particular label.
  */
 export function runStatusLabel(run: Run): string {
   if (run.status === 'running') return runningStatusLabel(run);
@@ -59,7 +66,7 @@ export function runStatusLabel(run: Run): string {
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
     return stopReason.signal === undefined ? 'Interrupted' : `Interrupted (${stopReason.signal})`;
   }
-  if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
+  if (workflowEnding(run) !== null) return 'Ended by the workflow';
   return run.status === 'paused' ? pausedStatusLabel(run) : statusLabel[run.status];
 }
 
@@ -69,7 +76,7 @@ function pausedStatusLabel(run: Run): string {
       ? 'Paused · owner not answering'
       : 'Paused · stopping';
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
-  if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  if (run.attention?.kind === 'unreadable') return stuckLabel(run.attention);
   // The server's attention decides whether the operator is asked; the wait only says what for.
   if (run.attention?.kind === 'attention') return 'Waiting for action';
   if (run.wait == null) return statusLabel.paused;
@@ -91,23 +98,28 @@ export const STALLED_LABEL = 'Stalled';
 
 /**
  * Whether a running run is stalled, as the attention list has it: it has overdue tool calls,
- * and its owner is not gone. A process that died mid-call leaves its calls on the row, and
- * then the gone owner is what there is to act on. Other activity of the run does not undo a
+ * and its owner is neither gone nor listed as quiet on another machine. A process that died
+ * mid-call leaves its calls on the row, and then the owner is what there is to act on. While
+ * the list cannot be read, the row alone decides. Other activity of the run does not undo a
  * stall: parallel nodes can move while one is stuck.
  */
 export function isStalled(
-  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation'>
+  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'quietElsewhere'>
 ): boolean {
   return (
     run.status === 'running' &&
     (run.toolCallAttention?.length ?? 0) > 0 &&
-    run.ownerObservation !== 'unreachable'
+    run.ownerObservation !== 'unreachable' &&
+    run.quietElsewhere === undefined
   );
 }
 
 /** The status whose colours a run is drawn in: a stalled run takes the amber of a waiting one. */
 export function runTone(
-  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'waitingToStart'>
+  run: Pick<
+    Run,
+    'status' | 'toolCallAttention' | 'ownerObservation' | 'quietElsewhere' | 'waitingToStart'
+  >
 ): RunStatus {
   return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
 }
@@ -180,7 +192,7 @@ export function operatorPauseHint(run: Run): string | null {
   const proof = byProof == null ? '' : ` (${byProof})`;
   const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
-    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes finish.`;
+    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
   return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 

@@ -48,7 +48,10 @@ function fixture(): { repo: string; home: string } {
   mkdirSync(home);
   mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
   const git = (...args: string[]): void => {
-    const result = Bun.spawnSync(['git', '-C', repo, ...args]);
+    // An old commit: a recent one keeps the worktree before the checks these tests reach.
+    const result = Bun.spawnSync(['git', '-C', repo, ...args], {
+      env: { ...process.env, GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' },
+    });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   };
   git('init', '-q', '--initial-branch=main');

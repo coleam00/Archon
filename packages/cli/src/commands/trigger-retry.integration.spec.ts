@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry`, through the CLI's operation dispatch: a stage the answered asks
+ * `archon start retry`, through the CLI's operation dispatch: a stage the answered asks
  * would have started, refused at the hand-off because the asking run left its worktree on
  * another branch, is started again from its receipt once the branch is fixed, with the inputs
  * its binding maps. Real git and SQLite; every command and every start it hands off run in
@@ -22,6 +22,7 @@ import {
   type Fixture,
 } from '../test-support/checkout-handoff-fixture';
 import { route } from '../test-support/cli-route';
+import { startIdOf } from '../test-support/start-id';
 
 const track = trackTempRoots();
 
@@ -98,7 +99,7 @@ const requestLimits = (fixture: Fixture, receiptId: string) =>
 
 const retry = (fixture: Fixture, receipt: string, binding?: string) =>
   fixture.cli(route.retry, [
-    ...['trigger', 'retry', '--receipt', receipt],
+    ...['start', 'retry', '--start', receipt],
     ...(binding === undefined ? [] : ['--binding', binding]),
   ]);
 
@@ -122,12 +123,20 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     const [asking] = await settledRuns(fixture, 1);
     const worktree = asking?.working_path;
     if (!worktree) throw new Error('The asking run recorded no worktree');
-    expect(JSON.stringify(metadata(asking).asks_checkout)).toContain("'work'");
+    const shown = await fixture.cli(route.get, ['workflow', 'get', asking?.id ?? '', '--json']);
+    expect(JSON.parse(shown.stdout).checkout.left).toEqual({
+      refused: expect.stringContaining("'work'"),
+    });
     const inWorktree = (...args: string[]): string =>
       Bun.spawnSync(['git', '-C', worktree, ...args])
         .stdout.toString()
         .trim();
     const runBranch = inWorktree('rev-parse', '--abbrev-ref', '@{-1}');
+
+    // Another run on the item leaves its own question before the refusal.
+    const looked = await fixture.run('ask-look', '--item', 'issue-1');
+    expect(looked.exitCode, looked.stderr).toBe(0);
+    await settledRuns(fixture, 2);
 
     // The answer's start is refused at the hand-off, as in the incident.
     await answerTheAsk(fixture);
@@ -154,7 +163,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     });
     expect(second.refusal).toContain('checkout_refused');
     expect(second.preparation_error).toContain("'astray'");
-    expect(again.stderr).toContain(`archon trigger retry --receipt ${second.id}`);
+    expect(again.stderr).toContain(`archon start retry --start ${startIdOf(fixture, second.id)}`);
     const stopped = metadata(runs(fixture)[0]).item_stopped as {
       refused: { receiptId: string }[];
     };
@@ -162,9 +171,6 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
 
     // A later decision on the item is no part of the refused hand-off: its inputs were
     // frozen when it was refused, and the retry keeps them.
-    const looked = await fixture.run('ask-look', '--item', 'issue-1');
-    expect(looked.exitCode, looked.stderr).toBe(0);
-    await settledRuns(fixture, 2);
     await answerTheAsk(fixture);
 
     // Fixed: the stage starts on the asking run's branch with the answers its binding maps,
@@ -202,7 +208,9 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // One retry prepares at most one start: retrying the same receipt replays it.
     const replayed = await retry(fixture, second.id);
     expect(replayed.exitCode, replayed.stderr).toBe(0);
-    expect(replayed.stdout).toContain(`already started again as ${third?.id ?? ''}`);
+    expect(replayed.stdout).toContain(
+      `already started again as start ${startIdOf(fixture, third?.id)}`
+    );
     expect((await settledRuns(fixture, 3)).length).toBe(3);
     expect(receipts(fixture).length).toBe(3);
     // The refused receipts keep what they recorded.
@@ -336,22 +344,18 @@ describe('a linked start refused for a missing link, retried once the link exist
     const limitAgain = receipts(fixture).find(row => row.retries_receipt_id === atLimit?.id);
     expect(limitAgain?.refusal).toContain('start_limit');
 
-    // A run that resets the count lets the retry start it, under the same limit.
-    const reset = await fixture.run('pinned', '--item', 'order-1');
-    expect(reset.exitCode, reset.stderr).toBe(0);
+    // A later run on the item replaces the refused start, so it is not retried any more.
+    const later = await fixture.run('pinned', '--item', 'order-1');
+    expect(later.exitCode, later.stderr).toBe(0);
     await fixture.settle();
-    const afterReset = await retry(fixture, limitAgain?.id ?? '');
-    expect(afterReset.exitCode, afterReset.stderr).toBe(0);
-    await fixture.settle();
-    const landed = receipts(fixture).find(row => row.retries_receipt_id === limitAgain?.id);
-    expect(landed?.status).toBe('complete');
-    expect(requestLimits(fixture, landed?.id ?? '')).toEqual([
-      { start_limit: expect.stringContaining('land-rounds'), grants_limit: null },
-    ]);
+    const afterLater = await retry(fixture, limitAgain?.id ?? '');
+    expect(afterLater.exitCode).toBe(2);
+    expect(afterLater.stderr).toContain('later work replaced it');
+    expect(receipts(fixture).some(row => row.retries_receipt_id === limitAgain?.id)).toBe(false);
     const lands = fixture.rows<{ status: string }>(
       `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`
     );
-    expect(lands).toEqual([{ status: 'completed' }, { status: 'completed' }]);
+    expect(lands).toEqual([{ status: 'completed' }]);
   });
 });
 
@@ -387,24 +391,25 @@ describe('a receipt that refused several bindings', () => {
 
     const ambiguous = await retry(fixture, id);
     expect(ambiguous.exitCode).toBe(2);
-    expect(ambiguous.stderr).toContain(
-      `archon trigger retry --receipt ${id} --binding <binding-id>`
-    );
+    expect(ambiguous.stderr).toContain(`archon start retry --start ${id} --binding <binding-id>`);
     const unknown = await retry(fixture, id, 'b-3');
     expect(unknown.exitCode).toBe(2);
-    expect(unknown.stderr).toContain('has no such binding');
+    expect(unknown.stderr).toContain('has no binding b-3; it has b-1, b-2');
     // Rejected before a start was recorded: nothing to start again, and the refusal names
     // what it said and the route its source offers instead.
     const named = await retry(fixture, id, 'b-2');
     expect(named.exitCode).toBe(2);
+    const [refused] = fixture.rows<{ start_id: string }>(
+      "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE binding_id = 'b-2'"
+    );
     expect(named.stderr).toContain(
-      `Binding b-2 of receipt ${id} keeps no start to retry (the source rejected it)`
+      `Start ${refused?.start_id} was refused before Archon recorded what to run, so there is nothing to retry (the source rejected it)`
     );
     expect(named.stderr).toContain('then redeliver delivery delivery-1');
     expect(named.stderr).not.toContain('fire the binding');
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
     // The receipt is a flag: a positional is refused, not read as the receipt.
-    const positional = await fixture.cli(route.retry, ['trigger', 'retry', id]);
+    const positional = await fixture.cli(route.retry, ['start', 'retry', id]);
     expect(positional.exitCode).not.toBe(0);
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
   });

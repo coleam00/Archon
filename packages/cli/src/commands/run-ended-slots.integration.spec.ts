@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { unreadableStartRef } from '@archon/workflows/attention-item-refs';
+import { undrainedStartRef, unreadableStartRef } from '@archon/workflows/attention-item-refs';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -152,7 +152,7 @@ describe('a run end on a trigger host', () => {
     // The failed drain marks nothing: the start waits, queued, for the next drain.
     expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
     const drainWith = `archon trigger drain --host ${HOST}`;
-    const withdraw = `withdraw it: archon trigger withdraw --request ${queued.id}`;
+    const withdraw = `withdraw it: archon start withdraw --start ${queued.id}`;
     // One fault, one item: the unreadable start carries its host's failed drain, so the host
     // lists no drain_failed of its own.
     expect(await listed(fixture, 'drain_failed')).toEqual([]);
@@ -244,12 +244,48 @@ describe('a run end on a trigger host', () => {
     const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
     expect(text).toContain('archon trigger drain --host other-host');
 
+    const undrainedRef = undrainedStartRef(request?.id ?? '');
+    const openByRef = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+      '--json',
+    ]);
+    expect(openByRef.exitCode, openByRef.stderr).toBe(0);
+    expect(JSON.parse(openByRef.stdout)).toMatchObject({
+      ok: true,
+      item: { ref: undrainedRef, kind: 'undrained_start' },
+    });
+
     // ARCHON_TRIGGER_HOST makes other-host this install's own, so a wake pass drains it.
     const pinned = { ARCHON_TRIGGER_HOST: 'other-host' };
     await fixture.cli(route.wake, ['workflow', 'wake'], pinned);
     expect(queued()).toEqual([{ status: 'admitted' }]);
     await fixture.settle(pinned);
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\nran\n');
+
+    // Once admitted, the same ref says the item is closed rather than unknown.
+    const closedByRef = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+    ]);
+    expect(closedByRef.exitCode).not.toBe(0);
+    expect(closedByRef.stderr).toContain(`Item '${undrainedRef}' is no longer open.`);
+    const closedJson = await fixture.attempt(route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      undrainedRef,
+      '--json',
+    ]);
+    expect(closedJson.exitCode).not.toBe(0);
+    expect(JSON.parse(closedJson.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'item_closed' },
+    });
   });
 });
 
@@ -403,7 +439,7 @@ describe('a start limit', () => {
     );
     const refusals = () =>
       fixture.rows<{ status: string }>(
-        "SELECT preparation_status AS status FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
+        'SELECT preparation_status AS status FROM remote_agent_start_receipt_bindings WHERE refusal IS NOT NULL ORDER BY rowid'
       );
     const stopped = async () =>
       (
@@ -432,6 +468,7 @@ describe('a start limit', () => {
           used: 2,
           bindingId: 'check-again',
           workflow: 'check',
+          startId: expect.any(String),
           receiptId: expect.any(String),
         },
       }),
@@ -453,9 +490,10 @@ describe('a start limit', () => {
       },
     ]);
 
-    // A start by hand moves the item on; its own end is refused again and stops it there.
+    // A start by hand moves the item on, which replaces the refused start; its own end is
+    // refused again and stops it there.
     await checkByHand();
-    expect(refusals()).toHaveLength(2);
+    expect(refusals()).toEqual([{ status: 'complete' }, { status: 'rejected' }]);
     const next = await stopped();
     expect(next).toHaveLength(1);
     expect(next[0]?.stoppedIn?.runId).not.toBe(runs[2]?.id);

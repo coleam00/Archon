@@ -1,8 +1,7 @@
 /**
  * Skill command - Install an agent skill into a project
  *
- * Without `--pack`, writes the bundled `archon-cli` skill (core SKILL.md plus the
- * operate, setup and authoring reference folders) into
+ * Without `--pack`, writes the bundled `archon-cli` skill into
  * <targetPath>/.claude/skills/archon-cli/ (for Claude Code) and
  * <targetPath>/.agents/skills/archon-cli/ (the canonical Codex project-level skill
  * path) so both Claude Code and Codex pick them up. It removes the two retired
@@ -17,15 +16,16 @@
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, dirname, join } from 'path';
 import {
   ARCHON_SKILL_NAME,
   describeIssues,
+  isPackReceipt,
+  packRevision,
   PLUGIN_MANIFEST_FILE,
   type PluginReceipt,
   RETIRED_ARCHON_SKILL_NAMES,
   type WorkflowPackManifest,
-  type WorkflowPackReceipt,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { projectSkillSearchRoots } from '@archon/paths/skills';
@@ -47,7 +47,7 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`: router + capability references) into
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`) into
  * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
  * wrote, in that order. A caller reports these rather than spelling the paths again.
  *
@@ -82,22 +82,20 @@ export async function copyArchonSkill(targetPath: string): Promise<string[]> {
  * Returns an exit code: 0 on success, 1 on failure.
  */
 export async function skillInstallCommand(targetPath: string): Promise<PlainExit> {
-  const absoluteTarget = resolve(targetPath);
-
-  if (!existsSync(absoluteTarget)) {
-    console.error(`Error: Directory does not exist: ${absoluteTarget}`);
+  if (!existsSync(targetPath)) {
+    console.error(`Error: Directory does not exist: ${targetPath}`);
     return 1;
   }
 
   try {
     const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
-    const installTargets = projectSkillSearchRoots(absoluteTarget);
+    const installTargets = projectSkillSearchRoots(targetPath);
     console.log(
       `Adding Archon skill (${ARCHON_SKILL_NAME}, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
 
-    await copyArchonSkill(absoluteTarget);
+    await copyArchonSkill(targetPath);
     console.log('Done. Restart Claude Code or Codex to load the skills.');
     return 0;
   } catch (error) {
@@ -134,10 +132,6 @@ export async function attentionSkillExportCommand(outDir: string): Promise<Plain
   }
 }
 
-function isPackReceipt(receipt: PluginReceipt): receipt is WorkflowPackReceipt {
-  return receipt.manifest.kind === 'workflow-pack';
-}
-
 /**
  * The installed tree's own manifest, not the receipt's copy: a receipt written by an
  * Archon that predates the `skill` field has it stripped, while the tree keeps it.
@@ -160,7 +154,9 @@ async function packShippingSkill(
     if (other.id === packId) continue;
     // A pack whose tree manifest cannot be read is a discovery error already, and
     // ships no skill anyone could have installed.
-    const otherSkill = await readTreeManifest(packTreePath(pluginsDir, other.id, other.commit))
+    const otherSkill = await readTreeManifest(
+      packTreePath(pluginsDir, other.id, packRevision(other))
+    )
       .then(manifest => manifest.skill)
       .catch(() => undefined);
     if (otherSkill?.name === name) return other.id;
@@ -210,9 +206,8 @@ export async function packSkillInstallCommand(
   targetPath: string,
   pluginsDir: string
 ): Promise<PlainExit> {
-  const absoluteTarget = resolve(targetPath);
-  if (!existsSync(absoluteTarget)) {
-    console.error(`Error: Directory does not exist: ${absoluteTarget}`);
+  if (!existsSync(targetPath)) {
+    console.error(`Error: Directory does not exist: ${targetPath}`);
     return 1;
   }
 
@@ -220,7 +215,7 @@ export async function packSkillInstallCommand(
     // Held for the whole read and copy, as `archon plugin copy` does: an update or
     // removal deletes the installed tree this command copies from.
     return await withPluginMutationLock(pluginsDir, () =>
-      installPackSkill(packId, absoluteTarget, pluginsDir)
+      installPackSkill(packId, targetPath, pluginsDir)
     );
   } catch (error) {
     console.error(`Error: Failed to install skill: ${(error as Error).message}`);
@@ -261,7 +256,7 @@ async function replaceSkillFolders(
 /** The pack-skill install itself, run under the plugin mutation lock. */
 async function installPackSkill(
   packId: string,
-  absoluteTarget: string,
+  targetPath: string,
   pluginsDir: string
 ): Promise<PlainExit> {
   const { receipts, broken } = await scanReceipts(pluginsDir);
@@ -283,7 +278,7 @@ async function installPackSkill(
     );
     return 1;
   }
-  const tree = packTreePath(pluginsDir, receipt.id, receipt.commit);
+  const tree = packTreePath(pluginsDir, receipt.id, packRevision(receipt));
   const { skill } = await readTreeManifest(tree);
   if (!skill) {
     console.error(
@@ -306,7 +301,7 @@ async function installPackSkill(
     return 1;
   }
 
-  const destinations = projectSkillSearchRoots(absoluteTarget).map(root => join(root, skill.name));
+  const destinations = projectSkillSearchRoots(targetPath).map(root => join(root, skill.name));
   // The receipts above know only what is installed now. A folder already in the
   // project may belong to a pack since removed, or to a skill since renamed, so the
   // folder's own marker decides; both are checked before either is replaced.

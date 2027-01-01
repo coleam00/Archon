@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 import { runFailureReason } from './run-failure-reason';
-import { runFields, runFieldsSchema } from './run-fields';
+import { listedProjectSchema, runFields, runFieldsSchema, type ListedProject } from './run-fields';
 import {
   attentionDegradedSchema,
   splitAttentionRead,
@@ -71,8 +71,8 @@ export interface IEndedRunStore {
 
 export const endedRunSchema = runFieldsSchema
   .extend({
-    /** The name of the run's project; null for a run in no registered one. */
-    project: z.string().nullable(),
+    /** The run's project; null for a run in no registered one. */
+    project: listedProjectSchema.nullable(),
     /** The item the run is on; a sub-run is on none of its own. */
     item: workflowItemSchema
       .pick({ key: true })
@@ -119,10 +119,14 @@ function booleanOutcomeNote(ending: EndedRunsQuery['ending']): string | undefine
   );
 }
 
-/** The runs that ended as `query` asks, with why each failed when it asks for the failed ones. */
+/**
+ * The runs that ended as `query` asks, each in the project `projectOf` its codebase, with why each
+ * failed when it asks for the failed ones.
+ */
 export async function readEndedRuns(
   store: IEndedRunStore & Pick<IWorkflowStore, 'listEventsForRuns'>,
-  query: EndedRunsQuery
+  query: EndedRunsQuery,
+  projectOf: (codebaseId: string | null) => ListedProject | null
 ): Promise<EndedRunList> {
   const { runs, total, namedOutcomes } = await store.listEndedRuns(query);
   const { values, degraded } = splitAttentionRead(runs);
@@ -139,7 +143,7 @@ export async function readEndedRuns(
     ending: query.ending,
     runs: values.map(run => ({
       ...runFields(run),
-      project: run.codebase_name,
+      project: projectOf(run.codebase_id),
       item: run.item_key === null ? null : { key: run.item_key, title: run.item_title },
       parentRunId: run.parent_run_id,
       ...(events === undefined ? {} : { reason: runFailureReason(run, events.get(run.id) ?? []) }),

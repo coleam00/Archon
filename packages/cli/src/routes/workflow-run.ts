@@ -3,10 +3,12 @@
  * detached owner, `workflow try` (a start from a local checkout, through `runStart`) and
  * `workflow dry-run` (a trace that starts nothing).
  */
-import { resolve } from 'path';
-import { fail } from './context';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { fail, pathFrom } from './context';
 import type { WorkflowCommandRoute } from './workflow';
+import { pairsValue } from '../utils/command-flags';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 /** `workflow run --internal-resume-run <run-id>`: the detached owner a resume starts (`cliContinueRun`). */
 export async function runResumeOwner(route: WorkflowCommandRoute): Promise<PlainExit> {
@@ -30,33 +32,14 @@ export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<CliEx
   return await route.commands.workflowTryCommand(values, json, { forgeTrustedEnv, cwd, source });
 }
 
-/**
- * Parse `--input-file name=path` with the `--input` grammar and resolve each path from the
- * invocation's `--cwd`, as `--config` is: the gate moves the dry run's cwd to the checkout root.
- */
-async function resolveInputFilePaths(
-  cwd: string,
-  assignments: string[] | undefined
-): Promise<Record<string, string> | undefined> {
-  if (!assignments) return undefined;
-  const { parseInputAssignments } = await import('@archon/workflows/workflow-inputs');
-  return Object.fromEntries(
-    Object.entries(parseInputAssignments(assignments, 'path')).map(([name, path]) => [
-      name,
-      resolve(cwd, path),
-    ])
-  );
-}
-
 /** `workflow dry-run <name>`: trace a workflow through the simulator; no run is created. */
 export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<PlainExit> {
   const { positionals, values, json, cwd, effectiveCwd } = route;
   const workflowName = positionals[2];
-  if (workflowName === undefined || positionals[3] !== undefined)
-    return await fail(
-      json,
-      'Usage: archon workflow dry-run <name> [--message <text>] [--input <name=value>]... [--stubs <path>] [--json]'
-    );
+  if (workflowName === undefined || positionals[3] !== undefined) throw new WrongUse();
+  // A start's own `--input` and `--input-file`; `effectiveCwd` is the checkout root, so a
+  // file's path is read from `cwd`, as `--config` is.
+  const { inputs } = operatorDeclarations.runStart.cli.input;
   return await route.commands.workflowDryRunCommand(
     effectiveCwd,
     workflowName,
@@ -68,10 +51,9 @@ export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<Pl
       stubsInitPath: values['stubs-init'] as string | undefined,
       defaultStubs: values['default-stubs'] as boolean | undefined,
       execCode: values['exec-code'] as boolean | undefined,
-      inputs: values.input as string[] | undefined,
-      inputFiles: await resolveInputFilePaths(cwd, values['input-file'] as string[] | undefined),
+      inputs: await pairsValue(inputs, inputs.flag, values.input, values[inputs.files.flag], cwd),
       modelAssignments: values.model as string[] | undefined,
-      configPath: typeof values.config === 'string' ? resolve(cwd, values.config) : undefined,
+      configPath: pathFrom(cwd, values.config),
     }
   );
 }

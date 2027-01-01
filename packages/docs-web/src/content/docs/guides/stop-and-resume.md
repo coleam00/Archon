@@ -19,9 +19,9 @@ archon workflow logs <run-id> --format text
 
 | You want | Command | What it does |
 |---|---|---|
-| Continue a failed or paused run | `resume` | Skips the nodes that completed. The models and workflow files stay as they were |
-| Start over | `restart` | A new run from the record: same workflow name, message, inputs, item and models. No completed nodes. Reads the workflow files as they are now |
-| Stop for now | `pause` | Stops before the next node. Never interrupts a node. The run keeps its slot, checkout and item, and only `resume` continues it |
+| Continue a failed or paused run | `resume` | Skips the nodes that completed, and after a `pause` the rounds and items too. The models and workflow files stay as they were |
+| Start over | `restart` | A new run from the record: same workflow name, message, inputs, item and models. No completed nodes. Reads the workflow files as they are now. **Every step runs again, so mail it sent or a branch it pushed goes out twice** |
+| Stop for now | `pause` | Stops before the next node, round of a loop or item of a list. What is running finishes first: a round or an item with everything in it, and a sub-run, to its end. The run keeps its slot, checkout and item, and only `resume` continues it |
 | End a run that a process executes | `cancel` | Stops the processes. The work of the current node is lost. The worktree stays, and its uncommitted files with it, until an `abandon`. A cleanup keeps a worktree with changed or new files. Files that git ignores, such as a copied `.env`, go with a worktree it removes. A container run loses every change not yet applied. The run cannot be resumed, only restarted |
 | End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted** |
 | Free one stuck tool call | `end-turn` | Ends the agent's turn and loses its unfinished work. The run goes on, and the node's retry decides whether it tries again |
@@ -30,15 +30,17 @@ archon workflow logs <run-id> --format text
 archon workflow resume --run <run-id>
 ```
 
-All six take the full run id, not the short one. `archon workflow runs --json` lists it. You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart` and `end-turn`.
+All six take the full run id, not the short one. `archon workflow runs --json` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart` and `end-turn`.
 
 `resume` and `restart` return while the run goes on in the background. Follow it with `archon workflow wait <run-id>`.
 
 ## The run failed
 
-Read the error with `workflow get`. Fix the cause, then `resume`. The nodes that completed are not paid for again.
+Read the error with `workflow get`, which also names how to go on. Fix the cause, then `resume`. The nodes that completed are not paid for again.
 
-Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`.
+Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`. While that run works, the failed run's page in the console names it and offers no **Resume**. Once it completes, the page says that nothing is left to do for the failure and still offers none. If it fails or is cancelled, **Resume** is back. To do finished work again on purpose, use `archon workflow resume`.
+
+Use `restart` too when the run failed because one of its sub-runs was cancelled. A resume takes that sub-run as it ended and fails again, and `archon workflow attention` says so.
 
 A failed run on a held item or project cannot be resumed until the [hold](/guides/starts/#hold-new-work) is gone. [When a node fails](/guides/failure-and-resume/) covers retries and what counts as completed.
 
@@ -54,7 +56,9 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 2. If one process hangs, stop that process. The tool returns an error and the agent continues with everything it has done.
 3. If that is not possible, use `archon workflow end-turn --run <run-id>`. The command only records the request. The run acts on it at its next check, if the stall is still there.
 
-A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`.
+A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
+
+A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`. If its worktree was removed while it waited, nothing resumes it: `archon workflow get <run-id>` then says so, and how to end it and start it again.
 
 ## The process of a run is gone
 
@@ -64,12 +68,31 @@ After a crash or a reboot, a run can still say `running`. Archon does not end it
 archon workflow status --all --lost
 ```
 
-Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
+`archon workflow get <run-id>` says it of one run, with the commands that are left.
 
-Two cases differ when the run was in the middle of a child or a list:
+Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. A run that you had cancelled can only be abandoned: a `resume` of that run drops the cancel and runs the work again. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
 
-- **`workflow:` children:** resume each child first, then the parent.
-- **An `include:` with `fan_out`:** the run cannot be resumed, whatever attention says. Start a new run; it pays for the finished items again.
+If the run was in the middle of a child or a list, resume the parent. Completed items are kept. Failed items run again, and items that had not started start now. An interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
+
+A child that you had cancelled is treated differently:
+
+- **You cancelled the child itself.** Resuming the parent does not start it again. Once its process is gone, it is recorded as cancelled. The parent reads it so, and can fail because of it. To run its work again, `restart` the parent. A cancel recorded by an older version of Archon counts as one of the child itself.
+- **You cancelled the parent, and it is not recorded as cancelled yet.** Resuming the parent takes that cancel back, and its interrupted children run again. A child that was already recorded as cancelled stays cancelled, and so does one that was paused.
+
+A `workflow:` child whose process may still run, or ran on another machine, is not started a second time. The parent pauses on it and waits for it to end.
+
+### The child ran on another machine
+
+When machines share a database, only the machine that ran a child can tell whether its process is gone. The others can say when it was last seen: a process that executes a run records every minute that it is there. A child that was not seen for 5 minutes, while a paused parent waits for it, is an `owner_elsewhere` item in `archon workflow attention` on every other machine. It names both runs, the host, when the process was last seen and the last activity. The process may still run, so Archon ends nothing and starts nothing.
+
+- **On the machine that the item names**, run `archon workflow resume --run <child>`. It is refused while the process lives. The parent goes on once the child has ended.
+- **If that machine is gone for good**, run `archon workflow abandon --run <child>` here, then `archon workflow resume --run <parent>`. The parent reads the child as cancelled, and can fail because of it. If it does, `restart` it. Do not do this while the machine may still work on the child: Archon cannot stop a process there.
+
+`archon workflow get <parent>` lists every unfinished child by its full id, with its host if that is another machine. `archon workflow resume --run <parent>` prints each child on another machine that the parent waits for, with the same commands when it was not seen for a while. `archon workflow wait <parent>` returns with the same text, and does not wait for ever. A child that is seen every minute is no item, however long it runs.
+
+If the agent of the child had a tool call that made no progress, the child was a `stalled` item while its process was seen. Once the process is not seen, `owner_elsewhere` replaces it: nobody may be left to end that turn.
+
+A machine with an older version of Archon does not record that its process is there. Its children are judged by their last activity instead, after 30 minutes. A long command records no activity, so such a child can be listed while it is healthy. The clocks of the machines should agree to within a minute or two.
 
 When machines share a database, cancel a run on the machine that executes it. A cancel cannot see processes on another machine.
 
@@ -78,6 +101,6 @@ When machines share a database, cancel a run on the machine that executes it. A 
 - Ending a run frees its slot, and the next start queued behind it begins at once. To stop both, [withdraw the queued one](/guides/starts/#withdraw-a-start) first.
 - Commits stay on the run's branch, after an abandon too. A generated branch without commits of its own is deleted with the worktree.
 - An abandon keeps a checkout when it cannot account for every process of the run, and prints the command that removes it.
-- If the run was on an item, the item shows as `stopped`. Start a stage on it, or close it with `archon item end`.
+- If you ended a run on an item before it finished, the item shows as `stopped`. Start a stage on it, or close it with `archon item end`. If the run had already failed, an abandon closes its failure and leaves no entry for it.
 - If Archon could not confirm that all processes of a cancelled run stopped, the run keeps its slot and checkout. See [a hold on an ended run](/guides/starts/#a-hold-on-an-ended-run).
 - A start that has not become a run yet has nothing to cancel. [Withdraw it](/guides/starts/#withdraw-a-start).

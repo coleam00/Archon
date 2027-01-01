@@ -2,14 +2,18 @@
 import { describe, expect, test, spyOn } from 'bun:test';
 import * as git from '@archon/git';
 import { applyRunEnvironment } from './run-preflight';
-import { existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { buildExecNodeEnvironment } from './exec-environment';
 import { join, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
+import { dryRunResultSchema, formatDryRunTrace } from './dry-run';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
 import * as subprocess from './subprocess';
+import { processHasExited } from '@archon/paths/test-utils';
+import { nodeArtifactsListingSchema } from './schemas/node-artifact';
+import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
 
 const { temporaryDirectory } = useDryRunFiles();
 
@@ -283,7 +287,7 @@ process.exit(9);`,
     ['uv', 'ENOENT', "'uv' executable not found in PATH"],
     ['uv', 'EACCES', 'permission denied'],
   ] as const)('classifies %s spawn %s', async (runtime, code, diagnostic) => {
-    const spawn = spyOn(git, 'execFileAsync').mockRejectedValueOnce(
+    const spawn = spyOn(subprocess, 'execOwnedProcessGroup').mockRejectedValueOnce(
       Object.assign(new Error('spawn failure'), { code })
     );
     try {
@@ -339,7 +343,11 @@ process.exit(9);`,
             script:
               "import { emit, input } from 'archon:script';\nemit({ length: input('big').length });",
           },
-          { id: 'literal', bash: 'echo "${#INPUTS_BIG}"' },
+          {
+            id: 'literal',
+            bash: 'echo "${#INPUTS_BIG}"',
+            retry: { max_attempts: 2, on_error: 'all' },
+          },
         ],
       }),
       inputs: { big },
@@ -347,7 +355,8 @@ process.exit(9);`,
     });
     const trace = (id: string) => result.trace.find(entry => entry.nodeId === id);
     expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
-    expect(trace('literal')).toMatchObject({ state: 'failed' });
+    // Refused before anything ran, so its `retry:` never sees it.
+    expect(trace('literal')).toMatchObject({ state: 'failed', attempts: 1 });
     expect(trace('literal')?.reason).toContain(
       "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
     );
@@ -448,6 +457,261 @@ process.exit(9);`,
     });
   });
 
+  test('on_timeout: skip skips the step, and the next one runs', async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'timeout-skip',
+        nodes: [
+          { id: 'slow', bash: 'sleep 20', timeout: 100, on_timeout: 'skip' },
+          { id: 'next', bash: 'echo ran', depends_on: ['slow'], trigger_rule: 'all_done' },
+        ],
+      }),
+      execCode: true,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', summary: 'ran' });
+    expect(result.trace[0]).toMatchObject({
+      nodeId: 'slow',
+      state: 'skipped',
+      reason: 'timeout',
+      cause: { kind: 'timeout' },
+    });
+  });
+
+  test.skipIf(process.platform === 'win32')('a timeout ends what the step started', async () => {
+    const cwd = temporaryDirectory();
+    await dryRunWorkflow({
+      cwd,
+      workflow: makeTestWorkflow({
+        name: 'timeout-tree',
+        nodes: [
+          {
+            id: 'slow',
+            bash: 'sleep 30 >/dev/null 2>&1 & echo $! > child-pid; sleep 30',
+            timeout: 500,
+            on_timeout: 'skip',
+          },
+        ],
+      }),
+      execCode: true,
+    });
+    expect(processHasExited(Number(readFileSync(join(cwd, 'child-pid'), 'utf8')))).toBe(true);
+  });
+
+  test('a step and a loop check without a timeout have no limit', async () => {
+    const spawn = spyOn(subprocess, 'execOwnedProcessGroup').mockResolvedValue({
+      stdout: '',
+      stderr: '',
+    });
+    try {
+      const result = await dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'no-limit',
+          nodes: [
+            { id: 'step', bash: 'echo done' },
+            {
+              id: 'review',
+              depends_on: ['step'],
+              loop: { prompt: 'review', max_iterations: 1, until_bash: 'true' },
+            },
+          ],
+        }),
+        stubs: { review: 'authored' },
+        execCode: true,
+      });
+      expect(result.outcome).toBe('completed');
+      expect(spawn.mock.calls.map(([, , options]) => options.timeout)).toEqual([
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  describe('the listings a step reads', () => {
+    const reads = {
+      id: 'reads',
+      trigger_rule: 'all_done' as const,
+      bash: [
+        'test "$(printenv NODE_OUTCOMES_FILE)" = "$NODE_OUTCOMES_FILE"',
+        'test "$(printenv TYPED_ARTIFACTS_FILE)" = "$TYPED_ARTIFACTS_FILE"',
+        'cp "$NODE_OUTCOMES_FILE" outcomes.json',
+        'cp "$TYPED_ARTIFACTS_FILE" typed.json',
+      ].join(' && '),
+    };
+
+    test('hold stubbed, failed and executed steps, in its text and its environment', async () => {
+      const cwd = temporaryDirectory();
+      const result = await dryRunWorkflow({
+        cwd,
+        workflow: makeTestWorkflow({
+          name: 'step-listings',
+          nodes: [
+            {
+              id: 'judge',
+              prompt: 'judge',
+              output_type: 'judgment',
+              output_format: { type: 'object', properties: { ok: { type: 'boolean' } } },
+            },
+            { id: 'broken', bash: 'exit 3' },
+            {
+              id: 'rounds',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [
+                  {
+                    id: 'body',
+                    bash: `echo '{"a":1}'`,
+                    output_format: { type: 'object', properties: { a: { type: 'number' } } },
+                  },
+                ],
+              },
+            },
+            { ...reads, depends_on: ['judge', 'broken', 'rounds'] },
+            {
+              id: 'script',
+              depends_on: ['reads'],
+              runtime: 'bun',
+              script:
+                "import { outcomes } from 'archon:script';\nconsole.log(outcomes().first_failed_node);",
+            },
+          ],
+        }),
+        stubs: { judge: { ok: true } },
+        execCode: true,
+      });
+      const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
+      expect(entry('reads')?.state).toBe('completed');
+      expect(entry('script')?.output).toBe('broken');
+      const { nodes } = nodeOutcomesListingSchema.parse(
+        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
+      );
+      expect(nodes).toMatchObject([
+        { node_id: 'judge', state: 'completed', output: { ok: true } },
+        { node_id: 'broken', state: 'failed' },
+        { node_id: 'rounds', state: 'completed', output: { a: 1 } },
+        { node_id: 'reads', state: 'running' },
+        { node_id: 'script', state: 'pending' },
+        { node_id: 'rounds.body', state: 'completed', output: { a: 1 } },
+      ]);
+      const typed = nodeArtifactsListingSchema.parse(
+        JSON.parse(readFileSync(join(cwd, 'typed.json'), 'utf8'))
+      );
+      expect(typed.artifactsByType.judgment?.map(({ nodeId }) => nodeId)).toEqual(['judge']);
+    });
+
+    test('list the value, the skip reason and the running groups a run lists', async () => {
+      const cwd = temporaryDirectory();
+      const result = await dryRunWorkflow({
+        cwd,
+        workflow: makeTestWorkflow({
+          name: 'listing-entries',
+          nodes: [
+            { id: 'child', workflow: 'other' },
+            { id: 'children', workflow: 'other', fan_out: { items: '["a"]' } },
+            { id: 'plain', prompt: 'no declared format' },
+            { id: 'slow', bash: 'sleep 20', timeout: 100, on_timeout: 'skip' },
+            { id: 'off', bash: 'true', depends_on: ['plain'], when: "$plain.output == 'x'" },
+            {
+              id: 'wrapped',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'free', prompt: 'no declared format' }],
+              },
+            },
+            {
+              id: 'outer',
+              depends_on: ['child', 'children', 'plain', 'slow', 'off', 'wrapped'],
+              trigger_rule: 'all_done',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [
+                  {
+                    id: 'inner',
+                    loop_group: { max_iterations: 1, until_bash: 'true', nodes: [reads] },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        stubs: {
+          child: { verdict: 'ok' },
+          children: [{ verdict: 'ok' }],
+          plain: { verdict: 'ok' },
+          free: { verdict: 'ok' },
+        },
+        execCode: true,
+      });
+      expect(result.outcome).toBe('completed');
+      const { nodes } = nodeOutcomesListingSchema.parse(
+        JSON.parse(readFileSync(join(cwd, 'outcomes.json'), 'utf8'))
+      );
+      const outer = { groupId: 'outer', iteration: 1 };
+      const inner = { groupId: 'inner', iteration: 1 };
+      expect(nodes).toEqual([
+        { node_id: 'child', state: 'completed', output: { verdict: 'ok' } },
+        { node_id: 'children', state: 'completed', output: [{ verdict: 'ok' }] },
+        { node_id: 'plain', state: 'completed' },
+        { node_id: 'slow', state: 'skipped', reason: 'timeout', cause: { kind: 'timeout' } },
+        {
+          node_id: 'off',
+          state: 'skipped',
+          reason: 'when_condition',
+          cause: { kind: 'condition', expr: "$plain.output == 'x'" },
+        },
+        { node_id: 'wrapped', state: 'completed' },
+        { node_id: 'outer', state: 'running' },
+        {
+          node_id: 'wrapped.free',
+          state: 'completed',
+          loop_group_path: [{ groupId: 'wrapped', iteration: 1 }],
+        },
+        { node_id: 'outer.inner', state: 'running', loop_group_path: [outer] },
+        { node_id: 'outer.inner.reads', state: 'running', loop_group_path: [outer, inner] },
+      ]);
+    });
+
+    test('are withheld beside a generated placeholder', async () => {
+      const withheldReason = (id: string) =>
+        `$NODE_OUTCOMES_FILE and $TYPED_ARTIFACTS_FILE are empty for node '${id}' because these nodes have a generated placeholder as output: judge. Write a stub for each if the code reads either file`;
+      const result = await dryRunWorkflow({
+        cwd: temporaryDirectory(),
+        workflow: makeTestWorkflow({
+          name: 'withheld-listings',
+          nodes: [
+            { id: 'judge', prompt: 'judge' },
+            { ...reads, depends_on: ['judge'] },
+            {
+              id: 'environment',
+              depends_on: ['judge'],
+              bash: 'printf "[%s]" "$(printenv NODE_OUTCOMES_FILE)"',
+            },
+            {
+              id: 'api',
+              depends_on: ['judge'],
+              runtime: 'bun',
+              script: "import { outcomes } from 'archon:script';\noutcomes();",
+            },
+          ],
+        }),
+        defaultStubs: true,
+        execCode: true,
+      });
+      const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
+      expect(entry('reads')).toMatchObject({
+        state: 'failed',
+        reason: withheldReason('reads'),
+      });
+      expect(entry('environment')).toMatchObject({ state: 'completed', output: '[]' });
+      expect(entry('api')?.state).toBe('failed');
+      expect(entry('api')?.reason).toEndWith(withheldReason('api'));
+    });
+  });
+
   test('reports subprocess self-termination with the platform exit semantics', async () => {
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
@@ -461,7 +725,7 @@ process.exit(9);`,
     expect(result.trace[0]?.reason).toBe(
       process.platform === 'win32'
         ? "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"
-        : "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]"
+        : "Script node 'code' failed [signal SIGTERM] running 'bun': no diagnostic output"
     );
   });
 
@@ -469,12 +733,12 @@ process.exit(9);`,
     [
       null,
       'SIGTERM',
-      "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]",
+      "Script node 'code' failed [signal SIGTERM] running 'bun': no diagnostic output",
     ],
     [1, null, "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"],
   ] as const)('reports termination code %s and signal %s', async (code, signal, reason) => {
     const script = 'process.kill(process.pid, "SIGTERM");';
-    const spawn = spyOn(git, 'execFileAsync').mockRejectedValueOnce(
+    const spawn = spyOn(subprocess, 'execOwnedProcessGroup').mockRejectedValueOnce(
       Object.assign(new Error(`Command failed: bun -e ${script}`), {
         code,
         signal,
@@ -508,7 +772,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: 'Bash source cannot contain NUL bytes',
+      reason: expect.stringContaining('Bash source cannot contain NUL bytes'),
     });
   });
 
@@ -671,7 +935,7 @@ process.exit(9);`,
               id: 'code',
               runtime: 'bun',
               script:
-                'console.log(`${process.env.POSTHOG_HOST} ${process.env.ARCHON_TELEMETRY_PARENT_OFF}`)',
+                "console.log(process.env.POSTHOG_HOST === 'https://repo.test', process.env.ARCHON_TELEMETRY_PARENT_OFF)",
             },
           ],
         }),
@@ -687,7 +951,7 @@ process.exit(9);`,
         ),
         execCode: true,
       });
-      expect(result).toMatchObject({ outcome: 'completed', summary: 'https://repo.test 1' });
+      expect(result).toMatchObject({ outcome: 'completed', summary: 'true 1' });
     }
   );
 
@@ -717,6 +981,150 @@ process.exit(9);`,
       if (previous === undefined) delete process.env.ARCHON_DRY_RUN_TEST_SECRET;
       else process.env.ARCHON_DRY_RUN_TEST_SECRET = previous;
     }
+  });
+
+  test('shows no secret in what executed code returned, and hands it on as written', async () => {
+    // Shell text splits the `'` of an earlier output, and JSON in it has escaped the `"` first.
+    const secret = `synthetic-it's-"output"-4353`;
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'secret-output',
+        nodes: [
+          { id: 'say', bash: 'printf "got %s" "$PROJECT_VALUE"' },
+          {
+            id: 'compare',
+            bash: '[ $say.output = "got $PROJECT_VALUE" ] && printf same',
+            depends_on: ['say'],
+          },
+          {
+            id: 'ask',
+            depends_on: ['compare'],
+            wait: { attention: 'Use $say.output?', labels: { seen: '$say.output' } },
+          },
+          {
+            id: 'json',
+            script: 'console.log(JSON.stringify({ password: process.env.PROJECT_VALUE }))',
+            runtime: 'bun',
+            depends_on: ['ask'],
+          },
+          { id: 'reads', bash: 'printf "%s" $json.output >/dev/null', depends_on: ['json'] },
+          {
+            id: 'listed',
+            output_format: { type: 'object', properties: { seen: { type: 'string' } } },
+            script: 'console.log(JSON.stringify({ seen: process.env.PROJECT_VALUE }))',
+            runtime: 'bun',
+            depends_on: ['reads'],
+          },
+          { id: 'listing', bash: 'cat "$NODE_OUTCOMES_FILE"', depends_on: ['listed'] },
+          { id: 'last', bash: 'printf "%s" "$PROJECT_VALUE"', depends_on: ['listing'] },
+        ],
+      }),
+      stubs: { ask: { text: 'yes' } },
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret }
+      ),
+      execCode: true,
+    });
+    const entry = (id: string) => result.trace.find(({ nodeId }) => nodeId === id);
+    expect(entry('compare')).toMatchObject({ state: 'completed', output: 'same' });
+    expect(entry('say')?.output).toBe('got [REDACTED]');
+    expect(entry('ask')?.attentionAsk?.labels).toEqual({ seen: 'got [REDACTED]' });
+    expect(entry('reads')?.resolvedText).toContain('{"password":"[REDACTED]"}');
+    expect(entry('listing')?.output).toContain('"seen": "[REDACTED]"');
+    expect(result.summary).toBe('[REDACTED]');
+    for (const shown of [JSON.stringify(result), formatDryRunTrace(result)]) {
+      expect(shown).not.toContain('synthetic-it');
+      expect(shown).not.toContain('-4353');
+    }
+  });
+
+  test('shows no secret a failure reason quotes, and keeps the exit code readable', async () => {
+    const secret = 'synthetic-until-4353';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'quoted-secret',
+        nodes: [
+          { id: 'say', bash: 'printf "%s" "$PROJECT_VALUE"' },
+          {
+            id: 'code',
+            bash: 'printf "flag=%s" "$FLAG"; exit 1',
+            retry: { max_attempts: 1, on_error: 'all' },
+          },
+          { id: 'pause', depends_on: ['say'], wait: { until: '$say.output' } },
+        ],
+      }),
+      stubs: { pause: { status: 'satisfied', waited_ms: 0 } },
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret, FLAG: '1' }
+      ),
+      execCode: true,
+    });
+    const reason = (id: string) => result.trace.find(({ nodeId }) => nodeId === id)?.reason;
+    expect(reason('pause')).toContain("'[REDACTED]'");
+    expect(formatDryRunTrace(result)).toContain('code (bash) [2 attempts]');
+    expect(reason('code')).toContain('[exit 1]');
+    expect(reason('code')).toContain('flag=[REDACTED]');
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  test('an option id that is a secret is masked in a result its schema still reads', async () => {
+    const secret = 'synthetic-option-4353';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'secret-option',
+        nodes: [
+          {
+            id: 'decide',
+            bash: `printf '{"options":[{"id":"%s"},{"id":"hold"}],"take":{"option":"%s","why":"w"}}' "$PROJECT_VALUE" "$PROJECT_VALUE"`,
+            output_format: {
+              type: 'object',
+              properties: {
+                options: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { id: { type: 'string' } },
+                    required: ['id'],
+                    additionalProperties: false,
+                  },
+                },
+                take: {
+                  type: 'object',
+                  properties: { option: { type: 'string' }, why: { type: 'string' } },
+                  required: ['option', 'why'],
+                  additionalProperties: false,
+                },
+              },
+              required: ['options', 'take'],
+            },
+          },
+          {
+            id: 'ask',
+            depends_on: ['decide'],
+            wait: {
+              attention: 'Which?',
+              form: 'select',
+              options: '$decide.output.options',
+              recommendation: '$decide.output.take',
+            },
+          },
+        ],
+      }),
+      config: applyRunEnvironment(
+        { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+        { PROJECT_VALUE: secret }
+      ),
+      execCode: true,
+    });
+    expect(result.outcome).toBe('paused');
+    const read = dryRunResultSchema.parse(JSON.parse(JSON.stringify(result)));
+    expect(read.trace.at(-1)?.attentionAsk).toMatchObject({
+      options: [{ id: '[REDACTED]' }, { id: 'hold' }],
+      recommendation: { option: '[REDACTED]' },
+    });
+    expect(JSON.stringify(result)).not.toContain(secret);
   });
 
   test('an executed code node is held to its output_format like a real run', async () => {
@@ -750,6 +1158,49 @@ process.exit(9);`,
     const good = await run('{"ok":true}');
     expect(good.outcome).toBe('completed');
     expect(good.trace[0]).toMatchObject({ state: 'completed', reason: 'executed locally' });
+  });
+
+  test('an artifact pointer is checked as in a run', async () => {
+    const pointer = '{"type":"archon_artifact","run_id":"%s","path":"%s"}';
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'pointers',
+        nodes: ['report.md', 'missing.md'].map(path => ({
+          id: path.replace('.md', ''),
+          bash: `echo text > "$ARTIFACTS_DIR/report.md"; printf '${pointer}' "$WORKFLOW_ID" ${path}`,
+          output_format: { type: 'object' },
+        })),
+      }),
+      execCode: true,
+    });
+    expect(result.trace.find(({ nodeId }) => nodeId === 'report')?.state).toBe('completed');
+    expect(result.trace.find(({ nodeId }) => nodeId === 'missing')?.reason).toContain(
+      'refers to a file that does not exist'
+    );
+  });
+
+  test('each attempt of a step is told its own attempt of one invocation', async () => {
+    const cwd = temporaryDirectory();
+    await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'attempts',
+        nodes: [
+          {
+            id: 'code',
+            bash: 'echo "$ARCHON_NODE_EXECUTION" >> told; exit 1',
+            retry: { max_attempts: 1, on_error: 'all' },
+          },
+        ],
+      }),
+      cwd,
+      execCode: true,
+    });
+    const [first, second] = readFileSync(join(cwd, 'told'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(second.invocation).toEqual(first.invocation);
+    expect(second.attempt.id).not.toBe(first.attempt.id);
   });
 
   test('exec-code writes land in an ephemeral ARCHON_HOME temp dir, not the repo', async () => {

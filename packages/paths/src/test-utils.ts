@@ -8,7 +8,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { format } from 'node:util';
-import pino from 'pino';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { type LogDestination, rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
@@ -52,8 +51,8 @@ const RETRY_DELAY_MS = 50;
  * odd one: Bun's `rm` has mapped OS errors it cannot classify onto `EFAULT`, so an
  * ordinary lock arrived wearing a code that reads as a bad pointer. On Bun 1.3.11 the
  * macOS probe described below (a genuine `EPERM` from the `uchg` flag, released after
- * 300 ms) surfaced as `EFAULT`, and only this entry made the retry work. On Bun 1.4.2 and
- * 1.4.5 the same probe reports `EPERM`. `EFAULT` stays listed because it is the signature
+ * 300 ms) surfaced as `EFAULT`, and only this entry made the retry work. On Bun 1.4.2,
+ * 1.4.5 and 1.5.0 the same probe reports `EPERM`. `EFAULT` stays listed because it is the signature
  * these cleanups failed with on Windows CI (#2306), which has not been re-measured.
  *
  * Because Bun collapses unmapped errors onto `EFAULT`, this set cannot be exhaustive in
@@ -72,8 +71,8 @@ const TRANSIENT_CODES = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPER
  * (#2306).
  *
  * The retry is written out rather than delegated to `rm`'s own `maxRetries`/`retryDelay`
- * because **Bun accepts those options and ignores them**. Measured on Bun 1.3.11 and again
- * on 1.4.5: against a tree holding one file locked with the macOS `uchg` flag (unlink
+ * because **Bun accepts those options and ignores them**. Measured on Bun 1.3.11,
+ * 1.4.5 and 1.5.0: against a tree holding one file locked with the macOS `uchg` flag (unlink
  * returns EPERM, which is in the retry set Node documents),
  * `rm(..., { maxRetries: 10, retryDelay: 50 })` rejects in 0 to 2 ms, while the same call
  * on node v25.6.1 retries for ~300 ms and succeeds once the flag clears. `rmSync` behaves
@@ -150,25 +149,18 @@ export function trackTempRoots(): (root: string) => string {
   };
 }
 
-/**
- * Record the structured lines every child logger writes, through the root logger's
- * stream, while still forwarding them. Pino's stream symbol is a plain `Symbol`, so it
- * must come from the pino instance that built `rootLogger`, which is this package's.
- */
+/** Record the structured lines every logger writes, while still forwarding them. */
 export function captureLogLines(): { lines: Record<string, unknown>[]; restore(): void } {
-  const stream = (rootLogger as unknown as Record<symbol, { write: (chunk: string) => unknown }>)[
-    pino.symbols.streamSym
-  ];
-  const write = stream.write;
   const lines: Record<string, unknown>[] = [];
-  stream.write = (chunk: string): unknown => {
-    lines.push(JSON.parse(chunk) as Record<string, unknown>);
-    return write.call(stream, chunk);
-  };
+  const previousSink = setLogSink((line, destination) => {
+    lines.push(JSON.parse(line) as Record<string, unknown>);
+    if (previousSink) previousSink(line, destination);
+    else process[destination].write(line);
+  });
   return {
     lines,
     restore: (): void => {
-      stream.write = write;
+      setLogSink(previousSink);
     },
   };
 }
@@ -176,7 +168,7 @@ export function captureLogLines(): { lines: Record<string, unknown>[]; restore()
 const STUB_LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
 
 /**
- * Route a stub logger's calls through a real Pino logger at `trace` and record each
+ * Route a stub logger's calls through a real logger at `trace` and record each
  * emitted line. A secret check must read these lines rather than the stub's call
  * arguments: `JSON.stringify` drops an `Error`'s message and stack, while the
  * production `err` serializer emits both.
@@ -190,7 +182,8 @@ export function captureStubLogOutput(
     lines.push(line);
     previousSink?.(line, destination);
   });
-  const realLog = rootLogger.child({}, { level: 'trace' });
+  const realLog = rootLogger.child({});
+  realLog.level = 'trace';
   const spies = STUB_LOG_LEVELS.map(level =>
     spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
       (realLog[level] as (...logArgs: unknown[]) => void)(...args);
@@ -267,7 +260,7 @@ export interface CapturedOutput {
  * `spyOn` so a capture also nests inside a test's own spy.
  *
  * A function that kept its own reference to a console method before the capture started
- * (Octokit binds `console.warn` when it loads) still prints past it.
+ * still prints past it.
  */
 export function captureOutput(): CapturedOutput {
   const entries: CapturedEntry[] = [];

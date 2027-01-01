@@ -1,15 +1,15 @@
 import { readUnknownOutcomes, type UnknownOutcome } from '../../../unknown-outcome';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
-import { type NodeExecutionRecord, type NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
+import { withMaskedError } from '../../../failure-text';
 import { discoverWorkflowsWithConfig } from '../../../workflow-discovery';
 import { resolveWorkflowCommandContents } from '../../../workflow-discovery/command-scan';
 import { findWorkflowLoadError, type WorkflowLoadError } from '../../../schemas/workflow';
 import {
   assertWorkflowSourceIntegrity,
   isSourceReadFailure,
-  liveSourceRoots,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   type WorkflowSourceRoots,
@@ -17,11 +17,11 @@ import {
 import { resolveWorkflowName } from '../../../router';
 import type { WorkflowDeps } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
-import { type ProviderFailure } from '@archon/provider-contract';
+import type { ForwardedFailure } from '../../../executor-shared';
 import type { ComposeFanOutNode, ResolvedWorkflow } from '../../../schemas';
 import type { DagResumeSnapshot } from '../../../store';
 import { type IncludeCommandContent, isIncludeCommandReadError } from '../../../compiled-command';
-import { mapWithLimit } from '../../../utils/map-with-limit';
+import { mapWithHeldSlots } from '../../../utils/map-with-limit';
 import { collectComposedSuspensionPaths } from '../../../include/suspension';
 import { composeFanOutScopeSegment } from '../../../fan-out-identity';
 import { safeSendMessage } from '../../../platform-messages';
@@ -30,7 +30,12 @@ import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from '../../run-control';
-import { resolveFanOutItems, unfinishedFanOutNotice } from '../fan-out-shared';
+import {
+  readFanOutPass,
+  resolveFanOutItems,
+  suspendedFanOut,
+  unfinishedFanOutNotice,
+} from '../fan-out-shared';
 import { planComposeInstances, type ComposeFanOutFailure } from './compose-fan-out-expansion';
 import { runComposeInstance } from './compose-fan-out-instance';
 import { joinComposeOutcomes } from './compose-fan-out-join';
@@ -72,8 +77,8 @@ export async function resolveFanOutChildDefinition(
   deps: WorkflowDeps,
   cwd: string,
   targetName: string,
-  /** Frozen source roots owned by composed execution. */
-  source?: WorkflowSourceRoots
+  /** The roots the run reads its source from. */
+  sourceRoots: WorkflowSourceRoots
 ): Promise<
   | {
       definition: ResolvedWorkflow;
@@ -82,7 +87,6 @@ export async function resolveFanOutChildDefinition(
     }
   | { unresolved: string }
 > {
-  const sourceRoots = source ?? liveSourceRoots(cwd);
   let verifiedFiles: ReadonlySet<string> | undefined;
   try {
     // Verified first, so a capture this host cannot read throws a typed error rather
@@ -150,12 +154,12 @@ async function preflightComposedBody(
     throw error;
   }
   if ('unresolved' in resolved) {
-    return blocked(
-      node,
-      `composed fan-out node '${node.id}': cannot resolve the composed block '${node.include}' — ` +
+    return {
+      error:
+        `composed fan-out node '${node.id}': cannot resolve the composed block '${node.include}' — ` +
         `${resolved.unresolved}. Fix the include target name.`,
-      'config'
-    );
+      failureKind: 'config',
+    };
   }
   const bodySuspensions = collectComposedSuspensionPaths(resolved.definition, resolved.definitions);
   if (bodySuspensions.length > 0) {
@@ -164,28 +168,16 @@ async function preflightComposedBody(
       { parentRunId: ctx.workflowRun.id, nodeId: node.id, include: node.include },
       'workflow.compose_fan_out_suspension_rejected'
     );
-    return blocked(
-      node,
-      `composed fan-out node '${node.id}': the composed block '${node.include}' contains ` +
+    return {
+      error:
+        `composed fan-out node '${node.id}': the composed block '${node.include}' contains ` +
         `suspension-capable path${bodySuspensions.length === 1 ? '' : 's'} ${names}. An in-parent ` +
         'fan-out has no per-instance pause cursor, so it cannot safely resume a partly completed ' +
         "body. Remove the suspension path, or invoke the block once through 'include:' or 'workflow:'.",
-      'config'
-    );
+      failureKind: 'config',
+    };
   }
   return { definition: resolved.definition, commandContents: resolved.commandContents };
-}
-
-function blocked(
-  node: ComposeFanOutNode,
-  error: string,
-  failureKind: NodeFailureKind
-): ComposeFanOutFailure {
-  return {
-    error,
-    failureKind,
-    notice: `❌ **Composed fan-out blocked** (node \`${node.id}\`): ${error}`,
-  };
 }
 
 /**
@@ -219,8 +211,9 @@ async function readParentStatus(
  * run rows are created; cancellation propagates through the parent's own lifecycle.
  *
  * Resume keys on CONTENT-hash identity (`fan-out-identity.ts`) from the first durable
- * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded;
- * a started instance with no terminal row is ambiguous and never replayed automatically.
+ * ordered snapshot. Completed instance outcomes and completed inner nodes are threaded, and
+ * after an operator's pause the failed ones it leaves final too (`readFanOutPass`);
+ * an instance that started and has no terminal row runs again, as an interrupted node does.
  */
 export async function executeComposeFanOutNode(
   node: ComposeFanOutNode,
@@ -234,14 +227,18 @@ export async function executeComposeFanOutNode(
   let costPartial = false;
   await recordNodeState({ store: deps.store, logDir: ctx.logDir }, execution);
 
-  const failResult = async (
-    error: string,
-    failureKind: NodeFailureKind,
+  const notify = async (text: string): Promise<void> => {
+    await safeSendMessage(platform, conversationId, text, msgContext);
+  };
+
+  /** Record the failure, then tell the chat what was recorded. */
+  const fail = async (
+    { error, failureKind }: ComposeFanOutFailure,
     costUsd?: number,
     tokens?: TokenUsage,
-    providerFailure?: ProviderFailure
+    forwarded: ForwardedFailure = {}
   ): Promise<NodeExecutionResult> => {
-    return recordNodeState(
+    const failed = await recordNodeState(
       { store: deps.store, logDir: ctx.logDir },
       finishNodeExecution(
         execution,
@@ -249,7 +246,7 @@ export async function executeComposeFanOutNode(
           status: 'failed',
           error,
           failureKind,
-          ...(providerFailure !== undefined ? { providerFailure } : {}),
+          ...forwarded,
         },
         {
           output: { text: '' },
@@ -261,6 +258,10 @@ export async function executeComposeFanOutNode(
         }
       )
     );
+    await notify(
+      `❌ **Composed fan-out failed** (node \`${node.id}\`): ${recordedNodeError(failed)}`
+    );
+    return failed;
   };
 
   // Written ONLY when the join is satisfied, mirroring executeFanOutWorkflowNode — so
@@ -288,15 +289,6 @@ export async function executeComposeFanOutNode(
     );
   };
 
-  const notify = async (text: string): Promise<void> => {
-    await safeSendMessage(platform, conversationId, text, msgContext);
-  };
-
-  const failWith = async (failure: ComposeFanOutFailure): Promise<NodeExecutionResult> => {
-    await notify(failure.notice);
-    return failResult(failure.error, failure.failureKind);
-  };
-
   // Load the durable plan before touching the live item producer. Once a plan exists,
   // it owns the instance set; current output is only a best-effort drift diagnostic.
   const fanOutScopeName =
@@ -319,16 +311,15 @@ export async function executeComposeFanOutNode(
       { err: err as Error, parentRunId: parentRun.id, nodeId: node.id },
       'workflow.compose_fan_out_resume_snapshot_failed'
     );
-    return failWith(blocked(node, msg, 'unknown'));
+    return fail({ error: msg, failureKind: 'unknown' });
   }
   const persistedSnapshots = resumeSnapshot.fanOutSnapshots.get(fanOutScopeName);
 
   const currentItems = resolveFanOutItems(node, ctx, fanOut);
   if ('error' in currentItems && persistedSnapshots === undefined) {
-    return failWith({
+    return fail({
       error: currentItems.error,
       failureKind: 'config',
-      notice: `❌ **Composed fan-out failed** (node \`${node.id}\`): ${currentItems.error}`,
     });
   }
   if ('error' in currentItems) {
@@ -339,7 +330,7 @@ export async function executeComposeFanOutNode(
   }
 
   const body = await preflightComposedBody(node, ctx);
-  if ('error' in body) return failWith(body);
+  if ('error' in body) return fail(body);
 
   const plan = await planComposeInstances(
     node,
@@ -349,7 +340,7 @@ export async function executeComposeFanOutNode(
     currentItems,
     persistedSnapshots
   );
-  if ('error' in plan) return failWith(plan);
+  if ('error' in plan) return fail(plan);
   const { snapshots } = plan;
 
   if (snapshots.length === 0) {
@@ -357,34 +348,45 @@ export async function executeComposeFanOutNode(
     return writeCompleted('[]', undefined, undefined, []);
   }
 
-  const ambiguousIdentity = snapshots.find(snapshot =>
-    resumeSnapshot.unresolvedNodeStarts.has(`${fanOutScopeName}__${snapshot.identity}`)
-  );
-  if (ambiguousIdentity !== undefined) {
-    return failWith(
-      blocked(
-        node,
-        `composed fan-out node '${node.id}' has instance '${ambiguousIdentity.identity}' with ` +
-          'a durable start but no terminal event. It may still be running or may have completed ' +
-          'before its result was stored. Archon will not replay it automatically; inspect the ' +
-          'run and deliberately abandon it or start a new run.',
-        'unknown'
-      )
-    );
-  }
-
   // Execute incomplete identities through a bounded sliding window.
-  const scope = { ctx, node, fanOutScopeName, resumeSnapshot, unknownOutcomes, ...body };
-  const settled = await mapWithLimit(snapshots, fanOut.max_parallel, snapshot =>
-    runComposeInstance(scope, snapshot)
+  const scope = {
+    ctx,
+    node,
+    fanOutScopeName,
+    resumeSnapshot,
+    unknownOutcomes,
+    pass: readFanOutPass(ctx, ctx.stepNamePrefix + node.id),
+    ...body,
+  };
+  const settled = await mapWithHeldSlots(
+    snapshots,
+    fanOut.max_parallel,
+    snapshot => runComposeInstance(scope, snapshot),
+    { stop: async () => ctx.operatorPause?.stopsHere() }
   );
-
-  const outcomes = settledValuesOrThrow(settled, parentRun.id);
+  const claimed = settled.filter(result => result !== undefined);
+  const outcomes = settledValuesOrThrow(claimed, parentRun.id).map(withMaskedError);
 
   const totalCostUsd = sumReportedCost(outcomes);
   const totalTokens = sumFanOutTokens(outcomes);
   costPartial = outcomes.some(outcome => outcome.costPartial === true);
   tokensUnknown = outcomes.some(outcome => outcome.tokensUnknown === true);
+
+  // An operator paused the run with items left: only that leaves an item unclaimed.
+  const itemsLeft = snapshots.flatMap(({ ordinal }, i) =>
+    settled[i] === undefined ? [ordinal] : []
+  );
+  if (itemsLeft.length > 0) {
+    return recordNodeState(
+      { store: deps.store, logDir: ctx.logDir },
+      suspendedFanOut(execution, itemsLeft, {
+        costUsd: totalCostUsd,
+        costPartial,
+        tokens: totalTokens,
+        tokensUnknown,
+      })
+    );
+  }
 
   const parent = await readParentStatus(ctx, node);
   if (parent === 'stopped') {
@@ -405,14 +407,7 @@ export async function executeComposeFanOutNode(
     ctx.providerLimitDeadline
   );
   if (joined.status === 'failed') {
-    await notify(joined.notice);
-    return failResult(
-      joined.error,
-      joined.failureKind,
-      totalCostUsd,
-      totalTokens,
-      joined.providerFailure
-    );
+    return fail(joined, totalCostUsd, totalTokens, joined.forwarded);
   }
   const completed = await writeCompleted(
     JSON.stringify(joined.elements),

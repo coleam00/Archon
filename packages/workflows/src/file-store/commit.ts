@@ -14,6 +14,7 @@ import {
   workflowRunSchema,
   type WorkflowRun,
 } from '../schemas/workflow-run';
+import type { AttentionRead } from '../schemas/attention-degraded';
 import { workflowEventRowSchema, type WorkflowEventRow } from '../schemas/workflow-event';
 import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import {
@@ -37,6 +38,8 @@ export const persistedRunSchema = workflowRunSchema.extend({
   // Absent from runs a binary before #6527 wrote. Such a binary drops it on rewrite; the
   // next retention pass then claims the run again and removes nothing.
   files_retired_at: z.coerce.date().nullable().default(null),
+  // Absent from runs a binary before #8741 wrote.
+  owner_seen_at: z.coerce.date().nullable().default(null),
 });
 const lineSchema = z.object({
   seq: z.number().int().positive(),
@@ -404,12 +407,9 @@ async function freshSnapshot(root: string, id: string): Promise<WorkflowRun | un
     throw new Error('File store snapshot is ahead of the committed log');
   return undefined;
 }
-async function listWith(
-  root: string,
-  read: (id: string) => Promise<WorkflowRun | null>
-): Promise<WorkflowRun[]> {
+async function listWith<T>(root: string, read: (id: string) => Promise<T | null>): Promise<T[]> {
   const dirs = await readdir(join(root, 'runs'), { withFileTypes: true });
-  const result: WorkflowRun[] = [];
+  const result: T[] = [];
   // Bound open handles for large installations, including Windows.
   for (let i = 0; i < dirs.length; i += 64) {
     const rows = await Promise.all(
@@ -438,6 +438,19 @@ export async function readRun(root: string, id: string): Promise<WorkflowRun | n
 export async function listRuns(root: string): Promise<WorkflowRun[]> {
   await recoverBeforeRead(root);
   return listWith(root, id => readRun(root, id));
+}
+/** Every run, one whose own files do not read reported in its place instead of failing the list. */
+export async function listRunReads(root: string): Promise<AttentionRead<WorkflowRun>[]> {
+  await recoverBeforeRead(root);
+  return listWith<AttentionRead<WorkflowRun>>(root, async id => {
+    try {
+      return await readRun(root, id);
+    } catch (error) {
+      // A parser's message can quote the run's stored contents, so only its kind is logged.
+      log.error({ runId: id, error: (error as Error).name }, 'file_store.run_unreadable');
+      return { type: 'degraded', reason: 'run_unreadable', runId: id };
+    }
+  });
 }
 export async function commit<T>(
   root: string,

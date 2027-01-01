@@ -4,7 +4,10 @@
  * reads it, so both go through these functions.
  *
  *   installed/<owner>/<repo>[/<path>]/receipt.json   one per plugin
- *   packs/<owner>/<repo>[/<path>]/<commit>/          a workflow pack's tree
+ *   packs/<owner>/<repo>[/<path>]/<revision>/        a workflow pack's tree
+ *
+ * A pack installed from a folder has the id `<owner>/<name>`, from its manifest. The
+ * revision is `packRevision`: a commit, or the digest of a folder's files.
  *
  * Pack trees sit outside `installed/` on purpose: a pack may contain a file
  * named `receipt.json`, and the receipt walk must never read one as a receipt.
@@ -44,14 +47,17 @@ export function receiptPath(pluginsDir: string, id: string): string {
   return join(installedPluginsPath(pluginsDir), ...id.split('/'), RECEIPT_FILE);
 }
 
-/** The installed tree of a workflow pack at one commit. */
-export function packTreePath(pluginsDir: string, id: string, commit: string): string {
-  return join(pluginsDir, 'packs', ...id.split('/'), commit);
+/** The installed tree of a workflow pack at one revision (`packRevision` of its receipt). */
+export function packTreePath(pluginsDir: string, id: string, revision: string): string {
+  return join(pluginsDir, 'packs', ...id.split('/'), revision);
 }
 
 /** A receipt file that could not be read, parsed or validated. */
 export interface BrokenReceipt {
-  /** `owner/repo[/path]`, from the receipt's directory under `installed/`. */
+  /**
+   * `owner/repo[/path]`: the receipt's own id when `incompatibleProviderReceipt` is set, otherwise
+   * from its directory under `installed/`, as the disk lists it.
+   */
   id: string;
   file: string;
   /** Names the plugin or receipt file and why it cannot be used. */
@@ -125,7 +131,7 @@ export async function scanReceipts(pluginsDir: string): Promise<ReceiptScan> {
     const id = dirname(entry).split(sep).join('/');
     const result = await readReceipt(file, id, pluginsDir);
     if ('message' in result) {
-      broken.push({ id, file, ...result });
+      broken.push({ id: result.incompatibleProviderReceipt?.id ?? id, file, ...result });
     } else {
       receipts.push(result);
     }
@@ -155,12 +161,14 @@ async function readReceipt(
     return { message: `Invalid JSON in plugin receipt ${file}` };
   }
   const parsed = pluginReceiptSchema.safeParse(raw);
-  if (parsed.success) return locationProblem(parsed.data.id, id, file) ?? parsed.data;
+  if (parsed.success) {
+    return locationProblem(parsed.data.id, id, file, pluginsDir) ?? parsed.data;
+  }
   const provider = providerProtocolReceiptSchema.safeParse(raw);
   if (provider.success && provider.data.descriptor.protocol !== PROVIDER_PLUGIN_PROTOCOL) {
     return (
-      locationProblem(provider.data.id, id, file) ??
-      incompatibleProviderReceipt(provider.data, id, pluginsDir)
+      locationProblem(provider.data.id, id, file, pluginsDir) ??
+      incompatibleProviderReceipt(provider.data, pluginsDir)
     );
   }
   return { message: `Invalid plugin receipt ${file}: ${describeIssues(parsed.error)}` };
@@ -168,18 +176,19 @@ async function readReceipt(
 
 /**
  * Why a receipt is not where its id says it lives, or undefined when it is. Paths are built
- * from a receipt's id, so only a receipt whose id is a plugin id and names its own directory
- * is loaded.
+ * from a receipt's id, so only a receipt whose id is a plugin id and leads to its own file is
+ * loaded. `id` is its directory as the disk lists it.
  */
 function locationProblem(
   receiptId: string,
   id: string,
-  file: string
+  file: string,
+  pluginsDir: string
 ): Omit<BrokenReceipt, 'id' | 'file'> | undefined {
   if (!isPluginId(id)) {
     return { message: `Invalid plugin receipt location ${file}: expected owner/repo[/path]` };
   }
-  if (receiptId !== id) {
+  if (receiptId !== id && !isSameReceiptFile(receiptId, id, file, pluginsDir)) {
     return {
       invalidLocation: true,
       message: `Invalid plugin receipt location ${file}: receipt ID ${receiptId} does not match directory ID ${id}`,
@@ -188,12 +197,31 @@ function locationProblem(
   return undefined;
 }
 
+/**
+ * Whether `receiptId`, spelled in another case than the directory `id`, still leads to `file`.
+ * A disk that ignores case lists a directory as it was first spelled: `acme/b` installed after
+ * `Acme/a` is listed as `Acme/b`. So the disk decides, not the spelling; on a case-sensitive
+ * disk the two are different files. The ids are compared first because `receiptId` is unchecked
+ * and `id` is a plugin id.
+ */
+function isSameReceiptFile(
+  receiptId: string,
+  id: string,
+  file: string,
+  pluginsDir: string
+): boolean {
+  if (receiptId.toLowerCase() !== id.toLowerCase()) return false;
+  const own = statSync(receiptPath(pluginsDir, receiptId), { bigint: true, throwIfNoEntry: false });
+  if (!own) return false;
+  const listed = statSync(file, { bigint: true });
+  return own.dev === listed.dev && own.ino === listed.ino;
+}
+
 function incompatibleProviderReceipt(
   provider: z.infer<typeof providerProtocolReceiptSchema>,
-  id: string,
   pluginsDir: string
 ): Omit<BrokenReceipt, 'id' | 'file'> {
-  const descriptor = provider.descriptor;
+  const { id, descriptor } = provider;
   const maintained =
     isMaintainedProvider(descriptor.id) && isMaintainedProviderPlugin(id, descriptor.id);
   const command = maintained

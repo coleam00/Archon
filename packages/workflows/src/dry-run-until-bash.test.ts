@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { formatDryRunTrace } from './dry-run';
 import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
@@ -571,4 +572,94 @@ ${ending}`,
       if (onExhausted === 'complete') expect(result.trace.at(-1)?.output).toBe('last');
     }
   );
+
+  describe('a check that never passed', () => {
+    const exhaust = (
+      kind: 'loop' | 'loop_group',
+      until_bash: string,
+      options: { complete?: boolean; envVars?: Record<string, string> } = {}
+    ) => {
+      const control = {
+        max_iterations: 2,
+        until_bash,
+        ...(options.complete ? { on_exhausted: 'complete' as const } : {}),
+      };
+      return dryRunWorkflow({
+        cwd: temporaryDirectory(),
+        execCode: true,
+        config: {
+          assistant: undefined,
+          assistants: { claude: {}, codex: {} },
+          commands: {},
+          envVars: options.envVars ?? {},
+          protectedEnvKeys: Object.keys(options.envVars ?? {}),
+          protectedCredentialValues: Object.values(options.envVars ?? {}),
+        },
+        workflow: makeTestWorkflow({
+          name: 'unpassed-check',
+          nodes: [
+            kind === 'loop'
+              ? { id: 'work', loop: { prompt: 'review', ...control } }
+              : { id: 'work', loop_group: { ...control, nodes: [{ id: 'draft', prompt: 'd' }] } },
+          ],
+        }),
+        stubs: kind === 'loop' ? { work: 'continue' } : { draft: 'continue' },
+      });
+    };
+
+    test.each([
+      ['loop', false],
+      ['loop', true],
+      ['loop_group', false],
+      ['loop_group', true],
+    ] as const)(
+      'shows its exit code and output on a %s, on_exhausted complete: %s',
+      async (kind, complete) => {
+        const result = await exhaust(kind, 'echo "REFUSED: probe" >&2; no-such-command-xyz', {
+          complete,
+        });
+        expect(result.outcome).toBe(complete ? 'completed' : 'failed');
+        const entry = result.trace.at(-1);
+        expect(entry?.reason).toContain("max iterations (2) without a passing 'until_bash' check");
+        expect(entry?.reason).toEndWith('(until_bash last exited 127)');
+        expect(entry?.lastCheck?.exitCode).toBe(127);
+        for (const shown of [entry?.lastCheck?.diagnostic, formatDryRunTrace(result)]) {
+          expect(shown).toContain(`Node 'work' ${kind}.until_bash failed [exit 127]`);
+          expect(shown).toContain('REFUSED: probe');
+          expect(shown).toContain('no-such-command-xyz: command not found');
+        }
+      }
+    );
+
+    test('masks credentials and caps what it printed', async () => {
+      const secret = 'synthetic-check-credential';
+      const result = await exhaust(
+        'loop',
+        'printf "%09000d out=%s" 0 "$ACCOUNT"; printf "%09000d err=%s" 0 "$ACCOUNT" >&2; exit 3',
+        { envVars: { ACCOUNT: secret } }
+      );
+      const diagnostic = result.trace[0]?.lastCheck?.diagnostic ?? '';
+      expect(diagnostic).toContain('err=[REDACTED]');
+      expect(diagnostic).toContain('out=[REDACTED]');
+      expect(diagnostic.length).toBeLessThan(2500);
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(formatDryRunTrace(result)).not.toContain(secret);
+    });
+
+    test('reports the last round, also when the check printed nothing', async () => {
+      const result = await exhaust(
+        'loop',
+        'if test -f seen; then exit 5; fi; touch seen; echo first-round; exit 4'
+      );
+      expect(result.trace[0]?.lastCheck?.exitCode).toBe(5);
+      expect(result.trace[0]?.lastCheck?.diagnostic).toEndWith(': no diagnostic output');
+    });
+
+    test('stays out of the trace once a later round passes', async () => {
+      const result = await exhaust('loop', 'test -f seen || { touch seen; echo not-yet; exit 4; }');
+      expect(result.trace[0]?.reason).toBe('until_bash completed after 2 iteration(s)');
+      expect(result.trace[0]).not.toHaveProperty('lastCheck');
+      expect(formatDryRunTrace(result)).not.toContain('not-yet');
+    });
+  });
 });

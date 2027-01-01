@@ -36,20 +36,36 @@ function callLimit(limit: number): <T>(call: () => Promise<T>) => Promise<T> {
  * symlinks (a link counts as the link itself). A missing path is 0, and so is an entry
  * removed while it is walked. Paths in `skip`, measured elsewhere, count as 0. Each symlink
  * passed is added to `links`, for a caller that must say where they lead.
+ *
+ * A path that cannot be read throws, unless the caller passes `unread`: then each such path
+ * is added to it with its error, and everything readable is still counted. Removal must not
+ * pass it: a partial size and a partial list of links would let a tree go unchecked.
  */
 export async function pathBytes(
   path: string,
-  { skip, links }: { skip?: ReadonlySet<string>; links?: string[] } = {}
+  {
+    skip,
+    links,
+    unread,
+  }: { skip?: ReadonlySet<string>; links?: string[]; unread?: Map<string, unknown> } = {}
 ): Promise<number> {
   const limited = callLimit(FS_CALLS);
-  const measure = async (at: string): Promise<number> => {
+  const cannotRead = (at: string, error: unknown): void => {
+    if (!unread) throw error;
+    if (!unread.has(at)) unread.set(at, error);
+  };
+  const measure = async (at: string, folder?: string): Promise<number> => {
     if (skip?.has(at)) return 0;
     let info;
     try {
       info = await limited(() => lstat(at));
     } catch (error) {
       if (isMissingPathError(error)) return 0;
-      throw error;
+      // EACCES here means the folder holding the entry cannot be entered, so every entry in
+      // it fails alike: the folder is the path to name, once.
+      const denied = (error as NodeJS.ErrnoException).code === 'EACCES';
+      cannotRead(denied && folder !== undefined ? folder : at, error);
+      return 0;
     }
     if (info.isSymbolicLink()) links?.push(at);
     if (!info.isDirectory()) return info.size;
@@ -58,9 +74,10 @@ export async function pathBytes(
       entries = await limited(() => readdir(at));
     } catch (error) {
       if (isMissingPathError(error)) return 0;
-      throw error;
+      cannotRead(at, error);
+      return info.size;
     }
-    const sizes = await Promise.all(entries.map(entry => measure(join(at, entry))));
+    const sizes = await Promise.all(entries.map(entry => measure(join(at, entry), at)));
     return sizes.reduce((sum, size) => sum + size, info.size);
   };
   return measure(path);

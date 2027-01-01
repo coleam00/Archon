@@ -71,6 +71,9 @@ printf '{"outcome": "return"}'`
       branch,
       lane: 'continue',
     });
+    // A refused fire of this rule sends the operator to these fields for the run to adopt.
+    const shown = await fixture.cli(route.get, ['workflow', 'get', check?.id ?? '', '--json']);
+    expect(JSON.parse(shown.stdout).checkout).toMatchObject({ from: build?.id, copy: true });
 
     // Every run measures from where the build's branch was cut: the check on its own copy
     // shows the size of the build it took.

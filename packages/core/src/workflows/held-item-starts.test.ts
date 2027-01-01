@@ -5,6 +5,8 @@ import { heldStartReads } from './held-item-starts';
 describe('heldStartReads', () => {
   const start = (receiptId: string, cwd: string) => ({
     kind: 'trigger' as const,
+    startId: `start-${receiptId}`,
+    codebaseId: null,
     receiptId,
     bindingId: 'b',
     hostId: null,
@@ -12,14 +14,16 @@ describe('heldStartReads', () => {
     cwd,
     itemKey: `item-${receiptId}`,
     receivedAt: '2026-11-26T00:00:00.000Z',
-    holds: [],
+    reason: null,
   });
   const starts = [start('1', '/clear'), start('2', '/ambiguous'), start('3', '/clear')];
+  const listWaiting = async (itemKey?: string) =>
+    starts.filter(each => itemKey === undefined || each.itemKey === itemKey);
   const readsWith = (fail: (cwd: string) => Error) =>
     heldStartReads({
-      listHeldStarts: async () => starts,
-      projectKeyOf: async cwd => {
-        if (cwd === '/ambiguous') throw fail(cwd);
+      listWaiting,
+      projectKeys: () => async place => {
+        if (place.cwd === '/ambiguous') throw fail(place.cwd);
         return 'project';
       },
     });
@@ -39,23 +43,20 @@ describe('heldStartReads', () => {
     );
   });
 
-  test('one read resolves each checkout once, the listing included, and the next read again', async () => {
-    const resolved: string[] = [];
+  test('one read uses one resolver, and the next read a new one', async () => {
+    let made = 0;
     const { all } = heldStartReads({
-      // As the store's listing does, for the holds on each start.
-      listHeldStarts: async projectKeyOf => {
-        await Promise.all(starts.map(({ cwd }) => projectKeyOf(cwd)));
-        return starts;
-      },
-      projectKeyOf: async cwd => {
-        resolved.push(cwd);
-        return 'project';
+      listWaiting,
+      // A resolver remembers what it resolved, so one per read reads each checkout once.
+      projectKeys: () => {
+        made += 1;
+        return async () => 'project';
       },
     });
     expect(await all()).toHaveLength(starts.length);
-    expect(resolved).toEqual(['/clear', '/ambiguous']);
+    expect(made).toBe(1);
     await all();
-    expect(resolved).toHaveLength(4);
+    expect(made).toBe(2);
   });
 
   test("one item's read still fails on the ambiguity, and any other failure fails both", async () => {
@@ -67,6 +68,10 @@ describe('heldStartReads', () => {
     // Only the item's own starts are resolved, so another item's ambiguity does not fail it.
     expect((await readsWith(ambiguous).naming('item-1')).map(each => each.receiptId)).toEqual([
       '1',
+    ]);
+    // The item read shows the item's own start with why it has no project.
+    expect(await readsWith(ambiguous).all('item-2')).toMatchObject([
+      { receiptId: '2', projectKey: null },
     ]);
   });
 });

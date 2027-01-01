@@ -46,10 +46,13 @@ export function describeStartNotPreparedConformance(getHarness: () => WorkflowSt
           },
         ],
       });
+      const receipt = await store.getStartReceipt(start.receiptId);
+      const startId = receipt?.bindings[0]?.startId ?? null;
       return {
         start,
         owner,
         listed: (reason: string) => ({
+          startId,
           ...start,
           hostId: 'host',
           workflow: 'conformance',

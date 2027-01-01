@@ -9,7 +9,11 @@ import {
   type MetricsStore,
 } from '@archon/workflows/metrics';
 import type { WorkflowConfig } from '@archon/workflows/deps';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
 import {
   apiError,
   getLog,
@@ -115,7 +119,7 @@ export function registerMetricViewsRoute(
       // Without a project there is no config to read; bundled packs load, as in workflow discovery.
       const roots =
         project === null
-          ? liveSourceRoots(null)
+          ? liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG)
           : liveSourceRoots(project, workflowSourceConfigFrom(await deps.loadConfig(project)));
       return c.json(await discoverMetricViews(roots));
     } catch (error) {

@@ -28,9 +28,11 @@ import {
   type CliForgeItemRecord,
   type CliForgeResponse,
 } from '@archon/forge';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
+import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
+import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
-import { readDataFile } from '../utils/data-file';
+import { readDataFile, UsageError } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 import type { CliCommandHost } from '../utils/command-host';
@@ -172,7 +174,8 @@ function interruptibleLimitWait(
 
 interface ForgeCommandOptions {
   data?: string;
-  dataFile?: string;
+  /** `--data-file`, and the directory a relative path is read from. */
+  dataFile?: { path: string; cwd: string };
   configPath?: string;
   trustedEnv?: NodeJS.ProcessEnv;
 }
@@ -258,11 +261,16 @@ export async function forgeCommand(
   return response.ok ? 0 : 1;
 }
 
+/** A mistyped or missing word after `archon forge`; its message names the word. */
+class UnknownForgeSubcommandError extends Error {}
+
 async function readForgeInput(
   subcommand: string | undefined,
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
+  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+    throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {
     throw new Error('Supply the request through --data or --data-file, not both');
@@ -270,7 +278,9 @@ async function readForgeInput(
   // Authored content — a pull-request body, a review comment — reaches the
   // operation through a file so it never appears in this process's argv.
   const source =
-    options.dataFile !== undefined ? await readDataFile(options.dataFile) : options.data;
+    options.dataFile !== undefined
+      ? await readDataFile(options.dataFile.path, options.dataFile.cwd)
+      : options.data;
   const supplied: unknown = source !== undefined ? JSON.parse(source) : {};
   if (typeof supplied !== 'object' || supplied === null || Array.isArray(supplied)) {
     throw new Error('--data must be a JSON object');
@@ -563,6 +573,8 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
+  if (error instanceof UnknownForgeSubcommandError || error instanceof UsageError)
+    return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
   if (
     error instanceof ForgeConfigError ||

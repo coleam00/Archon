@@ -27,6 +27,8 @@ const project = (id: string, itemPacks: string[]): Project => ({
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks,
+  duplicateOf: null,
+  problem: null,
 });
 
 let unmount: (() => Promise<void>) | undefined;
@@ -155,6 +157,21 @@ describe('How it works', () => {
     // The whole workflow follows it, derived from the graph and naming no project.
     expect(opened.querySelector('div[data-flow]')).not.toBeNull();
     namesNoProject(opened);
+  });
+
+  test("a table in the pack's document is a table, its cells' markdown kept", async () => {
+    const text = '| Outcome | Means |\n| --- | --- |\n| `return` | The **builder** goes again |';
+    const opened = await mount(page, {
+      ...testGraph,
+      document: { path: 'how-it-works.md', problems: [], text },
+    });
+    const table = opened.querySelector('[data-document] table');
+    expect([...(table?.querySelectorAll('th') ?? [])].map(cell => cell.textContent)).toEqual([
+      'Outcome',
+      'Means',
+    ]);
+    expect(table?.querySelector('td code')?.textContent).toBe('return');
+    expect(table?.querySelector('td strong')?.textContent).toBe('builder');
   });
 
   test('a pack with no document shows no How it works section, only its workflow', async () => {

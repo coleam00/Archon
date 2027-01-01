@@ -8,12 +8,16 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
+  cancellationApplies,
   cancellationMetadata,
-  FAN_OUT_CANCEL_REASONS,
+  isRecoverableFanOutCancel,
+  runEndUsageWrite,
   runStopRequestWrite,
+  sitsAtConsumableWait,
   waitCompletionEvents,
   WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
+  WorkflowRunStateError,
 } from '../store';
 import { mergeRunMetadata } from '../file-store/merge-run-metadata';
 import { resumeRun } from '../file-store/run-resume';
@@ -132,7 +136,7 @@ export class InMemoryStore {
     baseline
   ) => {
     const row = this.runs.get(id);
-    if (!row) return Promise.reject(new Error(`run ${id} not found`));
+    if (!row) return Promise.reject(new WorkflowRunStateError(id, `run ${id} not found`));
     row.checkout_baseline ??= baseline;
     return Promise.resolve(row.checkout_baseline);
   };
@@ -175,16 +179,15 @@ export class InMemoryStore {
   // Both ways back to running apply the real stores' resume transition to the map's row.
   resumeWorkflowRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
-    if (!r) throw new Error(`no run ${id}`);
+    if (!r) throw new WorkflowRunStateError(id, `no run ${id}`);
     if (!isResumableRunStatus(r.status)) throw new WorkflowNotResumableError(id, r.status);
     return resumeRun(r, event => this.events.push(event));
   };
 
   recoverCancelledFanOutRun = async (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
-    const reason = r?.metadata[CANCELLED_REASON_METADATA_KEY];
-    if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
-      throw new Error(`run ${id} is not recoverable`);
+    if (!r || !isRecoverableFanOutCancel(r)) {
+      throw new WorkflowRunStateError(id, `run ${id} is not recoverable`);
     }
     return resumeRun(r, event => this.events.push(event));
   };
@@ -224,6 +227,7 @@ export class InMemoryStore {
   };
 
   updateWorkflowActivity = (): Promise<void> => Promise.resolve();
+  recordOwnerSeen = (): Promise<void> => Promise.resolve();
 
   getWorkflowRunStatus = (id: string): Promise<WorkflowRun['status'] | null> =>
     Promise.resolve(this.runs.get(id)?.status ?? null);
@@ -236,7 +240,8 @@ export class InMemoryStore {
   ) => {
     const r = this.runs.get(id);
     // A run ended underneath its executor rejects the write instead of flipping to completed.
-    if (r?.status !== 'running') throw new Error(`run ${id} not found or not in running state`);
+    if (r?.status !== 'running')
+      throw new WorkflowRunStateError(id, `run ${id} not found or not in running state`);
     r.status = 'completed';
     r.completed_at = new Date();
     r.metadata = mergeRunMetadata(r.metadata, metadata);
@@ -250,8 +255,12 @@ export class InMemoryStore {
   // without items refuses start receipts. Async so a refusal the decision throws rejects.
   failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
     if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
-    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
-    if (!failed) return { failed: false };
+    const current = this.runs.get(id);
+    const failed = prepareWorkflowRunFailure(id, current, error, options);
+    if (!current || !failed) return { failed: false };
+    const spent = runEndUsageWrite(current, options?.usage, 'failed');
+    failed.metadata = mergeRunMetadata(failed.metadata, spent?.metadata);
+    this.events.push(...(spent?.rows ?? []));
     this.runs.set(id, { ...failed, completed_at: new Date() });
     return { failed: true };
   };
@@ -278,15 +287,7 @@ export class InMemoryStore {
     completion
   ) => {
     const r = this.runs.get(id);
-    const wait = r?.metadata.wait as WorkflowWaitContext | undefined;
-    const cursorMatches =
-      wait?.kind === 'attention' && waitContext.kind === 'attention'
-        ? wait.waitingSince === waitContext.waitingSince
-        : wait !== undefined &&
-          'resumeAt' in wait &&
-          'resumeAt' in waitContext &&
-          wait.resumeAt === waitContext.resumeAt;
-    if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
+    if (r && sitsAtConsumableWait(r, waitContext)) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;
       // Mirror the real store: both rows land in the same transaction as the cursor
@@ -311,16 +312,13 @@ export class InMemoryStore {
   // Both cancels write their terminal event in the same step, as the SQL transitions do.
   cancelWorkflowRun: IWorkflowStore['cancelWorkflowRun'] = (id, event, options) => {
     const r = this.runs.get(id);
-    if (
-      r &&
-      r.status !== 'completed' &&
-      r.status !== 'cancelled' &&
-      (!options?.pendingOnly || r.status === 'pending')
-    ) {
+    if (r && cancellationApplies(r, options)) {
       const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
-      r.metadata = { ...r.metadata, ...recorded };
+      const spent = runEndUsageWrite(r, options?.usage);
+      r.metadata = mergeRunMetadata(r.metadata, { ...spent?.metadata, ...recorded });
       r.status = 'cancelled';
       r.completed_at = new Date();
+      this.events.push(...(spent?.rows ?? []));
       const nodeEvent = recorded ? options?.nodeEvent : undefined;
       if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
@@ -330,12 +328,17 @@ export class InMemoryStore {
     return Promise.resolve({ cancelled: false });
   };
 
-  cancelFanOutRun: IWorkflowStore['cancelFanOutRun'] = (id, reason) => {
+  cancelFanOutRun: IWorkflowStore['cancelFanOutRun'] = (id, reason, options) => {
     const r = this.runs.get(id);
     if (r && r.status !== 'completed' && r.status !== 'cancelled') {
+      const spent = runEndUsageWrite(r, options?.usage);
       r.status = 'cancelled';
       r.completed_at = new Date();
-      r.metadata = { ...r.metadata, [CANCELLED_REASON_METADATA_KEY]: reason };
+      r.metadata = mergeRunMetadata(r.metadata, {
+        ...spent?.metadata,
+        [CANCELLED_REASON_METADATA_KEY]: reason,
+      });
+      this.events.push(...(spent?.rows ?? []));
       this.events.push({
         workflow_run_id: id,
         event_type: 'workflow_cancelled',

@@ -1,0 +1,175 @@
+/**
+ * What a start that waits is kept by, read now (`readWaitingStart`), and the one JSON document of
+ * such a start (`waitingStartDocument`), for `runGet` and `archon workflow wait --json`: it has the
+ * id its run will have and no run yet.
+ */
+import { readSlot } from '@archon/workflows/capacity-wait';
+import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
+import { listedProjectSchema, type ListedProject } from '@archon/workflows/run-fields';
+import { holdSchema, type Hold } from '@archon/workflows/schemas/hold';
+import {
+  resourceSlotInspectionSchema,
+  type ResourceSlotInspection,
+} from '@archon/workflows/schemas/resource-slot';
+import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
+import type { StartInWait, UnpreparedStart } from './start-state';
+
+/** The store reads that find a queued start and what it waits for. */
+export type QueuedStartRead =
+  | 'getResourceStartRequest'
+  | 'listResourceSlots'
+  | 'listHeldStarts'
+  | 'listHolds'
+  | 'listUsageLimitedStarts';
+
+const startUsageLimitSchema = z.object({
+  provider: z.string(),
+  /** When the limit resets. The first drain after that decides the start again. */
+  resetAt: z.string(),
+  /** The paused run that waits for the same limit. */
+  runId: z.string(),
+});
+export type StartUsageLimit = z.infer<typeof startUsageLimitSchema>;
+
+/** The provider's usage limit that holds a queued start in its next drain, or null. */
+export async function readStartUsageLimit(
+  store: Pick<IWorkflowStore, 'listUsageLimitedStarts'>,
+  requestId: string
+): Promise<StartUsageLimit | null> {
+  const held = (await store.listUsageLimitedStarts()).find(start => start.requestId === requestId);
+  if (held === undefined) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
+}
+
+export interface QueuedStart {
+  request: ResourceStartRequestInspection;
+  /** Null when the store lists no such slot, as for the engine's own `start:` slots. */
+  slot: ResourceSlotInspection | null;
+  /** The holds that keep it out of every drain while they stand; empty when none does. */
+  holds: readonly Hold[];
+  /**
+   * The run holds on a full slot's holders and on the run it queued behind: each keeps what
+   * that run occupied, its slots and checkout, after the run ended.
+   */
+  runHolds: readonly Hold[];
+  usageLimit: StartUsageLimit | null;
+}
+
+/** The queued start `request` with what keeps it, as admission sees it now. */
+export async function readQueuedStart(
+  store: Pick<IWorkflowStore, Exclude<QueuedStartRead, 'getResourceStartRequest'>>,
+  request: ResourceStartRequestInspection
+): Promise<QueuedStart> {
+  const { slot, runHolds } = await readSlot(store, request.resource, request.blocker?.id);
+  const held = (await store.listHeldStarts()).find(
+    start => start.kind === 'queued' && start.requestId === request.id
+  );
+  const usageLimit = await readStartUsageLimit(store, request.id);
+  return { request, slot, holds: held?.holds ?? [], runHolds, usageLimit };
+}
+
+const startFields = {
+  kind: z.literal('start'),
+  /** The id its run will have. */
+  id: z.string(),
+  /** Null when its record does not read. */
+  workflow: z.string().nullable(),
+  /** Its project; null for a start in no registered one. */
+  project: listedProjectSchema.nullable(),
+  /** The host whose drain starts it. */
+  hostId: z.string().nullable(),
+};
+
+export const waitingStartSchema = z
+  .discriminatedUnion('status', [
+    z.object({
+      ...startFields,
+      status: z.literal('queued'),
+      resource: z.string(),
+      /** The resource as it stands now; null when it has no slot, as a start of its own has. */
+      slot: resourceSlotInspectionSchema.nullable(),
+      /** What it queued behind when it queued, with the status of that run now. */
+      blocker: z
+        .object({
+          kind: z.enum(['run', 'request']),
+          id: z.string(),
+          runStatus: workflowRunStatusSchema.nullable(),
+        })
+        .nullable(),
+      /** The holds that keep the start itself. */
+      holds: z.array(holdSchema),
+      /** The holds on the runs it waits for: each keeps what its run occupied. */
+      runHolds: z.array(holdSchema),
+      /** The provider's usage limit that holds it; null when none does. */
+      usageLimit: startUsageLimitSchema.nullable(),
+    }),
+    z.object({
+      ...startFields,
+      status: z.literal('pending'),
+      receiptId: z.string(),
+      bindingId: z.string(),
+      /** Whether a process prepares it now. */
+      preparing: z.boolean(),
+      /** The fault that stopped its last preparation. */
+      problem: z.string().nullable(),
+    }),
+  ])
+  .meta({ id: 'WaitingStart' });
+export type WaitingStartDocument = z.infer<typeof waitingStartSchema>;
+
+/** A start that waits, with what was read of a queued one. */
+export type WaitingStartRead<Id extends string | null = string | null> =
+  ({ kind: 'queued' } & QueuedStart) | ({ kind: 'pending' } & UnpreparedStart<Id>);
+
+/** The start `start` with what keeps it now. */
+export async function readWaitingStart<Id extends string | null>(
+  store: Parameters<typeof readQueuedStart>[0],
+  start: StartInWait<Id>
+): Promise<WaitingStartRead<Id>> {
+  return start.kind === 'pending'
+    ? start
+    : { kind: 'queued', ...(await readQueuedStart(store, start.request)) };
+}
+
+type DocumentOf<Status> = Extract<WaitingStartDocument, { status: Status }>;
+
+/** `id` is null only for a start an older binary recorded without one, which no id reads. */
+export function waitingStartDocument<Id extends string | null>(
+  start: WaitingStartRead<Id>,
+  project: ListedProject | null
+): DocumentOf<'queued'> | (Omit<DocumentOf<'pending'>, 'id'> & { id: Id }) {
+  if (start.kind === 'pending') {
+    const { receiptId, bindingId, preparing, problem } = start.start;
+    return {
+      kind: 'start',
+      id: start.startId,
+      status: 'pending',
+      workflow: start.workflow,
+      project,
+      hostId: start.hostId,
+      receiptId,
+      bindingId,
+      preparing,
+      problem,
+    };
+  }
+  const { request, slot, holds, runHolds, usageLimit } = start;
+  const { blocker } = request;
+  return {
+    kind: 'start',
+    id: request.id,
+    status: 'queued',
+    workflow: request.launch.run.workflow_name,
+    project,
+    hostId: request.hostId,
+    resource: request.resource,
+    slot,
+    blocker: blocker && { ...blocker, runStatus: request.blockerRunStatus },
+    holds: [...holds],
+    runHolds: [...runHolds],
+    usageLimit,
+  };
+}

@@ -6,7 +6,8 @@
  * drains it into a detached executor, and the command follows the run to its end and exits with
  * its result, which for a run its own `cancel:` node ended is success. `--no-follow` returns the run's id at once, Ctrl-C stops following without
  * touching the run, and `--no-queue` refuses a start its slot would queue. `workflow try` starts
- * from a local checkout through the same operation, and `workflow dry-run` writes no run.
+ * from a local checkout through the same operation, and `workflow dry-run` writes no run. A node
+ * whose command follows a start that waits for the node's own run gets a refusal, exit 2.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -43,6 +44,10 @@ function scratch(): Scratch {
   const workflows = join(repo, '.archon', 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'ok.yaml'), workflow('ok', 'echo follow-$ARGUMENTS'));
+  writeFileSync(
+    join(workflows, 'ignored.yaml'),
+    `${workflow('ignored', 'echo hello')}    env: { R: dropped }\n`
+  );
   writeFileSync(join(workflows, 'fails.yaml'), workflow('fails', 'exit 3'));
   writeFileSync(
     join(workflows, 'halts.yaml'),
@@ -142,6 +147,91 @@ test('follows a run to its end and exits with its result', async () => {
   ).toEqual(['cancelled', 'completed', 'failed']);
 }, 90_000);
 
+/**
+ * A run of `outer` in the project's checkout, whose node starts `inner` there with `flags`. Each
+ * needs the checkout to itself, or with `runLimit` only a place in that run limit.
+ */
+async function startedFromNode(flags: string, runLimit?: number) {
+  const s = scratch();
+  const workflows = join(s.repo, '.archon', 'workflows');
+  const marker = join(s.repo, '..', 'inner-ran');
+  const inner = `workflow run --workflow inner --project follow --no-worktree ${flags}`;
+  const shared = runLimit === undefined ? '' : 'mutates_checkout: false\n';
+  if (runLimit !== undefined) {
+    mkdirSync(s.home, { recursive: true });
+    writeFileSync(join(s.home, 'config.yaml'), `concurrency:\n  runs: ${String(runLimit)}\n`);
+  }
+  // No `timeout`: nothing but the refusal ends a start that waits for its caller.
+  const node = (name: string, bash: string) =>
+    `name: ${name}\ndescription: ${name}\n${shared}nodes:\n  - id: call\n    bash: |\n      ${bash}\n`;
+  writeFileSync(join(workflows, 'inner.yaml'), node('inner', `touch '${marker}'`));
+  writeFileSync(
+    join(workflows, 'outer.yaml'),
+    node(
+      'outer',
+      `'${process.execPath}' '${CLI_PATH}' ${inner} || { code=$?; echo "inner exited $code"; exit $code; }`
+    )
+  );
+  const outer = await cli(await registered(s), start('outer'));
+  const runs = () =>
+    readArchonDb(s.home, database =>
+      database
+        .query<{ id: string; name: string; status: string }, []>(
+          'SELECT id, workflow_name AS name, status FROM remote_agent_workflow_runs'
+        )
+        .all()
+    );
+  const outerId = runs().find(run => run.name === 'outer')?.id;
+  if (outerId === undefined) throw new Error('outer never ran');
+  return { s, outer, outerId, runs, marker };
+}
+
+test.each([
+  ['the checkout', undefined, 'the checkout it needs'],
+  ['the only place in the run limit', 1, 'the only place in the run limit (`concurrency.runs`)'],
+])(
+  'a node that follows a start waiting for %s its own run holds gets a refusal, and the start never runs',
+  async (_what, runLimit, held) => {
+    const { s, outer, outerId, runs, marker } = await startedFromNode('', runLimit);
+    expect(outer.exitCode).toBe(1);
+    const transcript = await cli(s, ['workflow', 'logs', outerId]);
+    expect(transcript.stdout).toContain('inner exited 2');
+    expect(transcript.stdout).toContain('The start would wait for itself');
+    expect(transcript.stdout).toContain(`from inside run ${outerId}, which holds ${held}`);
+    // Nothing is left for a later drain to start.
+    const hostId = readArchonDb(s.home, database =>
+      database
+        .query<{ host_id: string }, []>(
+          "SELECT host_id FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"
+        )
+        .get()
+    )?.host_id;
+    expect(hostId).toBeString();
+    expect((await cli(s, ['trigger', 'drain', '--host', String(hostId)])).exitCode).toBe(0);
+    expect(runs()).toEqual([{ id: outerId, name: 'outer', status: 'failed' }]);
+    expect(existsSync(marker)).toBe(false);
+  },
+  90_000
+);
+
+test('a node that starts with --no-follow ends at once, and the start runs after its run ended', async () => {
+  const { s, outer, runs, marker } = await startedFromNode('--no-follow');
+  expect(outer.exitCode).toBe(0);
+  for (let waited = 0; !existsSync(marker) && waited < 30_000; waited += 100) await Bun.sleep(100);
+  const innerId = runs().find(run => run.name === 'inner')?.id;
+  if (innerId === undefined) throw new Error('inner never ran');
+  await runStatus(s, innerId, status => status === 'completed');
+  const ended = readArchonDb(s.home, database =>
+    database
+      .query<{ inOrder: number }, []>(
+        `SELECT i.started_at >= o.completed_at AS inOrder FROM remote_agent_workflow_runs i, remote_agent_workflow_runs o
+          WHERE i.workflow_name = 'inner' AND o.workflow_name = 'outer'`
+      )
+      .get()
+  );
+  expect(ended?.inOrder).toBe(1);
+}, 90_000);
+
 test('--no-follow returns the run id once the start is admitted', async () => {
   const s = await registered(scratch());
   const started = await cli(s, start('slow', '--no-follow', '--json'));
@@ -151,6 +241,25 @@ test('--no-follow returns the run id once the start is admitted', async () => {
   // Returned while the run is still on its way: it has not completed yet.
   expect(runRows(s).find(row => row.id === result.runId)?.status).not.toBe('completed');
   await runStatus(s, result.runId, status => status === 'completed');
+}, 90_000);
+
+test('names an ignored key on stderr however it starts, and the run keeps it', async () => {
+  const s = await registered(scratch());
+  const named = "Node 'step': unknown key 'env' will be ignored.";
+  for (const flags of [[], ['--no-follow'], ['--json']]) {
+    const started = await cli(s, start('ignored', ...flags));
+    expect(started.exitCode).toBe(0);
+    expect(started.stderr).toContain(named);
+    if (!flags.includes('--json')) continue;
+    const { runId } = JSON.parse(started.stdout) as { runId: string };
+    await runStatus(s, runId, status => status === 'completed');
+    const shown = await cli(s, ['workflow', 'get', runId, '--verbose']);
+    expect(shown.stdout).toMatch(/Ignored keys \(1\):\n.*unknown key 'env'/);
+    const read = await cli(s, ['workflow', 'get', runId, '--json']);
+    expect(JSON.parse(read.stdout)).toMatchObject({
+      ignoredKeys: [expect.stringContaining(named)],
+    });
+  }
 }, 90_000);
 
 test('Ctrl-C stops following and leaves the run running', async () => {
@@ -183,7 +292,7 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
       )
       .get();
     expect(queued?.n).toBe(0);
-    // The withdrawn start's captured source goes with it, as `trigger withdraw` releases it.
+    // The withdrawn start's captured source goes with it, as `start withdraw` releases it.
     const withdrawn = database
       .query<{ launch: string }, []>(
         "SELECT launch FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"

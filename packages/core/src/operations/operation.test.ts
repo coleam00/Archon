@@ -425,6 +425,8 @@ test('a refused choice names a key left out of every form of it, and states only
     [{ ref: '', set, unset }, /^ref: /],
     [{ ref: 'r', set: { 'bad key': 'x' }, unset }, /^set\.bad key: /],
     [{ ref: 'r', set, unset, typo: 1 }, /^input: Unrecognized key: "typo"$/],
+    // Both forms take this one; what refuses it is the rule on the whole input.
+    [{ ref: 'r', set, unset: ['class'] }, /^input: Label 'class' is both set and unset$/],
   ] as const) {
     const message = refused(labelAttentionItemInputSchema, raw);
     expect(message).toMatch(named);

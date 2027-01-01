@@ -9,7 +9,6 @@ import { isAbsolute } from 'path';
 
 import { readLocalWork } from '@archon/git';
 import type { LocalWork, RepoPath } from '@archon/git';
-import { isInsideArchonWorkspaces } from '@archon/paths';
 import type { CopyProblem } from '../../worktree-copy';
 import type { LinkProblem } from '../../worktree-link';
 import { getLog } from './shared';
@@ -40,7 +39,7 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
   const notCopied = `${entryName('copyFiles', problem, copyFiles)} was not copied into this run's worktree`;
   switch (problem.kind) {
     case 'outside_root':
-      return `${notCopied}: it must be a path that stays inside the repository.`;
+      return `${notCopied}: it must be a relative path that stays inside the repository.`;
     case 'copy_failed':
       return `${notCopied}: the copy failed${withCode(problem.code)}.`;
   }
@@ -51,7 +50,6 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
  * cut from the remote, so nobody else would see it. A failed read must not fail the start.
  */
 export async function localWorkWarnings(repoPath: RepoPath): Promise<string[]> {
-  if (!isInsideArchonWorkspaces(repoPath)) return [];
   try {
     const warning = localWorkWarning(await readLocalWork(repoPath));
     return warning === undefined ? [] : [warning];

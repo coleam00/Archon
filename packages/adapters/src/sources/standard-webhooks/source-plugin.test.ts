@@ -111,6 +111,9 @@ test('missing targets reject only their binding and whole-document pointers pres
           bindingId: 'missing',
           status: 'rejected',
           reason: "Input 'count': pointer /absent did not resolve",
+          fault: { kind: 'input', input: 'count', field: '/absent', problem: 'missing' },
+          // The binding as configured, so the refusal names its workflow and project.
+          intent: { bindingId: 'missing', launch: binding.launch },
         },
       ],
       bindings: [

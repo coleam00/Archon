@@ -77,8 +77,9 @@ async function readPriorRows(
   q: TransactionQuery,
   target: MetadataTarget
 ): Promise<ReadonlyArray<{ id: string; metadata: unknown }>> {
+  // Several rows are locked in id order, so two merges over the same rows cannot deadlock.
   const [where, lockParams] =
-    'id' in target ? ['id = $1', [target.id]] : [target.where, target.params];
+    'id' in target ? ['id = $1', [target.id]] : [`${target.where} ORDER BY id`, target.params];
   const { rows } = await q<{ id: string; metadata: unknown }>(
     `SELECT id, metadata FROM ${target.table} WHERE ${where}${getDialect().rowLock()}`,
     [...lockParams]

@@ -3,6 +3,7 @@ import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import type { MessagesStoredSseEvent } from './conversation-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -36,6 +37,16 @@ interface AssistantBuffer {
   segments: BufferedSegment[];
 }
 
+/**
+ * Messages about a run, which stand alone: a run a reply starts sends them while the reply is
+ * still being written, and its next text must not join them.
+ */
+const OWN_SEGMENT: ReadonlySet<MessageMetadata['category']> = new Set([
+  'workflow_status',
+  'workflow_dispatch_status',
+  'workflow_result',
+]);
+
 export class MessagePersistence {
   private assistantBuffer = new Map<string, AssistantBuffer>();
   /**
@@ -60,16 +71,13 @@ export class MessagePersistence {
     // Buffer assistant text for persistence (segment-based to preserve message structure)
     const buf = this.assistantBuffer.get(conversationId) ?? { segments: [] };
     const lastSeg = buf.segments[buf.segments.length - 1];
-    const isWorkflowStatus =
-      metadata?.category === 'workflow_status' || metadata?.category === 'workflow_dispatch_status';
-
     const segmentDirective = metadata?.segment ?? 'auto';
 
     // Start a new segment when:
     // 1. No segments yet
     // 2. Previous segment has tool calls (text after tool = new message in live view)
-    // 3. This is a workflow status message (🚀/✅ should be its own bubble)
-    // 4. Previous segment was a workflow status (next text should be separate)
+    // 3. This message stands alone (`OWN_SEGMENT`)
+    // 4. Previous segment stands alone (next text should be separate)
     // 5. The relayed node text changes owner (another node's text, or an engine notice
     //    after a relay): a segment keeps its first send's metadata, so merging them
     //    would mislabel the rest. Chat text is never marked, so chat is unaffected.
@@ -78,9 +86,8 @@ export class MessagePersistence {
       segmentDirective === 'new' ||
       (segmentDirective === 'auto' &&
         (lastSeg.toolCalls.length > 0 ||
-          isWorkflowStatus ||
-          lastSeg.metadata?.category === 'workflow_status' ||
-          lastSeg.metadata?.category === 'workflow_dispatch_status' ||
+          OWN_SEGMENT.has(metadata?.category) ||
+          OWN_SEGMENT.has(lastSeg.metadata?.category) ||
           metadata?.nodeText?.stepName !== lastSeg.metadata?.nodeText?.stepName));
 
     if (needsNewSegment) {
@@ -188,11 +195,15 @@ export class MessagePersistence {
    * Flush buffered assistant segments to the database as individual message rows.
    * Each segment maps to one ChatMessage in the frontend, preserving the same
    * structure as the live streaming view (text+tools interleaving).
+   *
+   * Reports the outcome on the conversation's stream: `messages_stored` when it stored
+   * something, which is what the console reads messages on, and `warning` when a save failed.
    */
   async flush(conversationId: string): Promise<void> {
     const ready = this.takeReadySegments(conversationId);
     if (ready.length === 0) return;
 
+    let stored = false;
     try {
       const dbId = await this.databaseId(conversationId);
       const { routeWriters } = await import('../../services/route-writers');
@@ -211,6 +222,7 @@ export class MessagePersistence {
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
         };
         await routeWriters.addMessage(dbId, 'assistant', seg.content, metadata);
+        stored = true;
       }
     } catch (e: unknown) {
       getLog().error({ conversationId, err: e }, 'message_persistence_failed');
@@ -221,6 +233,15 @@ export class MessagePersistence {
           message: 'Assistant response could not be saved to history',
           timestamp: Date.now(),
         })
+      );
+    }
+    if (stored) {
+      void this.emitEvent(
+        conversationId,
+        JSON.stringify({
+          type: 'messages_stored',
+          timestamp: Date.now(),
+        } satisfies MessagesStoredSseEvent)
       );
     }
   }
@@ -287,25 +308,6 @@ export class MessagePersistence {
     }
 
     return ready;
-  }
-
-  /**
-   * Remove the last segment from the persistence buffer.
-   * Called when emitRetract fires so retracted text doesn't get written to DB.
-   */
-  retractLastSegment(conversationId: string): void {
-    const buf = this.assistantBuffer.get(conversationId);
-    if (!buf || buf.segments.length === 0) return;
-    const lastSeg = buf.segments[buf.segments.length - 1];
-    if (lastSeg.toolCalls.length > 0) {
-      // Preserve tool call records — only clear the text content
-      lastSeg.content = '';
-    } else {
-      buf.segments.pop();
-      if (buf.segments.length === 0) {
-        this.assistantBuffer.delete(conversationId);
-      }
-    }
   }
 
   /**

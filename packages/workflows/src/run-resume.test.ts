@@ -1,8 +1,7 @@
 // @archon-test-isolated
 /**
  * Resume preparation is a caller-side primitive: callers look up the candidate
- * themselves (by run id, or listResumableRunsByParentConversation for chat) and
- * call hydrateResumableRun to turn it into the form executeWorkflow expects.
+ * themselves, by run id, and call hydrateResumableRun to turn it into the form executeWorkflow expects.
  */
 import { describe, expect, it, mock } from 'bun:test';
 
@@ -105,7 +104,6 @@ describe('hydrateResumableRun', () => {
       completedNodeOutputs: priorNodes,
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set<string>(),
       budget: { workUnits: 0, spendUsd: 0 },
       tokens: { input: 4, output: 1 },
       costUsd: 0.1,
@@ -132,7 +130,6 @@ describe('hydrateResumableRun', () => {
       completedNodeOutputs: new Map([['report', { output: 'saw' }]]),
       failedNodes,
       fanOutSnapshots: new Map(),
-      unresolvedNodeStarts: new Set<string>(),
       budget: { workUnits: 0, spendUsd: 0 },
       costUsd: 0,
     };
@@ -283,7 +280,6 @@ describe('hydrateResumableRun', () => {
       completedNodeOutputs: priorNodes,
       fanOutSnapshots: new Map(),
       failedNodes: new Map(),
-      unresolvedNodeStarts: new Set<string>(),
       budget: { workUnits: 0, spendUsd: 0 },
       tokens: { input: 40, output: 4 },
       costUsd: 0.75,
@@ -329,7 +325,6 @@ describe('hydrateResumableRun', () => {
         completedNodeOutputs: new Map(),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,
@@ -357,7 +352,6 @@ describe('hydrateResumableRun', () => {
         completedNodeOutputs: priorNodes,
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,
@@ -387,7 +381,6 @@ describe('hydrateResumableRun', () => {
         completedNodeOutputs: new Map([['n1', { output: 'v1' }]]),
         fanOutSnapshots: new Map(),
         failedNodes: new Map(),
-        unresolvedNodeStarts: new Set<string>(),
         budget: { workUnits: 0, spendUsd: 0 },
         tokens: { input: 0, output: 0 },
         costUsd: 0,

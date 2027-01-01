@@ -13,14 +13,17 @@ import './boot/load-env';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
-// same host command the CLI publishes for its own runs.
+// same host command the CLI publishes for its own runs. A release server takes both from `bin.ts`.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { recordLoadedEngine } from '@archon/paths/engine-fingerprint';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
-if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
+if (!BUNDLED_IS_BINARY) {
+  publishArchonCliCommand();
+  recordLoadedEngine();
+}
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
-import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
 import { checkAiAuth } from './boot/ai-auth-check';
 import { assertPublicUrlAtBoot } from './boot/public-url-check';
 
@@ -53,6 +56,7 @@ import {
   type ItemWaitObserver,
   type WebhookSourcePluginHost,
 } from '@archon/core/workflows/source-plugins';
+import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import { createEventSet } from '@archon/core/workflows/event-set';
 import {
   eventWatcherRecorder,
@@ -61,12 +65,11 @@ import {
 import { oldSourcesNotices, oldSourcesPath } from '@archon/core/workflows/old-event-sources';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { sourceBells } from '@archon/core/db/source-bells';
-import { setRemoteAliasSource } from '@archon/core/services/remote-aliases';
-import { pluginRemoteAliases } from '@archon/adapters/forge-host';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { hostPullRequestReads } from '@archon/adapters/pull-request-reader';
 import { readAwaitedPullRequests } from '@archon/core/workflows/awaited-pull-requests';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
+import { type RuleStarts, ruleStarts } from './services/rule-starts';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
@@ -76,6 +79,7 @@ import {
   serverDrainedHosts,
 } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -123,7 +127,7 @@ import {
 } from '@archon/paths/server-discovery';
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
-import { serverForgeOptions } from './services/forge-options';
+import { setServerForgeSources } from './services/forge-sources';
 import { serverOperatorDeps } from './services/operator-deps';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { onStopSignal } from './stop-signals';
@@ -132,7 +136,6 @@ import { startGitCredentialSource } from '@archon/core/github-auth/git-credentia
 import { getLog } from './server-log';
 
 export function handleUnhandledRejection(reason: unknown): void {
-  if (BUNDLED_IS_BINARY && claimPiExtensionProcessError(reason)) return;
   getLog().fatal({ reason }, 'unhandled_rejection.fatal');
   void exitAfterTelemetryFlush(1);
 }
@@ -141,7 +144,6 @@ export function handleUncaughtException(
   error: Error,
   origin?: NodeJS.UncaughtExceptionOrigin
 ): void {
-  if (BUNDLED_IS_BINARY && claimPiExtensionProcessError(error)) return;
   getLog().fatal({ err: error, origin }, 'uncaught_exception.fatal');
   void exitAfterTelemetryFlush(1);
 }
@@ -173,7 +175,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
   const knownChat = [...installedChat, ...configuredChat];
   setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
-  setRemoteAliasSource(pluginRemoteAliases(serverForgeOptions.plugins));
+  setServerForgeSources();
   // Cleanup needs the installed plugins' policies even when this server hosts no chat.
   const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
@@ -320,13 +322,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits();
       resourceStarts.readPullRequests();
+      resourceStarts.rules.tick();
+      void searchLeftoversIfDue(wakeHost.deps.store);
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
-  const { eventWatcher } = resourceStarts;
-  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher }));
+  const { eventWatcher, rules } = resourceStarts;
+  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher, rules }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
@@ -334,8 +338,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   tracker?.start();
 
   // Every unhandled rejection or exception exits: vendor error text (such as the Claude
-  // SDK's "Operation aborted") must not decide what gets suppressed. The one exception is
-  // a stack-attested Pi extension failure, which goes back to the Pi turn that loaded it.
+  // SDK's "Operation aborted") must not decide what gets suppressed.
   process.on('unhandledRejection', handleUnhandledRejection);
   process.on('uncaughtException', handleUncaughtException);
 
@@ -586,14 +589,16 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   observeWaits: () => void;
   /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
   readPullRequests: () => void;
+  /** Starts the clock and attention rules. */
+  rules: RuleStarts;
   eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
   const webhookSources = createWebhookSourceHost(
     createEventSet({ host: 'server', bundled: bundledSourcePlugins }),
     {
-      acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
-      isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
+      acceptReceipt: (input, keep) => workflowHost.deps.store.acceptStartReceipt(input, keep),
+      isKnownUser: knownUserIn(workflowHost.records.users),
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
       getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
@@ -652,6 +657,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
     drain: host.drain,
     observeWaits,
     readPullRequests,
+    rules: await ruleStarts(workflowHost, serverDrainedHosts(triggerHost), requestDrain),
     eventWatcher,
   };
 }
@@ -684,6 +690,7 @@ interface ServerServices {
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
   eventWatcher: EventWatcherRecorder;
+  rules: RuleStarts;
 }
 
 /** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
@@ -723,8 +730,10 @@ async function stopServices({
   chat,
   tracker,
   eventWatcher,
+  rules,
 }: ServerServices): Promise<void> {
   await eventWatcher.stop();
+  await rules.stop();
   try {
     await tracker?.stop();
   } catch (error) {
@@ -769,9 +778,8 @@ async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>)
     if (githubAppAuth) {
       getLog().info(
         'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
-          'repositories the GitHub App serves do not use its gh login. Merged-worktree cleanup, ' +
-          'event sources, the item tracker, and runs of projects with no repository on the ' +
-          'GitHub host can use it. Run `gh auth login` if you need one of these.'
+          'repositories the GitHub App serves do not use its gh login. Event sources, the item ' +
+          'tracker, and runs of projects with no repository on the GitHub host can use it. Run `gh auth login` if you need one of these.'
       );
       return;
     }

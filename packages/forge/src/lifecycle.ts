@@ -10,6 +10,7 @@
  * reconciling operator needs, never a promise that the mutation was prevented.
  */
 
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { z } from 'zod';
 import {
   contentDigestSchema as digest,
@@ -51,7 +52,8 @@ export const workItemViewRequestSchema = requestBase.extend({
  * The head form answers "does this branch already have a pull request", so by
  * default it resolves only the open one, never one closed earlier. `state: "any"`
  * asks instead for the newest pull request on that head in any state, which a
- * plugin must declare it supports with `PR_VIEW_ANY_STATE`.
+ * plugin must declare it supports with `PR_VIEW_ANY_STATE`. Without `headRepo` the branch may be
+ * in any repository, a fork included, which it must declare with `PR_VIEW_ANY_HEAD_REPO`.
  */
 export const prViewRequestSchema = requestBase.extend({
   op: z.literal('pr.view'),
@@ -60,19 +62,13 @@ export const prViewRequestSchema = requestBase.extend({
     z.object({
       kind: z.literal('head'),
       repo: repoRefSchema,
-      headRepo: repoRefSchema,
+      headRepo: repoRefSchema.optional(),
       head: text,
       base: text.optional(),
       state: z.enum(['open', 'any']).optional(),
     }),
   ]),
 });
-/**
- * The capability a plugin advertises when it answers a `pr.view` head selector
- * with `state: "any"`. An older plugin would ignore the field and answer for the
- * open pull request only, so the host refuses the request without it.
- */
-export const PR_VIEW_ANY_STATE = 'pr.view:any-state';
 export const prCreateRequestSchema = requestBase.extend({
   op: z.literal('pr.create'),
   repo: repoRefSchema,
@@ -235,7 +231,7 @@ export const workItemLabelAddedRequestSchema = requestBase.extend({
 export const workItemOpenedRequestSchema = requestBase.extend({
   op: z.literal('workitem.opened'),
   repo: repoRefSchema,
-  since: z.iso.datetime({ offset: true }),
+  since: isoTime({ offset: true }),
 });
 /** The most matches one `workitem.search` returns, and the count it returns when none is asked for. */
 export const WORKITEM_SEARCH_MAX_LIMIT = 100;
@@ -316,7 +312,7 @@ export const reviewItemSchema = z.object({
   author: sourceActorSchema.nullable(),
   commit: gitObjectIdSchema.nullable(),
   state: text.nullable(),
-  createdAt: z.iso.datetime({ offset: true }).nullable(),
+  createdAt: isoTime({ offset: true }).nullable(),
   url: z.url(),
   body: z.string(),
   submitKey: reviewKeySchema.optional(),
@@ -335,7 +331,7 @@ export const prThreadsRequestSchema = requestBase.extend({
 export const reviewThreadCommentSchema = z.object({
   id: text,
   author: sourceActorSchema.nullable(),
-  createdAt: z.iso.datetime({ offset: true }).optional(),
+  createdAt: isoTime({ offset: true }).optional(),
   commit: gitObjectIdSchema.nullable().optional(),
   body: z.string(),
   url: z.url(),
@@ -343,7 +339,7 @@ export const reviewThreadCommentSchema = z.object({
 /** A thread's `createdAt` and `commit` are those of the comment that opened it. */
 export const reviewThreadSchema = z.object({
   id: text,
-  createdAt: z.iso.datetime({ offset: true }).optional(),
+  createdAt: isoTime({ offset: true }).optional(),
   commit: gitObjectIdSchema.nullable().optional(),
   resolved: z.boolean(),
   outdated: z.boolean(),
@@ -531,7 +527,7 @@ export const mergeEvidenceSchema = z.object({
   conditions: mergeConditionsSchema,
   landed: landedSchema.optional(),
   // The earlier merge's time, on a refusal that observed it merged; `response-match` checks it.
-  merged_at: z.iso.datetime({ offset: true }).optional(),
+  merged_at: isoTime({ offset: true }).optional(),
 });
 
 export const lifecycleReadRequestSchemas = [
@@ -589,7 +585,7 @@ export const workItemViewSchema = subjectRecordSchema.extend({
   labels: labelNamesSchema.optional(),
   author: authorSchema,
 });
-const timestamp = z.iso.datetime({ offset: true });
+const timestamp = isoTime({ offset: true });
 /**
  * When a pull request was opened, merged and closed. A merged pull request's
  * `closed_at` is whatever the forge reports; a forge may leave it unset.
@@ -642,7 +638,7 @@ const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps, merge_com
  * it still answers.
  */
 const workItemListItemSchema = subjectRecordSchema.extend({
-  updatedAt: z.iso.datetime({ offset: true }).optional(),
+  updatedAt: isoTime({ offset: true }).optional(),
 });
 export const workItemListSchema = z.object({
   repo: repoRefSchema,
@@ -652,10 +648,10 @@ export const workItemListSchema = z.object({
 /** Each issue with when it was created and, when the plugin reports one, who opened it. */
 export const workItemOpenedSchema = z.object({
   repo: repoRefSchema,
-  since: z.iso.datetime({ offset: true }),
+  since: isoTime({ offset: true }),
   items: z.array(
     workItemRecordSchema.extend({
-      createdAt: z.iso.datetime({ offset: true }),
+      createdAt: isoTime({ offset: true }),
       author: sourceActorSchema.nullable().optional(),
     })
   ),
@@ -665,12 +661,12 @@ export const workItemLabelAddedSchema = z.object({
   subject: forgeSubjectRefSchema,
   name: text,
   added: z
-    .object({ id: text, at: z.iso.datetime({ offset: true }), actor: sourceActorSchema.nullable() })
+    .object({ id: text, at: isoTime({ offset: true }), actor: sourceActorSchema.nullable() })
     .nullable(),
 });
 export const workItemSearchItemSchema = subjectRecordSchema.extend({
   title: z.string(),
-  updatedAt: z.iso.datetime({ offset: true }),
+  updatedAt: isoTime({ offset: true }),
 });
 /** `truncated` says more items matched than `items` holds; a merged pull request is `closed`. */
 export const workItemSearchSchema = z.object({

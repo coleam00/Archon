@@ -50,7 +50,6 @@ These profiles exist in a clone. The downloaded compose file has only the app.
 | none | Only the app, with SQLite in its data volume |
 | `with-db` | PostgreSQL 17. Only used when `DATABASE_URL` is set too |
 | `cloud` | Caddy with HTTPS for `DOMAIN` |
-| `auth` | A login page, see below |
 
 Use the same profiles in every later `docker compose` command.
 
@@ -124,24 +123,7 @@ CADDY_BASIC_AUTH='basic_auth @protected {
 
 Keep the single quotes, so that the `$` signs in the hash survive.
 
-### Form login sidecar
-
-One shared password with a login page. Make a hash, then set it with every `$` written twice:
-
-```bash
-docker compose --profile auth run --rm auth-service \
-  node -e "require('bcryptjs').hash('YOUR_PASSWORD', 12).then(h => console.log(h))"
-```
-
-```ini
-AUTH_USERNAME=admin
-AUTH_PASSWORD_HASH=$$2b$$12$$REPLACE_WITH_YOUR_HASH
-COOKIE_SECRET=<openssl rand -hex 32>
-```
-
-In `Caddyfile`, uncomment the "Option A" block and comment out the "No auth" block. Start with `--profile auth` added.
-
-With both of these, everyone who knows the password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
+Everyone who knows this password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
 
 ## Work in the container
 
@@ -149,6 +131,7 @@ With both of these, everyone who knows the password is the operator. Webhooks, `
 docker compose exec -u appuser app bun run cli doctor
 docker compose exec -u appuser app bun run cli project add --url https://github.com/acme/widgets
 docker compose exec -u appuser -e HOME=/home/appuser app gh auth login    # in place of GH_TOKEN
+docker compose exec -u appuser -e HOME=/home/appuser app gh auth setup-git    # git uses that login
 docker compose logs -f app
 ```
 
@@ -207,6 +190,8 @@ docker compose --profile with-db --profile cloud up -d --build
 ```
 
 The database is upgraded at the start.
+
+**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin. If the container is stopped during the update, its next start puts the old plugin back and updates again. If a failed update cannot be undone, the start fails and names the files; the next start tries again.
 
 ## Images that runs build
 

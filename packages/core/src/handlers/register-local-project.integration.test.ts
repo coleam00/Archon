@@ -15,7 +15,6 @@ import { clearRemoteAliasSource, setRemoteAliasSource } from '../services/remote
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
 import { moveProjectRemedy } from '../utils/codebase-path';
-import { parseSlashCommand } from '../utils/command-args';
 
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
@@ -420,15 +419,10 @@ async function expectRemovedRowRefusal(
   );
   expect(error).toBeInstanceOf(ProjectRegistrationError);
   const message = (error as Error).message;
-  // The move names the checkout that repairs the row; the removal command, pasted as shown,
-  // parses to the project it removes.
+  // The move names the checkout that repairs the row; the removal command stands on
+  // its own line, so it pastes as shown.
   expect(message).toContain(moveProjectRemedy(name, primary));
-  const commands = message
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.startsWith('/'))
-    .map(parseSlashCommand);
-  expect(commands).toEqual([{ command: 'remove-project', args: [name] }]);
+  expect(message).toContain(`\n  archon project remove --project ${name}\n`);
   expect(message).toContain('restore a checkout of that project');
   expect(message).toContain('cannot be found');
   expect(message).toContain('mount it and retry');

@@ -39,6 +39,7 @@ import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
 import { createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
+import { abortRace } from '../shared/abort-race';
 import { settlesWithin } from '../shared/settles-within';
 import {
   AppServerConnection,
@@ -47,7 +48,6 @@ import {
   errorEvidence,
   withAppServer,
   type Spawner,
-  type ProcessGroupOwner,
 } from './app-server';
 import { failureClassOfStop, withModelAccessAdvice } from './turn-error';
 import { codexLaunch, codexLogin, type CodexLogin } from './login';
@@ -172,22 +172,6 @@ function appServerArgs(
   ];
 }
 
-/**
- * A promise that rejects with `signal`'s abort reason; `release` stops listening. Create it
- * only once an await will race it, so its rejection is always observed.
- */
-function abortRace(signal: AbortSignal): { aborted: Promise<never>; release: () => void } {
-  let onAbort: () => void = () => undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = (): void => {
-      const reason: unknown = signal.reason;
-      reject(reason instanceof Error ? reason : new Error(String(reason)));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  return { aborted, release: () => signal.removeEventListener('abort', onAbort) };
-}
-
 /** A turn's result as `sendQuery` reports it, with the thread id as Archon's session id. */
 function reportResult(
   result: ResultChunk,
@@ -276,8 +260,7 @@ export class CodexProvider implements IAgentProvider {
    */
   constructor(
     private readonly spawner?: Spawner,
-    private readonly shutdownGraceMs = SHUTDOWN_GRACE_MS,
-    private readonly processGroupOwner: ProcessGroupOwner = 'connection'
+    private readonly shutdownGraceMs = SHUTDOWN_GRACE_MS
   ) {}
 
   async checkCredential(
@@ -356,7 +339,6 @@ export class CodexProvider implements IAgentProvider {
         env,
         login,
         spawner: this.spawner,
-        processGroupOwner: this.processGroupOwner,
         shutdownGraceMs: this.shutdownGraceMs,
         signal,
         aborted,
@@ -499,7 +481,6 @@ export class CodexProvider implements IAgentProvider {
           {
             protectedEnvKeys: requestOptions?.protectedEnvKeys,
             runId,
-            processGroupOwner: this.processGroupOwner,
           }
         );
       run.connection = startAppServer(nodePlugins);
@@ -626,7 +607,6 @@ export class CodexProvider implements IAgentProvider {
       },
       'codex.app_server_abnormal_exit'
     );
-    if (end.kind === 'cleanup_failed') throw error;
     return false;
   }
 

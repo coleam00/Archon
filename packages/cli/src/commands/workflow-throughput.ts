@@ -1,6 +1,4 @@
-import type { CliReaders } from '../utils/command-host';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import {
   runThroughput,
   THROUGHPUT_EVENT_TYPES,
@@ -8,7 +6,6 @@ import {
   type RunThroughput,
   type ThroughputSummary,
 } from '@archon/workflows/throughput';
-import { NODE_SUMMARY_EVENT_TYPES, withRunDetail } from './workflow-node-summaries';
 
 export function formatThroughput(summary: ThroughputSummary): string {
   const rate = summary.effectiveTokensPerSecond;
@@ -28,73 +25,65 @@ const exclusionReasons = {
   loop: 'loop duration may include approval pauses',
 } as const;
 
-export function printRunThroughput(report: RunThroughput | undefined): void {
-  if (!report) return;
-  console.log('  Effective output throughput (recorded agent executions; not decode speed):');
-  console.log(`    Run: ${formatThroughput(report.summary)}`);
-  console.log('    Counts refer to recorded execution attempts.');
-  for (const node of report.nodes) {
-    console.log(
-      `    ${node.path} · loop ${JSON.stringify(node.invocation?.loopPath ?? [])} · invocation ${node.invocation?.id ?? 'not recorded'} · attempt ${node.attempt?.id ?? 'not recorded'} · ${node.provider ?? 'not recorded'}/${node.requestedModel ?? 'not recorded'}: ${node.exclusion !== null ? `unavailable (${exclusionReasons[node.exclusion]})` : `${node.effectiveTokensPerSecond.toFixed(2)} tok/s`}`
-    );
-  }
+export function runThroughputLines(report: RunThroughput | undefined): string[] {
+  if (!report) return [];
+  return [
+    '  Effective output throughput (recorded agent executions; not decode speed):',
+    `    Run: ${formatThroughput(report.summary)}`,
+    '    Counts refer to recorded execution attempts.',
+    ...report.nodes.map(
+      node =>
+        `    ${node.path} · loop ${JSON.stringify(node.invocation?.loopPath ?? [])} · invocation ${node.invocation?.id ?? 'not recorded'} · attempt ${node.attempt?.id ?? 'not recorded'} · ${node.provider ?? 'not recorded'}/${node.requestedModel ?? 'not recorded'}: ${node.exclusion !== null ? `unavailable (${exclusionReasons[node.exclusion]})` : `${node.effectiveTokensPerSecond.toFixed(2)} tok/s`}`
+    ),
+  ];
 }
 
-export function printModelThroughput(
-  report: ReturnType<typeof throughputAcrossRuns> | undefined
-): void {
-  if (!report) return;
-  console.log(
-    `Effective output throughput across listed runs (${report.runCount} runs; recorded agent executions; not decode speed):`
-  );
-  console.log('  Counts refer to recorded execution attempts.');
-  for (const model of report.models) {
-    console.log(
-      `  ${model.provider ?? 'not recorded'}/${model.requestedModel ?? 'not recorded'}: ${formatThroughput(model)}`
-    );
-  }
+/** What the listed runs' models produced together, as lines. */
+function modelThroughputLines(report: ReturnType<typeof throughputAcrossRuns>): string[] {
+  return [
+    `Effective output throughput across listed runs (${report.runCount} runs; recorded agent executions; not decode speed):`,
+    '  Counts refer to recorded execution attempts.',
+    ...report.models.map(
+      model =>
+        `  ${model.provider ?? 'not recorded'}/${model.requestedModel ?? 'not recorded'}: ${formatThroughput(model)}`
+    ),
+  ];
 }
 
-export async function listedRunThroughput<
-  Run extends Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'completed_at'>,
->(
-  host: CliReaders,
-  runs: Run[],
-  options: { throughput?: boolean; json?: boolean; verbose?: boolean }
-) {
-  if (!options.throughput) return undefined;
-  const verbose = options.json === true && options.verbose === true;
-  const eventTypes = verbose
-    ? [...new Set([...NODE_SUMMARY_EVENT_TYPES, ...THROUGHPUT_EVENT_TYPES])]
-    : THROUGHPUT_EVENT_TYPES;
-  const events = new Map<string, WorkflowEventRow[]>();
-  for (let start = 0; start < runs.length; start += 20) {
+/** The lines `workflow runs --throughput` adds: one above each listed run, and those after the list. */
+export interface ListedThroughputLines {
+  of(runId: string): string[];
+  after: string[];
+}
+
+/** Reads the recorded executions of the listed runs, 20 runs at a time. */
+export async function listedThroughputLines(
+  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  runIds: readonly string[]
+): Promise<ListedThroughputLines> {
+  const measured = new Map<string, RunThroughput>();
+  for (let start = 0; start < runIds.length; start += 20) {
     if (start > 0) await new Promise<void>(resolve => setImmediate(resolve));
-    const ids = runs.slice(start, start + 20).map(run => run.id);
-    const fetched = await host.deps.store.listEventsForRuns(ids, eventTypes, { strict: true });
-    for (const id of ids) events.set(id, fetched.get(id) ?? []);
-  }
-  const measured = runs.map(run => {
-    try {
-      return { ...run, throughput: runThroughput(run.id, events.get(run.id) ?? []) };
-    } catch (error) {
-      throw new Error(
-        `Cannot compute throughput for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
+    const ids = runIds.slice(start, start + 20);
+    const events = await store.listEventsForRuns(ids, THROUGHPUT_EVENT_TYPES, { strict: true });
+    for (const id of ids) {
+      try {
+        measured.set(id, runThroughput(id, events.get(id) ?? []));
+      } catch (error) {
+        throw new Error(
+          `Cannot compute throughput for run ${id}: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error }
+        );
+      }
     }
-  });
-  const detailed = verbose ? await withRunDetail(host, measured, events) : measured;
-  return { runs: detailed, throughput: throughputAcrossRuns(measured.map(run => run.throughput)) };
-}
-
-export function printListedRunThroughput(
-  runId: string,
-  runs: readonly { id: string; throughput: RunThroughput }[] | undefined
-): void {
-  const measured = runs?.find(run => run.id === runId);
-  if (measured)
-    console.log(
-      `  ${runId.slice(0, 8)} effective throughput: ${formatThroughput(measured.throughput.summary)}`
-    );
+  }
+  return {
+    of: runId => {
+      const run = measured.get(runId);
+      return run === undefined
+        ? []
+        : [`  ${runId.slice(0, 8)} effective throughput: ${formatThroughput(run.summary)}`];
+    },
+    after: modelThroughputLines(throughputAcrossRuns([...measured.values()])),
+  };
 }

@@ -5,7 +5,7 @@
  * A run that failed before its checkout was prepared, and a run that was abandoned, are
  * refused by `workflow resume` with a line that starts it again; abandon prints it too.
  * Starting and ending runs routes in this process against real git and real SQLite in a
- * scratch home, and a start's `trigger execute` runs here too (`in-process-executor`). Every
+ * scratch home, and a start's `start execute` runs here too (`in-process-executor`). Every
  * restart runs `archon workflow restart` through `sh -c`, with an `archon` on PATH that is
  * this checkout's CLI, since a restart detaches its run's process: the line an operator
  * pastes is what these cases prove.
@@ -27,7 +27,8 @@ import { captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { type CliRoute, route, runRoute, workflowRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
-import { loadWorkflowCommands, runUnknownWorkflowSubcommand } from '../routes/workflow';
+import { unservedCommand } from '../routes/context';
+import { loadWorkflowCommands } from '../routes/workflow';
 import { runWorkflowTry } from '../routes/workflow-run';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
@@ -93,7 +94,7 @@ function operatorEnv(archonHome: string): NodeJS.ProcessEnv {
 }
 
 // `workflow resume` and `workflow abandon` are operations; dispatch selects them by their flags.
-const operation = workflowRoute(runUnknownWorkflowSubcommand);
+const operation = workflowRoute(unservedCommand);
 // `workflow try` is routed before the project gate, as the CLI's dispatch does.
 const tryRoute: CliRoute = async ctx => runWorkflowTry(await loadWorkflowCommands(ctx));
 
@@ -106,7 +107,7 @@ async function archon(archonHome: string, cwd: string, subcommand: string, runId
 }
 
 /**
- * `archon workflow <run|try> <flags> --no-follow` in `cwd`, then the `trigger execute` of the
+ * `archon workflow <run|try> <flags> --no-follow` in `cwd`, then the `start execute` of the
  * start it handed off: the run executes here until it pauses or ends.
  */
 async function start(archonHome: string, cwd: string, subcommand: 'run' | 'try', flags: string[]) {
@@ -141,7 +142,7 @@ function readRows(archonHome: string): Row[] {
   return readArchonDb(archonHome, database =>
     database
       .query<Row, []>(
-        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at'
+        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
       )
       .all()
   );

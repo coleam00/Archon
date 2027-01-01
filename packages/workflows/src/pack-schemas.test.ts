@@ -8,7 +8,8 @@ import { normalizeJsonSchemaForOpenAiStrict } from '@archon/provider-contract';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { parseWorkflow } from './loader';
 import { embeddedPackSchemas } from './pack-schemas';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
+import { discoverWorkflows } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { validateStructuredOutput } from './structured-output';
 import type { DagNode } from './schemas';
 
@@ -45,7 +46,10 @@ async function fixture(files: Record<string, string>) {
     await fs.mkdir(dirname(fullPath), { recursive: true });
     await fs.writeFile(fullPath, text);
   }
-  const sourceRoots = { ...liveSourceRoots(cwd), globalWorkflows: join(cwd, 'global') };
+  const sourceRoots = {
+    ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+    globalWorkflows: join(cwd, 'global'),
+  };
   const discover = () => discoverWorkflows(cwd, { loadDefaults: false, sourceRoots });
   return { cwd, pack, discover };
 }

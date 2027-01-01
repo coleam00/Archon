@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { rename, rm, rmdir } from 'fs/promises';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, dirname, join } from 'path';
 import {
   cloneRepository as cloneGitRepository,
   addSafeDirectory,
@@ -13,12 +13,9 @@ import {
   type CloneCredentials,
   type GitError,
 } from '@archon/git';
-import {
-  createLogger,
-  ensureProjectStorage,
-  getManagedSourcePath,
-  ProjectSourceOccupiedError,
-} from '@archon/paths';
+import { createLogger, ensureProjectStorage, ProjectSourceOccupiedError } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import {
   assertSavedCheckoutRemote,
@@ -142,26 +139,21 @@ export async function placeCheckout(
   await ensureStorage().catch(refuseOccupiedSource);
   try {
     // Windows refuses to rename onto an existing directory, even an empty one.
-    await rmdir(targetPath);
+    await retryWindowsHandles('remove', targetPath, () => rmdir(targetPath));
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     // ENOTDIR: a link to a directory. Windows and Linux report a full directory differently.
-    if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
-    throw new ProjectRegistrationError(
-      `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
-        'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
-      { cause: error }
-    );
+    if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR')
+      throw new ProjectRegistrationError(
+        `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
+          'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
+        { cause: error }
+      );
+    // ENOENT: storage is made under the project's key, which does not name every clone's `source/`
+    // (see `getManagedSourcePath`).
+    if (code !== 'ENOENT') throw error;
   }
-  await rename(clonePath, targetPath);
-}
-
-/** The managed `source/` a project is registered at, or null when its checkout is not Archon's. */
-export function managedCheckoutPath(project: Codebase): string | null {
-  const managedSource = getManagedSourcePath(project);
-  if (managedSource === null) return null;
-  const path = resolve(project.default_cwd);
-  return path === resolve(managedSource) ? path : null;
+  await retryWindowsHandles('rename', clonePath, () => rename(clonePath, targetPath));
 }
 
 /**

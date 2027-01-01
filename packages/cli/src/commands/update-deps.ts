@@ -25,7 +25,7 @@ import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { cliActor } from '../utils/calling-node';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { installationOf } from '../utils/cli-program-arguments';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { githubRelease } from '@archon/core/plugins/github-release';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';

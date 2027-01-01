@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { scriptApiDeclaration, scriptApiPreloadSource } from '@archon/workflows/script-api';
 import { scriptPreloadCommand, scriptTypesCommand } from './script-types';
+import { WrongUse } from '../utils/wrong-use';
 
 const trackTempRoot = trackTempRoots();
 
@@ -38,7 +39,7 @@ test('writes the engine preload, needs --out, and check mode exits 1 for a missi
   const run = (check: boolean): Promise<number> =>
     scriptPreloadCommand(root, { out: 'test/archon-script.preload.ts', check, json: true });
 
-  expect(await scriptPreloadCommand(root, {})).toBe(1);
+  await expect(scriptPreloadCommand(root, {})).rejects.toBeInstanceOf(WrongUse);
   expect(await run(true)).toBe(1);
   expect(await run(false)).toBe(0);
   expect(readFileSync(path, 'utf8')).toBe(scriptApiPreloadSource);

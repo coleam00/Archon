@@ -1,4 +1,6 @@
+// @archon-test-windows
 import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +19,36 @@ async function writeReceipt(pluginsDir: string, id: string, contents: string): P
   await writeFile(file, contents);
   return file;
 }
+
+const forgeReceipt = (id: string): PluginReceipt => ({
+  schemaVersion: 1,
+  id,
+  manifest: {
+    schemaVersion: 1,
+    kind: 'forge',
+    name: 'forge-acme',
+    description: 'x',
+    executable: 'archon-forge-acme',
+  },
+  tag: 'v1.0.0',
+  commit: 'a'.repeat(40),
+  installedAt: new Date(0).toISOString(),
+  files: [{ path: 'archon-forge-acme', sha256: 'b'.repeat(64) }],
+});
+
+const packReceipt = (id: string): PluginReceipt => ({
+  schemaVersion: 1,
+  id,
+  manifest: {
+    schemaVersion: 1,
+    kind: 'workflow-pack',
+    name: 'review-kit',
+    description: 'x',
+    entrypoints: { review: 'review/review.yaml' },
+  },
+  commit: 'a'.repeat(40),
+  installedAt: new Date(0).toISOString(),
+});
 
 describe('scanReceipts', () => {
   test('returns valid receipts beside the broken ones; readReceipts throws the first', async () => {
@@ -89,36 +121,40 @@ describe('scanReceipts', () => {
     ]);
   });
 
+  test('ids whose folders differ only in case are each read as installed', async () => {
+    const pluginsDir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-store-')));
+    const ids = ['Acme/a', 'acme/b', 'acme/Repo/x', 'acme/repo/y'];
+    for (const [index, id] of ids.entries()) {
+      const receipt = index % 2 === 0 ? packReceipt(id) : forgeReceipt(id);
+      await writeReceipt(pluginsDir, id, JSON.stringify(receipt));
+    }
+    // A provider this Archon cannot run is found by the id it was installed under, too.
+    await writeReceipt(pluginsDir, providerReceipt.id, JSON.stringify(providerReceipt));
+
+    const { receipts, broken } = await scanReceipts(pluginsDir);
+    expect(receipts.map(receipt => receipt.id).sort()).toEqual([...ids].sort());
+    expect(broken.map(({ id, unavailableReason }) => ({ id, unavailableReason }))).toEqual([
+      { id: 'acme/provider', unavailableReason: 'provider-protocol' },
+    ]);
+    expect(broken[0].message).toContain('archon plugin update acme/provider');
+  });
+
+  test('a folder spelled in another case holds the receipt only where the disk ignores case', async () => {
+    const pluginsDir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-store-')));
+    const file = await writeReceipt(pluginsDir, 'ACME/b', JSON.stringify(forgeReceipt('acme/b')));
+    const ignoresCase = existsSync(receiptPath(pluginsDir, 'acme/b'));
+
+    const { receipts, broken } = await scanReceipts(pluginsDir);
+    expect(receipts.map(receipt => receipt.id)).toEqual(ignoresCase ? ['acme/b'] : []);
+    expect(broken).toEqual(
+      ignoresCase ? [] : [expect.objectContaining({ id: 'ACME/b', file, invalidLocation: true })]
+    );
+  });
+
   test('reads a receipt a newer Archon wrote with keys this one does not know', async () => {
     const pluginsDir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-store-')));
-    const forge: PluginReceipt = {
-      schemaVersion: 1,
-      id: 'acme/forge',
-      manifest: {
-        schemaVersion: 1,
-        kind: 'forge',
-        name: 'forge-acme',
-        description: 'x',
-        executable: 'archon-forge-acme',
-      },
-      tag: 'v1.0.0',
-      commit: 'a'.repeat(40),
-      installedAt: new Date(0).toISOString(),
-      files: [{ path: 'archon-forge-acme', sha256: 'b'.repeat(64) }],
-    };
-    const pack: PluginReceipt = {
-      schemaVersion: 1,
-      id: 'acme/pack',
-      manifest: {
-        schemaVersion: 1,
-        kind: 'workflow-pack',
-        name: 'review-kit',
-        description: 'x',
-        entrypoints: { review: 'review/review.yaml' },
-      },
-      commit: 'a'.repeat(40),
-      installedAt: new Date(0).toISOString(),
-    };
+    const forge = forgeReceipt('acme/forge');
+    const pack = packReceipt('acme/pack');
     for (const receipt of [forge, pack]) {
       const newer = {
         ...receipt,

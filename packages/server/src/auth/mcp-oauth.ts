@@ -64,6 +64,7 @@
  *   leave them out, so `MCP_OAUTH_WITHHELD_METADATA` strips them from both documents. A later
  *   part that tests one removes it from that list.
  */
+import { createHash } from 'node:crypto';
 import { createResourceServerChallenge } from '@better-auth/oauth-provider';
 import { APIError } from 'better-auth/api';
 import { publicUrl } from '@archon/paths/public-url';
@@ -109,6 +110,15 @@ export const MCP_OAUTH_TOKEN_PREFIX = {
   opaqueAccessToken: 'archon_at_',
   refreshToken: 'archon_rt_',
 };
+
+/**
+ * What the provider stores of a token, given without its prefix, and what `verifyMcpAccessToken`
+ * finds it by. It is the provider's own `'hashed'` form, so tokens stored under that setting
+ * stay valid.
+ */
+export function mcpTokenHash(unprefixed: string): string {
+  return createHash('sha256').update(unprefixed).digest('base64url');
+}
 
 export type McpOAuthOn = { kind: 'on'; issuer: string; resource: string };
 export type McpOAuthOffReason = 'no_web_login' | 'no_public_url' | 'public_url_has_path';

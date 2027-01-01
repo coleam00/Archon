@@ -18,7 +18,11 @@ import { composeFanOutNodeSchema } from './include-node';
 import { effortLevelSchema } from './effort';
 import { tierNameSchema } from './model-binding';
 import { nodeSkipReasonSchema, skipCauseSchema, suspendReasonSchema } from './node-state';
-import { bodySessionCursorsSchema, namedSessionRecordSchema } from './run-wait';
+import {
+  bodySessionCursorsSchema,
+  namedSessionRecordSchema,
+  sessionCursorSchema,
+} from './run-wait';
 import { checkoutObservationSchema } from './checkout-observation';
 
 export const unavailableMeasurementSchema = z.object({
@@ -203,9 +207,9 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
     /**
-     * The provider that reported `providerFailure`, recorded by a loop group, which forwards a
-     * body node's failure and is bound to no provider itself. A node bound to a provider names
-     * it in its binding instead.
+     * The provider that reported `providerFailure`, recorded by a loop group, a composed fan-out
+     * and each of its items, which forward another node's failure and are bound to no provider
+     * themselves. A node bound to a provider names it in its binding instead.
      */
     failureProvider: z.string().optional(),
     /** The credential that provider spent, forwarded beside `failureProvider`. */
@@ -217,6 +221,12 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('suspended'),
     point: z.union([suspendReasonSchema, z.literal('wait')]),
+    /**
+     * At `fan_out`: the positions of the items the pass had still to run. One of them may read
+     * `failed` from an earlier pass, and only this says it was to run again. Absent on records
+     * written before this field existed.
+     */
+    itemsLeft: z.array(z.number().int().nonnegative()).optional(),
   }),
 ]);
 
@@ -291,8 +301,8 @@ export const executionDiagnosticsSchema = z.object({
   /** Cumulative child totals covered by this node's incremental spend. */
   childUsage: z.array(childUsageSchema).optional(),
   /**
-   * The node FAILED because this child run is still live and ownership is ambiguous;
-   * abandoning that run is what unblocks the parent. Distinct from `childRunId` so a
+   * The node FAILED because this child run no longer has an item in the fan-out's list and a
+   * process may still run it; ending that run is what unblocks the parent. Distinct from `childRunId` so a
    * reader never turns "the child this node ran" into advice to abandon it.
    */
   blockedOnChildRunId: z.string().optional(),
@@ -333,6 +343,21 @@ export const nodeExecutionMetadataSchema = z.object({
 });
 export type NodeExecutionMetadata = z.infer<typeof nodeExecutionMetadataSchema>;
 
+/**
+ * What a node's own process reads of itself in `ARCHON_NODE_EXECUTION`: part of its execution
+ * record, and `pack`, the pack of the workflow that authored the node, absent outside a pack.
+ * The record does not keep the pack. `simulation` is set only when a dry run executes the
+ * process: the root of the file store that holds its run, which a command it calls opens instead
+ * of the install's store. No stored record holds it.
+ */
+export const nodeProcessIdentitySchema = nodeExecutionMetadataSchema
+  .pick({ runId: true, path: true, invocation: true, attempt: true })
+  .extend({
+    pack: z.object({ key: z.string().min(1) }).optional(),
+    simulation: z.object({ storeRoot: z.string().min(1) }).optional(),
+  });
+export type NodeProcessIdentity = z.infer<typeof nodeProcessIdentitySchema>;
+
 /** Run identity comes from the event envelope; lifecycle is reconstructed from its type. */
 export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.omit({
   runId: true,
@@ -343,6 +368,14 @@ export const nodeExecutionMetadataPayloadSchema = nodeExecutionMetadataSchema.om
 /** What a node row's `cost_usd` measures: the node's own spend, or a total restating spend other rows carry. */
 export const nodeCostScopeSchema = z.enum(['own', 'total']);
 export type NodeCostScope = z.infer<typeof nodeCostScopeSchema>;
+
+/** Where a loop an operator paused between two rounds goes on. */
+export const loopCheckpointSchema = z.object({
+  nextIteration: z.number().int().positive(),
+  /** The conversation the finished rounds left for the next one, when there is one. */
+  session: sessionCursorSchema.optional(),
+});
+export type LoopCheckpoint = z.infer<typeof loopCheckpointSchema>;
 
 export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
   output: executionOutputSchema.optional(),
@@ -364,6 +397,11 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    * exports it added to that body's owner cursors, possibly none. Durable row only.
    */
   sessionExports: bodySessionCursorsSchema.optional(),
+  /**
+   * For a loop suspended at `iteration`: where its resume goes on. It names a full session
+   * id, so like `sessionId` only the durable row stores it.
+   */
+  loopCheckpoint: loopCheckpointSchema.optional(),
 });
 export type NodeExecutionRecord = z.infer<typeof nodeExecutionRecordSchema>;
 

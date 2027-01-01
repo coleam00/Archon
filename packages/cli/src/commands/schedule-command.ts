@@ -3,57 +3,77 @@
  * words, the output envelope and exit codes, and the text for a job the scheduler cannot run.
  * The trigger timers and the wake job keep envelopes of their own.
  */
-import type { NativeScheduleStatus, ScheduledExecutable } from '../triggers/native-schedule';
+import {
+  type NativeScheduleStatus,
+  type ScheduledExecutable,
+  ScheduleDiffersError,
+} from '../triggers/native-schedule';
+import type { PlainExit } from '../utils/exit-codes';
+import { CommandRefused, refused } from '../utils/print-refusal';
 import { writeStdout } from '../utils/stdout';
-import { REFUSAL_EXIT, type PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 export type ScheduleOperation = 'install' | 'remove' | 'status';
 
-/** The one operation `args` names; throws `usage` for anything else. */
-export function parseScheduleOperation(args: readonly string[], usage: string): ScheduleOperation {
+/** The one operation `args` names; anything else is a wrong use. */
+export function parseScheduleOperation(args: readonly string[]): ScheduleOperation {
   const [operation] = args;
   if (
     args.length !== 1 ||
     (operation !== 'install' && operation !== 'remove' && operation !== 'status')
   )
-    throw new Error(usage);
+    throw new WrongUse();
   return operation;
 }
 
-/**
- * What one schedule operation did: its result and text, or a typed refusal, decided before
- * anything changed, such as a store a scheduled job could never back up.
- */
-export type ScheduleOutcome =
-  | { ok: true; result: Record<string, unknown>; text: string }
-  | { ok: false; refusal: { code: string; message: string } };
+/** What one schedule operation did: its result and text. */
+export interface ScheduleOutcome {
+  result: Record<string, unknown>;
+  text: string;
+}
 
-function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 /**
- * Print `outcome`'s result as `{ ok, action, ...result }` with `--json`, else its text: 0 when
- * it did what was asked, 2 for a refusal, 1 when it threw.
+ * What stopped operation `action` of the schedule command `path`, for the CLI's error handler to
+ * print: a refusal or a wrong use it threw, or the refusal of a job that differs from the
+ * installed one, whose text is its message alone. Undefined for any other failure.
+ */
+export function scheduleRefusal(
+  path: 'home backup-schedule' | 'isolation cleanup schedule' | 'workflow wake',
+  action: string,
+  error: unknown
+): CommandRefused | WrongUse | undefined {
+  if (error instanceof CommandRefused || error instanceof WrongUse) return error;
+  if (!(error instanceof ScheduleDiffersError)) return undefined;
+  const { message } = error;
+  return refused(
+    path,
+    { code: 'schedule_differs', message },
+    { beside: { action }, text: message }
+  );
+}
+
+/**
+ * Run `operation` of the schedule command `path` and print its result as
+ * `{ ok, action, ...result }` with `--json`, else its text. Its refusal and a wrong use are thrown.
  */
 export async function runScheduleCommand(
-  action: string,
+  path: 'home backup-schedule' | 'isolation cleanup schedule',
+  operation: string | undefined,
   json: boolean,
   outcome: () => Promise<ScheduleOutcome>
-): Promise<PlainExit | typeof REFUSAL_EXIT.code> {
+): Promise<PlainExit> {
+  const action = `${path} ${operation ?? ''}`.trim();
   try {
-    const done = await outcome();
-    if (!done.ok) {
-      if (json)
-        await writeStdout(`${JSON.stringify({ ok: false, action, refusal: done.refusal })}\n`);
-      else console.error(`Error: ${done.refusal.message}`);
-      return REFUSAL_EXIT.code;
-    }
-    await writeStdout(
-      `${json ? JSON.stringify({ ok: true, action, ...done.result }) : done.text}\n`
-    );
+    const { result, text } = await outcome();
+    await writeStdout(`${json ? JSON.stringify({ ok: true, action, ...result }) : text}\n`);
     return 0;
   } catch (error) {
+    const refusal = scheduleRefusal(path, action, error);
+    if (refusal !== undefined) throw refusal;
     if (json)
       await writeStdout(`${JSON.stringify({ ok: false, action, error: errorMessage(error) })}\n`);
     else console.error(errorMessage(error));
@@ -76,4 +96,25 @@ export function describeScheduleHealth(
   if (!status.registered)
     return `The ${noun} is installed, but the scheduler has not loaded it: ${status.path}. ${repair}`;
   return undefined;
+}
+
+/**
+ * That the scheduler could not start the job `noun` names the last time it tried, and how to
+ * start it again; undefined when it reports no failed start. `repair` is for when that does not
+ * help or the failure returns: on macOS, each update can stop the next start of a job an earlier
+ * release installed, until it is installed again. Kept out of `describeScheduleHealth`, which
+ * `archon update` refuses over for the wake job: a refused start there is over within seconds,
+ * when the scheduler starts that job again.
+ */
+export function describeFailedStart(
+  noun: string,
+  { startFailure }: Pick<NativeScheduleStatus, 'startFailure'>,
+  repair: string
+): string | undefined {
+  if (!startFailure) return undefined;
+  return (
+    `The ${noun} is installed, but the scheduler could not start its job the last time it tried (${startFailure.reason}). ` +
+    'This can follow an update that replaced the executable. ' +
+    `Start it again with \`${startFailure.startAgain}\`. If status still says this afterwards, or says it again after another update: ${repair}`
+  );
 }

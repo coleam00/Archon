@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { ensureUtc } from '../lib/format';
-import { toRun } from '../primitives/run';
+import { toDetailRun } from '../primitives/run';
 import { detailFixture } from '../primitives/run.test-fixtures';
 import { ActiveRunCard } from './ActiveRunCard';
 import { RecentRunRow } from './RecentRunRow';
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 test('run lists, the header and lifecycle show the local start date and time', () => {
-  const run = toRun({
+  const run = toDetailRun({
     ...detailFixture.run,
     started_at: '2026-06-12 23:22:53',
     completed_at: '2026-06-12 23:27:05',

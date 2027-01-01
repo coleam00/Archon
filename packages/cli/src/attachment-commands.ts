@@ -64,15 +64,15 @@ export const attachmentCommands = {
         'the plugin, its platforms, problems and warnings;\nwith --json, { installable, ... } with the same facts',
     },
     add: {
-      args: '<owner/repo[/path][@tag]>',
+      args: '<folder|owner/repo[/path][@tag]>',
       description:
-        'Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)',
+        "Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch),\nor a workflow pack from a folder on this machine, as the folder is now. Files Git ignores are\nleft out; outside a repository, the folder's own .gitignore files decide. A folder that exists is taken\nbefore a GitHub id of the same name. Its pack is added as <owner>/<name> from its manifest",
       prints: 'the version and the files or workflows it installed',
     },
     update: {
       args: '<id>[@tag]',
       description:
-        'Reinstall an installed plugin at a tag, or its latest release or default branch',
+        'Reinstall an installed plugin at a tag, or its latest release or default branch;\na pack from a folder, as the folder is now, without the files Git ignores',
       prints: 'the versions and the files or workflows it installed',
       deletes: 'the files of the previous version',
     },
@@ -91,25 +91,19 @@ export const attachmentCommands = {
     },
     list: {
       args: '[--json]',
-      description: 'Show installed plugins with tag and commit',
+      description: 'Show installed plugins with tag and commit, or the folder a pack came from',
       prints:
-        'one line per plugin, installed or set in the config; with --json, { plugins, broken, configured }',
+        'one line per plugin, installed or set in the config; with --json, { plugins, broken, configured }.\nA pack from a folder has commit null and folder { path, digest }',
       scopedFlags: [
         {
           spec: '--updates',
-          description: 'Also ask GitHub what `plugin update` would install for each one',
+          description:
+            'Also look up, on GitHub or in the folder, what `plugin update` would install for each one',
         },
       ],
     },
   },
 } as const satisfies Record<string, Record<string, AttachmentCommand>>;
-
-export function attachmentUsage(command: keyof typeof attachmentCommands): string {
-  const specs = Object.entries(attachmentCommands[command]).map(([verb, entry]) =>
-    `${verb} ${entry.args}`.trimEnd()
-  );
-  return `Usage: archon ${command} ${specs.join(' | ')}`;
-}
 
 export function isAttachmentVerb<C extends keyof typeof attachmentCommands>(
   command: C,

@@ -15,8 +15,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
-import { readsItemAnswers } from '@archon/workflows/schemas/binding-input-source';
+import { readsItemAnswers, readsRunInput } from '@archon/workflows/schemas/binding-input-source';
 import { readItemAnswers } from './item-answers';
 import {
   bindingProjectKey,
@@ -26,7 +25,7 @@ import {
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { type RebuildReads } from './rebuild-reads';
+import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
 import { readRunFailedBindings, type RunFailedBinding } from './trigger-files';
 
 /** The delivery a failure is: the run and which of its failures, so each failure starts once. */
@@ -48,7 +47,7 @@ export function createRunFailedStarts(
     // `trigger check` and attention report the file.
     const candidates = (
       await readRunFailedBindings(dependencies.triggersDirectory())
-    ).bindings.filter(candidate => candidate.runFailed.workflowName === run.workflow_name);
+    ).bindings.filter(candidate => candidate.trigger.workflowName === run.workflow_name);
     if (candidates.length === 0) return [];
     const item = await dependencies.getItem(run.item_id);
     if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
@@ -57,9 +56,9 @@ export function createRunFailedStarts(
     const receipts: SourceReceiptAcceptance[] = [];
     for (const candidate of candidates) {
       if ((await bindingProjectKey(candidate, dependencies)) !== item.projectKey) continue;
-      const { inputs } = candidate.runFailed;
+      const { inputs } = candidate.trigger;
       const mapped = mappedInputs(inputs, {
-        inputs: failed.inputs,
+        runInputs: failed,
         result: undefined,
         itemKey: item.key,
         ...(Object.values(inputs ?? {}).some(readsItemAnswers)
@@ -75,7 +74,7 @@ export function createRunFailedStarts(
             itemKey: item.key,
           },
           mapped,
-          candidate.runFailed.checkout === undefined
+          candidate.trigger.checkout === undefined
             ? undefined
             : await (checkout ??= dependencies.endedCheckout(run)),
           now
@@ -103,7 +102,7 @@ export async function rebuildRunFailedStart(
     !run ||
     !item ||
     item.key !== receipt.itemKey ||
-    run.workflow_name !== file.runFailed.workflowName ||
+    run.workflow_name !== file.trigger.workflowName ||
     (await bindingProjectKey(file, reads)) !== item.projectKey
   )
     return {
@@ -112,12 +111,13 @@ export async function rebuildRunFailedStart(
         detail: `${file.file} no longer binds the failure of run '${runId}' on item '${receipt.itemKey}'`,
       },
     };
-  const { inputs } = file.runFailed;
+  const { inputs } = file.trigger;
+  const sources = Object.values(inputs ?? {});
   const mapped = mappedInputs(inputs, {
-    inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+    ...(sources.some(readsRunInput) ? { runInputs: await recordedRunInputs(run, reads) } : {}),
     result: undefined,
     itemKey: item.key,
-    ...(Object.values(inputs ?? {}).some(readsItemAnswers)
+    ...(sources.some(readsItemAnswers)
       ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });

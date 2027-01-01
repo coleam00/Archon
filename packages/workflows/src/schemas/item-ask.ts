@@ -10,7 +10,10 @@
  * (`returns: { ..., options: [...] }`), because an answer's option id routes what starts
  * next. The model then writes no options: its schema has none, and its recommendation is
  * limited to the declared ids. The engine puts the declared options into each ask when the
- * run completes, so a stored ask has the same shape either way.
+ * run completes, so a stored ask has the same shape either way. With `other: false` those
+ * options are the only answers. A workflow may also declare that its asks carry names, from a
+ * list (`names: [...]`) or chosen by the run (`names: true`), by which the stage that reads an
+ * answer finds it. The engine stores both on the ask, and every surface reads them there.
  *
  * The option and recommendation derive from the schemas a `wait: attention` node uses. What
  * an ask adds is a context, a cost per option and artifact links.
@@ -21,24 +24,40 @@ import { type ItemAct, itemActFields } from './item-act';
 import type { SourceReceiptAcceptance } from './resource-start';
 import type { AttentionClaim } from './attention-claim';
 import { attentionAnswerSchema } from './run-wait';
-import { askOptionSchema, type DeclaredAskOption, refineOptionIds } from './ask-option';
+import {
+  type AskDeclaration,
+  askOffersOther,
+  askOptionSchema,
+  type DeclaredAskOption,
+  refineOptionIds,
+} from './ask-option';
 import { attentionRecommendationSchema, OTHER_ATTENTION_OPTION } from './wait-node';
 
+/** What the asks property is for; `answers` says how an operator may answer an ask. */
+const asksDescription = (answers: string): string =>
+  [
+    'Decisions you leave for an operator. Leave one when finishing your work needs a decision that is not yours to make:',
+    'the work can be read two ways that lead to different changes; doing it means giving up something the project holds to;',
+    'or the right answer depends on where the project is going or what it costs someone else.',
+    'Do not leave one for a choice you can make yourself (make it and say why), for something the project already decided,',
+    'for something you can find out by reading or running, for a doubt rather than a decision, or to ask permission to do your work.',
+    'If nobody would choose differently from you, it is not an ask. Leave every decision you need, not only the first.',
+    'What happens after: when this run completes, each ask opens for an operator on the item the run is for. The operator answers it',
+    `(${answers}) or withdraws it.`,
+    'When every ask is answered or withdrawn, the set is settled and the engine records it on the item.',
+    'A later completed run of this workflow on the same item replaces the asks still open.',
+    'Work that depends on an open ask should wait for its answer, not build on your recommendation.',
+    'Leave the list empty when there is nothing to decide.',
+  ].join(' ');
+
 /** What the asks property is for, read by the model as the property's description. */
-export const ITEM_ASKS_DESCRIPTION = [
-  'Decisions you leave for an operator. Leave one when finishing your work needs a decision that is not yours to make:',
-  'the work can be read two ways that lead to different changes; doing it means giving up something the project holds to;',
-  'or the right answer depends on where the project is going or what it costs someone else.',
-  'Do not leave one for a choice you can make yourself (make it and say why), for something the project already decided,',
-  'for something you can find out by reading or running, for a doubt rather than a decision, or to ask permission to do your work.',
-  'If nobody would choose differently from you, it is not an ask. Leave every decision you need, not only the first.',
-  'What happens after: when this run completes, each ask opens for an operator on the item the run is for. The operator answers it',
-  '(choosing an option, accepting the recommendation, or saying what to do instead) or withdraws it.',
-  'When every ask is answered or withdrawn, the set is settled and the engine records it on the item.',
-  'A later completed run of this workflow on the same item replaces the asks still open.',
-  'Work that depends on an open ask should wait for its answer, not build on your recommendation.',
-  'Leave the list empty when there is nothing to decide.',
-].join(' ');
+export const ITEM_ASKS_DESCRIPTION = asksDescription(
+  'choosing an option, accepting the recommendation, or saying what to do instead'
+);
+/** The same for a workflow that closed `other`: the operator cannot say something else. */
+const CLOSED_ITEM_ASKS_DESCRIPTION = asksDescription(
+  'choosing an option or accepting the recommendation'
+);
 
 // The pointer shape, with what each field holds for the model that writes it.
 const askArtifactSchema = artifactPointerSchema
@@ -118,16 +137,101 @@ function refineAsk(
     });
 }
 
-/** An ask as a run leaves it: the shape the model writes. */
-export const itemAskSchema = z.strictObject(askFields).superRefine(refineAsk);
-type WrittenAsk = z.infer<typeof itemAskSchema>;
+/**
+ * An ask's name as the run writes it: one the workflow lists, or with `names: true` any line
+ * of text, since a name such as a package's holds characters an id does not. Null names none.
+ */
+function askNameSchema(names: NonNullable<AskDeclaration['names']>) {
+  return names === true
+    ? z
+        .string()
+        .max(200)
+        .regex(/^.*\S.*$/, 'must be non-empty text on one line')
+        .describe(
+          'The name of what this ask is about, such as the package or the step, so the stage that reads the answer finds it whatever the question says. Name the thing, not the question, so that the same thing gets the same name in every run. Use each name at most once; null when there is nothing to name. The operator is asked the question, not the name.'
+        )
+        .nullable()
+    : z
+        .enum(names)
+        .describe(
+          "Which of the workflow's named decisions this ask is, so the stage that reads the answer finds it whatever the question says. Use each name at most once; null when none covers the decision. The operator is asked the question, not the name."
+        )
+        .nullable();
+}
 
 /**
- * An ask as the store opens it. A recommendation of no option is stored as none, with the
+ * An ask as a run leaves it: the shape the model writes, limited by what the workflow
+ * declares. With declared options an ask has none of its own: its recommendation names a
+ * declared id or is null, and parsing gives it the declared set. The option list in the
+ * recommendation's description is what the model reads to choose; the ask's own description
+ * names the declared ids for an ask that wrote options anyway.
+ */
+function writtenAskSchema(declaration: AskDeclaration) {
+  const { names, options } = declaration;
+  const name = names === undefined ? {} : { name: askNameSchema(names) };
+  if (options === undefined)
+    return z.strictObject({ ...name, ...askFields }).superRefine(refineAsk);
+  const offered = options
+    .map(option => `'${option.id}': ${option.does} (cost: ${option.cost})`)
+    .join('; ');
+  const ids = options.map(option => `'${option.id}'`).join(', ');
+  const only = askOffersOther(declaration) ? '' : ', and no other answer';
+  const { options: _options, ...fields } = askFields;
+  return (
+    z
+      .strictObject({
+        ...name,
+        ...fields,
+        recommendation: recommendationSchema(
+          z
+            .enum(options.map(option => option.id))
+            .describe(`The id of the option you would take. Every ask offers: ${offered}.`)
+        ),
+      })
+      // Output validation quotes this when an ask carries a key it does not declare,
+      // so an ask written with its own options is told what to write instead.
+      .describe(
+        `An ask of a workflow whose returns.options supplies its options, so write no options: every ask offers ${ids}${only}. Recommend one by its id, or recommend none with option null and say why.`
+      )
+      .transform(ask => ({ ...ask, options: options.map(option => ({ ...option })) }))
+  );
+}
+type WrittenAsk = z.infer<ReturnType<typeof writtenAskSchema>>;
+
+/** The asks property's value for a workflow that declares `declaration`. */
+function writtenAsksSchema(declaration: AskDeclaration) {
+  return z
+    .array(writtenAskSchema(declaration))
+    .superRefine(refineAskNames)
+    .describe(askOffersOther(declaration) ? ITEM_ASKS_DESCRIPTION : CLOSED_ITEM_ASKS_DESCRIPTION);
+}
+
+/** Each name is on at most one ask of a run: the reader finds an answer by it. */
+function refineAskNames(asks: readonly { name?: unknown }[], ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  for (const [index, { name }] of asks.entries()) {
+    if (typeof name !== 'string') continue;
+    if (seen.has(name))
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, 'name'],
+        message: `'${name}' is already the name of another ask; each name is used once`,
+      });
+    seen.add(name);
+  }
+}
+
+/**
+ * An ask as the store opens it. `name` and `other` are there only when the workflow named
+ * the ask or closed `other`. A recommendation of no option is stored as none, with the
  * stage's reason beside it, so a binary that reads a recommendation as always naming an
  * option still reads the ask.
  */
-export type ItemAsk = Omit<WrittenAsk, 'recommendation' | 'options'> & {
+export type ItemAsk = Omit<WrittenAsk, 'name' | 'recommendation' | 'options'> & {
+  /** The name the run gave the ask, where its workflow declares `names`. */
+  name?: string;
+  /** The workflow's options are the only answers (`askOffersOther`). */
+  other?: false;
   /** The ask's options; a workflow's declared options keep their `label`. */
   options: DeclaredAskOption[];
   recommendation: { option: string; why: string } | null;
@@ -135,16 +239,21 @@ export type ItemAsk = Omit<WrittenAsk, 'recommendation' | 'options'> & {
   no_recommendation?: string;
 };
 
-function openedAsk({ recommendation, ...ask }: WrittenAsk): ItemAsk {
-  if (recommendation === null) return { ...ask, recommendation: null };
+function openedAsk(
+  { name, recommendation, ...ask }: WrittenAsk,
+  declaration: AskDeclaration
+): ItemAsk {
+  const opened = {
+    ...(typeof name === 'string' ? { name } : {}),
+    ...ask,
+    ...(askOffersOther(declaration) ? {} : { other: false as const }),
+  };
+  if (recommendation === null) return { ...opened, recommendation: null };
   const { option, why } = recommendation;
   return option === null
-    ? { ...ask, recommendation: null, no_recommendation: why }
-    : { ...ask, recommendation: { option, why } };
+    ? { ...opened, recommendation: null, no_recommendation: why }
+    : { ...opened, recommendation: { option, why } };
 }
-
-/** The asks property's value. */
-export const itemAsksSchema = z.array(itemAskSchema).describe(ITEM_ASKS_DESCRIPTION);
 
 /**
  * An ask as a store reads it back. More than one binary reads the stored JSON, so a key a
@@ -153,6 +262,8 @@ export const itemAsksSchema = z.array(itemAskSchema).describe(ITEM_ASKS_DESCRIPT
 export const storedItemAskSchema = z
   .looseObject({
     ...askFields,
+    name: z.string().min(1).optional(),
+    other: z.boolean().optional(),
     // `label` comes from the workflow's declared options (`returns.options[].label`).
     options: z
       .array(askOptionSchema.extend({ label: z.string().min(1).optional() }).loose())
@@ -163,93 +274,39 @@ export const storedItemAskSchema = z
   .superRefine(refineAsk);
 export type StoredAsk = z.infer<typeof storedItemAskSchema>;
 
-/**
- * The asks property's value when the workflow declares its options: each ask has no
- * options of its own, and its recommendation names a declared id or is null. The option
- * list in the recommendation's description is what the model reads to choose; the ask's
- * own description names the declared ids for an ask that wrote options anyway.
- */
-function declaredItemAsksSchema(options: readonly DeclaredAskOption[]) {
-  const offered = options
-    .map(option => `'${option.id}': ${option.does} (cost: ${option.cost})`)
-    .join('; ');
-  const { options: _options, ...fields } = askFields;
-  const ids = options.map(option => `'${option.id}'`).join(', ');
-  return z
-    .array(
-      z
-        .strictObject({
-          ...fields,
-          recommendation: recommendationSchema(
-            z
-              .enum(options.map(option => option.id))
-              .describe(`The id of the option you would take. Every ask offers: ${offered}.`)
-          ),
-        })
-        // Output validation quotes this when an ask carries a key it does not declare,
-        // so an ask written with its own options is told what to write instead.
-        .describe(
-          `An ask of a workflow whose returns.options supplies its options, so write no options: every ask offers ${ids}. Recommend one by its id, or recommend none with option null and say why.`
-        )
-    )
-    .describe(ITEM_ASKS_DESCRIPTION);
-}
-
 /** A JSON Schema of the asks property without zod's dialect key. */
 function asksJsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _dialect, ...json } = z.toJSONSchema(schema, { io: 'input' });
   return json;
 }
 
-/** The asks property's JSON Schema for a workflow that declares no options. Built once. */
-const ITEM_ASKS_JSON_SCHEMA: Readonly<Record<string, unknown>> = asksJsonSchema(itemAsksSchema);
-
 /**
  * A fresh JSON Schema of the asks property, added to the returns node's `output_format` and
- * to each `asks: true` node's, so no two nodes share one object. With declared options it is built from them; the same
- * options always build an equal schema, which the load-time contract compares.
+ * to each `asks: true` node's, so no two nodes share one object. The same declaration always
+ * builds an equal schema, which the load-time contract compares.
  */
-export function itemAsksJsonSchema(
-  options?: readonly DeclaredAskOption[]
-): Record<string, unknown> {
-  if (options !== undefined) return asksJsonSchema(declaredItemAsksSchema(options));
-  return structuredClone(ITEM_ASKS_JSON_SCHEMA) as Record<string, unknown>;
+export function itemAsksJsonSchema(declaration: AskDeclaration = {}): Record<string, unknown> {
+  return asksJsonSchema(writtenAsksSchema(declaration));
 }
 
 /**
- * `value` as a list of asks, or why it is not one, naming the first problem's path. With
- * declared options, `value` is read as the model writes it then and each ask gets them.
+ * `value` as a list of asks, or every reason it is not one, each naming its path, so a writer
+ * asked to correct it can fix them all at once. `value` is read as a node of a workflow with
+ * this declaration writes it, and each ask gets the declared options.
  */
 export function parseItemAsks(
   value: unknown,
-  options?: readonly DeclaredAskOption[]
-): { readonly asks: ItemAsk[] } | { readonly problem: string } {
-  if (options === undefined)
-    return asksOrProblem(itemAsksSchema.safeParse(value), asks => asks.map(openedAsk));
-  return asksOrProblem(declaredItemAsksSchema(options).safeParse(value), asks =>
-    asks.map(({ question, context, recommendation, artifacts }) =>
-      openedAsk({
-        question,
-        context,
-        options: options.map(option => ({ ...option })),
-        recommendation,
-        artifacts,
-      })
-    )
-  );
-}
-
-function asksOrProblem<T>(
-  parsed: z.ZodSafeParseResult<T>,
-  toAsks: (data: T) => ItemAsk[]
-): { readonly asks: ItemAsk[] } | { readonly problem: string } {
-  if (parsed.success) return { asks: toAsks(parsed.data) };
-  const issue = parsed.error.issues[0];
-  if (issue === undefined) return { problem: 'is not a list of asks' };
-  const path = issue.path
-    .map(part => (typeof part === 'number' ? `[${String(part)}]` : `.${String(part)}`))
-    .join('');
-  return { problem: path === '' ? issue.message : `${path} ${issue.message}` };
+  declaration: AskDeclaration = {}
+): { readonly asks: ItemAsk[] } | { readonly problems: readonly string[] } {
+  const parsed = writtenAsksSchema(declaration).safeParse(value);
+  if (parsed.success) return { asks: parsed.data.map(ask => openedAsk(ask, declaration)) };
+  const problems = parsed.error.issues.map(issue => {
+    const path = issue.path
+      .map(part => (typeof part === 'number' ? `[${String(part)}]` : `.${String(part)}`))
+      .join('');
+    return path === '' ? issue.message : `${path} ${issue.message}`;
+  });
+  return { problems };
 }
 
 /** How an ask closed: answered, withdrawn, or replaced by a newer set from its workflow. */

@@ -1,29 +1,33 @@
 /**
  * A start an operation wrote, read back from its receipt once the surface started it: where
  * each binding stands, and why it was refused when it was. `runStart`, `itemOrder`,
- * `runRestart`, `trigger retry` and an ask's settlement answer from it.
+ * `runRestart`, `startRetry` and an ask's settlement answer from it.
  */
 import { z } from 'zod';
 import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StartStanding } from '@archon/workflows/schemas/start-acceptance';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
+import { inspectStartCommand, startSubject } from '@archon/workflows/start-commands';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { refusedStart, startStateOf, type RefusedStart } from '../workflows/start-state';
 import type { AttentionStart } from './attention-operations';
-import type { DeclaredRefusal } from './operation';
+import type { DeclaredRefusal, Refusal } from './operation';
 import {
   startRetrier,
   startRetrierSchema,
   startRetrierText,
   type StartRetrier,
   type StartRetrierDeps,
+  type UnpreparedStart,
 } from './start-retrier';
 
 /** Where each readable binding of a start stands, as its receipt reads now. */
 function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
   return inspected.bindings.map(binding => ({
+    startId: binding.startId,
     bindingId: binding.bindingId,
     hostId: binding.hostId,
     workflow: binding.intent?.launch.workflowName ?? null,
@@ -33,7 +37,13 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
     withdrawn: binding.withdrawn,
+    replacedBy: binding.replaced?.by ?? null,
   }));
+}
+
+/** The id of a receipt's one start, one that does not read included. */
+function onlyStartId({ bindings, damagedBindings }: StartReceiptInspection): string | null {
+  return [...bindings, ...damagedBindings][0]?.startId ?? null;
 }
 
 /** Why the bindings of a start that do not read do not, or undefined when each reads. */
@@ -43,14 +53,13 @@ function unreadBindings({ damagedBindings }: StartReceiptInspection): string | u
     : damagedBindings.map(({ error }) => error).join('; ');
 }
 
-/** The binding that waits because a fault stopped its preparation, with its host and the fault. */
-function stoppedPreparation(
-  inspected: StartReceiptInspection
-): { hostId: string; problem: string } | undefined {
+/** The binding that waits because a fault stopped its preparation. */
+function stoppedPreparation(inspected: StartReceiptInspection): UnpreparedStart | undefined {
   for (const { bindingId, hostId } of inspected.bindings) {
     const state = startStateOf(inspected, bindingId);
     if (state.status !== 'pending' || state.preparing || hostId === null) continue;
-    if (state.problem !== null) return { hostId, problem: state.problem };
+    if (state.problem !== null)
+      return { receiptId: inspected.id, bindingId, hostId, error: state.problem };
   }
   return undefined;
 }
@@ -91,15 +100,17 @@ export async function startsOf(
 export function startStandingOf(inspected: StartReceiptInspection | null): StartStanding {
   const [binding] = inspected?.bindings ?? [];
   const state = binding && startStateOf(inspected, binding.bindingId);
-  if (state?.status === 'admitted') return { status: 'admitted', runId: state.runId };
-  if (state?.status === 'queued') return { status: 'queued', runId: state.requestId };
-  return { status: 'pending', runId: null };
+  const startId = binding?.startId ?? null;
+  if (state?.status === 'admitted') return { startId, status: 'admitted', runId: state.runId };
+  if (state?.status === 'queued') return { startId, status: 'queued', runId: state.requestId };
+  return { startId, status: 'pending', runId: null };
 }
 
 /** Not a refused start: starting it again would make a second one beside the repaired one. */
 export const startUnreadableRefusalSchema = z.object({
   code: z.literal('start_unreadable'),
   message: z.string(),
+  startId: startIdSchema,
   receiptId: z.string(),
 });
 
@@ -107,6 +118,7 @@ export const startUnreadableRefusalSchema = z.object({
 const startNotPreparedRefusalSchema = z.object({
   code: z.literal('start_not_prepared'),
   message: z.string(),
+  startId: startIdSchema,
   receiptId: z.string(),
   /** The fault that stopped the preparation, as the start stores it. */
   reason: z.string(),
@@ -126,7 +138,7 @@ export const startUnreadableRefusals = {
   start_unreadable: {
     kind: 'conflict',
     meaning:
-      'The start is recorded, but it cannot be read, so nothing runs it until it is repaired. receiptId names its receipt; do not start it again.',
+      'The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.',
   },
 } as const satisfies Record<StartUnreadableRefusal['code'], DeclaredRefusal>;
 
@@ -139,6 +151,11 @@ export const notBegunRefusals = {
   },
 } as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
 
+/** Whether `refusal` is of a start that is recorded and may still run, unlike a refused one. */
+export function isNotBegunRefusal(refusal: Refusal): boolean {
+  return Object.hasOwn(notBegunRefusals, refusal.code);
+}
+
 /** For an operation that answers `refused` when the start it wrote is refused. */
 export const startRefusedRefusals = {
   refused: {
@@ -150,7 +167,13 @@ export const startRefusedRefusals = {
 
 type StartAnswer =
   | { notBegun: NotBegunRefusal }
-  | { start: AttentionStart; inspected: StartReceiptInspection | null; refused?: RefusedStart };
+  | {
+      /** The id of the one start the receipt records. */
+      startId: string | null;
+      start: AttentionStart;
+      inspected: StartReceiptInspection | null;
+      refused?: RefusedStart;
+    };
 
 /**
  * What an operation answers its caller about the start it wrote (`readBack`). An answer that
@@ -165,8 +188,8 @@ export async function answerStart(
   written: Pick<SourceReceiptAcceptance, 'outcome'>
 ): Promise<StartAnswer> {
   const inspected = await store.getStartReceipt(receiptId);
-  const answer = await readBack(inspected, receiptId, written, hostId =>
-    startRetrier(deps, store, hostId)
+  const answer = await readBack(inspected, receiptId, written, stopped =>
+    startRetrier(deps, store, stopped)
   );
   const settled =
     inspected === null ||
@@ -186,32 +209,37 @@ async function readBack(
   inspected: StartReceiptInspection | null,
   receiptId: string,
   written: Pick<SourceReceiptAcceptance, 'outcome'>,
-  retrierOf: (hostId: string) => Promise<StartRetrier>
+  retrierOf: (start: UnpreparedStart) => Promise<StartRetrier>
 ): Promise<StartAnswer> {
   if (inspected === null)
     return {
+      startId: null,
       start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },
       inspected,
     };
+  const startId = onlyStartId(inspected);
+  const recorded = `${startSubject({ startId, receiptId })} is recorded`;
   const unread = unreadBindings(inspected);
   if (unread !== undefined)
     return {
       notBegun: {
         code: 'start_unreadable',
-        message: `The start is recorded as receipt ${receiptId}, but it does not read, so nothing runs it. Repair it rather than start it again: its host's next drain then prepares it. The cause: ${unread}`,
+        message: `${recorded}, but it does not read, so nothing runs it. Repair it rather than start it again: its host's next drain then prepares it. The cause: ${unread}`,
+        startId,
         receiptId,
       },
     };
   const stopped = stoppedPreparation(inspected);
   if (stopped !== undefined) {
-    const retry = await retrierOf(stopped.hostId);
+    const retry = await retrierOf(stopped);
     return {
       notBegun: {
         code: 'start_not_prepared',
         // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `The start is recorded as receipt ${receiptId}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: archon trigger inspect ${receiptId}. The cause: ${stopped.problem}`,
+        message: `${recorded}, but it did not begin. Do not start it again. ${startRetrierText(retry)} See where it stands: ${inspectStartCommand({ startId, receiptId })}. The cause: ${stopped.error}`,
+        startId,
         receiptId,
-        reason: stopped.problem,
+        reason: stopped.error,
         retry,
       },
     };
@@ -223,9 +251,9 @@ async function readBack(
     bindings: startBindingsOf(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
-  // Refused at the hand-off and withdrawn since, its receipt still reads unmatched.
-  const withdrawn = inspected.bindings.some(binding => binding.withdrawn);
-  if (rejected === undefined && (inspected.outcome === 'matched' || withdrawn))
-    return { start, inspected };
-  return { start, inspected, refused: refusedStart(inspected, rejected) };
+  // Refused at the hand-off and withdrawn or replaced since, its receipt still reads unmatched.
+  const ended = inspected.bindings.some(binding => binding.withdrawn || binding.replaced);
+  if (rejected === undefined && (inspected.outcome === 'matched' || ended))
+    return { startId, start, inspected };
+  return { startId, start, inspected, refused: refusedStart(inspected, rejected) };
 }

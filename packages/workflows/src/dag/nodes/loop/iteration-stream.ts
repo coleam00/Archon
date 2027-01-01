@@ -5,10 +5,11 @@ import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
+import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
-import { resolveRunInputs, nodeTemplateReferences } from '../../references';
-import { runAttemptsWithRetry, type RetriedAttempts } from '../../retry';
+import { nodeTemplateReferences } from '../../references';
+import { runAttemptsWithRetry, runRetryBoundary, type RetriedAttempts } from '../../retry';
 import {
   createAttemptState,
   type AgentAttemptState,
@@ -74,20 +75,20 @@ export async function runIterationAttempts(
   let retried: RetriedAttempts<IterationAttempt>;
   try {
     retried = await runAttemptsWithRetry(
+      run.retryConfig,
       {
+        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
+        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
+      },
+      runRetryBoundary({
         node,
         platform: ctx.platform,
         conversationId: ctx.conversationId,
         workflowRun: ctx.workflowRun,
         store: ctx.deps.store,
         stepName: run.stepName,
-      },
-      run.retryConfig,
-      {
-        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
-        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
-      },
-      i
+        iteration: i,
+      })
     );
   } catch (error) {
     // A retry schedule that could not be written ends the node without a terminal row. The
@@ -169,7 +170,7 @@ async function runIterationAttempt(
   }: { i: number; iterationStart: number; resumeSessionId: string | undefined }
 ): Promise<IterationAttempt> {
   const turn = createAttemptState();
-  const listings = await writeInvocationListings(run.ctx);
+  const listings = await writeInvocationListings(run.ctx, run.node);
   let verdict: TurnVerdict;
   try {
     // Substitution throws on a referenced but empty variable such as $BASE_BRANCH; that
@@ -223,8 +224,10 @@ function foldAttempt(run: LoopRun, state: LoopState, turn: AgentAttemptState): v
   for (const id of turn.backgroundTasksIncomplete) state.backgroundTasksIncomplete.add(id);
 }
 
-function recordIterationFailed(run: LoopRun, i: number, error: string, duration: number): void {
+function recordIterationFailed(run: LoopRun, i: number, reason: string, duration: number): void {
   const { ctx, node } = run;
+  // An iteration has no node record of its own to mask it.
+  const error = maskFailureText(reason);
   getWorkflowEventEmitter().emit({
     type: 'loop_iteration_failed',
     runId: ctx.workflowRun.id,
@@ -340,21 +343,19 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
   // $LOOP_PREV_OUTPUT carries the previous iteration's output and is empty on
   // the first iteration (no prior output exists).
-  const { prompt } = substituteWorkflowVariables(
+  return substituteWorkflowVariables(
     run.promptTemplate,
     ctx.workflowRun.id,
     ctx.workflowRun.user_message,
     ctx.artifactsDir,
     ctx.baseBranch,
     ctx.docsDir,
-    ctx.issueContext,
     state.lastOutput,
     {
       stateDir: ctx.stateDir,
-      inputs: resolveRunInputs(ctx.workflowRun),
+      inputs: ctx.inputs,
       ...listings,
       references: nodeTemplateReferences(run.promptTemplate, ctx),
     }
   );
-  return prompt;
 }

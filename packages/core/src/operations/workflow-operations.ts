@@ -24,9 +24,10 @@ import {
 } from './workflow/abandon';
 import { cancelWorkflow, type CancelWorkflowResult } from './workflow/cancel';
 import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
+import { endRunProcesses, type EndedProcess } from './workflow/end-processes';
 import { releaseRunContainer } from './workflow/release-container';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
-import { getWorkflowStatus, resumeWorkflow, type WorkflowStatusData } from './workflow/run-actions';
+import { resumeWorkflow } from './workflow/run-actions';
 
 export type { WorkflowOperationsDeps } from './workflow/context';
 export {
@@ -63,22 +64,18 @@ export {
 export { CancelRefusedError, type CancelWorkflowResult } from './workflow/cancel';
 export { isCancellableRun } from './workflow/run-executor-probe';
 export { PauseRefusedError, type PauseWorkflowResult } from './workflow/pause';
+export { EndProcessesRefusedError } from './workflow/end-processes';
 export {
   ReleaseContainerRefusedError,
   type ReleaseContainerRefusal,
 } from './workflow/release-container';
-export { restartCommandFor, type WorkflowStatusData } from './workflow/run-actions';
+export { restartCommandFor } from './workflow/run-actions';
 export { ResumeRefusedError, resumeRefusalOf, type ResumeRefusal } from './workflow/resume-refusal';
 
 export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
-  getWorkflowStatus: (options?: {
-    codebaseId?: string;
-    every?: boolean;
-  }) => Promise<WorkflowStatusData>;
   resumeWorkflow: (runId: string, actor: RunActor) => Promise<WorkflowRun>;
   abandonWorkflow: (
     runId: string,
@@ -92,6 +89,12 @@ export interface WorkflowOperations {
   ) => Promise<PauseWorkflowResult>;
   /** Retry the removal of an ended run's managed container; refused with its reason. */
   releaseRunContainer: (runId: string, actor: RunActor) => Promise<{ envId: string }>;
+  /** End the processes an ended run left, or only those of `pids`; refused with its reason. */
+  endRunProcesses: (
+    runId: string,
+    pids: readonly number[] | undefined,
+    actor: RunActor
+  ) => Promise<EndedProcess[]>;
   abandonResumableRunsForConversation: (
     conversationId: string,
     actor: RunActor
@@ -110,13 +113,13 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     listWorkflowRuns: options => deps.store.listWorkflowRuns(options),
     findWorkflowRunsByIdPrefix: (prefix, codebaseId) =>
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
-    getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     releaseRunContainer: (runId, actor) => releaseRunContainer(ctx, runId, actor),
+    endRunProcesses: (runId, pids, actor) => endRunProcesses(ctx, runId, pids, actor),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
     answerWorkflow: (runId, request, actor, origin) =>

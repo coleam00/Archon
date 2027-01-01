@@ -11,7 +11,7 @@ sidebar:
 When a node fails, the nodes that depend on it are skipped, other branches finish, and the run ends as `failed`. The run keeps what completed. You find the cause, fix it and resume the run, and only the unfinished part runs again.
 
 ```bash
-archon workflow get <run-id>             # which node failed, and why
+archon workflow get <run-id>             # which node failed, why, and how to go on
 archon workflow logs <run-id> --format text
 archon workflow resume --run <run-id>
 ```
@@ -89,10 +89,12 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 `archon workflow resume --run <run-id>` continues a failed run, always because you say so. It uses the workflow files, inputs and base branch the run started with. To run changed workflow files, start a new run. With `--adopt <run-id>` it continues in the failed run's checkout, so the files are there, but every node runs again.
 
-- Nodes that completed are skipped, and their output is used again.
+- Nodes that completed are skipped, and their output is used again. One whose input changed runs again.
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
-- A `loop` or `loop_group` goes on in the round it stopped in. Used rounds still count.
+- A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
 - Files that nodes changed in the worktree are still there.
+- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
+- When a failed run cannot be resumed, `archon workflow get`, `archon workflow attention` and the run's page in the console say why and what to do instead. The page has a **Restart** button when a restart is the way on.
 - A cancelled or abandoned run cannot resume. `archon workflow restart --run <run-id>` starts a new run from its record.
 
 ### Run a completed node again
@@ -115,4 +117,4 @@ Without it, a bad file from the first try would be used in every resume. The fie
 
 A run can stop with the reason `outcome_unknown`: a node may have written something, or not, and Archon cannot tell. An unreadable record of a node counts as one too. Nothing continues such a run by itself, and `archon workflow attention` lists it as `stopped`.
 
-Look at what the node did, outside Archon. Then resume the run, which runs the node again, or end it with `archon workflow abandon --run <run-id>`. Abandoning also deletes uncommitted files in the run's worktree.
+Look at what the node did, outside Archon. Then resume the run, if it can be resumed, which runs the node again, or end it with `archon workflow abandon --run <run-id>`. Abandoning also deletes uncommitted files in the run's worktree.

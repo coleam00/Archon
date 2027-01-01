@@ -2,15 +2,17 @@
  * `/console/plugins`: what this install has, what an update would bring, and what the
  * marketplace lists. An admin adds, updates and removes plugins here, as `archon plugin` does.
  */
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { PLUGIN_BUTTON, PluginChangeButton, PluginChanges } from '../components/PluginChange';
 import { ReadFailure } from '../components/ReadFailure';
 import * as skill from '../skills';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
 import { invalidate, useEntity } from '../store/cache';
+import { usePausedText } from '../lib/use-paused-text';
 import { K } from '../store/keys';
 
 type Installed = InstalledPlugins['plugins'][number];
+type Broken = InstalledPlugins['broken'][number];
 type Update = NonNullable<Installed['update']>;
 type Listed = PluginMarketplace['plugins'][number];
 
@@ -70,7 +72,14 @@ export function PluginsPage(): ReactElement {
 }
 
 /** An update answer belongs to the version it was asked for, not to one installed since. */
-const versionKey = ({ id, tag, commit }: Installed): string => `${id}@${tag ?? ''}#${commit}`;
+const versionKey = ({ id, tag, commit, folder }: Installed): string =>
+  `${id}@${tag ?? ''}#${folder?.digest ?? commit ?? ''}`;
+
+/** What is installed: a tag or a commit, or a folder's files, whose digest is not a commit. */
+function versionLabel({ tag, commit, folder }: Installed): string {
+  if (folder) return `files ${folder.digest.slice(0, 12)}`;
+  return tag ?? commit?.slice(0, 12) ?? '';
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
   return (
@@ -106,6 +115,22 @@ function Tag({
   );
 }
 
+/**
+ * What to ask before a repair. Nothing says where a plugin with an unreadable receipt came from,
+ * so its update is a new install from GitHub, also when it was a pack from a folder.
+ */
+function repairQuestion(
+  change: Broken['repairs'][number],
+  id: string,
+  state: Broken['state']
+): string | undefined {
+  if (change === 'remove')
+    return `Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`;
+  return state === 'unreadable'
+    ? `Reinstall ${id} from GitHub? This runs the code github.com/${id.split('/').slice(0, 2).join('/')} publishes.`
+    : undefined;
+}
+
 function InstalledList({
   installed: { plugins, broken, configured },
   updateOf,
@@ -124,11 +149,18 @@ function InstalledList({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-console-14 font-semibold text-text-primary">{plugin.name}</span>
             <Tag>{plugin.kind}</Tag>
+            {plugin.folder && <Tag>From a folder</Tag>}
             <span className="font-mono text-console-12 text-text-tertiary">
-              {plugin.tag ?? plugin.commit.slice(0, 12)}
+              {versionLabel(plugin)}
             </span>
           </div>
-          <PluginId id={plugin.id} />
+          {plugin.folder ? (
+            <p className="font-mono text-console-12 text-text-tertiary [overflow-wrap:anywhere]">
+              {plugin.id} from {plugin.folder.path}
+            </p>
+          ) : (
+            <PluginId id={plugin.id} />
+          )}
           <UpdateLine plugin={plugin} update={updateOf(plugin)} checking={checking} />
           <PluginChangeButton
             change="remove"
@@ -137,7 +169,7 @@ function InstalledList({
           />
         </li>
       ))}
-      {broken.map(({ id, message, repairs }) => (
+      {broken.map(({ id, state, message, repairs }) => (
         <li key={id} className="flex flex-col gap-1 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-console-13 text-text-primary">{id}</span>
@@ -150,11 +182,7 @@ function InstalledList({
                 key={change}
                 change={change}
                 plugin={id}
-                question={
-                  change === 'remove'
-                    ? `Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`
-                    : undefined
-                }
+                question={repairQuestion(change, id, state)}
               />
             ))}
           </div>
@@ -203,6 +231,16 @@ function PluginId({ id }: { id: string }): ReactElement {
   );
 }
 
+function blockedLabel(
+  { tag, commit, folder }: Extract<Update, { state: 'blocked' }>,
+  installed: Installed['commit']
+): string {
+  if (folder !== undefined) return "Can't update from the folder";
+  return commit === installed
+    ? 'The installed version does not accept this Archon'
+    : `Can't update to ${tag ?? commit?.slice(0, 12)}`;
+}
+
 function UpdateLine({
   plugin: { id, commit },
   update,
@@ -226,7 +264,9 @@ function UpdateLine({
       return (
         <div className="flex flex-col gap-2">
           <p className="text-console-13 text-text-primary">
-            An update installs {update.tag ?? update.commit.slice(0, 12)}
+            {update.folder === undefined
+              ? `An update installs ${update.tag ?? update.commit?.slice(0, 12)}`
+              : 'The folder has changed. An update installs its files as they are now'}
           </p>
           <PluginChangeButton change="update" plugin={id} />
         </div>
@@ -234,10 +274,7 @@ function UpdateLine({
     case 'blocked':
       return (
         <p className="text-console-13 text-warning [overflow-wrap:anywhere]">
-          {update.commit === commit
-            ? 'The installed version does not accept this Archon'
-            : `Can't update to ${update.tag ?? update.commit.slice(0, 12)}`}
-          : {update.reason}
+          {blockedLabel(update, commit)}: {update.reason}
         </p>
       );
     case 'unknown':
@@ -249,21 +286,10 @@ function UpdateLine({
   }
 }
 
-/** How long typing must pause before the server is asked. */
-const SEARCH_PAUSE_MS = 250;
-
 /** The marketplace and its search, which the server answers with the rule the CLI uses. */
 function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(query.trim());
-    }, SEARCH_PAUSE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [query]);
+  const search = usePausedText(query.trim());
   const market = useEntity(K.pluginSearch(search), () => skill.listMarketplace(search), {
     revalidateOnSubscribe: true,
   });
@@ -302,8 +328,9 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
   );
 }
 
-const lowerIds = (plugins: readonly { id: string }[] = []): Set<string> =>
-  new Set(plugins.map(({ id }) => id.toLowerCase()));
+function byLowerId<T extends { id: string }>(plugins: readonly T[] = []): Map<string, T> {
+  return new Map(plugins.map(plugin => [plugin.id.toLowerCase(), plugin]));
+}
 
 function MarketplaceList({
   plugins,
@@ -315,8 +342,8 @@ function MarketplaceList({
   installed: InstalledPlugins | undefined;
 }): ReactElement {
   if (plugins.length === 0) return <Note>No plugin matches.</Note>;
-  const usable = lowerIds(installed?.plugins);
-  const broken = lowerIds(installed?.broken);
+  const usable = byLowerId(installed?.plugins);
+  const broken = byLowerId(installed?.broken);
   return (
     <ul className="grid gap-3 lg:grid-cols-2">
       {plugins.map(plugin => (
@@ -337,7 +364,7 @@ function MarketplaceList({
           <InstallLine
             plugin={plugin}
             notice={notice}
-            installed={usable.has(plugin.id.toLowerCase())}
+            installed={usable.get(plugin.id.toLowerCase())}
             broken={broken.has(plugin.id.toLowerCase())}
             known={installed !== undefined}
           />
@@ -357,12 +384,20 @@ function InstallLine({
   plugin: Listed;
   /** Asked with the install of a plugin that is not official. */
   notice: string;
-  installed: boolean;
+  /** What is installed under the listed id, which can also be a pack from a folder. */
+  installed: Installed | undefined;
   broken: boolean;
   /** Whether the installed plugins were read. Until then an install could be refused. */
   known: boolean;
 }): ReactElement | null {
   if (!known) return null;
+  if (installed?.folder)
+    return (
+      <Note>
+        Not installed: a pack from a folder has this id. To install this one, remove that pack
+        first.
+      </Note>
+    );
   if (installed) return <Note>Installed</Note>;
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
   if (!plugin.compatible)

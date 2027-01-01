@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventsRead } from '@archon/core/workflows/events-read';
@@ -41,6 +41,23 @@ const write = async (name: string, document: object): Promise<string> => {
   await writeFile(file, JSON.stringify(document));
   return file;
 };
+/** Runs `args` in both modes: refused with `code`, or exit 1 with none, and `reason` said. */
+async function refuses(args: string[], code: string | undefined, reason: string): Promise<void> {
+  const status = code === undefined ? 1 : 2;
+  const text = await event(...args);
+  expect([text.status, text.output], args.join(' ')).toEqual([
+    status,
+    expect.stringContaining(reason),
+  ]);
+  const json = await event(...args, '--json');
+  expect(json.status, args.join(' ')).toBe(status);
+  const said = expect.stringContaining(reason);
+  expect(JSON.parse(json.stdout), args.join(' ')).toEqual(
+    code === undefined
+      ? { ok: false, error: said }
+      : { ok: false, refusal: { code, message: said } }
+  );
+}
 const read = async (file: unknown) => JSON.parse(await readFile(String(file), 'utf8')) as object;
 
 const addSource = async (over: object = {}) =>
@@ -132,23 +149,29 @@ describe('archon event', () => {
       'comment.json',
       generated({}, { bindingId: 'c', selector: { kind: 'comment.changed', actions: ['created'] } })
     );
-    for (const [args, reason] of [
-      [['add', bad], 'binding.selector'],
-      [['add', comment, '--label', 'x'], 'settings.label'],
-      [['set', 'intake'], 'Pass what to set'],
-      [['set', 'intake', '--label', 'x', '--no-label'], 'not both'],
-      [['set', 'other', '--label', 'x'], "No event binding 'other'"],
-      [['source', 'set', 'github', '--every', '5'], 'observe.everySeconds'],
+    // A code is a refusal, with exit 2; none is a wrong use or a document that does not read.
+    for (const [args, code, reason] of [
+      [['add', bad], 'source_refused', 'binding.selector'],
+      [['add', comment, '--label', 'x'], 'source_refused', 'settings.label'],
+      [['add', comment, '--source', 'other'], 'unknown_source', "No event source 'other'"],
+      [['set', 'intake'], undefined, 'Pass what to set'],
+      [['set', 'intake', '--label', 'x', '--no-label'], undefined, 'not both'],
+      [['set', 'other', '--label', 'x'], 'unknown_binding', "No event binding 'other'"],
+      [['source', 'add', source], 'source_exists', 'is already configured'],
+      [['source', 'set', 'github', '--every', '5'], undefined, 'observe.everySeconds'],
       // Its deliveries only ring for a read, so it must observe as well.
-      [['source', 'set', 'github', '--no-observe'], 'its source must observe as well'],
-      [['source', 'remove', 'github'], 'still has 1 binding(s): intake'],
-      [['remove', 'other'], "No event binding 'other'"],
-      [['nonsense'], 'Usage: archon event list'],
-    ] as const) {
-      const refused = await event(...args);
-      expect(refused.status).toBe(1);
-      expect(refused.output).toContain(reason);
-    }
+      [
+        ['source', 'set', 'github', '--no-observe'],
+        'source_refused',
+        'its source must observe as well',
+      ],
+      [['source', 'set', 'other', '--no-observe'], 'unknown_source', "No event source 'other'"],
+      [['source', 'remove', 'other'], 'unknown_source', "No event source 'other'"],
+      [['source', 'remove', 'github'], 'source_in_use', 'still has 1 binding(s): intake'],
+      [['remove', 'other'], 'unknown_binding', "No event binding 'other'"],
+      [['nonsense'], undefined, 'Unknown event subcommand: nonsense'],
+    ] as const)
+      await refuses(args.map(String), code, reason);
     expect([await readFile(String(owned), 'utf8'), await readFile(String(source), 'utf8')]).toEqual(
       before
     );
@@ -156,15 +179,26 @@ describe('archon event', () => {
   });
 
   test('two sources may hold one binding id, and a command says which it means', async () => {
+    const file = await write('intake.json', generated());
+    await refuses(['add', file], 'no_source', 'No event source is configured');
     await addSource();
     await addSource({ sourceInstanceId: 'second' });
-    const file = await write('intake.json', generated());
-    expect((await event('add', file)).output).toContain('Name one with --source: github, second');
+    await refuses(['add', file], 'source_ambiguous', 'Name one with --source: github, second');
     await did('add', file, '--source', 'github');
     await did('add', file, '--source', 'second');
-    expect((await event('remove', 'intake')).output).toContain('both match');
+    await refuses(['remove', 'intake'], 'binding_ambiguous', 'both match');
+    await refuses(['set', 'intake', '--no-label'], 'binding_ambiguous', 'both match');
     await did('remove', 'intake', '--source', 'second');
     expect(await readdir(join(home, 'events', 'bindings'))).toEqual(['intake.json']);
+  });
+
+  test('a source that several files hold is not changed or removed', async () => {
+    const { file } = await addSource();
+    await copyFile(String(file), join(home, 'events', 'sources', 'copy.json'));
+    const set = ['source', 'set', 'github', '--every', '45'];
+    await refuses(set, 'source_ambiguous', 'both match');
+    await refuses(['source', 'remove', 'github'], 'source_ambiguous', 'both match');
+    expect(await read(file)).not.toHaveProperty('observe');
   });
 
   test('beside an old sources file not yet moved, add refuses and changes nothing; after the move it works', async () => {
@@ -180,10 +214,7 @@ describe('archon event', () => {
       ],
     });
     const file = await write('intake.json', generated());
-    const refused = await event('add', file, '--source', 'github');
-    expect(refused.status).toBe(1);
-    expect(refused.output).toContain(oldSources);
-    expect(refused.output).toContain('archon event move');
+    await refuses(['add', file, '--source', 'github'], 'not_moved', oldSources);
     expect(existsSync(join(home, 'events'))).toBe(false);
 
     // The variable is still set after the move, and no longer holds anything back.

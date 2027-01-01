@@ -1,5 +1,6 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { RUN_LIST_FLAGS, RUN_LIST_SCOPE } from './run-list';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -234,7 +235,8 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
+      summary:
+        'Request a pause of a running run before its next node, loop round or list item, by run id or by item',
       failure: 'Failed to pause the run',
     },
   },
@@ -277,6 +279,80 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runGet: {
+    resource: 'run',
+    action: 'get',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'get'],
+      word: 'run',
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: "The run's id, or that of a start that has no run yet",
+          required: true,
+        },
+        verbose: {
+          kind: 'boolean',
+          description:
+            "Also each node's output, timing and provider sessions, in every loop round too",
+        },
+        throughput: {
+          kind: 'boolean',
+          description: 'Also the effective output tok/s per recorded agent attempt and run',
+        },
+      },
+      noProjectScope: 'this command: it reads the run its id names, in any project.',
+    },
+    // A read despite the POST: a query string carries no boolean.
+    http: {
+      method: 'post',
+      summary:
+        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is',
+      failure: 'Failed to read the run',
+    },
+  },
+  runList: {
+    resource: 'run',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'runs'],
+      input: {
+        ...RUN_LIST_FLAGS,
+        status: {
+          kind: 'strings',
+          value: '<status>',
+          description: 'Only runs in this status (running, completed, failed, ...); repeatable',
+        },
+        open: {
+          kind: 'boolean',
+          description:
+            'Only failed runs nobody took over: no run adopted or superseded them, and their\nitem was not ended; not with --status',
+        },
+        after: {
+          kind: 'string',
+          value: '<next>',
+          description: 'The following page: next of the page before, from --json',
+        },
+      },
+      switches: {
+        throughput:
+          'Also print the effective output throughput of the listed runs; not with --json',
+      },
+      noProjectScope: RUN_LIST_SCOPE,
+    },
+    // A read despite the POST: a query string carries no number, list or boolean.
+    http: {
+      method: 'post',
+      summary:
+        'List runs, newest start first, a page at a time: every run, those in some statuses, or the failed ones nobody took over',
+      failure: 'Failed to list the runs',
+    },
+  },
   runListEnded: {
     resource: 'run',
     action: 'listEnded',
@@ -285,8 +361,6 @@ export const runDeclarations = declareOperations({
     cli: {
       command: ['workflow', 'runs'],
       selectedBy: 'since',
-      // Help shows one row per flag for the whole command, so `--all` and `--limit` describe
-      // the list without `--since` too.
       input: {
         since: {
           kind: 'string',
@@ -306,20 +380,9 @@ export const runDeclarations = declareOperations({
           description:
             'With --since: the runs that completed with this named outcome, one their workflow\ndeclares; never the boolean succeeded or failed',
         },
-        project: {
-          kind: 'string',
-          value: '<id|name|key>',
-          description: "With --since: another project than the working directory's",
-        },
-        all: { kind: 'boolean', description: 'All projects, not only the current one' },
-        limit: {
-          kind: 'integer',
-          value: '<n>',
-          description: 'Max rows (default 20); with --since it says how many more match',
-        },
+        ...RUN_LIST_FLAGS,
       },
-      noProjectScope:
-        "this command: its scope is --project, --all, or the working directory's project.",
+      noProjectScope: RUN_LIST_SCOPE,
     },
     // A read despite the POST: a query string carries no number or boolean.
     http: {
@@ -424,6 +487,38 @@ export const runDeclarations = declareOperations({
       summary:
         "Retry the removal of an ended run's managed container that its own teardown left behind",
       failure: "Failed to release the run's container",
+    },
+  },
+  runEndProcesses: {
+    resource: 'run',
+    action: 'endProcesses',
+    permission: 'runStarter',
+    readOnly: false,
+    deletes: null,
+    cli: {
+      command: ['workflow', 'end-processes'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          required: true,
+          description:
+            'The ended run whose processes to end, by its full id, as attention lists it',
+        },
+        processes: {
+          kind: 'strings',
+          flag: 'process',
+          value: '<pid>',
+          description: 'Only this process of those attention lists for the run; repeatable',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'End the processes an ended run left running, all that attention lists for it or some of them',
+      failure: "Failed to end the run's processes",
     },
   },
   // Run cleanup removes run records and files across the install, and a run cleanup has no

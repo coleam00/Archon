@@ -280,10 +280,7 @@ const SCOPE_RANK: Readonly<Record<WorkflowSource, number>> = {
 
 /** No dispatchable workflow of the pack was discovered; the message carries the discovery errors. */
 export class PackNotFoundError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PackNotFoundError';
-  }
+  override readonly name = 'PackNotFoundError';
 }
 
 /**
@@ -344,11 +341,12 @@ export function packStages(
   return workflows.filter(entry => entry.workflow.pack?.key === packKey);
 }
 
-/** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
+/** The pack's dispatchable workflows; none found throws, with `looseFiles` (`looseFilesOfPack`). */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
-  from: string
+  from: string,
+  looseFiles: readonly string[]
 ): readonly WorkflowWithSource[] {
   const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
@@ -366,7 +364,8 @@ export function packWorkflows(
     const errors = [...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`))];
     throw new PackNotFoundError(
       [
-        `No workflow pack '${packKey}' was found from ${from}.`,
+        `No workflow ${looseFiles.length > 0 ? 'of ' : ''}pack '${packKey}' was found from ${from}.`,
+        ...looseFiles,
         ...elsewhere,
         ...errors.slice(0, 20),
       ].join('\n')
@@ -521,7 +520,7 @@ interface GraphInput {
 }
 
 /**
- * One key per arrow, as `runEndedTriggerCheck` keys a duplicate within a project. The kind
+ * One key per arrow, as `triggerChecks` keys a duplicate within a project. The kind
  * of origin is its own element, so an outcome spelled like a settlement never matches one.
  */
 const arrowKey = (from: PackGraphArrowFrom, to: string): string =>
@@ -695,7 +694,7 @@ function graphStage(
     observes: observesItem(stage),
     asks: stage.result?.asks !== undefined,
     waits: stage.result?.waits !== undefined,
-    options: stageAskOptions(stage.result?.options),
+    options: stageAskOptions(stage.result),
     nodes: stageNodes(stage),
     ...stageDisplay(stage.display),
   };
@@ -826,10 +825,9 @@ export interface DeclaredStop {
 }
 
 /**
- * The outcomes that stop their item, of the stages a declared binding starts, when only the
- * bindings declared beside them do (`declaredItemFate`), as `archon validate workflows` reports.
- * A binding moves the item on when its stages loaded and it starts a step on the ended run's own
- * item, as the pack graph counts an installed one, which is `archon trigger check`'s to read.
+ * The outcomes that stop their item (`declaredItemFate`) and are not stated in `returns.stops`,
+ * of the stages a declared binding starts, when only the declared bindings start stages. One
+ * moves the item on when its stages loaded and it starts a step on the ended run's own item.
  */
 export function declaredStops(
   packKey: string,
@@ -852,6 +850,7 @@ export function declaredStops(
       ...(stage.result?.waits !== undefined ? (['waits'] as const) : []),
     ];
     return outcomeValues(outcome.form)
+      .filter(value => !stage.result?.stops?.includes(value))
       .filter(value => {
         const starts = bound.has(arrowKey({ stage: stage.name, outcome: value }, ''));
         return declaredItemFate(stage, value, starts) === 'stops';

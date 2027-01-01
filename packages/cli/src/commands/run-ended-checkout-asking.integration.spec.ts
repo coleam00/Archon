@@ -39,6 +39,10 @@ describe('a stage on the checkout the asking run left', () => {
     ]);
     expect(fired.exitCode).not.toBe(0);
     expect(fired.stderr).toContain('on.asksSettled.checkout');
+    // It names the field of the asking run that says which run holds the checkout.
+    expect(fired.stderr).toContain('checkout.left.runId');
+    const shown = await fixture.cli(route.get, ['workflow', 'get', asking.id, '--json']);
+    expect(JSON.parse(shown.stdout).checkout.left).toMatchObject(handoff);
 
     await answerTheAsk(fixture);
     const all = await settledRuns(fixture, 2);

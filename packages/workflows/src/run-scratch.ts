@@ -39,12 +39,13 @@
  */
 
 import { hostname } from 'node:os';
-import { lstat, open, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { runWorktreeCommand, type RepoWithRunner } from '@archon/git/worktree-command';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
+import { removeTree } from '@archon/paths/writable-tree';
 import {
   getNodeScratchDir,
   getNodeScratchRoot,
@@ -245,7 +246,7 @@ export async function releaseNodeScratch({
           : repoPath;
       if (repo) await deregisterScratchWorktrees(repo, scratchDir, logContext);
     }
-    await rm(scratchDir, { recursive: true, force: true });
+    await removeTree(scratchDir);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'node_scratch.remove_failed');
@@ -348,8 +349,8 @@ async function deregisterScratchWorktrees(
  * guarantees the run is terminal and nothing of it can still write into `artifactsDir`.
  * Never throws; failures are logged with `logContext`.
  *
- * A recursive `rm` does not follow symlinks inside the tree, so a link a node left in
- * scratch is removed, not its target.
+ * `removeTree` does not follow symlinks inside the tree, so a link a node left in scratch is
+ * removed, not its target.
  */
 export async function removeRunScratch(
   artifactsDir: string,
@@ -374,7 +375,7 @@ async function removeScratchAndCaches(
   try {
     for (const parent of [artifactsDir, dirname(scratchDir)])
       if (!(await readsAsDirectory(parent))) return failures;
-    await rm(scratchDir, { recursive: true, force: true });
+    await removeTree(scratchDir);
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'run_scratch.remove_failed');
     failures.push({ path: scratchDir, error });
@@ -504,7 +505,7 @@ async function removeCache(
   logContext: Record<string, unknown>
 ): Promise<FailedRemoval[]> {
   try {
-    await rm(path, { recursive: true, force: true });
+    await removeTree(path);
     getLog().info(
       { ...logContext, artifactsDir, path: relative(artifactsDir, path), estimatedFreedBytes },
       'run_scratch.cache_removed'

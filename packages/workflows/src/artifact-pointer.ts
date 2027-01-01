@@ -25,10 +25,9 @@
  * see the named run, and whether the path still resolves inside that run's artifacts
  * directory once symlinks are followed, are decided when the file is read — by a future
  * in-workflow resolver, the terminal run record, or `GET /api/artifacts/:runId/<path>`.
- * Today that route does lexical containment only; real-path resolution at read time is
- * not yet implemented (#3160). Producer-time `realpath` would not be a guarantee — the
- * tree can change between the producing node and any read — so it is deliberately not
- * attempted here.
+ * That route and `archon workflow artifacts` read through `@archon/paths/run-artifacts`,
+ * which does. Producer-time `realpath` would not be a guarantee — the tree can change
+ * between the producing node and any read — so it is deliberately not attempted here.
  *
  * The value stays a run id plus a RELATIVE path everywhere — in events, in APIs, and on a
  * resumed run. The engine never expands it into an absolute path and never loads the file.
@@ -42,6 +41,9 @@ import { ARTIFACT_POINTER_TYPE, artifactPointerSchema } from './schemas/artifact
 
 export { ARTIFACT_POINTER_TYPE, artifactPointerSchema };
 export type { ArtifactPointer } from './schemas/artifact-pointer';
+
+/** What a pointer is checked against: the run that produced the value. */
+export type ArtifactPointerRun = Pick<WorkflowRun, 'id' | 'output_root'>;
 
 /** One tagged object found inside a value, with the JSON path that located it. */
 interface TaggedCandidate {
@@ -80,7 +82,7 @@ function collectTagged(value: unknown, at: string, found: TaggedCandidate[]): vo
  */
 async function checkPointer(
   candidate: TaggedCandidate,
-  currentRun: WorkflowRun
+  currentRun: ArtifactPointerRun
 ): Promise<string | null> {
   const parsed = artifactPointerSchema.safeParse(candidate.value);
   if (!parsed.success) {
@@ -170,7 +172,7 @@ async function checkPointerFile(full: string, where: string): Promise<string | n
  */
 export async function validateArtifactPointers(
   value: unknown,
-  currentRun: WorkflowRun
+  currentRun: ArtifactPointerRun
 ): Promise<string | null> {
   const found: TaggedCandidate[] = [];
   collectTagged(value, '$', found);

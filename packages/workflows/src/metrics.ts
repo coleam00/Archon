@@ -504,7 +504,7 @@ export async function queryMetrics(
   store: MetricsStore,
   query: MetricsQuery
 ): Promise<MetricsReport> {
-  const rows = (await store.listMetricRecords()).filter(
+  const rows = (await store.listMetricRecords({ name: query.name })).filter(
     row => row.nodeType === null || !RELAYING_NODE_TYPES.has(row.nodeType)
   );
   const terminal = await readTerminalEvents(

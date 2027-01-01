@@ -247,11 +247,11 @@ describe('resolveRunWorkflow', () => {
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-missing-legacy-run-')));
 
     const result = await resolveRunWorkflow(workflowDeps(), makeRun(), root, {
-      formatWorkflowCommand: command => `/archon-workflow ${command}`,
+      formatWorkflowCommand: command => `/runs ${command}`,
     });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('Use /archon-workflow list');
+    if (!result.ok) expect(result.message).toContain('Use /runs list');
   });
 });
 

@@ -3,7 +3,8 @@
  * start: follow the run's transcript to its end and exit with its result. Following changes
  * neither the start nor its run (a refusal it printed is recorded as told, `recordAnswerOwed`):
  * Ctrl-C stops the follow and leaves the start queued, or its run running or paused, and says how
- * to end it.
+ * to end it. The one exception is a start that waits for the run it was made from, which the
+ * follow ends (`callerWait`).
  *
  * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
  * no wake job, so once the store lists the run as due the follower starts a pass of `archon
@@ -19,9 +20,10 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
-import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
-import { refusedStartReportLines, runAttentionLines } from '@archon/workflows/attention-text';
-import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
+import { endedStartText, startStateOf, type StartState } from '@archon/core/workflows/start-state';
+import { refusedStartReportLines } from '@archon/workflows/attention-text';
+import { rowQueuedAttention } from '@archon/workflows/given-up-attention';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
@@ -39,19 +41,19 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
-import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
+import { callerWait, type CallerWait } from './caller-wait';
 import { capacityWaitLines } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
-import { formatWaitOutcome } from './workflow-inspect';
-import { endedStartText } from './run-target';
 import { followRunTranscript } from './workflow-query';
+import { runNeeds, waitedRunNeedsText } from './workflow-run-needs';
 import { printRefusedStart } from './workflow-run-output';
-import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import { resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -81,23 +83,17 @@ function pause(signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Says, as each poll reads the start, that a drain sent it back from the queue, and the id it is
- * queued under next: the id the operator knows it by, first `queuedAs`, is then gone. On stderr:
- * stdout carries the transcript.
+ * Says, as each poll reads the start, that a drain sent it back from the queue: it keeps its id
+ * and waits longer. On stderr: stdout carries the transcript.
  */
-function sayReturns(queuedAs: string | null): (state: StartState) => void {
-  let known = queuedAs;
-  let last = queuedAs;
+function sayReturns(queued: boolean): (state: StartState) => void {
+  let wasQueued = queued;
   return state => {
-    const now = state.status === 'queued' ? state.requestId : null;
-    if (known !== null && now !== last)
+    if (wasQueued && state.status === 'pending')
       console.error(
-        now === null
-          ? `Start ${known} was sent back from the queue to be prepared again; still following it.`
-          : `Start ${known} is queued again as ${now}.`
+        'The start was sent back from the queue to be prepared again; still following it.'
       );
-    known = now ?? known;
-    last = now;
+    wasQueued = state.status === 'queued';
   };
 }
 
@@ -118,16 +114,18 @@ function sayProblems(): (state: StartState) => void {
 
 /**
  * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
- * for a slot, and a drain can send it back from the queue to be prepared again under a new id.
- * Each poll reads its receipt, which knows it whatever its id. When `signal` stops the wait, where
- * the start last stood. An operator's start has the one binding, `OPERATOR_START_BINDING_ID`.
+ * for a slot, and a drain can send it back from the queue to be prepared again.
+ * Each poll reads its receipt. When `signal` stops the wait, where the start last stood; when
+ * `ownWait` ended it, the refusal. An operator's start has the one binding,
+ * `OPERATOR_START_BINDING_ID`.
  */
 async function awaitStart(
   host: Follow,
   start: RunStarted,
+  ownWait: CallerWait,
   signal: AbortSignal
-): Promise<StartState> {
-  const say = sayReturns(start.status === 'queued' ? start.runId : null);
+): Promise<StartState | { status: 'waits_for_caller'; refusal: string }> {
+  const say = sayReturns(start.status === 'queued');
   const sayProblem = sayProblems();
   for (;;) {
     const receipt = await host.deps.store.getStartReceipt(start.receiptId);
@@ -135,6 +133,9 @@ async function awaitStart(
     if (state.status !== 'queued' && state.status !== 'pending') return state;
     say(state);
     sayProblem(state);
+    const refusal =
+      state.status === 'queued' ? await ownWait.endQueued(state.requestId) : undefined;
+    if (refusal !== undefined) return { status: 'waits_for_caller', refusal };
     if (!signal.aborted) await pause(signal);
     if (signal.aborted) return state;
   }
@@ -145,16 +146,11 @@ async function awaitStart(
  * wakes it. On stderr: stdout carries the transcript.
  */
 async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<void> {
-  let limit: LimitFailure | undefined;
-  try {
-    limit = await readRunLimit(host.deps.store, run);
-  } catch (error) {
-    // An event row that cannot be read must not end the follow: without a wake job, the follow is
-    // what wakes the run. The lines then name no credential and offer no switch.
-    getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_usage_limit_read_failed');
-  }
+  // An event row that cannot be read does not end the follow: without a wake job, the follow is
+  // what wakes the run. The lines then name no credential and offer no switch.
+  const needs = await runNeeds(host, run);
   console.error('Workflow paused.');
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit))
+  for (const line of runNeedLines(CLI_WORKFLOW_SURFACE, run, needs, { subRuns: 'when_quiet' }))
     console.error(`  ${line}`);
   console.error(
     '  This command wakes the run when it comes due; Ctrl-C stops following and leaves the run paused.'
@@ -185,8 +181,8 @@ function sayCapacityWaits(host: Follow): (run: WorkflowRun) => Promise<void> {
 }
 
 /**
- * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
- * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself: while
+ * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator, as one
+ * does that the hosts stopped resuming. Any other run paused on a time, event or usage-limit wait, or on its child runs, goes on by itself: while
  * the store lists it as due, one detached wake pass is started per attempt. The engine records a
  * retry time on a run whose pass it refused, so a new time is a new attempt. A usage-limit wait
  * that a switch of credential default released before its reset is attempted then, and again at
@@ -208,6 +204,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
+    if (rowQueuedAttention(run)?.kind === 'unreadable') return true;
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;
@@ -238,7 +235,10 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
  * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
  * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
  */
-function endOf(run: WorkflowRun): { line: string | undefined; code: PlainExit } {
+async function endOf(
+  host: Follow,
+  run: WorkflowRun
+): Promise<{ line: string | undefined; code: PlainExit }> {
   if (run.status === 'completed') return { line: undefined, code: 0 };
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
@@ -250,12 +250,9 @@ function endOf(run: WorkflowRun): { line: string | undefined; code: PlainExit } 
         : undefined;
     return { line: refusal === undefined ? inspect : `${refusal}\n${inspect}`, code: 1 };
   }
-  const attention = runAttention(run);
   return {
     line:
-      attention === null
-        ? `Workflow run ${run.id} is ${run.status}.`
-        : formatWaitOutcome(run.id, { kind: 'attention', attention }),
+      (await waitedRunNeedsText(host, run.id, run)) ?? `Workflow run ${run.id} is ${run.status}.`,
     code: 0,
   };
 }
@@ -278,13 +275,23 @@ function printStoppedFollowing(run: WorkflowRun): void {
 }
 
 /**
+ * Print why Archon did not run the followed start, and give the refusal's exit: a script can then
+ * tell it from a run that started and failed, which exits 1.
+ */
+function endWithoutRun(text: string): OperationExit<'runStart'> {
+  console.error(`Error: ${text}`);
+  return OPERATION_EXITS.runStart.refused.code;
+}
+
+/**
  * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
- * executes it, or `signal` stops it.
+ * executes it, `ownWait` ends it before its claim, or `signal` stops it.
  */
 async function followRun(
   host: Follow,
   runId: string,
   cwd: string,
+  ownWait: CallerWait,
   signal: AbortSignal
 ): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
@@ -301,12 +308,15 @@ async function followRun(
   const settles = settlesFollow(host, cwd);
   const lostOwner = followOwner(host);
   let lost: WorkflowRun | undefined;
+  let refusal: string | undefined;
   const run = await followRunTranscript(
     host,
     runId,
     transcriptPath,
     state,
     async read => {
+      refusal = await ownWait.endAdmitted(read);
+      if (refusal !== undefined) return true;
       if (await settles(read)) return true;
       lost = await lostOwner(read);
       return lost !== undefined;
@@ -315,6 +325,7 @@ async function followRun(
   );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
+  if (refusal !== undefined) return endWithoutRun(refusal);
   if (signal.aborted) {
     printStoppedFollowing(run);
     return OPERATION_EXITS.runStart.interrupted.code;
@@ -323,7 +334,7 @@ async function followRun(
     console.error(ownerLostText(run, lost));
     return 1;
   }
-  const { line, code } = endOf(run);
+  const { line, code } = await endOf(host, run);
   if (line !== undefined) console.error(line);
   // A next stage the run's end could not start, and how to start it.
   printRefusedStart(run);
@@ -334,51 +345,53 @@ async function followRun(
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
  * that executes it, 0 when it waits for an operator, which the last line says, and 130 when Ctrl-C
- * stopped the follow, which leaves the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
- * its transcript.
+ * stopped the follow, which leaves the start or its run as it is. A start that ends without a run
+ * gives 2, and so does one that waits for `callingRunId`, the run whose node made this call, or
+ * for an ancestor of it: the follow ends that one. `onAdmitted` hears the run id once the start is
+ * admitted, before its transcript.
  */
 export async function followStartedRun(
   host: Follow,
   start: RunStarted,
   cwd: string,
+  callingRunId: string | undefined,
   onAdmitted?: (runId: string) => Promise<void>
 ): Promise<OperationExit<'runStart'>> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
+  const ownWait = callerWait(host, callingRunId, controller.signal);
   process.on('SIGINT', stop);
   try {
-    const state = await awaitStart(host, start, controller.signal);
+    const state = await awaitStart(host, start, ownWait, controller.signal);
     switch (state.status) {
       case 'pending':
         console.error(
-          `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}, or withdraw it with: ${withdrawCommand(start.receiptId)}`
+          `Stopped following; the start keeps waiting for its host. Inspect it: ${inspectStartCommand(start)}, or withdraw it with: ${withdrawCommand(start)}`
         );
         return OPERATION_EXITS.runStart.interrupted.code;
       case 'queued':
         console.error(
-          `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand(state.requestId)}`
+          `Stopped following; start ${state.requestId} is still queued. Withdraw it with: ${withdrawCommand({ startId: state.requestId })}`
         );
         return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':
         await onAdmitted?.(state.runId);
-        return await followRun(host, state.runId, cwd, controller.signal);
+        return await followRun(host, state.runId, cwd, ownWait, controller.signal);
+      case 'waits_for_caller':
+        return endWithoutRun(state.refusal);
       case 'refused': {
         // A refusal is final, so the receipt still holds the one this state read.
         const receipt = await host.deps.store.getStartReceipt(start.receiptId);
         const refused = refusedStartOf(receipt, OPERATOR_START_BINDING_ID);
-        if (refused === undefined) {
-          console.error(`Error: ${endedStartText(state)}`);
-          return 1;
-        }
-        console.error(`Error: ${refusedStartReportLines(refused).join('\n  ')}`);
+        if (refused === undefined) return endWithoutRun(endedStartText(state));
+        const code = endWithoutRun(refusedStartReportLines(refused).join('\n  '));
         // The operation answered that the start waits; this is the outcome it still owed, with
         // the reason and the way on that attention would give.
         await host.deps.store.recordAnswerOwed(start.receiptId, false);
-        return 1;
+        return code;
       }
       default:
-        console.error(`Error: ${endedStartText(state)}`);
-        return 1;
+        return endWithoutRun(endedStartText(state));
     }
   } finally {
     process.off('SIGINT', stop);

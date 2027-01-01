@@ -4,6 +4,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
+  type Ref,
 } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { WorkflowPicker } from './WorkflowPicker';
@@ -11,9 +12,11 @@ import { useEntity, invalidate } from '../store/cache';
 import { ReadFailure } from './ReadFailure';
 import { K } from '../store/keys';
 import * as skill from '../skills';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { startFailure } from '../lib/start-refusal';
 import { orderWithRecommended } from '../lib/recommended';
-import { collectSuppliedInputs } from '../lib/workflow-inputs';
+import { collectSuppliedInputs, messageBoxValue } from '../lib/workflow-inputs';
+import type { WorkflowInput } from '../primitives/workflow';
 import { takeRerun } from '../lib/rerun';
 import { shortRunId } from '../lib/format';
 import { runDetailPath } from '../primitives/run';
@@ -34,22 +37,6 @@ interface InputDraft {
 }
 
 const NO_INPUTS: InputDraft = { workflow: '', values: {} };
-
-function readLastWorkflow(): string {
-  try {
-    return localStorage.getItem(LAST_WORKFLOW_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeLastWorkflow(name: string): void {
-  try {
-    localStorage.setItem(LAST_WORKFLOW_KEY, name);
-  } catch {
-    /* ignore */
-  }
-}
 
 /**
  * DraftRunCard — the "start a run" primitive, rendered as a card that lives
@@ -85,6 +72,70 @@ function draftPromptPlaceholder(adoptRunId: string | null, workflowName: string)
     : `what should \`${workflowName}\` work on?`;
 }
 
+/** A field's name, whether it is required, and what its workflow says to write in it. */
+function FieldLabel({ name, input }: { name: string; input: WorkflowInput }): ReactElement {
+  return (
+    <>
+      <span className="flex items-baseline gap-1.5 font-mono text-console-11 text-text-secondary">
+        {name}
+        {input.required ? (
+          <span className="text-[color:var(--brand-magenta)]" title="Required">
+            *
+          </span>
+        ) : null}
+      </span>
+      {input.description !== null ? (
+        <span className="mt-0.5 block text-console-11 leading-snug text-text-tertiary">
+          {input.description}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+interface MessageBoxProps {
+  /** The declared input the message fills, when the workflow has one. */
+  input: WorkflowInput | undefined;
+  /** The engine refused the last start for want of a message. */
+  missing: boolean;
+  value: string;
+  placeholder: string;
+  disabled: boolean;
+  onChange: (text: string) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
+  ref: Ref<HTMLTextAreaElement>;
+}
+
+/** The run's message. It is labelled as a field when it fills a declared input. */
+function MessageBox({
+  input,
+  missing,
+  placeholder,
+  onChange,
+  ...box
+}: MessageBoxProps): ReactElement {
+  return (
+    <>
+      {input !== undefined ? (
+        <label htmlFor="draft-run-message" className="mb-1.5 block">
+          <FieldLabel name="message" input={input} />
+        </label>
+      ) : null}
+      <textarea
+        id="draft-run-message"
+        {...box}
+        onChange={e => {
+          onChange(e.target.value);
+        }}
+        aria-invalid={missing || undefined}
+        placeholder={input?.default ?? placeholder}
+        rows={2}
+        className={`min-h-18.5 w-full resize-none rounded-lg border border-border ${missing ? 'ring-1 ring-error' : ''} bg-surface px-3.5 py-3.25 text-console-14 leading-normal text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50`}
+      />
+    </>
+  );
+}
+
 export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): ReactElement {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // One-shot flag set by the global `n` keybind. When true, expanding the
@@ -95,12 +146,13 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   const [mode, setMode] = useState<Mode>('collapsed');
   const [draftTarget, setDraftTarget] = useState<{ workflow: string; adoptRunId: string | null }>(
     () => ({
-      workflow: readLastWorkflow(),
+      workflow: readPreference(LAST_WORKFLOW_KEY) ?? '',
       adoptRunId: null,
     })
   );
   const { workflow: workflowName, adoptRunId } = draftTarget;
-  const [context, setContext] = useState('');
+  // Null until typed in or filled by a link (`messageBoxValue`).
+  const [typedMessage, setTypedMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The run the last launch started, linked under the collapsed card. */
@@ -117,6 +169,10 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     names: [],
   });
   const missingNames = missing.workflow === workflowName ? missing.names : [];
+  const unmark = (filled: string | undefined): void => {
+    setMissing(current => ({ ...current, names: current.names.filter(name => name !== filled) }));
+    if (error !== null) setError(null);
+  };
 
   // Picking another workflow discards what was filled for the previous one; confirming
   // the selected one keeps it. A handler, not an effect on `workflowName`: that would
@@ -144,7 +200,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     setInputDraft(
       rerun.workflow === null ? NO_INPUTS : { workflow: rerun.workflow, values: rerun.inputs }
     );
-    setContext(rerun.message ?? '');
+    setTypedMessage(rerun.message);
     setModelOverrideRows([]);
     setError(null);
     setMode('expanded');
@@ -186,6 +242,10 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // Declared inputs of the selected workflow (#2554). Empty for the overwhelming
   // majority of workflows, which declare none and render exactly as before.
   const declaredInputs = sortedWorkflows.find(w => w.name === workflowName)?.inputs ?? [];
+  // The message box is the field of the input the message fills, so it gets no second one.
+  const messageInput = declaredInputs.find(input => input.fromMessage);
+  const fieldInputs = declaredInputs.filter(input => input !== messageInput);
+  const message = messageBoxValue(typedMessage, messageInput, inputValues, adoptRunId !== null);
 
   // Switching workflows discards the model bindings collected for the previous one.
   useEffect(() => {
@@ -255,11 +315,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       return;
     }
     try {
-      writeLastWorkflow(workflowName);
+      writePreference(LAST_WORKFLOW_KEY, workflowName);
       const runId = await skill.startRun({
         projectId,
         workflow: workflowName,
-        message: context,
+        message,
         // startRun already treats an empty map as "nothing supplied".
         inputs: suppliedInputs,
         model: {
@@ -271,7 +331,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       // The run row exists once runStart answers with its id; nudge the runs feed so its
       // card appears now rather than on the next poll tick.
       setStartedRun(runId === null ? null : { id: runId, workflow: workflowName });
-      setContext('');
+      setTypedMessage(null);
       setInputDraft(NO_INPUTS);
       setDraftTarget(current => ({ ...current, adoptRunId: null }));
       setModelOverrideRows([]);
@@ -484,26 +544,14 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         {/* Declared inputs (#2554) — only for workflows that declare a signature. The card
             shows the declaration and checks nothing itself: runStart answers with the
             engine's refusal, which is shown below, before any worktree, clone, or AI cost. */}
-        {declaredInputs.length > 0 ? (
+        {fieldInputs.length > 0 ? (
           <div className="mt-3 space-y-2.5 rounded-lg border border-border bg-surface-inset px-3 py-2.5">
             <p className="font-mono text-console-10 uppercase tracking-console-label text-text-tertiary">
               Inputs
             </p>
-            {declaredInputs.map(declared => (
+            {fieldInputs.map(declared => (
               <label key={declared.name} className="block">
-                <span className="flex items-baseline gap-1.5 font-mono text-console-11 text-text-secondary">
-                  {declared.name}
-                  {declared.required ? (
-                    <span className="text-[color:var(--brand-magenta)]" title="Required">
-                      *
-                    </span>
-                  ) : null}
-                </span>
-                {declared.description !== null ? (
-                  <span className="mt-0.5 block text-console-11 leading-snug text-text-tertiary">
-                    {declared.description}
-                  </span>
-                ) : null}
+                <FieldLabel name={declared.name} input={declared} />
                 <input
                   type="text"
                   value={inputValues[declared.name] ?? ''}
@@ -513,11 +561,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
                       workflow: workflowName,
                       values: { ...inputValues, [declared.name]: value },
                     });
-                    setMissing(current => ({
-                      ...current,
-                      names: current.names.filter(name => name !== declared.name),
-                    }));
-                    if (error !== null) setError(null);
+                    unmark(declared.name);
                   }}
                   placeholder={declared.default ?? (declared.required ? 'required' : 'optional')}
                   disabled={submitting}
@@ -615,20 +659,19 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
           ) : null}
         </div>
 
-        {/* Body: context textarea */}
         <div className="mt-3">
-          <textarea
+          <MessageBox
             ref={inputRef}
-            value={context}
-            onChange={e => {
-              setContext(e.target.value);
-              if (error !== null) setError(null);
+            input={messageInput}
+            missing={missingNames.some(name => name === messageInput?.name)}
+            value={message}
+            placeholder={draftPromptPlaceholder(adoptRunId, workflowName)}
+            disabled={submitting}
+            onChange={text => {
+              setTypedMessage(text);
+              unmark(messageInput?.name);
             }}
             onKeyDown={onTextareaKey}
-            placeholder={draftPromptPlaceholder(adoptRunId, workflowName)}
-            rows={2}
-            disabled={submitting}
-            className="min-h-18.5 w-full resize-none rounded-lg border border-border bg-surface px-3.5 py-3.25 text-console-14 leading-normal text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50"
           />
 
           {renderDraftActions()}

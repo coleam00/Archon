@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import {
   chmod,
   lstat,
@@ -15,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
+  getCaptureSourceDir,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
@@ -28,6 +30,7 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  removeRunPaths,
 } from './run-files';
 
 const roots = trackTempRoots();
@@ -90,6 +93,29 @@ test("removes a deleted run's artifacts, log and frozen source and counts their 
   expect(report.removedBytes).toBeGreaterThanOrEqual(300);
 });
 
+test('a source captured for a recorded start is found and removed with its run, and is no orphan while the run exists', async () => {
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const run = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const captures = [run.id, id(1)].map(runId =>
+    getCaptureSourceDir(getRunWorkflowSourceDirForRoot(projectRoot, runId), id(9))
+  );
+  for (const capture of captures) {
+    await mkdir(capture, { recursive: true });
+    await writeFile(join(capture, 'workflow.yaml'), 'b');
+  }
+  await age(captures, ORPHAN_MIN_AGE_MS + 60_000);
+  const [ofRun = '', ofNone = ''] = captures;
+  const { orphans } = await findOrphanRunFiles(host.deps.store);
+  expect(orphans.map(({ path }) => path)).toEqual([ofNone]);
+
+  const report = await removeRunFiles(
+    [{ id: run.id, output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(report.failed).toEqual([]);
+  expect([ofRun, ofNone].map(path => existsSync(path))).toEqual([false, true]);
+});
+
 test("locates a run without a recorded root through its project, and reports one it can't", async () => {
   const paths = await writeRunFiles(projectRoot, id(1));
   const report = await removeRunFiles(
@@ -145,6 +171,25 @@ test('a failed removal is reported with its path and the other paths are still r
   expect(report.failed).toEqual([{ path: artifacts ?? '', error: 'EACCES: permission denied' }]);
   expect(existsSync(artifacts ?? '')).toBe(true);
   for (const path of [...paths.slice(1), ...other]) expect(existsSync(path)).toBe(false);
+});
+
+test('removal refuses a tree it cannot fully read and reports the run path', async () => {
+  const [artifacts = ''] = await writeRunFiles(projectRoot, id(1));
+  const removed: string[] = [];
+  // Not a refused access, which removal answers by opening the run's locked folders.
+  const list = spyOn(fsPromises, 'readdir').mockRejectedValueOnce(
+    Object.assign(new Error('i/o error'), { code: 'EIO' })
+  );
+  try {
+    const report = await removeRunPaths([artifacts], async path => {
+      removed.push(path);
+    });
+    expect(removed).toEqual([]);
+    expect(report.failed).toEqual([{ path: artifacts, error: 'EIO: i/o error' }]);
+    expect(report.removedBytes).toBe(0);
+  } finally {
+    list.mockRestore();
+  }
 });
 
 test('the orphan sweep lists only old run-id paths without a row, and removes only those', async () => {
@@ -269,6 +314,50 @@ test('a recorded run whose link cannot be resolved is reported, and the scan goe
   ]);
   expect(orphans.map(entry => entry.path).sort()).toEqual([...orphan].sort());
 });
+
+/** A folder of mode 0600 with a file, inside a run's artifacts. */
+async function lockFolder(artifacts: string): Promise<string> {
+  const locked = join(artifacts, 'locked');
+  await mkdir(locked);
+  await writeFile(join(locked, 'inside.txt'), 'x');
+  await chmod(locked, 0o600);
+  return locked;
+}
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a deleted run that locked a folder in its files is removed whole',
+  async () => {
+    const paths = await writeRunFiles(projectRoot, id(1));
+    await lockFolder(paths[0] ?? '');
+    const report = await removeRunFiles(
+      [{ id: id(1), output_root: projectRoot, codebase_id: null }],
+      noCodebase
+    );
+    expect(report.failed).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(false);
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'the orphan sweep looks into a locked folder of an old orphan only, never of a run that may be live',
+  async () => {
+    const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+    const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+    const [orphan = ''] = await writeRunFiles(projectRoot, id(1));
+    const [recent = ''] = await writeRunFiles(projectRoot, id(2));
+    const [recorded = ''] = await writeRunFiles(projectRoot, live.id);
+    for (const artifacts of [orphan, recent, recorded]) await lockFolder(artifacts);
+    await age([orphan, recorded], DAY);
+
+    const { orphans, failed } = await findOrphanRunFiles(host.deps.store);
+    expect(orphans.map(({ path }) => path)).toEqual([orphan]);
+    expect(failed.map(({ path }) => path).sort()).toEqual([recent, recorded].sort());
+
+    const report = await removeOrphanRunFiles(orphans);
+    expect(report.failed).toEqual([]);
+    expect(existsSync(orphan)).toBe(false);
+  }
+);
 
 test('a link out of the workspace placed in an orphan after it was listed is not removed', async () => {
   const outside = roots(await mkdtemp(join(tmpdir(), 'run-files-outside-')));

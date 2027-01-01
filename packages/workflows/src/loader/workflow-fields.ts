@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
-import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
-import { declaredAskOptionsSchema } from '../schemas/ask-option';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
 import {
   resourceNameSchema,
@@ -16,6 +15,7 @@ import {
   workflowRunBudgetSchema,
   workflowDeprecationSchema,
   workflowInputSpecSchema,
+  workflowResultContractSchema,
   workflowContainerPolicySchema,
   workflowWorktreePolicySchema,
 } from '../schemas/workflow';
@@ -26,6 +26,9 @@ import type {
   WorkflowInputSpec,
   WorkflowResultContract,
 } from '../schemas/workflow';
+import type { PackSettingSpec } from '../schemas/pack-settings';
+import { messageInput } from '../workflow-inputs';
+import type { numbersAsWritten } from './yaml';
 import { getLog } from './log';
 
 /**
@@ -200,8 +203,8 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 
 /**
  * Parse optional requires — the external-capability enum list (today only
- * `github`) that hard-blocks invocation when the originating user hasn't connected
- * that identity (see assertWorkflowRequirementsMet). Same warn-and-drop policy as
+ * `github`) that refuses a start or a resume when the run's user hasn't connected
+ * that identity (see unmetRequirement). Same warn-and-drop policy as
  * `tags`: invalid entries are dropped with a warning; an absent/empty list leaves
  * `requires` undefined. Without this parser the field is silently discarded at load and
  * the capability gate can never fire for a discovered workflow.
@@ -223,81 +226,142 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
   return deduped.length > 0 ? deduped : undefined;
 }
 
+/** What reading the default of an input that is also a setting of the workflow's pack needs. */
+interface PackSettingInputs {
+  /** Undefined without a pack, or when the pack declares none. */
+  readonly settings: Readonly<Record<string, PackSettingSpec>> | undefined;
+  /** Of the workflow file. */
+  readonly asWritten: ReturnType<typeof numbersAsWritten>;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun: boolean | undefined;
+}
+
 /**
- * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
- * an invalid spec, a non-identifier name (env mangling needs identifier names), or
- * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
- * filled from the item (`result_of`, `history_of`) that also declares `required`,
- * `default` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
- * is a load error: either reading would silently pick one meaning. The
- * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
+ * Parse optional inputs — the declared signature (#2470). A declaration that cannot be honoured
+ * is a load error: dropping it would let the workflow start without a value its author requires.
+ * Only a run already admitted drops a block that is not a mapping, and the inputs `readInput`
+ * marks, with a warning. A number default of an input that is also a setting of the workflow's
+ * pack becomes its text as written, as in the pack's declaration and the project's file; where
+ * that text is not certain it is a load error. An absent or empty block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
   raw: unknown,
-  filename: string
+  filename: string,
+  packSettings: PackSettingInputs
 ): ParsedField<Record<string, WorkflowInputSpec>> {
-  if (raw === undefined) return { value: undefined };
+  if (raw === undefined || raw === null) return { value: undefined };
   if (
     typeof raw !== 'object' ||
-    raw === null ||
     Array.isArray(raw) ||
     (Object.getPrototypeOf(raw) !== Object.prototype && Object.getPrototypeOf(raw) !== null)
   ) {
+    if (packSettings.admittedRun !== true)
+      return {
+        error:
+          "'inputs:' must be a mapping of input names to their declarations, such as 'inputs: { areas: { required: true } }'",
+      };
     getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
     return { value: undefined };
   }
-  const valid = validInputSpecs(raw as Record<string, unknown>, filename);
+  const authored = settingDefaultsAsWritten(raw as Record<string, unknown>, packSettings);
+  if ('error' in authored) return authored;
+  const valid = validInputSpecs(authored.inputs, filename, packSettings.admittedRun);
   if (typeof valid === 'string') return { error: valid };
   const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
 }
 
+/** The authored inputs, with a number default of each pack setting as its written text. */
+function settingDefaultsAsWritten(
+  rawInputs: Record<string, unknown>,
+  { settings = {}, asWritten, admittedRun }: PackSettingInputs
+): { inputs: Record<string, unknown> } | { error: string } {
+  const inputs = { ...rawInputs };
+  for (const name of Object.keys(settings)) {
+    const spec = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
+    if (spec === null || typeof spec !== 'object' || !('default' in spec)) continue;
+    const written = asWritten(spec.default, 'inputs', name, 'default');
+    // A run already admitted keeps the parsed number: a refusal now would strand it.
+    if (typeof written === 'number' && admittedRun !== true)
+      return {
+        error: `Input '${name}' is a setting of this workflow's pack, and its number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes`,
+      };
+    inputs[name] = { ...spec, default: written };
+  }
+  return { inputs };
+}
+
 function validInputSpecs(
   rawInputs: Record<string, unknown>,
-  filename: string
+  filename: string,
+  admittedRun: boolean | undefined
 ): Record<string, WorkflowInputSpec> | string {
   const valid: Record<string, WorkflowInputSpec> = {};
-  for (const [name, spec] of Object.entries(rawInputs)) {
-    if (!INPUT_NAME_PATTERN.test(name)) {
-      getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
+  for (const [name, authored] of Object.entries(rawInputs)) {
+    const read = readInput(name, authored);
+    if ('error' in read) {
+      if (admittedRun !== true || !read.admittedRunDrops) return read.error;
+      // The run was admitted without this input: a refusal now would strand it.
+      getLog().warn({ filename, name, error: read.error }, 'invalid_workflow_input_ignored');
       continue;
     }
-    const sessionConflict = sessionInputContradiction(name, spec);
-    if (sessionConflict !== null) return sessionConflict;
-    const parsed = workflowInputSpecSchema.safeParse(spec);
-    if (!parsed.success) {
-      getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
-      continue;
-    }
-    const contradiction = itemInputContradiction(name, parsed.data);
-    if (contradiction !== null) return contradiction;
-    if (parsed.data.required === true && parsed.data.default !== undefined) {
-      getLog().warn(
-        { filename, name },
-        'contradictory_workflow_input_required_with_default_ignored'
-      );
-      continue;
-    }
-    valid[name] = parsed.data;
+    const other = read.spec.from === undefined ? undefined : messageInput(valid);
+    if (other !== undefined)
+      return `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+    valid[name] = read.spec;
   }
   return valid;
+}
+
+/**
+ * One input's declaration, or what is wrong with it. `admittedRunDrops` marks the mistakes that
+ * older versions dropped with a warning, so a run may have been admitted with one; the others
+ * have always refused the workflow.
+ */
+function readInput(
+  name: string,
+  authored: unknown
+): { spec: WorkflowInputSpec } | { error: string; admittedRunDrops: boolean } {
+  if (!INPUT_NAME_PATTERN.test(name))
+    return {
+      error: `Input '${name}' has an invalid name: ${INPUT_NAME_RULE}`,
+      admittedRunDrops: true,
+    };
+  const sessionConflict = sessionInputContradiction(name, authored);
+  if (sessionConflict !== null) return { error: sessionConflict, admittedRunDrops: false };
+  // A name with nothing after it is an input without keys, as in pack.yaml. Read here and not
+  // in the schema: the API's types are generated from it and would gain a null.
+  const parsed = workflowInputSpecSchema.safeParse(authored ?? {});
+  if (!parsed.success)
+    return {
+      error: `Input '${name}' is invalid (${z.prettifyError(parsed.error)})`,
+      admittedRunDrops: true,
+    };
+  const itemConflict = itemInputContradiction(name, parsed.data);
+  if (itemConflict !== null) return { error: itemConflict, admittedRunDrops: false };
+  if (parsed.data.required === true && parsed.data.default !== undefined)
+    return {
+      error: `Input '${name}' declares both 'required' and 'default': with a default the input is optional, so keep one`,
+      admittedRunDrops: true,
+    };
+  return { spec: parsed.data };
 }
 
 function sessionInputContradiction(name: string, spec: unknown): string | null {
   if (spec === null || typeof spec !== 'object' || !('session' in spec) || spec.session !== true)
     return null;
   const conflict =
-    ['default', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
+    ['default', 'from', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
       Object.hasOwn(spec, key)
     ) ?? ('required' in spec && spec.required === false ? 'required' : undefined);
   return conflict === undefined ? null : `Session input '${name}' cannot declare '${conflict}'`;
 }
 
 /**
- * An input filled from the item (`result_of`, `history_of`) takes no `required` or
- * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
+ * An input filled from the item (`result_of`, `history_of`) takes no `required`, `default` or
+ * `from`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
  */
 function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   return qualifierContradiction(name, spec) ?? filledInputContradiction(name, spec);
@@ -317,7 +381,7 @@ function qualifierContradiction(name: string, spec: WorkflowInputSpec): string |
     : null;
 }
 
-/** An input filled from the item takes no `required` or `default`. */
+/** An input filled from the item takes no `required`, `default` or `from`. */
 function filledInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   const key =
     spec.result_of !== undefined
@@ -326,7 +390,14 @@ function filledInputContradiction(name: string, spec: WorkflowInputSpec): string
         ? 'history_of'
         : null;
   if (key === null) return null;
-  const other = spec.required === true ? 'required' : spec.default !== undefined ? 'default' : null;
+  const other =
+    spec.required === true
+      ? 'required'
+      : spec.default !== undefined
+        ? 'default'
+        : spec.from !== undefined
+          ? 'from'
+          : null;
   return other === null
     ? null
     : `Input '${name}' declares both '${key}' and '${other}': a ${key} input is filled from the run's item, so it takes no '${other}'`;
@@ -366,19 +437,13 @@ export interface ParsedReturns {
   readonly result: WorkflowResultContract | undefined;
 }
 
-const returnsObjectSchema = z.strictObject({
+const returnsObjectSchema = workflowResultContractSchema.extend({
   node: z.string().trim().min(1),
-  outcome: z.string().trim().min(1).optional(),
-  asks: z.string().trim().min(1).optional(),
-  options: declaredAskOptionsSchema.optional(),
-  waits: z.string().trim().min(1).optional(),
-  ends: z.array(z.string().trim().min(1)).min(1).optional(),
-  summary: z.string().trim().min(1).optional(),
 });
 
 /**
  * Parse optional returns: the node id whose output IS this workflow's result (#2470),
- * as `returns: <id>` or `returns: { node: <id>, outcome?, asks?, options?, waits?, ends?, summary? }`. Every part the
+ * as `returns: <id>` or `returns: { node: <id>, ... }` (`workflowResultContractSchema`). Every part the
  * engine reads from that output is a key of the object form, never a sibling field and
  * never inferred from a name. An unknown key is refused rather than dropped: dropping
  * one would silently ignore a declared contract. A present but invalid value is refused
@@ -405,23 +470,15 @@ export function parseReturns(
   if (!parsed.success) {
     getLog().debug({ filename, value: raw }, 'invalid_workflow_returns_value_rejected');
     return {
-      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], waits?: <field>, ends?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
+      error: `Invalid 'returns': expected the non-empty id of a top-level node whose output is this workflow's result, or { node: <id>, outcome?: <field>, asks?: <field>, options?: [{ id, does, cost }], names?: [<name>] | true, other?: <boolean>, waits?: <field>, ends?: [<outcome>], stops?: [<outcome>], summary?: <field> } (${z.prettifyError(parsed.error)})`,
     };
   }
-  const { node, outcome, asks, options, waits, ends, summary } = parsed.data;
+  const { node, ...result } = parsed.data;
   if (!dagNodes.some(n => n.id === node)) {
     return {
       error: `Workflow declares returns: '${node}' but no top-level node has that id`,
     };
   }
-  const result = {
-    ...(outcome === undefined ? {} : { outcome }),
-    ...(asks === undefined ? {} : { asks }),
-    ...(options === undefined ? {} : { options }),
-    ...(waits === undefined ? {} : { waits }),
-    ...(ends === undefined ? {} : { ends }),
-    ...(summary === undefined ? {} : { summary }),
-  };
   return { value: { node, result: Object.keys(result).length === 0 ? undefined : result } };
 }
 

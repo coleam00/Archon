@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { storageKeyToRecord } from '@archon/paths/archon-paths';
 import type { Codebase } from '../schemas/codebase';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -159,6 +160,31 @@ export function projectConformance(host: ConformanceHost): void {
       });
     }
 
+    test('a second project on one remote is listed, and names the oldest, which stands for the remote', async () => {
+      const { getDatabase } = await import('../db/connection');
+      const [older, newer] = [await registered('repo'), await registered('repo')];
+      // Registration refuses the second one; an older install may still hold both.
+      for (const [{ id }, createdAt] of [
+        [older, '2020-01-01 00:00:00'],
+        [newer, '2020-01-02 00:00:00'],
+      ] as const)
+        await getDatabase().query(
+          'UPDATE remote_agent_codebases SET repository_url = $1, created_at = $2 WHERE id = $3',
+          ['https://git.example/acme/shared', createdAt, id]
+        );
+      const listed = await call('projectList', {});
+      if (!listed.ok) throw new Error('the list was refused');
+      const rows = projectOperationEntries.projectList.result.parse(listed.result).projects;
+      expect(rows.find(row => row.id === older.id)).not.toHaveProperty('duplicateOf');
+      expect(rows.find(row => row.id === newer.id)?.duplicateOf).toEqual({
+        id: older.id,
+        name: older.name,
+      });
+      // Later fixtures never meet the pair.
+      for (const { id } of [newer, older])
+        expect(await call('projectRemove', { project: id })).toMatchObject({ ok: true });
+    });
+
     test('a row stored as `.` is listed without a key, and is moved or removed with its repair', async () => {
       const { getDatabase } = await import('../db/connection');
       const [moved, removed] = [await registered('repo'), await registered('repo')];
@@ -236,6 +262,70 @@ export function projectConformance(host: ConformanceHost): void {
         );
       } finally {
         projectsDeps.codebases = codebases;
+      }
+    });
+
+    test('a renamed project is named by its key for each change to it', async () => {
+      const project = await registered('repo');
+      const key = storageKeyToRecord(project);
+      if (key === null) throw new Error('the project has no key');
+      expect(key).not.toBe(project.name);
+      const renamed = { id: project.id, name: `by-key-${project.name}` };
+      expect(await call('projectRename', { project: key, name: renamed.name })).toEqual({
+        ok: true,
+        result: { project: renamed },
+      });
+      expect(await call('projectSet', { project: key, baseBranch: 'main' })).toEqual({
+        ok: true,
+        result: { project: renamed, baseBranch: 'main' },
+      });
+      expect(await call('projectMove', { project: key, path: project.default_cwd })).toMatchObject({
+        ok: true,
+        result: { project: renamed },
+      });
+      expect(await call('projectRemove', { project: key })).toEqual({
+        ok: true,
+        result: { removed: renamed, keptCheckout: project.default_cwd },
+      });
+    });
+
+    test("a text that is one project's name and another's key changes neither, and each id works", async () => {
+      const [keyed, named] = [await registered('repo'), await registered('repo')];
+      const text = storageKeyToRecord(keyed);
+      if (text === null) throw new Error('the project has no key');
+      expect(await call('projectRename', { project: named.id, name: text })).toMatchObject({
+        ok: true,
+      });
+      const { getCodebase } = await import('../db/codebases');
+      const rows = async () => [await getCodebase(keyed.id), await getCodebase(named.id)];
+      const before = await rows();
+      const ambiguous = refused('project_ambiguous', {
+        candidates: expect.arrayContaining([
+          { id: keyed.id, name: keyed.name },
+          { id: named.id, name: text },
+        ]),
+      });
+      const target = realpathSync(await mkdtemp(join(host.home, 'clash-')));
+      for (const [operation, input] of [
+        ['projectSet', { baseBranch: 'main' }],
+        ['projectRename', { name: 'clash-renamed' }],
+        ['projectMove', { path: target }],
+        ['projectRemove', {}],
+      ] as const)
+        expect(await call(operation, { project: text, ...input })).toEqual(ambiguous);
+      expect(await rows()).toEqual(before);
+
+      for (const { id, default_cwd } of [keyed, named]) {
+        expect(await call('projectSet', { project: id, baseBranch: 'main' })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectMove', { project: id, path: default_cwd })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectRename', { project: id, name: `freed-${id}` })).toMatchObject({
+          ok: true,
+        });
+        expect(await call('projectRemove', { project: id })).toMatchObject({ ok: true });
       }
     });
 
@@ -417,11 +507,14 @@ export function projectConformance(host: ConformanceHost): void {
       expect((await getCodebase(project.id))?.storage_key).toBe(project.storage_key);
     });
 
-    test('a project is removed and named, and is then unknown', async () => {
+    test('a project is removed and named with the checkout it leaves, and is then unknown', async () => {
       const project = await registered('repo');
       expect(await call('projectRemove', { project: project.id, force: true })).toEqual({
         ok: true,
-        result: { removed: { id: project.id, name: project.name } },
+        result: {
+          removed: { id: project.id, name: project.name },
+          keptCheckout: project.default_cwd,
+        },
       });
       expect(await call('projectRemove', { project: project.id })).toEqual(
         refused('unknown_project')

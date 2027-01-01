@@ -9,11 +9,15 @@ import type {
   WorkflowWithSource,
 } from '../schemas';
 import { isIncludeDirective, isLoopGroupNode } from '../schemas';
+import { undeclaredCommandInputProblems } from '../loader/input-references';
+import { nodeProblemsText } from '../loader/node-problems';
 import { collectLoopGroupSinkWarnings } from '../loader/parse-warnings';
 import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
-import { attachHomeMcpDirectory } from '../compiled-command';
-import { emptyCommandProblems, resolveCatalogCommandContents } from './command-scan';
+import { droppedByIncludes } from '../include/workflow-scope';
+import type { NodeLoadProblem } from '../schemas/workflow';
+import { attachHomeMcpDirectory, type IncludeCommandContent } from '../compiled-command';
+import { emptyCommandProblems, resolveWorkflowCommandContents } from './command-scan';
 import type { DiscoveryContext } from './context';
 import type { ScopeFile } from './load-dir';
 import { validateNamedScripts } from './named-scripts';
@@ -49,11 +53,9 @@ export async function expandScope(
   }
   // Pre-resolve every command node's file contents: the expander compiles included
   // blocks from them, and the flattened graph check reads their output references.
-  const commandContents = await resolveCatalogCommandContents(
-    context.roots,
-    rawByName,
-    context.commandScan
-  );
+  const commandContents = await resolveWorkflowCommandContents(context.roots, rawByName.values());
+  if (!context.admittedRun)
+    errors.push(...refuseUndeclaredCommandInputs(rawByName, filenameByName, commandContents));
   const { workflows: expandedByName, errors: expansionErrors } = expandWorkflowIncludes(
     rawByName,
     commandContents,
@@ -80,20 +82,41 @@ export async function expandScope(
       ? []
       : emptyCommandProblems(expanded.nodes, commandContents);
     if (problems.length > 0) {
-      errors.push({
-        filename,
-        workflowName: file.workflow.name,
-        error: problems
-          .map(({ nodeId, field, message }) => `Node '${nodeId}' field '${field}': ${message}`)
-          .join('; '),
-        errorType: 'validation_error',
-        problems,
-      });
+      errors.push(problemsError(filename, file.workflow.name, problems));
       continue;
     }
-    result.push(expandedWorkflow(file, expanded));
+    result.push(expandedWorkflow(file, expanded, rawByName));
   }
   return { workflows: result, errors };
+}
+
+function problemsError(
+  filename: string,
+  workflowName: string,
+  problems: readonly NodeLoadProblem[]
+): ParsedWorkflowLoadError {
+  const error = nodeProblemsText(problems);
+  return { filename, workflowName, error, errorType: 'validation_error', problems };
+}
+
+/**
+ * Takes each workflow whose command files read an undeclared input out of `rawByName`, and
+ * returns its error. Before expansion, so a workflow that includes it is told that it failed
+ * to load.
+ */
+function refuseUndeclaredCommandInputs(
+  rawByName: Map<string, WorkflowDefinition>,
+  filenameByName: ReadonlyMap<string, string>,
+  commandContents: ReadonlyMap<string, IncludeCommandContent>
+): ParsedWorkflowLoadError[] {
+  const errors: ParsedWorkflowLoadError[] = [];
+  for (const [name, workflow] of rawByName) {
+    const problems = undeclaredCommandInputProblems(workflow, commandContents);
+    if (problems.length === 0) continue;
+    errors.push(problemsError(filenameByName.get(name) ?? name, name, problems));
+    rawByName.delete(name);
+  }
+  return errors;
 }
 
 /**
@@ -153,7 +176,8 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 
 function expandedWorkflow(
   { workflow, source, parseWarnings }: ScopeFile,
-  expanded: ResolvedWorkflow
+  expanded: ResolvedWorkflow,
+  rawByName: ReadonlyMap<string, WorkflowDefinition>
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
   // (#1764), so the RAW parse is the only place left that knows what the author
@@ -173,12 +197,14 @@ function expandedWorkflow(
   // The steps `display:` names are only known once includes are flattened (`display-contract.ts`).
   const words = withoutDisplayProblems(expanded);
   for (const warning of words.warnings) if (!warnings.includes(warning)) warnings.push(warning);
+  const dropped = droppedByIncludes(workflow, rawByName);
   return {
     workflow: words.workflow,
     source,
     // Omitted rather than empty, matching the `errors` field on the same
     // surfaces: presence alone is the signal.
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
+    ...(dropped.length > 0 ? { droppedByIncludes: dropped } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
   };
 }

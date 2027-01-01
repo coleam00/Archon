@@ -31,7 +31,7 @@ export interface ItemWork {
 
 /** A start with no run: where it stood when the wait saw it. */
 export type ItemStartWait = {
-  /** The id its run will have; null while it was never queued. */
+  /** The start's id, which its run will have; null for one an older binary recorded. */
   runId: string | null;
   workflow: string | null;
   state: Exclude<StartState, { status: 'admitted' }>;
@@ -50,7 +50,7 @@ export interface ItemAttentionWaitOptions
 }
 
 export type ItemAttentionWaitStore = RunAttentionWaitStore & StartReads;
-type StartReads = Pick<IWorkflowStore, 'getStartReceipt' | 'getResourceStartRequest'>;
+type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getResourceStartRequest'>;
 
 export type ItemRunWaitResult = Exclude<RunWaitResult, { kind: 'aborted' }>;
 
@@ -73,7 +73,8 @@ export type ItemWait = ItemRunWait | { start: ItemStartWait };
  * one that has already ended. A start that ends without a run ends the wait only when nothing
  * else on the item is live or waiting.
  *
- * The first run that needs attention, ends, loses its owner or disappears stops the
+ * The first run that needs attention, ends, loses its owner, stands for a sub-run gone quiet on
+ * another host or disappears stops the
  * others. Every run's result is returned, in the order the runs were first watched, so runs
  * that settle together are all reported; then each start that ended without a run. At the
  * deadline, each watched run reports `deadline` and each start still waiting is returned too.
@@ -181,7 +182,7 @@ type Standing = { listed: ItemStart; followedAs?: string } & Awaited<
 const isWaiting = ({ state }: ItemStartWait): boolean =>
   state.status === 'queued' || state.status === 'pending';
 
-/** One start's key: its origin, which it keeps when it is sent back and queued under a new id. */
+/** One start's key: its origin, which every start of a receipt has, one with no id too. */
 function startKey(listed: ItemStart, origin: StartOrigin): string {
   if (origin.receiptId !== null) return `${origin.receiptId}/${origin.bindingId}`;
   return listed.phase === 'queued' ? listed.requestId : `${listed.receiptId}/${listed.bindingId}`;
@@ -211,7 +212,7 @@ function followStarts(
 
   const apply = (standing: Standing): ItemStartWait | undefined => {
     const { listed, followedAs, start: state, ...origin } = standing;
-    const requestId = listed.phase === 'queued' ? listed.requestId : null;
+    const listedId = listed.phase === 'queued' ? listed.requestId : listed.startId;
     const key = followedAs ?? startKey(listed, origin);
     const known = followed.get(key);
     if (state.status === 'admitted') {
@@ -221,7 +222,7 @@ function followStarts(
     }
     const start: ItemStartWait = {
       ...origin,
-      runId: state.status === 'queued' ? state.requestId : (known?.start.runId ?? requestId),
+      runId: state.status === 'queued' ? state.requestId : (known?.start.runId ?? listedId),
       workflow: listed.workflow,
       state,
     };

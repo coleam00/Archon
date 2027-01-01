@@ -126,7 +126,7 @@ export function isSubprocessTimeout(error: RawSubprocessRejection): boolean {
  * `cmd` and `spawnargs` are not redundant with `message`. They can be the only
  * carriers when the rejection is not a non-zero exit: an output-limit overflow
  * rejects with a `message` that names the limit — no argv at all — so the
- * credentials survive solely in `cmd`. Pino serializes every enumerable `err`
+ * credentials survive solely in `cmd`. The logger writes every enumerable `err`
  * property, so an unredacted `cmd` writes the token to the detached-run log even
  * when `message` is already clean.
  */
@@ -232,17 +232,15 @@ type SubprocessOptions = {
   timeout?: number;
   /**
    * A host node body: its deadline ends the node's whole tree before the timeout is
-   * reported. On POSIX that needs the node's own process group, which only a recording
-   * owner gives it. Detached POSIX CLI owners also record command groups and kill and
-   * confirm the disappearance of every group member before reporting the timeout; only a
+   * reported, so the node always gets its own process group. Where nothing ends the tree
+   * later (`endsAtDeadline`), every group member is killed and confirmed gone first; only a
    * root ignoring SIGTERM past one second, or a group that cannot be confirmed empty, turns
-   * the timeout into a cleanup failure. Without a recorder, the deadline ends only the root.
+   * the timeout into a cleanup failure.
    */
   endTreeOnTimeout?: true;
   /**
    * Its run stopped: end the node's whole tree with SIGKILL. Honored only for a recorded
-   * host node. Unrecorded processes remain in their owner's group; a container node's
-   * command is not ended.
+   * host node; a container node's command is not ended.
    */
   abortSignal?: AbortSignal;
   env: NodeJS.ProcessEnv;
@@ -400,13 +398,10 @@ function execHostSubprocess(
   const shared = { cwd: options.cwd, timeout: options.timeout, env, maxBuffer: outputLimitBytes };
   if (options.ownProcessGroup) return execOwnedProcessGroup(cmd, args, shared);
   const { retention } = options;
-  const recorded =
-    nodeProcessRecorder && (nodeProcessRecorder.mode === 'shared' || options.endTreeOnTimeout);
-  const windowsBody = options.endTreeOnTimeout && process.platform === 'win32';
   // A run's node always gets its own tree, recorder or not: what it leaves running is the
   // run's, and the run ends it and confirms it gone (`endRunProcessTrees`).
   const runNode = !('standalone' in retention);
-  if (recorded || windowsBody || runNode) {
+  if (nodeProcessRecorder?.mode === 'shared' || options.endTreeOnTimeout || runNode) {
     return execOwnedProcessGroup(cmd, args, {
       ...shared,
       input: options.input,
@@ -425,7 +420,7 @@ function execHostSubprocess(
 
 /**
  * Node mode keeps execFile's background-job and deadline semantics, while making
- * recorded trees endable.
+ * the node's tree endable.
  */
 interface NodeProcessOptions {
   recorder: NodeProcesses | undefined;
@@ -554,11 +549,11 @@ async function stopTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): Promi
   return stopped;
 }
 
-/** How long a detached owner's SIGTERM deadline waits for the root before SIGKILL. */
+/** How long a deadline that must end the tree itself waits for the root before SIGKILL. */
 const TERM_GRACE_MS = 1000;
 
 /**
- * A detached owner must leave nothing running behind a deadline. The root gets one grace
+ * Leaves nothing running behind a deadline (`endsAtDeadline`). The root gets one grace
  * after SIGTERM; then every other member of its group is killed and confirmed gone. Only a
  * root still running past its grace, or a group the keeper cannot confirm empty, rejects,
  * which reports a surviving tree.
@@ -580,12 +575,16 @@ async function escalateAfterGrace(group: OwnedGroup): Promise<void> {
   await stopTree(group, 'SIGKILL');
 }
 
+/** Nothing ends the tree after its deadline: a detached owner's, or a dry run's on POSIX. */
+function endsAtDeadline({ recorder, posix, node }: OwnedGroup): boolean {
+  if (recorder) return recorder.mode === 'detached-posix';
+  return posix && node !== undefined && node.run === undefined;
+}
+
 function endTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): void {
-  const detachedTerm = signal === 'SIGTERM' && group.recorder?.mode === 'detached-posix';
+  const escalates = signal === 'SIGTERM' && endsAtDeadline(group);
   const stopping = stopTree(group, signal);
-  group.termination = (
-    detachedTerm ? stopping.then(() => escalateAfterGrace(group)) : stopping
-  ).then(
+  group.termination = (escalates ? stopping.then(() => escalateAfterGrace(group)) : stopping).then(
     () => undefined,
     (error: unknown) => {
       group.terminationError = error instanceof Error ? error : new Error(String(error));

@@ -591,7 +591,7 @@ export const runPauseRefusals = refusalSet({
     no_owner_answered: {
       kind: 'conflict',
       meaning:
-        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.',
+        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it; only abandon it when it was asked to stop.',
     },
     owner_unreachable: {
       kind: 'conflict',
@@ -634,9 +634,9 @@ export const runPauseResultSchema = z.object({
 });
 
 /**
- * Ask the executor that owns a running run to pause it at its next node boundary, or an
- * item's: its one running run, or with `all` each of them, in start order. Only the request
- * is recorded; the executor moves the run to `paused` itself.
+ * Ask the executor that owns a running run to pause it before its next node, loop round or
+ * list item, or an item's: its one running run, or with `all` each of them, in start order.
+ * Only the request is recorded; the executor moves the run to `paused` itself.
  */
 const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,
@@ -770,21 +770,7 @@ const runResume = operation(operatorDeclarations.runResume, {
       'no_run',
       'several_runs',
       'not_permitted',
-      'not_resumable',
-      'awaiting_answer',
-      'live_owner',
-      'owner_unreachable',
-      'already_continuing',
-      'resource_busy',
-      'item_held',
-      'checkout_held',
-      'run_limit_full',
-      'held',
-      'run_files_retired',
-      'checkout_released',
-      'checkout_missing',
-      'source_unavailable',
-      'not_continuable_here',
+      ...runResumeStateRefusalSchema.options.map(option => option.shape.code.value),
       'some_refused',
     ],
   },

@@ -8,6 +8,7 @@ import {
 } from '../attention-queue';
 import { splitAttentionRead } from '../schemas/attention-degraded';
 import { readSourceRelease } from '../schemas/run-metadata';
+import { inheritedStopRequest } from '../schemas/run-stop-request';
 import {
   executionClaim,
   WorkflowNotResumableError,
@@ -185,6 +186,17 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
       expect(await store.getWorkflowRunStatus(run.id)).toBe('paused');
       await store.cancelWorkflowRun(run.id);
       expect(await store.requestRunStop(run.id, first)).toBeUndefined();
+    });
+
+    test('a stop request made for a run replaces an inherited one, and never the other way round', async () => {
+      const run = await running(store);
+      const own = { at: '2026-12-07T04:00:00.000Z', by: 'own' };
+      const inherited = inheritedStopRequest({ at: '2026-12-07T03:00:00.000Z', by: 'above' });
+      expect(await store.requestRunStop(run.id, inherited)).toEqual(inherited);
+      for (const request of [own, inherited]) {
+        expect(await store.requestRunStop(run.id, request)).toEqual(own);
+        expect((await store.getWorkflowRun(run.id))?.metadata.stop_requested).toEqual(own);
+      }
     });
 
     describe.each(Object.keys(PAUSES))('a run paused %s, then asked to stop,', how => {

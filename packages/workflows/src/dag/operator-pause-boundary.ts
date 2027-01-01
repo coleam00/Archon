@@ -3,10 +3,12 @@ import { operatorPause } from '../schemas';
 import { getLog } from './log';
 
 /**
- * Where the top-level walk stops for an operator's pause request (`archon workflow pause`).
- * Only `executeDagWorkflow` creates one, so a nested walk never stops for a request and a
- * `loop`, `loop_group` or `workflow:` node is one unit. `reached` is set once the walk
- * stopped for the request; the caller then pauses the run.
+ * Where a run stops for an operator's pause request (`archon workflow pause`): before the
+ * next layer or node of the run's own graph, the next round of a loop in it, or the next item
+ * of a list in it. `RunLayersContext.operatorPause` carries it, and only the top-level walk
+ * has one, so a round or an item that has started finishes whole. `reached` is set once
+ * something stopped for the request; everything else then stops at its own next boundary, and
+ * the caller pauses the run.
  */
 export class OperatorPauseBoundary {
   reached = false;
@@ -17,11 +19,13 @@ export class OperatorPauseBoundary {
   ) {}
 
   /**
-   * True, and `reached`, when the run carries a pending request. A failed read never stops
-   * the walk: failing the run over it would destroy the work the pause exists to keep, and
-   * the next boundary reads again.
+   * True, and `reached`, when the run carries a pending request. Ask only while there is more
+   * to start: a request with nothing left to hold back lets the work complete. A failed read
+   * never stops the run: failing it over the read would destroy the work the pause exists to
+   * keep, and the next boundary reads again.
    */
   async stopsHere(): Promise<boolean> {
+    if (this.reached) return true;
     let run;
     try {
       run = await this.store.getWorkflowRun(this.runId);

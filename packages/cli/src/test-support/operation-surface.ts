@@ -44,6 +44,16 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
   return undefined;
 }
 
+/** The input `cli` takes as its command's word, and those its flags carry. */
+function splitWord(
+  { word }: CliAddress,
+  input: Record<string, unknown>
+): { word: string[]; flagged: Record<string, unknown> } {
+  if (word === undefined) return { word: [], flagged: input };
+  const { [word]: given, ...flagged } = input;
+  return typeof given === 'string' ? { word: [given], flagged } : { word: [], flagged: input };
+}
+
 /**
  * The argv that spells `input` for `cli`: its mode flag, then each key as its flags, spelled
  * as the CLI spells them (`--include-closed=...`); or undefined when a flag cannot carry it, or no
@@ -53,7 +63,10 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
   if (cli.selectedBy !== undefined && input[cli.selectedBy] === undefined) return undefined;
   const argv: string[] = [...cli.command];
   if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
-  for (const key of Object.keys(input)) {
+  const { word, flagged } = splitWord(cli, input);
+  argv.push(...word);
+  for (const key of Object.keys(flagged)) {
+    if (input[key] === undefined) continue;
     const flag = cli.input[key];
     // An integer flag carries only a whole number; the CLI refuses any other text as a flag
     // error before the operation runs, so the schema's refusal of it is reached by --data-file.
@@ -69,18 +82,21 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
 /**
  * `table`'s operations through the CLI's dispatch over `deps`, against the install in `home`;
  * `track` owns the input files' temp directories. `texts` are the operations' CLI texts, which
- * give a result's exit code.
+ * give a result's exit code. An operation in `own` runs as given there in place of over `deps`:
+ * one whose CLI part can change the answer runs as the CLI itself runs it.
  */
 export function cliSurface<T extends OperationTable>(
   table: T,
   deps: OperationCommandDeps<T>,
   home: string,
   track: (path: string) => string,
-  texts: OperationTexts<T> = {}
+  texts: OperationTexts<T> = {},
+  own: { readonly [N in keyof T]?: CliOperations<T>['run'] } = {}
 ): OperationSurface<keyof T & string> {
   const operations: CliOperations<T> = {
     declarations: table,
     run: (route, name) =>
+      own[name]?.(route, name) ??
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
   /**

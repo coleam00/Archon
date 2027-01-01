@@ -81,18 +81,21 @@ describe('GitHub inbound normalization', () => {
     const closed = '2026-09-22T11:00:00Z';
     const merged = '2026-09-22T12:00:00Z';
 
-    test.each([updated, null, undefined])('issues use updated_at %j', updatedAt => {
-      expect(
-        normalizeGitHubWebhook(
-          {
-            action: 'edited',
-            repository: { full_name: 'org/repo' },
-            issue: { number: 3, state: 'open', updated_at: updatedAt },
-          },
-          { ...context, eventName: 'issues' }
-        )
-      ).toMatchObject({ status: 'normalized', envelope: { occurredAt: updatedAt ?? null } });
-    });
+    test.each([updated, '2026-11-16T09:30Z', null, undefined])(
+      'issues use updated_at %j',
+      updatedAt => {
+        expect(
+          normalizeGitHubWebhook(
+            {
+              action: 'edited',
+              repository: { full_name: 'org/repo' },
+              issue: { number: 3, state: 'open', updated_at: updatedAt },
+            },
+            { ...context, eventName: 'issues' }
+          )
+        ).toMatchObject({ status: 'normalized', envelope: { occurredAt: updatedAt ?? null } });
+      }
+    );
 
     test.each([
       [merged, closed, updated, merged],

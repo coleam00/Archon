@@ -1,12 +1,12 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
+import { readRunEndUsage } from '@archon/workflows/run-end-usage';
 import { releaseEndedRun } from '@archon/workflows/run-scratch';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
   isContainerRun,
   isRunBlockedOnChild,
   readExecutionOwner,
-  SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/workflow-run';
 import type { ExecutionOwnerRecord, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ReleasedWorktree } from '../../services/cleanup/run-worktree';
@@ -18,20 +18,13 @@ import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { z } from 'zod';
 import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
-import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import {
+  inheritedStopRequest,
+  type RunStopRequest,
+} from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 import { executorRefusal, probeRunExecutor } from './run-executor-probe';
-
-/**
- * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
- * the spawning node's id stays in the metadata, so a child stays a child.
- */
-export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): boolean {
-  return (
-    run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
-  );
-}
 
 /**
  * What abandon found at the run's live-owner endpoint before it recorded `cancelled`.
@@ -625,9 +618,10 @@ async function findProcesses(ctx: OperationContext, leases: OwnerLeases): Promis
 }
 
 /**
- * Leave `ask` on every live run of the tree, the root first: its executor stops the sub-runs a
- * request has not reached yet. A sub-run nobody executes is recorded cancelled here, which
- * releases what it used, except one whose row reads running: only abandon calls that dead.
+ * Leave `ask` on every live run of the tree, the root first and inherited by the sub-runs: the
+ * root's executor stops those a request has not reached yet. A sub-run nobody executes is
+ * recorded cancelled here, which releases what it used, except one whose row reads running: only
+ * abandon calls that dead.
  */
 async function askMembers(
   ctx: OperationContext,
@@ -641,7 +635,7 @@ async function askMembers(
     try {
       if (run.status === 'pending' && (await cancelPending(ctx, run.id))) continue;
       const idle = process.kind === 'gone' && run.status === 'paused';
-      if (!idle && (await ctx.store.requestRunStop(run.id, ask)) !== undefined) continue;
+      if (!idle && (await ctx.store.requestRunStop(run.id, inheritedStopRequest(ask)))) continue;
     } catch (err) {
       getLog().warn({ err, childId: run.id }, 'operations.workflow_subrun_stop_request_failed');
       failures++;
@@ -762,16 +756,24 @@ export async function rootRunIdOf(
   return (await ctx.store.getRunAncestry(runId)).at(-1)?.id;
 }
 
-/** Every cancel and abandon here is an operator's request, whichever surface sent it. */
-function cancelByOperator(
+/**
+ * Every cancel and abandon here is an operator's request, whichever surface sent it. No process
+ * runs the run's nodes any more, so what it has spent is read here and stored with its end.
+ */
+async function cancelByOperator(
   ctx: OperationContext,
   runId: string,
   warnings: string[] = []
 ): Promise<{ cancelled: boolean }> {
-  return ctx.store.cancelWorkflowRun(runId, {
-    cancel_reason: 'operator',
-    ...(warnings.length ? { reason: warnings.join('\n'), warnings } : {}),
-  });
+  const usage = (await readRunEndUsage(ctx.store, [runId])).get(runId);
+  return ctx.store.cancelWorkflowRun(
+    runId,
+    {
+      cancel_reason: 'operator',
+      ...(warnings.length ? { reason: warnings.join('\n'), warnings } : {}),
+    },
+    { usage }
+  );
 }
 
 /** The stop request an operator's cancel leaves on a run its executor must end. */

@@ -95,6 +95,33 @@ describe('workflowListCommand', () => {
     });
   });
 
+  it('shows which workflows take a message, whether they need it, and what to write', async () => {
+    const workflows = [
+      makeTestWorkflowWithSource({
+        name: 'fix',
+        inputs: { task: { required: true, from: 'message', description: 'The bug to fix' } },
+      }),
+      makeTestWorkflowWithSource({ name: 'tidy', inputs: { what: { from: 'message' } } }),
+      makeTestWorkflowWithSource({ name: 'plain', inputs: { note: { required: true } } }),
+    ];
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows, errors: [] });
+    await workflowListCommand('/test/path');
+    const lines = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    expect(lines.filter((line: string) => line.includes('Message'))).toEqual([
+      '    Message (required): The bug to fix',
+      '    Message (optional)',
+    ]);
+
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows, errors: [] });
+    await workflowListCommand('/test/path', { json: true });
+    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as { workflows: { message?: object }[] };
+    expect(parsed.workflows.map(workflow => workflow.message)).toEqual([
+      { input: 'task', required: true, description: 'The bug to fix' },
+      { input: 'what', required: false },
+      undefined,
+    ]);
+  });
+
   it('marks and bounds long descriptions in JSON discovery output', async () => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const description = `Choose this workflow for focused fixes.\n\n${'Detailed routing constraints. '.repeat(20)}`;
@@ -308,7 +335,10 @@ describe('workflowListCommand', () => {
       workflowListCommand('/test/path', { name: 'missing', json: true })
     );
 
-    expect(error).toMatchObject({ loadErrors: [loadError] });
+    expect(error).toMatchObject({
+      refusal: { code: 'unknown_workflow' },
+      print: { beside: { errors: [loadError] } },
+    });
   });
 
   it('fails when a requested workflow name is not exact', async () => {

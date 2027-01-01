@@ -119,7 +119,8 @@ describe('a binding start fired from a scrubbed node', () => {
         default_branch: defaultBranch,
         repository_url: 'https://github.com/acme/project',
       } as Codebase,
-      onItem
+      onItem,
+      null
     ).then(captured => captured.source);
 
   const scrubCaller = (): void => {
@@ -215,7 +216,7 @@ describe('a binding start fired from a scrubbed node', () => {
     ]) {
       expect(message).toContain('`archon auth github`');
       expect(message).toContain('Web UI Settings page');
-      // The advice survives where only the first line of a failure is shown.
+      // The advice survives where a refusal is cut from its end.
       expect(message.split('\n')[0]).toContain('`archon auth github`');
     }
   }, 30_000);
@@ -257,6 +258,7 @@ describe('a binding start fired from a scrubbed node', () => {
     const operation = withOneDefinitionsRead({
       loadConfig: host.deps.loadConfig,
       githubDeps: () => ({ ...host.deps, ...deps }),
+      isKnownUser: async () => true,
       projectOf: async () =>
         registered
           ? {
@@ -276,8 +278,11 @@ describe('a binding start fired from a scrubbed node', () => {
       verdicts.push(
         await discoverBindingWorkflows(
           {
-            runAsUserId,
-            launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+            file: 'stage.json',
+            binding: {
+              runAsUserId,
+              launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+            },
           },
           operation
         )
@@ -374,6 +379,7 @@ describe('a binding start fired from a scrubbed node', () => {
         default_branch: 'missing',
         repository_url: null,
       } as Codebase,
+      null,
       null
     ).catch((caught: unknown) => caught);
 
@@ -435,6 +441,7 @@ describe('a binding start whose workflow pins itself in place on the base', () =
         default_branch: 'dev',
         repository_url: null,
       } as Codebase,
+      null,
       null
     );
 

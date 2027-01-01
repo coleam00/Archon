@@ -22,6 +22,8 @@ import { join } from 'node:path';
 import { trackTempRoots, testTimeout } from '@archon/paths/test-utils';
 import {
   GROUP_TIMING_LINE,
+  POSTGRES_TEST_DIRECTIVE,
+  POSTGRES_TEST_URL_ENV,
   SCHEDULED_TEST_DIRECTIVE,
   TEST_ISOLATION_DIRECTIVE,
   WINDOWS_TEST_DIRECTIVE,
@@ -56,12 +58,17 @@ async function native(root: string, args: string[]): Promise<number> {
   return code;
 }
 /** `stderr: 'ignore'` discards Bun's console output, which the groups inherit. */
-async function runResult(root: string, args: string[] = [], stderr: 'pipe' | 'ignore' = 'pipe') {
+async function runResult(
+  root: string,
+  args: string[] = [],
+  stderr: 'pipe' | 'ignore' = 'pipe',
+  env: Record<string, string> = {}
+) {
   const child = Bun.spawn([process.execPath, 'run', runner, ...args], {
     cwd: root,
     stdout: 'pipe',
     stderr,
-    env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1', ARCHON_TEST_PART: '' },
+    env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1', ARCHON_TEST_PART: '', ...env },
   });
   const [status, stdout, stderrText] = await Promise.all([
     child.exited,
@@ -69,6 +76,14 @@ async function runResult(root: string, args: string[] = [], stderr: 'pipe' | 'ig
     child.stderr === undefined ? '' : new Response(child.stderr).text(),
   ]);
   return { status, stdout, stderr: stderrText };
+}
+const LIST_HEADING = '=== Failing tests ===';
+function failureLines(text: string): string[] {
+  return text.split('\n').filter(line => line.startsWith('✖'));
+}
+/** The lines of the list that ends a failed run. */
+function listedFailures(stdout: string): string[] {
+  return failureLines(stdout.split(LIST_HEADING)[1] ?? '');
 }
 async function run(root: string, args: string[] = []): Promise<number> {
   return (await runResult(root, args)).status;
@@ -127,7 +142,9 @@ test('a failed group names its failing tests on the runner stdout, without Bun c
     'ignore'
   );
   expect(status).not.toBe(0);
-  const failures = stdout.split('\n').filter(line => line.startsWith('✖'));
+  const failures = listedFailures(stdout);
+  // The same lines follow their group, for a run that a step timeout cuts off before its end.
+  expect(failureLines(stdout.split(LIST_HEADING)[0])).toEqual(failures);
   const failureFor = (file: string) => failures.filter(line => line.includes(file));
   expect(failureFor('fails.test.ts')).toHaveLength(1);
   expect(failureFor('fails.test.ts')[0]).toContain('outer > inner > compares <a> & b');
@@ -185,25 +202,30 @@ test(
   testTimeout(5000)
 );
 
-test(
-  'requested failures run later groups while full runs stop early',
-  async () => {
-    const root = fixture();
-    testFile(
-      root,
-      'a-failure',
-      `test('fails', () => { throw new Error('expected failure'); });`,
-      true
+for (const testConcurrency of [1, 2]) {
+  for (const args of [[], ['src/']]) {
+    test(
+      `groups after a failed one still run: concurrency=${testConcurrency}, arguments=[${args.join()}]`,
+      async () => {
+        const root = fixture({ testConcurrency });
+        // Two failures: with two groups at once, the last group starts only after one of them.
+        for (const name of ['a', 'b']) {
+          testFile(root, name, `test('fails', () => { throw new Error('expected'); });`, true);
+        }
+        testFile(root, 'z', `test('later', () => appendFileSync('later', 'ran'));`, true);
+        const { status, stdout } = await runResult(root, args);
+        expect(status).toBe(1);
+        expect(readFileSync(join(root, 'later'), 'utf8')).toBe('ran');
+        const failures = listedFailures(stdout);
+        expect(failures).toHaveLength(2);
+        // No directory: Bun's report writes the path with backslashes on Windows.
+        expect(failures.join()).toContain('a.test.ts > fails');
+        expect(failures.join()).toContain('b.test.ts > fails');
+      },
+      testTimeout(5000)
     );
-    testFile(root, 'z-later', `test('later', () => appendFileSync('later', 'ran'));`);
-    expect(await run(root, ['src/a-failure.test.ts', 'src/z-later.test.ts'])).not.toBe(0);
-    expect(readFileSync(join(root, 'later'), 'utf8')).toBe('ran');
-    unlinkSync(join(root, 'later'));
-    expect(await run(root)).not.toBe(0);
-    expect(existsSync(join(root, 'later'))).toBe(false);
-  },
-  testTimeout(5000)
-);
+  }
+}
 
 test(
   'testConcurrency runs that many groups at once, each in its own process',
@@ -439,6 +461,48 @@ test(
     expect(ran()).toEqual(['slow']);
     expect(await run(root, ['src/slow.test.ts'])).toBe(0);
     expect(ran()).toEqual(['slow']);
+  },
+  testTimeout(20_000)
+);
+
+test(
+  '--postgres refuses to run without a server; a normal run still includes the marked file',
+  async () => {
+    const root = fixture();
+    writeFileSync(
+      join(root, 'src/marked.test.ts'),
+      `${POSTGRES_TEST_DIRECTIVE}\nimport { test } from 'bun:test';\nimport { writeFileSync } from 'node:fs';\ntest('ran', () => writeFileSync('ran', ''));\n`
+    );
+    const noServer = { [POSTGRES_TEST_URL_ENV]: '' };
+
+    const refused = await runResult(root, ['--postgres'], 'pipe', noServer);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain(POSTGRES_TEST_URL_ENV);
+    expect(existsSync(join(root, 'ran'))).toBe(false);
+
+    expect((await runResult(root, [], 'pipe', noServer)).status).toBe(0);
+    expect(existsSync(join(root, 'ran'))).toBe(true);
+  },
+  testTimeout(20_000)
+);
+
+test.each([
+  ['scheduled', SCHEDULED_TEST_DIRECTIVE],
+  ['postgres', POSTGRES_TEST_DIRECTIVE],
+])(
+  'the %s set runs one group at a time, whatever testConcurrency says',
+  async (set, directive) => {
+    const root = fixture({ testConcurrency: 2 });
+    // A second group that starts while the first runs finds its directory and fails.
+    const alone = `// @archon-test-isolated
+${directive}
+import { test } from 'bun:test';
+import { mkdirSync, rmdirSync } from 'node:fs';
+test('alone', async () => { mkdirSync('running'); await Bun.sleep(1000); rmdirSync('running'); });
+`;
+    for (const name of ['a', 'b']) writeFileSync(join(root, `src/${name}.test.ts`), alone);
+    const env = { [POSTGRES_TEST_URL_ENV]: 'postgres://unused' };
+    expect((await runResult(root, [`--${set}`], 'pipe', env)).status).toBe(0);
   },
   testTimeout(20_000)
 );

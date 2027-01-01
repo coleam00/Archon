@@ -72,6 +72,7 @@ assistants:
 Pi extensions add tools or change how the agent works. Install them with `pi install npm:<package>`. Archon loads the ones Pi is configured to load, in chat and in runs.
 
 - **An extension in a repository's `.pi/` runs with your permissions.** Read that folder before you run a workflow on a repository you did not write, or set `enableExtensions: false`.
+- **An extension that cannot load fails the turn.** The message names each one and why. Fix or remove it, or set `enableExtensions: false` to run without extensions.
 - `allowed_tools` and `denied_tools` limit only Pi's built-in tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`). They do not limit the tools of an extension.
 - Web search and MCP come only from extensions. Archon adds neither to Pi.
 

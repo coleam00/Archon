@@ -10,8 +10,13 @@ import {
   type ContinuationContext,
   type ResolveProject,
 } from './continuation-resume';
+import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
+import { verifyRunWorktree } from './run-worktree';
 
-/** Resume a run with the host's records: its codebase and child-worktree isolation. */
+/**
+ * Resume a run with the host's records: its codebase and child-worktree isolation. A run whose
+ * worktree git does not link to the project's repository, or could not check, is refused.
+ */
 export async function resumeWorkflowContinuation(
   host: Pick<WorkflowHost, 'deps' | 'records' | 'engine'>,
   runId: string,
@@ -24,8 +29,18 @@ export async function resumeWorkflowContinuation(
     const codebase = run.codebase_id
       ? await host.records.codebases.getCodebase(run.codebase_id)
       : null;
+    if (codebase) {
+      try {
+        await verifyRunWorktree(host.records.isolation, run, codebase);
+      } catch (error) {
+        const refusal = resumeRefusalOf(error);
+        if (refusal === undefined) throw error;
+        return { kind: 'refused', refusal, error };
+      }
+    }
     const baseBranch = codebase?.default_branch?.trim() || undefined;
     return {
+      kind: 'ready',
       sourceCwd: codebase?.default_cwd ?? getArchonWorkspacesPath(),
       options: {
         codebaseId: run.codebase_id ?? undefined,

@@ -1,57 +1,12 @@
-import { CANCELLED_REASON_METADATA_KEY } from '../../../schemas/run-metadata';
 import type { WorkflowDeps } from '../../../deps';
 import type { WorkflowNode, WorkflowRun } from '../../../schemas';
 import { readSubrunMetadata, isLiveRunStatus, isTerminalRunStatus } from '../../../schemas';
-import { FAN_OUT_CANCEL_REASONS } from '../../../store';
+import { isRecoverableFanOutCancel } from '../../../store';
 import { canonicalValueText } from '../../../output-ref';
 import { getLog } from '../../log';
 import { noExecutorCanWrite } from '../../../run-scratch';
 import { childOutcomeFromRun, type ChildWorkflowOutcome } from '../../child-run';
-
-/**
- * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
- * ITSELF (so the cancel is attributable and — unlike a user's out-of-band cancel —
- * recoverable on resume). `fan_out_orphan`: a child whose `child_index` fell out of range
- * when the item list shrank. `fan_out_checkout_check`: a child whose checkout or
- * checkout-sharing store access failed before it ran any node (executor.ts).
- *
- * `fan_out_sibling` and `fan_out_gate` are READ-ONLY legacy. `fan_out_sibling` marked an
- * in-flight sibling cancelled once an earlier revision's fail-fast sealed the node's fate;
- * `fan_out_gate` marked a child cancelled because it paused, before a paused child could
- * wait as its own run (#4044). Nothing writes either any more. They stay in the type and
- * in the recoverable set on purpose: a run from before the upgrade has rows carrying
- * them, and dropping them would make those children read as user-cancelled — terminal,
- * never re-driven, so the parent would fail every resume with no way back. Delete them
- * only once no resumable run can predate the change.
- */
-const FAN_OUT_RECOVERABLE_CANCEL_REASONS: ReadonlySet<string> = new Set(FAN_OUT_CANCEL_REASONS);
-
-/**
- * A `running`/`pending` child found on re-entry is ambiguous: a crash-orphan of a prior
- * pass, or a live execution in another process. Past this idle window (no
- * `last_activity_at` heartbeat — written ≤ every 60s while a child runs) it reads as an
- * orphan; within it, as possibly still live. Only the MESSAGE differs — per AGENTS.md
- * "Do not guess lifecycle ownership", NEITHER branch cancels.
- */
-const FAN_OUT_CHILD_STALE_MS = 5 * 60_000;
-
-/** The fan-out cancel reason stamped on a child, if any. */
-function fanOutCancelReason(run: WorkflowRun): string | undefined {
-  const reason = run.metadata[CANCELLED_REASON_METADATA_KEY];
-  return typeof reason === 'string' ? reason : undefined;
-}
-
-/** True when a cancelled child was cancelled BY the fan-out path → recoverable on resume. */
-function isFanOutRecoverableCancel(run: WorkflowRun): boolean {
-  const reason = fanOutCancelReason(run);
-  return reason !== undefined && FAN_OUT_RECOVERABLE_CANCEL_REASONS.has(reason);
-}
-
-/** True when a `running`/`pending` child has had no activity within the idle window. */
-function isFanOutChildStale(run: WorkflowRun, now = Date.now()): boolean {
-  const last = run.last_activity_at ?? run.started_at;
-  return last === null || now - last.getTime() > FAN_OUT_CHILD_STALE_MS;
-}
+import type { FanOutPass } from '../fan-out-shared';
 
 /**
  * Item → child input/$ARGUMENTS (canonical value text: strings raw, objects JSON).
@@ -76,28 +31,6 @@ export function hashFanOutItem(input: string): string {
 /** Cancel needs a process that runs the child and abandon needs none; the engine cannot tell. */
 const endLiveChild = (child: WorkflowRun): string =>
   `cancel run ${child.id}, or abandon it when cancel finds no process that runs it`;
-
-/**
- * A `running`/`pending` fan-out child found on re-entry — ambiguous ownership, so NOT
- * auto-cancelled (AGENTS.md "Do not guess lifecycle ownership"). Names the state and the
- * run to act on, with wording keyed to `last_activity_at` staleness (fresh → likely live;
- * stale → likely orphaned). This text is persisted as the node failure and read on every surface, so it
- * names the run in full and leaves the abandon command to whichever surface renders it.
- */
-function fanOutAmbiguousChildMessage(
-  node: WorkflowNode,
-  child: WorkflowRun,
-  index: number,
-  stale: boolean
-): string {
-  const ref = `child ${String(index)} (run ${child.id.slice(0, 8)})`;
-  return stale
-    ? `fan_out node '${node.id}': ${ref} of '${node.workflow}' is still '${child.status}' with no ` +
-        'recent activity — it appears orphaned by an interrupted run. End it: ' +
-        `${endLiveChild(child)}. Then resume the parent.`
-    : `fan_out node '${node.id}': ${ref} of '${node.workflow}' may still be running (recent activity) — ` +
-        `wait for it to finish and resume, or end it: ${endLiveChild(child)}.`;
-}
 
 /** Why a fan-out node fails on a child that lost its item while a process may still execute it. */
 export function fanOutLiveOrphanMessage(node: WorkflowNode, child: WorkflowRun): string {
@@ -208,36 +141,6 @@ export async function indexExistingChildren(
   return { existingByIndex, ...(liveOrphan === undefined ? {} : { liveOrphan }) };
 }
 
-/**
- * The first `running`/`pending` child found on a recovery, with the failure message that
- * names it. Such a child is a crash-orphan or a live run in another process, so the node
- * fails WITHOUT cancelling it.
- */
-export function findAmbiguousChild(
-  existingByIndex: ReadonlyMap<number, WorkflowRun>,
-  parentRunId: string,
-  node: WorkflowNode
-): { child: WorkflowRun; message: string } | undefined {
-  const ambiguous = [...existingByIndex.entries()].find(
-    ([, c]) => c.status === 'running' || c.status === 'pending'
-  );
-  if (ambiguous === undefined) return undefined;
-  const [index, child] = ambiguous;
-  const stale = isFanOutChildStale(child);
-  getLog().warn(
-    {
-      parentRunId,
-      nodeId: node.id,
-      childRunId: child.id,
-      childIndex: index,
-      status: child.status,
-      stale,
-    },
-    'workflow.fan_out_child_nonterminal_on_resume'
-  );
-  return { child, message: fanOutAmbiguousChildMessage(node, child, index, stale) };
-}
-
 /** The children a fan-out pass starts from, by item index. */
 export interface FanOutChildState {
   settledByIndex: Map<number, ChildWorkflowOutcome>;
@@ -246,13 +149,14 @@ export interface FanOutChildState {
 }
 
 /**
- * Sort existing children into settled and held. A continuation threads every settled
- * child as it is; a recovery leaves failed and fan-out-cancelled children unsettled so
- * they are re-driven. A non-terminal child is held in either mode.
+ * Sort existing children into settled and held. A failed or fan-out-cancelled child is
+ * settled only when the pass keeps it (`readFanOutPass`); otherwise it is re-driven, an
+ * interrupted one included (`settleInterruptedChild` recorded it as failed). A child that is
+ * still non-terminal is held.
  */
 export function classifyExistingChildren(
   existingByIndex: ReadonlyMap<number, WorkflowRun>,
-  continuing: boolean
+  { keepsFailure }: Pick<FanOutPass, 'keepsFailure'>
 ): FanOutChildState {
   const settledByIndex = new Map<number, ChildWorkflowOutcome>();
   const heldByIndex = new Map<number, string>();
@@ -267,12 +171,12 @@ export function classifyExistingChildren(
         settledByIndex.set(index, childOutcomeFromRun(child));
         break;
       case 'failed':
-        if (continuing) settledByIndex.set(index, childOutcomeFromRun(child));
+        if (keepsFailure(index)) settledByIndex.set(index, childOutcomeFromRun(child));
         break;
       case 'cancelled':
         // A user-cancelled child (no fan-out tag) is terminal in either mode — it fails
         // all_success and is represented in all_done.
-        if (continuing || !isFanOutRecoverableCancel(child)) {
+        if (keepsFailure(index) || !isRecoverableFanOutCancel(child)) {
           settledByIndex.set(index, childOutcomeFromRun(child));
         }
         break;

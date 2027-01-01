@@ -3,21 +3,23 @@ import { parseArgs } from 'node:util';
 import { clearConfigCache } from '@archon/core/config/config-loader';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
-import { runAi, runPack, runTrigger, runValidate } from '../routes/commands';
-import type { CliRouteContext } from '../routes/context';
+import { runAi, runPack, runStart, runTrigger, runValidate } from '../routes/commands';
+import { type CliRouteContext, unservedCommand } from '../routes/context';
 import {
   prepareWorkflowRoute,
   runWorkflowAttention,
-  runWorkflowGet,
+  runWorkflowGetEvents,
   runWorkflowResult,
   runWorkflowRuns,
   runWorkflowWait,
-  runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
-import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
+import { modeOf } from '../accepted-flags';
+import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
+import { answered } from './answered';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
+import type { OperatorOperationName } from '@archon/core/operations/operator-declarations';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
@@ -31,44 +33,49 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     const operations = operatorCliOperations;
-    const operation = operationOf(operations.declarations, route.positionals, route.values);
-    return operation === undefined
-      ? await run(route)
-      : await runOperation(route, operations, operation);
+    const mode = modeOf(route.positionals, route.values);
+    return mode?.kind === 'operation'
+      ? await runOperation(route, operations, mode.name as OperatorOperationName)
+      : await run(route);
   };
 }
 
 /** The routes the in-process specs call, by the command each serves. */
 export const route = {
   trigger: runTrigger,
+  start: runStart,
   pack: runPack,
   validate: runValidate,
   ai: runAi,
   // `workflow run` is the runStart operation; dispatch always selects it.
-  run: workflowRoute(runUnknownWorkflowSubcommand),
+  run: workflowRoute(unservedCommand),
   runs: workflowRoute(runWorkflowRuns),
-  get: workflowRoute(runWorkflowGet),
+  get: workflowRoute(runWorkflowGetEvents),
   wait: workflowRoute(runWorkflowWait),
   result: workflowRoute(runWorkflowResult),
   attention: workflowRoute(runWorkflowAttention),
   // Dispatch selects the answer and withdraw operations from the table before the
   // subcommand runs.
-  answer: workflowRoute(runUnknownWorkflowSubcommand),
-  withdraw: workflowRoute(runUnknownWorkflowSubcommand),
-  // `trigger retry` is an operation only; dispatch always selects it.
-  retry: workflowRoute(runUnknownWorkflowSubcommand),
+  answer: workflowRoute(unservedCommand),
+  withdraw: workflowRoute(unservedCommand),
+  // `workflow resume` is an operation only. The owner it starts is a process of its own.
+  resume: workflowRoute(unservedCommand),
+  // `workflow restart` is an operation only.
+  restart: workflowRoute(unservedCommand),
+  // `start retry` and `trigger retry-hand-off` are operations only; dispatch always selects them.
+  retry: workflowRoute(unservedCommand),
   // `capacity list` and `capacity set` are operations only.
-  capacity: workflowRoute(runUnknownWorkflowSubcommand),
+  capacity: workflowRoute(unservedCommand),
   // `workflow config` is an operation only.
-  config: workflowRoute(runUnknownWorkflowSubcommand),
+  config: workflowRoute(unservedCommand),
   // `link record`, `link withdraw` and `landing record` are operations only.
-  link: workflowRoute(runUnknownWorkflowSubcommand),
-  landing: workflowRoute(runUnknownWorkflowSubcommand),
+  link: workflowRoute(unservedCommand),
+  landing: workflowRoute(unservedCommand),
   // `hold set` and `hold withdraw` are operations only.
-  hold: workflowRoute(runUnknownWorkflowSubcommand),
+  hold: workflowRoute(unservedCommand),
   // `item end` and `isolation cleanup` are operations only.
-  item: workflowRoute(runUnknownWorkflowSubcommand),
-  isolation: workflowRoute(runUnknownWorkflowSubcommand),
+  item: workflowRoute(unservedCommand),
+  isolation: workflowRoute(unservedCommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 
@@ -109,8 +116,8 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
  * home and caller environment in `env`, with the context `routeContext` builds; its directory
  * is the process's working directory for the call. The CLI's dispatch picks the route from
  * the command; the test names it. Process startup, env files, the error-to-exit-code mapping
- * and the exit drain are not run: a test of those spawns the CLI. A thrown error exits 1 with
- * its message on stderr.
+ * and the exit drain are not run: a test of those spawns the CLI. A refusal is printed as the
+ * CLI prints it (`answered`); any other thrown error exits 1 with its message on stderr.
  */
 export async function runRoute(
   env: NodeJS.ProcessEnv,
@@ -127,7 +134,7 @@ export async function runRoute(
   process.chdir(ctx.cwd);
   const { value, stdout, stderr } = await captureStreams(() =>
     captureCommand({ ARCHON_CLI_COMMAND: cliCommand.ARCHON_CLI_COMMAND, ...env }, async () => {
-      exitCode = await route(ctx);
+      exitCode = await answered(route(ctx), ctx.json === true);
     })
   ).finally(() => process.chdir(previous));
   return {

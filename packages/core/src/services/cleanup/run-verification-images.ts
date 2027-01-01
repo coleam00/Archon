@@ -1,7 +1,4 @@
-import {
-  CANCELLED_REASON_METADATA_KEY,
-  ISOLATION_ENV_ID_METADATA_KEY,
-} from '@archon/workflows/schemas/run-metadata';
+import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import {
   releaseRunVerificationImages,
   VerificationImageInventoryError,
@@ -19,7 +16,7 @@ import {
   RESUMABLE_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import { FAN_OUT_CANCEL_REASONS, type IWorkflowStore } from '@archon/workflows/store';
+import { isRecoverableFanOutCancel, type IWorkflowStore } from '@archon/workflows/store';
 
 /**
  * The `$ARTIFACTS_DIR` child a node records its verification builds in, one
@@ -47,13 +44,7 @@ export function createRunResourceRelease(
       }
       // Failed runs and fan-out-cancelled children can resume under the same ID
       // during Docker I/O; writer shutdown alone cannot authorize their deletion.
-      if (
-        RESUMABLE_WORKFLOW_STATUSES.includes(run.status) ||
-        (run.status === 'cancelled' &&
-          FAN_OUT_CANCEL_REASONS.some(
-            reason => reason === run.metadata[CANCELLED_REASON_METADATA_KEY]
-          ))
-      ) {
+      if (RESUMABLE_WORKFLOW_STATUSES.includes(run.status) || isRecoverableFanOutCancel(run)) {
         log.debug({ runId }, 'verification_images.kept_for_resumable_run');
         return;
       }

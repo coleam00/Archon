@@ -17,7 +17,6 @@ import {
 } from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
-import { readComposedFanOutBody } from './compiled-command';
 import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
   assistantModelDefaults,
@@ -27,7 +26,7 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, ResolvedWorkflow } from './schemas';
-import { isExecNode, isLoopGroupNode } from './schemas';
+import { isExecNode } from './schemas';
 import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
@@ -39,12 +38,15 @@ import {
   validateUserAiPrefs,
   validateWorkflowModel,
 } from './validator/models';
+import { allNodes, composedBodyNodes } from './validator/nodes';
 import { validateOutputFormat } from './validator/output-format';
 import { validateScriptNode } from './validator/scripts';
 import { validateShellOutputRefs } from './validator/shell-output-refs';
 import { validateSkills } from './validator/skills';
 import type { ValidationConfig, ValidationIssue } from './validator/types';
+import { validateWaitQuestion } from './validator/wait-question';
 import { validateBundledWorkflowTarget } from './validator/workflow-targets';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 export {
   makeWorkflowResult,
@@ -57,6 +59,7 @@ export {
 export { validateProjectPackSettings } from './pack-settings';
 export { discoverAvailableCommands, validateCommand } from './validator/commands';
 export { discoverAvailableScripts, validateScript } from './validator/scripts';
+export { childSettingsIssues, workflowTargetIssues } from './validator/workflow-targets';
 
 /**
  * Validate a workflow's external resource references (Level 3).
@@ -73,11 +76,12 @@ export async function validateWorkflowResources(
   defaultProvider?: string
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
-  const sourceRoot = config?.sourceRoot ?? cwd;
-  const availableCommands = await discoverAvailableCommands(sourceRoot, config);
+  const sourceRoots = config?.sourceRoots ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const availableCommands = await discoverAvailableCommands(sourceRoots);
   const validation: ResourceValidation = {
     cwd,
-    sourceRoot,
+    sourceRoots,
+    sourceRoot: sourceRoots.project ?? cwd,
     providers,
     config,
     defaultProvider,
@@ -129,23 +133,6 @@ export function scriptRuntimesOf(workflow: ResolvedWorkflow): ReadonlySet<Script
     runtimes.add(node.runtime);
   }
   return runtimes;
-}
-
-/** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
-function composedBodyNodes(nodes: readonly DagNode[]): DagNode[] {
-  return allNodes(nodes).flatMap(node => {
-    const body = readComposedFanOutBody(node);
-    if (body === undefined) return [];
-    return [...allNodes(body), ...composedBodyNodes(body)];
-  });
-}
-
-/** Top-level nodes and every loop_group body, in authored order. */
-function allNodes(nodes: readonly DagNode[]): DagNode[] {
-  return nodes.flatMap(node => [
-    node,
-    ...(isLoopGroupNode(node) ? allNodes(node.loop_group.nodes) : []),
-  ]);
 }
 
 const PROVIDER_HINT =
@@ -319,6 +306,7 @@ async function validateNodeResources(
   validateOutputFormat(validation, scope);
   validateNodeModel(validation, node);
   validateBundledWorkflowTarget(validation, node);
+  validateWaitQuestion(validation, node);
   if (!(await validateCommandReferences(validation, node))) return;
   await validateMcp(validation, scope);
   await validateSkills(validation, scope);

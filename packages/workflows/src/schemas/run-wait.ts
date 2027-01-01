@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
+  EXPIRED_ATTENTION_DECISION,
   OTHER_ATTENTION_OPTION,
   attentionFormSchema,
   attentionLabelsSchema,
@@ -15,7 +16,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
-import { recordSurfaceSchema } from './record-surface';
+import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
 
@@ -155,7 +156,9 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`.
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * question with a deadline expires. It is a key of its own because a binary from before it
+ * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
 const workflowWaitAttentionFields = {
   kind: z.literal('attention'),
@@ -166,6 +169,7 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),
   answeredBy: attentionAnswererSchema.optional(),
@@ -314,12 +318,23 @@ export function workflowWaitStepName(wait: WorkflowWaitContext): string {
   return wait.owner === 'loop_group' ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
 }
 
+/**
+ * The wait a paused run sits at, or undefined when it sits at none: what its row records no longer
+ * describes the pause once an operator paused the run or asked it to stop (`pauseContextsAreHistory`).
+ */
+export function pausedWait(run: {
+  status: WorkflowRun['status'];
+  metadata: Record<string, unknown>;
+}): WorkflowWaitContext | undefined {
+  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
+  return readWorkflowWaitContext(run.metadata.wait);
+}
+
 /** The attention wait a paused run sits at, answered or not, if it sits at one. */
 export function pausedAttentionWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowAttentionWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'attention' ? wait : undefined;
 }
 
@@ -327,8 +342,7 @@ export function pausedAttentionWait(
 export function pausedEventWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowEventWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'event' ? wait : undefined;
 }
 
@@ -336,8 +350,7 @@ export function pausedEventWait(
 export function pausedUsageLimitWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowUsageLimitWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'quota' ? wait : undefined;
 }
 
@@ -426,6 +439,24 @@ export function attentionAnswerProblem(
   );
 }
 
+/**
+ * Whether an answer is the engine's expiry of a question whose deadline passed, not an
+ * operator's. Both fields decide: a question without a deadline may offer an option of its
+ * own named `expired`.
+ */
+export function isAttentionExpiry(record: {
+  answer?: AttentionAnswer | null;
+  answeredVia?: string | null;
+}): boolean {
+  const { answer, answeredVia } = record;
+  return (
+    answeredVia === ENGINE_RECORD_SURFACE &&
+    answer != null &&
+    'decision' in answer &&
+    answer.decision === EXPIRED_ATTENTION_DECISION
+  );
+}
+
 /** An attention wait's current labels. */
 export function attentionLabels(wait: WorkflowAttentionWaitContext): AttentionLabels {
   return wait.labels ?? {};
@@ -493,8 +524,7 @@ export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeA
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   if (wait === undefined || !('resumeAt' in wait)) return undefined;
   return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }
@@ -506,7 +536,10 @@ export function pendingWorkflowWaitDeadline(
  * filter, which applies this and the release rule (`releasedUsageLimitRuns`); the store
  * conformance suite pins the two together.
  */
-export function workflowWaitDue(wait: WorkflowDeadlineWaitContext, now: number): boolean {
+export function workflowWaitDue(
+  wait: Pick<WorkflowDeadlineWaitContext, 'kind' | 'resumeAt'> & { signaledAt?: string },
+  now: number
+): boolean {
   return (
     Date.parse(wait.resumeAt) <= now || (wait.kind === 'event' && wait.signaledAt !== undefined)
   );

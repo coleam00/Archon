@@ -145,9 +145,8 @@ export function runToOpen(read: ItemRead): ItemRead['runs'][number] | undefined 
 }
 
 /**
- * A failed or stopped item stays so until its stop closes, so an operator has to decide: for an
- * ordinary stop, a newer run on it or its change merging; for a lost owner, only resuming,
- * abandoning, executing or recovering that work.
+ * A failed or stopped item stays so until what attention lists for it closes, so an operator has
+ * to decide. The engine says what closes each (`itemStandingSchema`).
  */
 export const needsDecision = (read: ItemRead): boolean =>
   read.standing.state === 'failed' || read.standing.state === 'stopped';
@@ -166,8 +165,8 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop needs someone is
- * the engine's own words for it (`cause` on the stopped question).
+ * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop, a lost owner or a
+ * run nothing continues needs someone is the engine's own words for it (the question's `cause`).
  */
 export function decisionReason(
   read: ItemRead,
@@ -176,13 +175,19 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
+  if (read.standing.state === 'failed') return `${stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
-  const [givenUp] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  const [cannotContinue] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' &&
+    (question.reason === 'continuation_given_up' ||
+      question.reason === 'requirement_unmet' ||
+      question.reason === 'checkout_unlinked')
+      ? [question]
+      : []
   );
-  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
+  if (cannotContinue !== undefined)
+    return `${stage} cannot continue: ${cannotContinue.cause ?? ''}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -218,22 +223,6 @@ export function decisionReason(
 }
 
 /**
- * The stage of the run a failed item's stop names: a run that failed with an unknown outcome
- * stays listed after a later run on the item. Undefined when the item's runs do not hold it.
- */
-function failedStage(
-  read: ItemRead,
-  stageOf: (run: ItemRead['runs'][number]) => string
-): string | undefined {
-  for (const question of read.questions) {
-    if (question.kind !== 'stopped' || question.failed === undefined) continue;
-    const failed = read.runs.find(entry => entry.id === question.stoppedIn.runId);
-    return failed === undefined ? undefined : stageOf(failed);
-  }
-  return undefined;
-}
-
-/**
  * Why the item needs someone when attention found the process that owned its work gone:
  * nothing moves it until an operator acts. Undefined when no such question is open.
  */
@@ -247,9 +236,7 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
     losses[0];
   if (lost === undefined) return undefined;
   if (lost.kind === 'preparation_lost') return 'A start lost the process preparing it';
-  return 'start' in lost && lost.start !== undefined
-    ? `${stage} was admitted and no process runs it`
-    : `${stage} lost the process running it`;
+  return `${stage}: ${lost.cause ?? ''}`;
 }
 
 /**

@@ -3,9 +3,10 @@ import { Window } from 'happy-dom';
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { AttentionAnswerPanel } from './AttentionAnswerPanel';
+import { AttentionAnswerForm, AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { RunActionBar } from './RunActionBar';
-import { toRun, type Run } from '../primitives/run';
+import { type Run, toAttentionRun } from '../primitives/run';
+import { attentionRun } from '../primitives/run.test-fixtures';
 
 // A DOM for the one test that types into the panel; restored after this file.
 const dom = new Window({ url: 'http://localhost' });
@@ -54,14 +55,16 @@ const attention = {
   form: 'select',
   options: [{ id: 'use-main', label: 'Use main' }, { id: 'use-dev' }],
 } as const satisfies NonNullable<Run['attention']>;
-const run = toRun({
-  id: 'ask-run',
-  workflow_name: 'pick-base',
-  codebase_id: null,
-  status: 'paused',
-  started_at: '2026-10-14T00:00:00.000Z',
-  attention,
-});
+const run = toAttentionRun(
+  attentionRun({
+    id: 'ask-run',
+    workflow_name: 'pick-base',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-10-14T00:00:00.000Z',
+    attention,
+  })
+);
 
 test('a select wait is answered with the chosen option by its ref, never resumed', async () => {
   let click: (() => void) | undefined;
@@ -119,6 +122,17 @@ test("the reserved 'other' option cannot be chosen without text", () => {
   );
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Other<\/button>/);
   expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Use main<\/button>/);
+});
+
+test('an ask that closed `other` shows only its declared options', () => {
+  const html = renderToStaticMarkup(
+    <AttentionAnswerForm
+      fields={{ form: 'select', options: [{ id: 'send-back' }, { id: 'take-as-is' }] }}
+      submit={async () => undefined}
+    />
+  );
+  expect(html.match(/<button/g)).toHaveLength(2);
+  expect(html).not.toMatch(/other/i);
 });
 
 test('a message wait can be answered only while its text has a non-blank character', async () => {

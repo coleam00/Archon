@@ -7,6 +7,14 @@ import { spellRunCommand } from './deps';
 import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import { safeSendMessage } from './platform-messages';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  continuationRefusal,
+} from './schemas/continuation-refusal';
+import {
+  assertResumeRequirements,
+  ResumeRequirementUnmetError,
+} from './utils/workflow-requirements';
 import { resolveWorkflowName } from './router';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
@@ -193,6 +201,8 @@ export async function continueBlockedRun(
     return undefined;
   }
 
+  if (!(await meetsRequirements(deps, parent, parentWorkflow, notifyStuck))) return undefined;
+
   const hydrated = await prepareParentResume(
     deps,
     parent,
@@ -237,6 +247,47 @@ export async function continueBlockedRun(
     const error = (err as Error).message;
     await notifyStuck(error);
     return { success: false, workflowRunId: parentRunId, error };
+  }
+}
+
+/**
+ * Whether the parent's user meets its workflow's requirements, as the engine's `resume` checks for
+ * every other continuation. When not, the parent stays paused with the reason recorded for
+ * attention: no wake pass takes a parent that waits on sub-runs, so a resume continues it.
+ */
+async function meetsRequirements(
+  deps: WorkflowDeps,
+  parent: WorkflowRun,
+  workflow: ResolvedWorkflow,
+  notifyStuck: (reason: string) => Promise<void>
+): Promise<boolean> {
+  try {
+    await assertResumeRequirements(deps, workflow, parent);
+    return true;
+  } catch (error) {
+    if (!(error instanceof ResumeRequirementUnmetError)) throw error;
+    getLog().warn(
+      { err: error, parentRunId: parent.id },
+      'workflow.parent_resume_requirement_unmet'
+    );
+    try {
+      await deps.store.updateWorkflowRun(parent.id, {
+        metadata: {
+          [CONTINUATION_REFUSED_METADATA_KEY]: continuationRefusal(parent.metadata, {
+            kind: 'requirement_unmet',
+            message: error.message,
+          }),
+        },
+      });
+    } catch (err) {
+      // The notice below still tells the operator; only the record attention reads is missing.
+      getLog().error(
+        { err: err as Error, parentRunId: parent.id },
+        'workflow.parent_resume_refusal_record_failed'
+      );
+    }
+    await notifyStuck(error.message);
+    return false;
   }
 }
 

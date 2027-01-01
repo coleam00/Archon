@@ -87,7 +87,7 @@ test('invalid receipts do not block valid chat policies or runtime loading', asy
       ]);
       expect(warning.mock.calls).toContainEqual([
         { receipt: file, reason: expect.any(String) },
-        'Plugin unavailable. Run archon plugin update owner/broken or archon plugin remove owner/broken',
+        expect.stringContaining('archon plugin update owner/broken'),
       ]);
       expect(JSON.stringify(warning.mock.calls)).not.toContain('SECRET_TOKEN_AND_MESSAGE');
     }

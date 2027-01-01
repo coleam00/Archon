@@ -1,5 +1,6 @@
 import { inMemoryEventRows, workflowStoreDouble } from '../test-utils';
 import { afterEach, mock, spyOn, type Mock } from 'bun:test';
+import type { LogLevel } from '@archon/paths';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as git from '@archon/git';
@@ -42,9 +43,9 @@ const levelProbe = actualPaths.createLogger('test.dag');
 
 export const mockLogFn = mock((_data: unknown, _message?: string): void => undefined);
 export const mockLogger = {
-  level: 'info',
-  // Pino's level setter replaces log methods; keep it off the double that owns the spies.
-  isLevelEnabled: (level: string): boolean => {
+  level: 'info' as LogLevel,
+  // The real level order, asked of a real logger.
+  isLevelEnabled: (level: LogLevel): boolean => {
     levelProbe.level = mockLogger.level;
     return levelProbe.isLevelEnabled(level);
   },
@@ -240,6 +241,7 @@ export function createMockStore(): MockWorkflowStore {
       updateWorkflowActivity: mock<IWorkflowStore['updateWorkflowActivity']>(
         async _id => undefined
       ),
+      recordOwnerSeen: mock<IWorkflowStore['recordOwnerSeen']>(async _id => undefined),
       getWorkflowRunStatus,
       completeWorkflowRun: mock<IWorkflowStore['completeWorkflowRun']>(
         async (_id, _completion, _metadata) => ({ startReceipts: [] })
@@ -278,7 +280,6 @@ export function createMockStore(): MockWorkflowStore {
           completedNodeOutputs: new Map<string, { output: string }>(),
           fanOutSnapshots: new Map(),
           failedNodes: new Map(),
-          unresolvedNodeStarts: new Set(),
           budget: { workUnits: 0, spendUsd: 0 },
           tokens: { input: 0, output: 0 },
           costUsd: 0,

@@ -18,15 +18,11 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { operatorOperationCommand } from '../commands/operator-operations';
-import { triggerCommand } from '../commands/trigger';
+import { startCommand } from '../commands/start';
 import * as workflowCommands from '../commands/workflow';
-import {
-  runWorkflowGet,
-  runWorkflowRuns,
-  type WorkflowCommandRoute,
-  type WorkflowRoute,
-} from '../routes/workflow';
+import { runWorkflowRuns, type WorkflowCommandRoute, type WorkflowRoute } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
+import { modeOf } from '../accepted-flags';
 import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
 import { captureWorkflowCommand } from './command';
@@ -150,8 +146,19 @@ export const routes = {
           route.cwd
         )
       : runResumeOwner(route),
-  runs: (route: HostRoute) => runWorkflowRuns(asQuery(route)),
-  get: (route: HostRoute) => runWorkflowGet(asQuery(route)),
+  // The `runList` operation on this host, or, given `--item` or `--item-of`, the item read.
+  runs: (route: HostRoute) =>
+    modeOf(route.positionals, route.values)?.kind === 'operation'
+      ? operatorOperationCommand(
+          route.host,
+          'runList',
+          route.values,
+          route.json,
+          route.forgeTrustedEnv,
+          route.cwd
+        )
+      : runWorkflowRuns(asQuery(route)),
+  get: (route: HostRoute) => runOperation(asQuery(route), operatorCliOperations, 'runGet'),
   abandon: (route: WorkflowCommandRoute) =>
     runOperation(route, operatorCliOperations, 'runAbandon'),
   // `workflow cleanup` serves the run cleanup operations, its flags choosing the mode.
@@ -216,7 +223,7 @@ export async function registerProject(f: Fixture, folder = true): Promise<void> 
   expect(registered, registered.output + registered.error).toMatchObject({ code: 0 });
 }
 /**
- * The starts handed off and not yet executed, each as its `trigger execute <request> --host
+ * The starts handed off and not yet executed, each as its `start execute <request> --host
  * <host>` would, on one file host of their own, with the starts their ends hand off, until
  * none is left. Its code is the first non-zero executor's.
  */
@@ -230,7 +237,7 @@ async function executeStarts(): Promise<Result> {
       start = queuedStarts().find(({ requestId }) => !executed.has(requestId))
     ) {
       executed.add(start.requestId);
-      const status = await triggerCommand(host, 'execute', [start.requestId], {
+      const status = await startCommand(host, 'execute', [start.requestId], {
         host: start.hostId,
       });
       if (code === 0 && typeof status === 'number') code = status;

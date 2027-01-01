@@ -1,16 +1,16 @@
 import { afterEach, mock } from 'bun:test';
-import { runTrigger } from '../routes/commands';
+import { runStart } from '../routes/commands';
 import type { CommandOutput } from './command';
 import { runRoute } from './cli-route';
 
 /**
- * Admitted starts run in this process instead of a detached `trigger execute` each.
+ * Admitted starts run in this process instead of a detached `start execute` each.
  *
  * Every CLI path that hands an admitted start to its executor goes through
  * `utils/spawn-admitted` (a run's end, a wake pass, `trigger fire` and `drain`, `hold withdraw`).
  * Importing this module replaces it: each hand-off is queued and reported as started by this
  * process, which is what production records when the spawn succeeds. The test then runs a
- * queued start through the real `trigger execute` route, so the executor's host and its own
+ * queued start through the real `start execute` route, so the executor's host and its own
  * run end are production code. A run that ends queues what it caused, so `settle` runs a
  * chain to its end in order, with no polling.
  *
@@ -58,15 +58,15 @@ export function failNextHandOff(error: Error): void {
 }
 
 /**
- * Run queued starts, oldest first, each as its executor process would (`trigger execute
+ * Run queued starts, oldest first, each as its executor process would (`start execute
  * <request> --host <host>` from `cwd`), and the starts their ends queue, until none is left.
  */
 export async function settle(env: NodeJS.ProcessEnv, cwd: string): Promise<CommandOutput[]> {
   const ran: CommandOutput[] = [];
   for (let start = queue.shift(); start; start = queue.shift())
     ran.push(
-      await runRoute(env, cwd, runTrigger, [
-        ...['trigger', 'execute', start.requestId, '--host', start.hostId],
+      await runRoute(env, cwd, runStart, [
+        ...['start', 'execute', start.requestId, '--host', start.hostId],
       ])
     );
   return ran;

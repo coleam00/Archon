@@ -6,10 +6,12 @@
  * detached owner) carries its outcome across with {@link runContinuationSchema}.
  *
  * `final` ({@link FINAL}) is `false` when the refusal clears on its own, as a busy resource, a
- * held item, a full run limit, a lost claim or a live owner does once that work ends.
+ * held item, a full run limit, a lost claim or a live owner does once that work ends, or, as for a
+ * hold, a missing connection or an unlinked worktree, once something outside the run changes.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
+import { workflowRequirementSchema } from '@archon/workflows/schemas/workflow';
 import { resumeRefusedStateSchema } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { DeclaredRefusal } from './operation';
@@ -45,10 +47,21 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     final: z.boolean().describe(FINAL),
     gone: z.boolean(),
-    restartCommand: z.string(),
+    restartCommand: z.string().optional(),
   }),
-  z.object({ ...refused('checkout_missing', true), path: z.string(), restartCommand: z.string() }),
+  z.object({
+    ...refused('checkout_missing', true),
+    path: z.string(),
+    restartCommand: z.string().optional(),
+  }),
+  z.object(refused('checkout_unlinked', false)),
+  z.object(refused('checkout_unverified', false)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
+  z.object({
+    ...refused('requirement_unmet', false),
+    requirement: workflowRequirementSchema,
+    runAsUserId: z.string(),
+  }),
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
 export type RunResumeStateRefusal = z.infer<typeof runResumeStateRefusalSchema>;
@@ -110,17 +123,32 @@ export const runResumeStateRefusals = {
   checkout_released: {
     kind: 'conflict',
     meaning:
-      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand starts the run, or its parent, again once it has ended.",
+      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
   },
   checkout_missing: {
     kind: 'conflict',
     meaning:
-      "The run's working path, which path names, does not exist on this host. restartCommand starts the run, or its parent, again once it has ended.",
+      "The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
+  },
+  checkout_unlinked: {
+    kind: 'conflict',
+    meaning:
+      "Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.",
+  },
+  checkout_unverified: {
+    kind: 'conflict',
+    meaning:
+      "Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.",
   },
   source_unavailable: {
     kind: 'conflict',
     meaning:
       "The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.",
+  },
+  requirement_unmet: {
+    kind: 'conflict',
+    meaning:
+      "The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.",
   },
   not_continuable_here: {
     kind: 'conflict',
@@ -158,6 +186,8 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
     case 'owner_unreachable':
     case 'already_continuing':
     case 'run_limit_full':
+    case 'checkout_unlinked':
+    case 'checkout_unverified':
       return { code: refusal.kind, message, final: false };
     case 'outcome_unknown':
       // Refuses only an automatic claim; an operator's resume is a claim by hand (`isAutomaticClaim`).
@@ -175,13 +205,21 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
       return { code: refusal.kind, message, final: false, holderRunId: refusal.holderRunId };
     case 'held':
       return { code: 'held', message, final: false, holds: [...refusal.holds] };
+    case 'requirement_unmet':
+      return {
+        code: 'requirement_unmet',
+        message,
+        final: false,
+        requirement: refusal.requirement,
+        runAsUserId: refusal.userId,
+      };
     case 'checkout_released':
       return {
         code: 'checkout_released',
         message,
         final: refusal.gone,
         gone: refusal.gone,
-        restartCommand: refusal.restartCommand,
+        ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),
       };
     case 'checkout_missing':
       return {
@@ -189,7 +227,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         message,
         final: true,
         path: refusal.path,
-        restartCommand: refusal.restartCommand,
+        ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),
       };
     default: {
       const unhandled: never = refusal;

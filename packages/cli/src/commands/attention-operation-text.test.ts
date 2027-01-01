@@ -32,13 +32,14 @@ describe('the starts a settling close reports', () => {
       served
     );
     expect(text).toContain('receipt read unavailable');
-    expect(text).toContain('archon trigger inspect receipt-1');
+    expect(text).toContain('archon start inspect receipt-1');
   });
 
   test('a start waiting for its host says whether this install drains that host', async () => {
     const waiting = start({
       bindings: [
         {
+          startId: 'start-1',
           bindingId: 'build',
           hostId: 'factory-host',
           workflow: 'build',
@@ -48,16 +49,18 @@ describe('the starts a settling close reports', () => {
           refusal: null,
           disposition: null,
           withdrawn: false,
+          replacedBy: null,
         },
       ],
     });
     const text = await startsText({ item: ITEM, starts: [waiting] }, store, served);
     expect(text).toContain("waits on host 'factory-host'");
-    expect(text).toContain('Receipt receipt-1');
+    expect(text).toContain('archon start inspect start-1');
   });
 
   test('a refused binding is not started and says how to start the stage by hand', async () => {
     const binding = {
+      startId: 'start-1',
       bindingId: 'build',
       hostId: null,
       workflow: 'build',
@@ -65,6 +68,7 @@ describe('the starts a settling close reports', () => {
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({
       outcome: 'unmatched',
@@ -73,7 +77,7 @@ describe('the starts a settling close reports', () => {
     });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('The next stage was not started: no binding names drop');
-    expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    expect(text).toContain('archon start retry --start start-1');
     expect(text).toContain('--item issue-7');
     // A refusal that recorded no start is not offered the retry.
     const unrecorded = start({
@@ -82,12 +86,13 @@ describe('the starts a settling close reports', () => {
       bindings: [{ ...binding, status: 'rejected', retryable: false }],
     });
     const manual = await startsText({ item: ITEM, starts: [unrecorded] }, store, served);
-    expect(manual).not.toContain('archon trigger retry');
+    expect(manual).not.toContain('archon start retry');
     expect(manual).toContain('--item issue-7');
   });
 
   test('a binding refused in preparation names the retry of that binding', async () => {
     const binding = {
+      startId: 'start-1',
       bindingId: 'build',
       hostId: 'h',
       workflow: 'build',
@@ -95,10 +100,11 @@ describe('the starts a settling close reports', () => {
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
-    expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    expect(text).toContain('archon start retry --start start-1');
     // At its used limit a plain retry is refused again, so the offer is an admin's grant.
     const limit = {
       name: 'rounds',
@@ -119,12 +125,12 @@ describe('the starts a settling close reports', () => {
       ],
     });
     expect(await startsText({ item: ITEM, starts: [atLimit] }, store, served)).toContain(
-      "an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt receipt-1 --binding build --grant"
+      "an answer to an asks-settled binding that grants 'rounds', or an admin's archon start retry --start start-1 --grant"
     );
     // A failed preparation is its host's to prepare again; retry would refuse it.
     const failed = start({ bindings: [{ ...binding, status: 'failed', retryable: false }] });
     const again = await startsText({ item: ITEM, starts: [failed] }, store, served);
-    expect(again).not.toContain('archon trigger retry');
+    expect(again).not.toContain('archon start retry');
     expect(again).toContain("host's next drain prepares it again");
   });
 });

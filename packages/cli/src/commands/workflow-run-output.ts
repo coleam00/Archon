@@ -15,17 +15,19 @@ import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { CliReaders } from '../utils/command-host';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/exit-codes';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { runAttentionLines, runStopRecordLines } from '@archon/workflows/attention-text';
-import { pauseAnswer } from '@archon/workflows/pause-answer';
+import { runStopRecordLines } from '@archon/workflows/attention-text';
+import { pauseAnswer, queueItemPause } from '@archon/workflows/pause-answer';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
+import { runNeeds } from './workflow-run-needs';
 import { getLog, NAME_ITEM_HINT } from './workflow-shared';
 import { pendingDurableWait, type PendingWaitContinuation } from './workflow-wait-continuation';
 
@@ -194,7 +196,8 @@ export async function presentRunResult(
   // Check result and exit appropriately
   if ('paused' in result) {
     // A durable wait with a deadline (time, event or usage limit) is this process's own
-    // cursor to wake; an `attention` pause has no deadline and stays with whoever answers it.
+    // cursor to wake; an `attention` pause stays with whoever answers it, or with the
+    // wake pass that expires it.
     if (result.waitCursor !== undefined) {
       return presentDurableWait(host, result.workflowRunId, result.waitCursor);
     }
@@ -203,7 +206,7 @@ export async function presentRunResult(
       console.log(
         `\nWorkflow paused by an operator. Resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.workflowRunId)}`
       );
-    else printPausedRun(run, result.workflowRunId);
+    else await printPausedRun(host, run, result.workflowRunId);
   } else if ('cancelledByNode' in result) {
     console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
     await printRunUsage(host, run);
@@ -232,10 +235,18 @@ export async function presentRunResult(
   return undefined;
 }
 
-function printPausedRun(run: WorkflowRun | null, runId: string): void {
+async function printPausedRun(
+  host: CliReaders,
+  run: WorkflowRun | null,
+  runId: string
+): Promise<void> {
+  const needs = run === null ? undefined : await runNeeds(host, run);
   // Answers printed here name the pause this launch showed by its ref; a later one is refused.
-  const lines = run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run);
-  if (run === null || lines.length === 0) {
+  const lines =
+    run === null || needs === undefined
+      ? []
+      : runNeedLines(CLI_WORKFLOW_SURFACE, run, needs, { subRuns: 'when_quiet' });
+  if (lines.length === 0) {
     // An unavailable row or unclassified pause must not invent a question.
     const detail = run === null ? ' — persisted pause details unavailable' : '';
     console.log(`\nWorkflow paused${detail}. Inspect: archon workflow get ${runId}`);
@@ -244,9 +255,11 @@ function printPausedRun(run: WorkflowRun | null, runId: string): void {
   console.log('\nWorkflow paused.');
   for (const line of lines) console.log(`  ${line}`);
   // The queue entry holds the full question and the commands pinned to this occurrence.
-  const attention = runAttention(run);
-  if (attention?.kind === 'attention')
-    console.log(`  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, attention).see}`);
+  for (const item of needs?.items ?? [])
+    if (item.kind === 'ask')
+      console.log(
+        `  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, queueItemPause(item)).see}`
+      );
 }
 
 /** Why the run failed, with this surface's way to name an item when that was refused. */
@@ -313,10 +326,13 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
  * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
  * and in `workflow get`, which `trigger fire` points to for a detached run.
  */
+export function refusedStartLines(run: WorkflowRun): string[] {
+  const stopped = readItemStopped(run.metadata);
+  return stopped === undefined ? [] : runStopRecordLines(run.id, stopped).map(line => `  ${line}`);
+}
+
 export function printRefusedStart(run: WorkflowRun | null): void {
-  const stopped = run === null ? undefined : readItemStopped(run.metadata);
-  if (run === null || stopped === undefined) return;
-  for (const line of runStopRecordLines(run.id, stopped)) console.log(`  ${line}`);
+  if (run !== null) for (const line of refusedStartLines(run)) console.log(line);
 }
 
 async function presentDurableWait(

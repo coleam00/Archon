@@ -1,14 +1,20 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph } from '../../graph-plan';
-import { describeUnmetCompletion } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
-import { canSuspend, type LoopGroupNode, type NodeOutput, type SessionCursor } from '../../schemas';
+import {
+  canSuspend,
+  type DagNode,
+  type LoopGroupNode,
+  type NodeOutput,
+  type SessionCursor,
+} from '../../schemas';
 import {
   firstOperationalFailure,
   recordSkipped,
   recordFailed,
+  recordsStructuredOutput,
   withResolution,
   dryRunHandle,
   type DryRunContext,
@@ -24,7 +30,8 @@ import {
   sourcesResumedWithin,
   type ResumeLineage,
 } from '../../dag/resume-lineage';
-import { completionReason } from '../loop-completion';
+import { completionReason, exhaustedLoop } from '../loop-completion';
+import type { LoopCheck } from '../schemas';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
 import { nodeTypeName } from '../../node-type-name';
@@ -61,6 +68,7 @@ export async function simulateLoopGroup(
   const bodyCursors = new Map<string, SessionCursor>();
   let loopPrevOutputs: Map<string, NodeOutput> | undefined;
   let lastOutput: NodeOutput = { state: 'completed', output: '' };
+  let lastCheck: LoopCheck | undefined;
   for (let current = 1; current <= node.loop_group.max_iterations; current++) {
     loopPrevOutputs ??= new Map();
     const iterScope = loopBodyScope(bodyNodes, loopPrevOutputs, ctx.artifactsDir);
@@ -120,14 +128,21 @@ export async function simulateLoopGroup(
       return;
     }
     const previousOutput = lastOutput;
-    lastOutput = groupOutput(iterationResult, ctx);
+    lastOutput = groupOutput(
+      iterationResult,
+      bodyNodes.find(body => bodyOutputs.get(body.id) === iterationResult),
+      ctx
+    );
     const groupCompletion = await evaluateLoopCompletion(
       node,
-      iterationResult,
+      {
+        iteration: current,
+        output: iterationResult,
+        previous: previousOutput,
+        loopBodyScopes: [...outerLoopBodyScopes, iterScope],
+      },
       bodyOutputs,
-      ctx,
-      previousOutput,
-      [...outerLoopBodyScopes, iterScope]
+      ctx
     );
     if (groupCompletion.kind !== 'incomplete') {
       publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
@@ -143,8 +158,9 @@ export async function simulateLoopGroup(
       });
       return;
     }
+    lastCheck = groupCompletion.check;
   }
-  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration, bodyCursors);
+  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration, bodyCursors, lastCheck);
 }
 
 /** Per source a node inside the group resumes, the lineage the group is reached with. */
@@ -206,8 +222,24 @@ function publishGroupExports(
   }
 }
 
-function groupOutput(output: NodeOutput, ctx: DryRunContext): NodeOutput {
-  const result: NodeOutput = { state: 'completed', output: output.output };
+/** A round's result as the group's own; `producer` is the body node that gave it. */
+function groupOutput(
+  output: NodeOutput,
+  producer: DagNode | undefined,
+  ctx: DryRunContext
+): NodeOutput {
+  const result: NodeOutput = {
+    state: 'completed',
+    output: output.output,
+    // Not truthiness: a structured `null` is a value. As in a run (`completeLoopGroup`), the
+    // body node's declared paths stay behind.
+    ...(producer !== undefined &&
+    recordsStructuredOutput(producer) &&
+    'structuredOutput' in output &&
+    output.structuredOutput !== undefined
+      ? { structuredOutput: output.structuredOutput }
+      : {}),
+  };
   if (ctx.generatedOutputs.has(output)) ctx.generatedOutputs.add(result);
   return result;
 }
@@ -219,28 +251,24 @@ function endExhaustedGroup(
   ctx: DryRunContext,
   lastOutput: NodeOutput,
   iteration: number | undefined,
-  bodyCursors: ReadonlyMap<string, SessionCursor>
+  bodyCursors: ReadonlyMap<string, SessionCursor>,
+  lastCheck: LoopCheck | undefined
 ): void {
-  if (node.loop_group.on_exhausted === 'complete') {
+  const { completes, reason } = exhaustedLoop(node, lastCheck);
+  if (completes) {
     publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
     outputs.set(node.id, lastOutput);
     ctx.trace.push({
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'completed',
-      reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}; completed with the last output (on_exhausted: complete)`,
+      reason,
       output: lastOutput.output,
       ...(iteration ? { iteration } : {}),
+      ...(lastCheck ? { lastCheck } : {}),
       ...withResolution(node, ctx),
     });
     return;
   }
-  recordFailed(
-    node,
-    outputs,
-    ctx,
-    `Loop group exceeded max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}`,
-    undefined,
-    iteration
-  );
+  recordFailed(node, outputs, ctx, reason, undefined, iteration, { lastCheck });
 }

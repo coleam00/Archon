@@ -1,6 +1,6 @@
 /**
  * Post-message reminder: if the AI just wrote to a managed `source/` directory
- * (Archon-managed clone under ~/.archon/workspaces/) and there is local-only
+ * (the clone Archon made for the project) and there is local-only
  * state — unpushed commits or uncommitted edits — surface a single status
  * event. A run leaves that work in place, but its worktree is cut from the
  * remote, so the user has to push it before a run can see it.
@@ -15,7 +15,8 @@ import {
   hasUncommittedChanges,
   toRepoPath,
 } from '@archon/git';
-import { createLogger, isInsideArchonWorkspaces } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import type { Codebase, IPlatformAdapter } from '../types';
 
 const log = createLogger('orchestrator.post_message_reminder');
@@ -27,9 +28,9 @@ export async function reportUnpushedWorkInSource(
 ): Promise<void> {
   if (!platform.sendStructuredEvent) return;
 
-  // Only meaningful for Archon-managed clones under ~/.archon/workspaces/.
+  // Only meaningful for a clone Archon made, which removing the project deletes.
   // Locally-registered repos are the user's working dir — they already see git status.
-  if (!isInsideArchonWorkspaces(codebase.default_cwd)) return;
+  if (managedCheckoutPath(codebase) === null) return;
 
   const repoPath = toRepoPath(codebase.default_cwd);
   try {

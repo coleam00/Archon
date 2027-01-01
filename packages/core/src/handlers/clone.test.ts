@@ -11,6 +11,7 @@
 import { describe, test, expect, mock, beforeEach, afterAll, afterEach, spyOn } from 'bun:test';
 import { dirname, join, resolve } from 'path';
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as fsPromises from 'fs/promises';
@@ -37,15 +38,6 @@ const realAddSafeDirectory = gitUtils.addSafeDirectory;
 
 // Capture the real functions before the re-export is replaced by the module mock.
 const { isPathInside } = await import('@archon/paths/archon-paths');
-
-const appRequest = mock(async () => {
-  throw Object.assign(new Error('Not Found'), { status: 404 });
-});
-mock.module('@octokit/rest', () => ({
-  Octokit: class {
-    request = appRequest;
-  },
-}));
 
 // ── DB mocks ────────────────────────────────────────────────────────────────
 const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
@@ -578,23 +570,33 @@ describe('cloneRepository', () => {
     });
 
     test('fixed installation preserves missing-installation guidance for clone and inspection', async () => {
-      appRequest.mockClear();
+      const github = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => Response.json({ message: 'Not Found' }, { status: 404 }),
+      });
       const provider = createGitHubAppAuthProvider(
         {
           appId: '123',
-          privateKey: 'synthetic-key',
+          privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 })
+            .privateKey.export({ type: 'pkcs1', format: 'pem' })
+            .toString(),
           slug: 'archon',
           defaultInstallationId: 555,
-          apiBaseUrl: 'https://api.github.com',
+          apiBaseUrl: github.url.origin,
         },
         async () => []
       );
       const fixedOptions = { githubAppAuth: provider };
       const url = 'https://github.com/missing/repo';
-      await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');
-      await expect(inspectProjectBaseBranch({ url }, fixedOptions)).rejects.toThrow(
-        'not installed'
-      );
+      try {
+        await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');
+        await expect(inspectProjectBaseBranch({ url }, fixedOptions)).rejects.toThrow(
+          'not installed'
+        );
+      } finally {
+        await github.stop(true);
+      }
       expect(spyCloneGitRepository).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();

@@ -6,7 +6,7 @@ area: workflows
 audience: [user]
 status: current
 sidebar:
-  order: 23
+  order: 24
 ---
 
 A pack is a folder of workflows that belong together. They share files and settings, and the pack can say which workflow starts after which. A single workflow does not need one.
@@ -33,6 +33,7 @@ Archon ships `sdlc-reference`, a small pack to learn from; `archon plugin copy s
     └── fix.yaml
 ```
 
+- Every workflow has its own folder. A workflow file directly in the pack's folder is not a workflow of the pack, and `pack.yaml` does not apply to it. `archon validate workflows` warns about it when the pack has a `pack.yaml` and no `archon-plugin.json`. In a pack with an `archon-plugin.json`, such as a copy of an installed one, the file is not loaded at all and `validate workflows` does not warn.
 - A `command:` or `script:` name is looked up in the workflow's own folder, then in `.shared/`, and **nowhere else**. A pack never uses files from `.archon/commands` or from another pack.
 - A node reads a document of the pack through `$PACK_DIR`: `$PACK_DIR/.shared/policy/style.md`.
 - Workflows call each other by the `name:` in the YAML, not by the file name.
@@ -59,6 +60,7 @@ archon workflow run --workflow acme/review-kit:review --project my-app --input c
 ```
 
 - Only the entrypoints of a pack can be run. Its other workflows are internal.
+- A pack in a folder on this machine installs too: `archon plugin add ../review-kit`. Its manifest must name its [`owner`](/guides/publishing-plugins/#the-manifest). `archon plugin update <id>` then installs the folder as it is now. Both leave out the files Git ignores. If an older Archon uses the same home, it still runs your other packs, but it cannot read this one and adds no new plugin until you remove it. Do not update the pack with that Archon: it would look for it on GitHub.
 - An installed pack is read-only. `archon plugin update <id>` takes a newer version; a run in progress keeps the one it started with.
 - To change it, `archon plugin copy <id>` makes a copy in this project's `.archon/workflows/`. The copy runs under plain names, and updates no longer reach it.
 - If the pack ships a skill for your agent, `archon skill add --pack <id>` adds it to a project.
@@ -83,13 +85,16 @@ inputs:
     type: enum
     values: [github, linear]
     default: github
+  max_usd:
+    description: The most one run may spend, in dollars
+    required: true
   style_guide:
     description: The project's own style guide
     file: true
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, so **quote a number**: `max_files: "20"`. A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 
@@ -98,12 +103,20 @@ The project gives its values in `.archon/packs/<pack>.yaml`:
 settings:
   check_command: bun run test
   strict: true
+  max_usd: 5
 ```
 
 - `<pack>` is the folder's name. **For an installed pack it is `<owner>.<plugin>`**, such as `acme.review-kit.yaml`.
 - **A run in a worktree reads the file from the project's base branch**, with your checkout's uncommitted files on top. So a value counts once it has landed there, also for open pull requests, and a pull request cannot change the settings it is checked by. A run in place reads its own folder.
 - A file that a `file: true` setting names is opened in the run's own checkout.
 - With an unknown name or a wrong type, the run starts and then ends `failed` before any node, with the reason in `archon workflow get <run-id>`. `archon validate workflows` finds both before that.
+- A `required` setting without a value refuses the run the same way, and `validate` exits 1 on it, also when you mean to pass the value with `--input`. Without a name, it checks the settings of an installed or bundled pack only when your project has a settings file for that pack. With no such file, name the workflow or add `--all`:
+
+  ```text
+  ERROR [pack_settings] /work/my-app/.archon/packs/review-kit.yaml: pack 'review-kit' requires setting 'max_usd'; set it under 'settings:' or pass --input.
+  ```
+
+  A workflow that starts another one with `workflow:` gets the same error on that node. A value that every run must be given is not a setting: declare it `required` under the workflow's own `inputs:`.
 - The strongest value wins: the run's `--input`, then this file, then a default in the workflow, then the pack's default.
 - A run settles its values once, when it starts. A resumed run keeps them.
 
@@ -184,7 +197,7 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers and rules after a run, [Event sources](/guides/event-sources/) explains events, and [Items and stages](/guides/items-and-stages/) explains outcomes, questions and waits.
+[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
 
 ### Register them
 
@@ -221,7 +234,7 @@ archon workflow test review-change
 archon workflow types review-kit
 ```
 
-`validate` checks files, references and settings. `test` replays the fixtures without a model; see [Test a workflow](/guides/testing-workflows/). `types` writes TypeScript types for what the nodes return, so that a script which reads a missing field does not compile. Add `--check` to it in CI.
+`validate` checks files, references and settings. It reads the settings file of the project you run it in, so while you write a pack, give its `required` settings a value there. `test` replays the fixtures without a model; see [Test a workflow](/guides/testing-workflows/). `types` writes TypeScript types for what the nodes return, so that a script which reads a missing field does not compile. Add `--check` to it in CI.
 
 To try a pack against a project before you install or commit it, name its folder: `archon workflow try --workflow review-change --project my-app --source ../review-kit`. The folder needs an `archon-plugin.json` for this.
 

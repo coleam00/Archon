@@ -18,7 +18,7 @@ export function ghTokenKeysForHost(
 /**
  * Set to `1` on an env that carries a run's resolved GitHub identity before the run has a
  * `WORKFLOW_ID`: the Archon CLI the engine spawns with it (the start-time forge check, a
- * `trigger execute` child), and the git the engine runs as the run's user (`remoteReadIdentity`).
+ * `start execute` child), and the git the engine runs as the run's user (`remoteReadIdentity`).
  * `carriesRunGitHubIdentity` reads it.
  */
 export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';
@@ -87,8 +87,7 @@ export function readGitHubAppEnv(env: NodeJS.ProcessEnv): Partial<Record<GitHubA
 
 /** Where the install's GitHub App private key comes from. */
 export type GitHubAppPrivateKeySource =
-  | { kind: 'inline'; value: string }
-  | { kind: 'path'; path: string };
+  { kind: 'inline'; value: string } | { kind: 'path'; path: string };
 
 /**
  * The App private key's source in `env`: a nonblank inline `GITHUB_APP_PRIVATE_KEY` wins over a

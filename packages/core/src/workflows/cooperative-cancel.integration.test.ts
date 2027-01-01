@@ -15,6 +15,7 @@ import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { noExecutorCanWrite } from '@archon/workflows/run-scratch';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { readRunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import { createFileWorkflowHost } from './file-host';
@@ -271,9 +272,10 @@ for (const subrun of SUBRUNS)
       });
       expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
       // Cancel recorded nothing itself: it cannot see from the row whether a node still runs.
-      expect(
-        (await host.deps.store.getWorkflowRun(child.id))?.metadata.stop_requested
-      ).toBeDefined();
+      const asked = readRunStopRequest((await host.deps.store.getWorkflowRun(child.id))?.metadata);
+      expect(asked).toBeDefined();
+      // A resume of the parent takes back only what came down from the parent's own cancel.
+      expect(asked?.inherited === true).toBe(!alone);
       await writeFile(release, '');
       await execution;
 

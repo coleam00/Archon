@@ -27,9 +27,9 @@
  * not followed: removing a symlink removes only the link.
  */
 import { mock } from 'bun:test';
-import * as realFs from 'node:fs';
-import * as realFsPromises from 'node:fs/promises';
-import * as realOs from 'node:os';
+import fsObject, * as realFs from 'node:fs';
+import fsPromisesObject, * as realFsPromises from 'node:fs/promises';
+import osObject, * as realOs from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /** The trees the guard protects, and the ones inside them it allows. */
@@ -138,15 +138,15 @@ export function installTestHomeGuard(guard: TestHomeGuard): void {
   const homedir = (): string =>
     (process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME) || realHomedir();
 
-  // A named or namespace import reads the module record, which only mock.module replaces; a
-  // default import and require() read the module object, which only assignment replaces.
+  // A default import reads the module object, which only assignment replaces; a named or
+  // namespace import reads the module record, which only mock.module replaces. The objects come
+  // from imports, not from require() after the mocks: since Bun 1.5.0 that returns the mock.
+  Object.assign(fsObject, fsOverrides);
+  Object.assign(fsObject.promises, promiseOverrides);
+  Object.assign(fsPromisesObject, promiseOverrides);
+  Object.assign(osObject, { homedir });
   const promises = { ...realFsPromises, ...promiseOverrides };
   mock.module('node:fs', () => ({ ...realFs, ...fsOverrides, promises }));
   mock.module('node:fs/promises', () => promises);
   mock.module('node:os', () => ({ ...realOs, homedir }));
-  const fsObject = require('node:fs') as Record<string, unknown>;
-  Object.assign(fsObject, fsOverrides);
-  Object.assign(fsObject.promises as Record<string, unknown>, promiseOverrides);
-  Object.assign(require('node:fs/promises') as Record<string, unknown>, promiseOverrides);
-  Object.assign(require('node:os') as Record<string, unknown>, { homedir });
 }

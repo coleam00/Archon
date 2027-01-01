@@ -9,6 +9,7 @@ import type { ChangeSize } from '../schemas/change-size';
 import type { SourceReceiptAcceptance } from '../schemas/resource-start';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
+import { declaredInputNames } from '../workflow-inputs';
 import { resolveRunInputs } from './references';
 import { getLog } from './log';
 
@@ -19,6 +20,8 @@ import { getLog } from './log';
  * `failedWorkflow`, given for a run whose nodes ran, lets its failure start the run-failed
  * bindings that name it; a run whose outcome is unknown passes none, since what it did must
  * be checked before anything acts on it.
+ * `failMsg` is what the event says, and chat surfaces publish that text. `recordedError`, when
+ * given, is what the run records instead: its operator and a parent run read it.
  */
 export async function failRun(
   deps: WorkflowDeps,
@@ -31,18 +34,20 @@ export async function failRun(
     changeSize,
     ownClaim,
     failedWorkflow,
+    recordedError = failMsg,
   }: {
     changeSize?: ChangeSize | null;
     ownClaim?: string | null;
     failedWorkflow?: Pick<ResolvedWorkflow, 'inputs' | 'pack'>;
+    recordedError?: string;
   } = {}
 ): Promise<void> {
   const emitter = getWorkflowEventEmitter();
   try {
     const causes =
       failedWorkflow === undefined
-        ? { startReceipts: [], error: failMsg }
-        : await failureStarts(deps, workflowRun, failedWorkflow, failMsg);
+        ? { startReceipts: [], error: recordedError }
+        : await failureStarts(deps, workflowRun, failedWorkflow, recordedError);
     const { failed, failureKind } = await requireTerminalStatusWrite(
       deps.store.failWorkflowRun(workflowRun.id, causes.error, {
         exitReason,
@@ -75,30 +80,27 @@ async function failureStarts(
   deps: WorkflowDeps,
   run: WorkflowRun,
   workflow: Pick<ResolvedWorkflow, 'inputs' | 'pack'>,
-  failMsg: string
+  recordedError: string
 ): Promise<{ startReceipts: readonly SourceReceiptAcceptance[]; error: string }> {
   if (!deps.runFailedStarts || run.item_id === null || run.parent_run_id !== null)
-    return { startReceipts: [], error: failMsg };
+    return { startReceipts: [], error: recordedError };
   try {
     const failures = (await deps.store.listWorkflowEvents(run.id)).filter(
       event => event.event_type === 'workflow_failed'
     ).length;
     const startReceipts = await deps.runFailedStarts({
       run,
-      declaredInputs: [
-        ...Object.keys(workflow.inputs ?? {}),
-        ...Object.keys(workflow.pack?.settings ?? {}),
-      ],
+      declaredInputs: declaredInputNames(workflow),
       inputs: resolveRunInputs(run) ?? {},
       failure: failures + 1,
     });
-    return { startReceipts, error: failMsg };
+    return { startReceipts, error: recordedError };
   } catch (error) {
     const reason = (error as Error).message;
     getLog().error({ err: error as Error, workflowRunId: run.id }, 'dag.run_failed_starts_failed');
     return {
       startReceipts: [],
-      error: `${failMsg}\n\nIts run-failed bindings started nothing: ${reason}`,
+      error: `${recordedError}\n\nIts run-failed bindings started nothing: ${reason}`,
     };
   }
 }

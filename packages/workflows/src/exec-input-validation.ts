@@ -4,8 +4,9 @@ import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { commandFileUses } from './command-file';
+import { execInputReferences, lineAt, refusedInputReferences } from './exec-input-references';
 import { INPUTS_REF } from './output-ref';
-import { sessionInputNames, type DeclaredInputs } from './workflow-inputs';
+import { declaredInputNames, sessionInputNames, type DeclaredInputs } from './workflow-inputs';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
 import { visitNodeTemplateSlots } from './template-walker';
@@ -37,8 +38,19 @@ export interface EnvironmentRead {
   name: string;
   offset: number;
   line: number;
-  /** `input` for `archon:script`'s `input('<name>')`, `env` for a direct environment read. */
-  via: 'env' | 'input';
+  /**
+   * `input` for `archon:script`'s `input('<name>')`, `env` for a direct environment read,
+   * `reference` for a `$INPUTS.<name>` in a shell body, which is rendered as one.
+   */
+  via: 'env' | 'input' | 'reference';
+}
+
+/** What the exec input checks need to know about the caller. */
+export interface ExecInputCheckContext {
+  /** Env names the exec env-read checker treats as supplied. */
+  readonly configuredEnvNames?: ReadonlySet<string>;
+  /** See `ParseContext.admittedRun`: the node refuses its own `$INPUTS.<name>` instead. */
+  readonly admittedRun?: boolean;
 }
 
 export function collectExecInputValidationTargets(
@@ -137,7 +149,8 @@ function validateTargetEnvironmentReads(
       );
       continue;
     }
-    if (availableEnv.has(read.name)) continue;
+    // `loader/input-references.ts` holds a reference to its exact name.
+    if (read.via === 'reference' || availableEnv.has(read.name)) continue;
     const isInputsRead = read.name.startsWith(INPUT_ENV_PREFIX);
     if (isInputsRead && workflow.inputs === undefined) continue;
     if (configuredEnvNames.has(read.name)) continue;
@@ -158,7 +171,7 @@ export function validateExecInputTargets(
   workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
   targets: readonly ExecInputValidationTarget[],
   resolveSource: (target: ExecInputValidationTarget) => ExecInputSource | undefined,
-  configuredEnvNames: ReadonlySet<string> = new Set()
+  { configuredEnvNames = new Set(), admittedRun }: ExecInputCheckContext = {}
 ): ExecInputValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -166,17 +179,15 @@ export function validateExecInputTargets(
   // workflow runs directly. Included from another pack, the block reads only what its
   // includer passes: `findUnpassedPackSettingReads` checks that at include expansion.
   const sessionEnv = sessionInputEnvironment(workflow.inputs);
-  const declaredInputs = [
-    ...new Set([
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ]),
-  ].filter(name => !sessionEnv.has(inputEnvKey(name)));
+  const declaredInputs = [...new Set(declaredInputNames(workflow))].filter(
+    name => !sessionEnv.has(inputEnvKey(name))
+  );
 
   for (const target of targets) {
     const source = resolveSource(target);
     if (source === undefined) continue;
 
+    if (admittedRun !== true) errors.push(...refusedInputReferences(target.node.id, source));
     const result = validateTargetEnvironmentReads(
       workflow,
       target,
@@ -194,21 +205,24 @@ export function validateExecInputTargets(
 
 export function validateInlineExecInputs(
   workflow: WorkflowDefinition,
-  configuredEnvNames?: ReadonlySet<string>
+  context: ExecInputCheckContext = {}
 ): ExecInputValidationResult {
   const result = validateExecInputTargets(
     workflow,
     collectExecInputValidationTargets(workflow),
     inlineExecInputSource,
-    configuredEnvNames
+    context
   );
   const sessionsByEnv = sessionInputEnvironment(workflow.inputs);
-  if (sessionsByEnv.size === 0) return result;
   const errors = [...result.errors];
   for (const node of workflow.nodes) {
     if (isIncludeDirective(node)) continue;
     visitNodeTemplateSlots(node, slot => {
       if (slot.name !== 'loop.until_bash' && slot.name !== 'loop_group.until_bash') return;
+      if (context.admittedRun !== true) {
+        const source: ExecInputSource = { text: slot.value, label: slot.path, runtime: 'sh' };
+        errors.push(...refusedInputReferences(slot.owner.id, source));
+      }
       for (const read of scanEnvironmentReads(slot.value, 'sh')) {
         const session = sessionsByEnv.get(read.name);
         if (session !== undefined) {
@@ -359,7 +373,8 @@ function execSlotSource(
 /**
  * The environment variables `source` reads, in order. A Python or Bun body is scanned for
  * every name it reads; a shell body only for the input variables, since a shell reads
- * ambient variables everywhere, or only for `shellKeys` when given.
+ * ambient variables everywhere, or only for `shellKeys` when given. A `$INPUTS.<name>` in a
+ * shell body counts as a read of the variable it is rendered as.
  */
 export function scanEnvironmentReads(
   source: string,
@@ -398,13 +413,14 @@ export function scanEnvironmentReads(
     // read the variable.
     collect(new RegExp(`\\$\\{#?(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
     collect(new RegExp(`\\$(${shellNames})\\b`, 'g'), 1);
+    matches.push(...shellReferenceReads(source));
   }
 
   matches.sort((left, right) => left.offset - right.offset || left.name.localeCompare(right.name));
   const seen = new Set<string>();
   const reads: EnvironmentRead[] = [];
   for (const match of matches) {
-    const line = countLinesThrough(source, match.offset);
+    const line = lineAt(source, match.offset);
     const key = `${match.name}\u0000${String(line)}\u0000${match.via}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -413,8 +429,8 @@ export function scanEnvironmentReads(
   return reads;
 }
 
-function countLinesThrough(source: string, offset: number): number {
-  let line = 1;
-  for (let index = 0; index < offset; index++) if (source.charCodeAt(index) === 10) line++;
-  return line;
+function shellReferenceReads(text: string): Omit<EnvironmentRead, 'line'>[] {
+  return execInputReferences({ text, runtime: 'sh' })
+    .filter(reference => reference.delivered)
+    .map(({ name, offset }) => ({ name: inputEnvKey(name), offset, via: 'reference' }));
 }

@@ -10,7 +10,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
+import {
+  echoOperations,
+  tallyOperations,
+  wordOperations,
+} from '@archon/core/operations/operation.test-fixture';
 import { kebab } from '@archon/core/operations/operation-names';
 import {
   parseOperationInput,
@@ -61,8 +65,8 @@ test('a repeatable key=value flag fills a map, split at the first =', async () =
   const { status, stdout } = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'b=c=d', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x', tag: { a: '1', b: 'c=d' } });
   expect(status).toBe(0);
-  const bare = await echo('--value', 'x', '--tag', 'a', '--json');
-  expect(JSON.parse(bare.stdout).error).toBe("--tag takes key=value, not 'a'.");
+  const bare = await echo('--value', 'x', '--tag', 'hunter2', '--json');
+  expect(JSON.parse(bare.stdout).error).toBe("--tag takes <k=v>; number 1 has no '='.");
   expect(bare.status).toBe(1);
   const twice = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'a=2', '--json');
   expect(JSON.parse(twice.stdout).error).toBe("--tag names 'a' twice.");
@@ -155,7 +159,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
     runOperationCommand(table, deps, 'capacityList', {}, true)
   );
-  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [] });
+  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [], attempts: [] });
   expect(status).toBe(0);
 });
 
@@ -260,6 +264,8 @@ test('every choice of an operator command names the flags left out, and refuses 
     ['projectAdd', {}, '--url <url>, or --path <path>'],
     ['holdSet', { reason: 'x' }, '--project <id|name|key>, or --install'],
     ['holdSet', { item: 'k' }, '--project <id|name|key>'],
+    // Only one variant takes the until flag, and it is the one that lacks a key.
+    ['holdSet', { project: 'p', 'until-item': 'x' }, '--item <key>'],
     ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
     ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
     ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
@@ -301,6 +307,13 @@ const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
   document: {},
 };
 
+/** What each variant of the input finds wrong in `raw`; a flat input is one variant. */
+function refusedVariants({ input }: AnyOperation, raw: unknown) {
+  const issues = input.safeParse(raw).error?.issues ?? [];
+  const choice = issues.find(issue => issue.code === 'invalid_union' && !issue.path.length);
+  return choice?.code === 'invalid_union' ? choice.errors : [issues];
+}
+
 test('at every operator operation, a call that leaves a flag out names flags that complete it', () => {
   const unnamed: string[] = [];
   for (const operation of Object.values<AnyOperation>(operatorOperations)) {
@@ -318,9 +331,11 @@ test('at every operator operation, a call that leaves a flag out names flags tha
       // A way that asks for a key no flag carries cannot be completed, so it is not walked.
       const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
       calls.push(...ways.map(way => [...given, ...way]));
-      // Naming no flag is right only when every complaint is about a value the call gave.
-      const issues = operation.input.safeParse(raw).error?.issues ?? [];
-      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      // Naming no flag is right only when some variant of the input complains of nothing but
+      // values the call gave.
+      const onlyMalformed = refusedVariants(operation, raw).some(variant =>
+        variant.every(({ path }) => given.includes(String(path[0])))
+      );
       const named =
         parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
       if (!named)
@@ -434,6 +449,50 @@ test("a flag only the command's other operation reads is refused with the usage"
   expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
 });
 
+/** `test show <value>`, whose one input is the word after the command. */
+const wordCli: CliOperations<typeof wordOperations> = {
+  declarations: wordOperations,
+  run: async (route, name) =>
+    runOperationCommand(
+      wordOperations,
+      { store: (await createCliWorkflowHost()).deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+test('an input an address takes as its word is given by exactly one word, and by no flag', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-word-cli-')));
+  const file = join(home, 'input.json');
+  await writeFile(file, '{"value":"y"}');
+  const show = async (...args: string[]) => {
+    const argv = ['test', 'show', ...args, '--json', '--cwd', home];
+    const { status, stdout } = await captureCli(argv, { ARCHON_HOME: home }, {}, wordCli);
+    return { status, printed: JSON.parse(stdout) as Record<string, unknown> };
+  };
+  const usage = 'test show <value> [--whole] [--data-file <path|->] [--json]';
+  expect(operationSpec(wordOperations.testShow.cli)).toBe(usage);
+  expect(await show('x', '--whole')).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'x', whole: true },
+  });
+  expect(await show('--data-file', file)).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'y', whole: false },
+  });
+  for (const [says, ...args] of [
+    ['<value>'],
+    ["'z' does not apply to this command", 'x', 'z'],
+    ['--value', '--value', 'x'],
+    ['--data-file', 'x', '--data-file', file],
+  ] as const) {
+    const { status, printed } = await show(...args);
+    expect({ args, status }).toEqual({ args, status: 1 });
+    expect(String(printed.error)).toContain(says);
+  }
+});
+
 test('a conformance call made while another still runs gets its own result', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-turns-')));
   const { call } = cliSurface(echoOperations, { store: operationTextStore() }, home, track);
@@ -444,4 +503,103 @@ test('a conformance call made while another still runs gets its own result', asy
   ]);
   expect(left).toEqual({ ok: true, result: { value: 'left' } });
   expect(next).toEqual({ ok: true, result: { value: 'next' } });
+});
+
+/** GitHub settings that only a host that executes workflows loads, and refuses: App and PAT mode. */
+const CONFLICTING_GITHUB = { GITHUB_APP_ID: '1', GH_TOKEN: 'fake-token-value', GITHUB_TOKEN: '' };
+
+/** A home with one folder project, `repo`, and the CLI on it, with `env` over quiet settings. */
+async function repoInstall() {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-')));
+  const quiet = { ARCHON_HOME: home, ARCHON_USER_ID: 'operator', ARCHON_TRIGGER_HOST: 'host' };
+  const cli = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+    captureCli([...args, '--cwd', home], { ...quiet, GITHUB_APP_ID: '', GH_TOKEN: '', ...env });
+  const folder = track(await mkdtemp(join(tmpdir(), 'archon-drain-not-run-repo-')));
+  const added = await cli(['project', 'add', '--path', folder, '--folder', '--name', 'repo']);
+  expect(added.status).toBe(0);
+  return { home, cli };
+}
+
+/** Each write a drain follows: what it needs set first, and what shows it was made. */
+const DRAINED_WRITES = [
+  {
+    write: ['hold', 'withdraw', '--project', 'repo', '--item', 'my item'],
+    first: ['hold', 'set', '--project', 'repo', '--item', 'my item'],
+    says: ['Withdrew the hold on item my item', 'The hold is withdrawn, but the drain after it'],
+    result: { withdrawn: 'hold' },
+    read: ['hold', 'list'],
+    shows: 'No hold is set.',
+  },
+  {
+    write: ['hold', 'allow', '--project', 'repo', '--item', 'other'],
+    first: ['hold', 'set', '--project', 'repo'],
+    says: ['item other in project repo is allowed', 'The allow is set, but the drain after it'],
+    result: { alreadySet: false },
+    read: ['hold', 'list'],
+    shows: 'Allowed: item other in project repo',
+  },
+  {
+    write: ['capacity', 'set', '--resource', 'foo', '--limit', '3'],
+    first: undefined,
+    says: ['Set foo to 3 runs at once', 'foo is set to 3, but the drain after it'],
+    result: { resource: 'foo', limit: 3 },
+    read: ['capacity', 'list'],
+    shows: 'foo: 0 of 3 held',
+  },
+];
+
+for (const { write, first, says, result, read, shows } of DRAINED_WRITES) {
+  const command = write.slice(0, 2).join(' ');
+
+  test(`${command} says the change stands when the drain after it cannot run`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli(write, CONFLICTING_GITHUB);
+    for (const text of says) expect(stdout).toContain(text);
+    expect(stdout).toContain('The cause: GitHub adapter misconfigured');
+    expect(stdout).toContain('archon trigger drain --host <host>');
+    expect(stdout).not.toContain('a trigger file did not read');
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+
+  test(`${command} --json returns its result with the drain's cause in failures`, async () => {
+    const { cli } = await repoInstall();
+    if (first) expect((await cli(first)).status).toBe(0);
+    const { status, stdout } = await cli([...write, '--json'], CONFLICTING_GITHUB);
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: true,
+      ...result,
+      drainedHosts: [],
+      failures: [{ notRun: true, error: expect.stringContaining('GitHub adapter misconfigured') }],
+    });
+    expect(status).toBe(0);
+    expect((await cli(read)).stdout).toContain(shows);
+  });
+}
+
+test('a drain that cannot run reports its cause with credentials masked', async () => {
+  const { home, cli } = await repoInstall();
+  // The parse error repeats what the file holds, which is a secret-named variable's value.
+  await writeFile(join(home, 'trigger-host.json'), 'scratchsecretvalue');
+  const { stdout, stderr } = await cli(['capacity', 'set', '--resource', 'foo', '--limit', '3'], {
+    ARCHON_TRIGGER_HOST: '',
+    SCRATCH_TOKEN: 'scratchsecretvalue',
+  });
+  expect(stdout).toContain('foo is set to 3, but the drain after it could not run');
+  expect(stdout).toContain('[REDACTED]');
+  expect(stdout + stderr).not.toContain('scratchsecretvalue');
+});
+
+test('withdrawing a hold that is not set is refused, also when a drain could not run', async () => {
+  const { cli } = await repoInstall();
+  const withdrawn = await cli(
+    ['hold', 'withdraw', '--project', 'repo', '--item', 'never held', '--json'],
+    CONFLICTING_GITHUB
+  );
+  expect(JSON.parse(withdrawn.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'nothing_to_withdraw' },
+  });
+  expect(withdrawn.status).toBe(2);
 });

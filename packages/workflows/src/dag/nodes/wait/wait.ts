@@ -20,29 +20,23 @@ import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
+  isAttentionExpiry,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
 import { waitOutputFormat } from '../../../schemas/wait-node';
 import type { WaitCondition, WaitNode, WorkflowNodeWaitContext } from '../../../schemas';
 import { type BodySessionCursorAncestry, type SessionCursor } from '../../../schemas';
-import { readWorkflowWaitContext, waitUntilTimestampSchema, waitCondition } from '../../../schemas';
+import { readWorkflowWaitContext, waitCondition } from '../../../schemas';
+import { workflowWaitDue } from '../../../schemas/run-wait';
 import { waitCompletionEvents } from '../../../store';
-import {
-  declaredOutputPathsFromSchema,
-  canonicalValueText,
-  parseWholeInputsRef,
-  type JsonValue,
-} from '../../../output-ref';
+import { declaredOutputPathsFromSchema, type JsonValue } from '../../../output-ref';
 import { getLog } from '../../log';
 import { getStaleCachedDependencies } from '../../stale-dependencies';
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { resolveAttentionAsk } from '../../attention-ask';
-import {
-  resolveRunInputs,
-  substituteNodeOutputRefs,
-  resolveAttentionDeclaration,
-} from '../../references';
+import { armTimedWait, waitResult } from '../../timed-wait';
+import { resolveAttentionDeclaration } from '../../references';
 
 export interface WaitLoopOwner {
   groupId: string;
@@ -92,7 +86,8 @@ function resumableWaitContext(
  * the answer is discarded so the run never acts on an answer to a different question.
  *
  * A wait that was already re-asked once keeps its answer, so a question rendered from a
- * value that changes on every resume cannot be asked forever.
+ * value that changes on every resume cannot be asked forever. An expiry is kept too: it says
+ * nothing about the question, and asking again would start the deadline over.
  */
 function staleAnswer(
   ctx: RunLayersContext,
@@ -106,7 +101,7 @@ function staleAnswer(
     persisted.pauseId === undefined
   )
     return undefined;
-  if (persisted.reaskedFrom !== undefined) return undefined;
+  if (persisted.reaskedFrom !== undefined || isAttentionExpiry(persisted)) return undefined;
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
   if (condition.kind !== 'attention') return undefined;
@@ -208,64 +203,12 @@ function armWait(pass: WaitPass): WorkflowNodeWaitContext {
   const { node, now } = pass;
   const owner = waitOwner(node, pass.loopOwner);
   const condition = waitCondition(node.wait);
-  switch (condition.kind) {
-    case 'duration':
-      return {
-        ...owner,
-        kind: 'time',
-        pauseId: randomUUID(),
-        waitingSince: now.toISOString(),
-        resumeAt: new Date(now.getTime() + condition.durationMs).toISOString(),
-      };
-    case 'until': {
-      const resumeAtMs = Date.parse(renderUntil(pass, condition.timestamp));
-      return {
-        ...owner,
-        kind: 'time',
-        pauseId: randomUUID(),
-        waitingSince: now.toISOString(),
-        resumeAt: new Date(resumeAtMs).toISOString(),
-      };
-    }
-    case 'event': {
-      const event = pass.render(condition.event).trim();
-      if (event === '') {
-        throw new Error(`Wait node '${node.id}' resolved 'event' to an empty string`);
-      }
-      return {
-        ...owner,
-        kind: 'event',
-        pauseId: randomUUID(),
-        event,
-        waitingSince: now.toISOString(),
-        resumeAt: new Date(now.getTime() + condition.deadlineMs).toISOString(),
-      };
-    }
-    case 'attention':
-      return { ...owner, ...armAttention(pass, condition) };
-  }
-}
-
-/** The `until:` timestamp after substitution, refused unless it is a valid timestamp. */
-function renderUntil(pass: WaitPass, timestamp: string): string {
-  const { ctx, node } = pass;
-  const inputsName = parseWholeInputsRef(timestamp);
-  let rendered: string;
-  if (inputsName !== undefined) {
-    const runInputs = resolveRunInputs(ctx.workflowRun);
-    if (!runInputs || !Object.hasOwn(runInputs, inputsName)) {
-      throw new Error(`Wait node '${node.id}' references unknown input '$INPUTS.${inputsName}'`);
-    }
-    rendered = canonicalValueText(runInputs[inputsName]);
-  } else {
-    rendered = substituteNodeOutputRefs(timestamp, ctx.nodeOutputs, ctx.loopBodyScopes);
-  }
-  if (!waitUntilTimestampSchema.safeParse(rendered).success) {
-    throw new Error(
-      `Wait node '${node.id}' has an invalid 'until' timestamp after substitution: '${rendered}'`
-    );
-  }
-  return rendered;
+  if (condition.kind === 'attention') return { ...owner, ...armAttention(pass, condition) };
+  return {
+    ...owner,
+    pauseId: randomUUID(),
+    ...armTimedWait(node.id, condition, now, pass.ctx, pass.ctx.inputs),
+  };
 }
 
 function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 'attention' }>) {
@@ -286,6 +229,9 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
     ...(condition.other === true ? { other: true as const } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(labels !== undefined ? { labels } : {}),
+    ...(condition.deadlineMs !== undefined
+      ? { deadlineAt: new Date(pass.now.getTime() + condition.deadlineMs).toISOString() }
+      : {}),
     ...(discarded !== undefined ? { reaskedFrom: discarded.occurrence } : {}),
     ...pass.pauseFields,
   } as const;
@@ -293,8 +239,7 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
 
 /** True when the wait completes on this pass instead of pausing. */
 function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean {
-  if (context.kind === 'event' && context.signaledAt !== undefined) return true;
-  if (context.kind !== 'attention') return pass.now.getTime() >= Date.parse(context.resumeAt);
+  if (context.kind !== 'attention') return workflowWaitDue(context, pass.now.getTime());
   // An answered attention wait completes with its answer. A bare `resume` completes only a
   // message-form wait, with empty text; any other form pauses again until it is answered.
   return (
@@ -421,20 +366,6 @@ async function settleWait(
   }
   if (completed !== undefined) return serializeNodeOutput(completed);
   return { state: 'completed', output, structuredOutput: nodeValue, declaredOutputPaths };
-}
-
-function waitResult(now: Date, context: WorkflowNodeWaitContext) {
-  const signaled = context.kind === 'event' && context.signaledAt !== undefined;
-  return {
-    status: context.kind === 'event' && !signaled ? 'expired' : 'satisfied',
-    waited_ms: Math.max(0, now.getTime() - Date.parse(context.waitingSince)),
-    ...(context.kind === 'event'
-      ? {
-          event: context.event,
-          ...(context.payload !== undefined ? { payload: context.payload } : {}),
-        }
-      : {}),
-  } as const;
 }
 
 /**

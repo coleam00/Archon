@@ -27,6 +27,7 @@ import {
   registeredProjectSchema,
   type RegisteredProject,
 } from './registered-project';
+import { startIdSchema } from './start-id';
 import { workflowItemSchema } from './workflow-run';
 
 /** The id the install hold reads with: one install hold, told apart over time by `setAt`. */
@@ -327,15 +328,18 @@ export function describeHolds(holds: readonly Hold[]): string {
  * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
  * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
  * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
- * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
+ * `queued` is a request waiting for capacity, its item, its checkout or a hold. `codebaseId` is the
+ * project recorded with the start, null when none was. `workflow`,
  * `cwd` and `itemKey` are null when the stored intent does not read.
  */
 export const heldStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
     holds: z.array(holdSchema),
+    startId: startIdSchema,
     receiptId: z.string(),
     bindingId: z.string(),
+    codebaseId: z.string().nullable(),
     hostId: z.string().nullable(),
     workflow: z.string().nullable(),
     cwd: z.string().nullable(),
@@ -345,6 +349,7 @@ export const heldStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('queued'),
     holds: z.array(holdSchema),
+    startId: z.string(),
     requestId: z.string(),
     hostId: z.string(),
     resource: z.string(),

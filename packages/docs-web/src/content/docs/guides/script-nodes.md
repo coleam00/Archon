@@ -110,12 +110,12 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 | `outcomes()` | Read how each node of this run has ended so far |
 | `forge(operation, request)` | Call GitHub, or another forge, through its plugin |
 | `repository()` | Get the repository this run acts on, as `{ host, path }`, or `null` |
-| `state.get`, `put`, `patch`, `delete`, `list`, `listValues`, `claim` | Keep data between runs. See [State](/reference/state/) |
+| `state.update`, `get`, `put`, `patch`, `delete`, `list`, `listValues`, `claim` | Keep data between runs. See [State](/reference/state/). In a dry run it is [state of the test](/guides/testing-workflows/#test-steps-that-keep-state) |
 | `item()` | Read this run's item: its runs, questions, answers and links. `null` without one |
 | `items(query)` | Read the project's items over a period, a page at a time |
 | `runResult(id)` | Read the result of another run of this project |
 | `linkItem`, `recordChange`, `recordMerge`, `recordLanding`, `recordTitle` | Record facts on this run's own item |
-| `trigger.fire(binding, inputs, options)` | Start work through a rule's file |
+| `trigger.fire({ rule }, inputs, options)` | Start work through a rule of this pack, [by its name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name). A rule file you wrote yourself goes by its path. In a dry run it is [listed, not sent](/guides/testing-workflows/#test-steps-that-fire-a-rule). It [throws](/guides/triggers/#fire-a-delivery-again) when the start was refused or its run is dead |
 | `notice(text, labels)` | Tell whoever watches attention what the run did. One line of at most 300 characters, 50 per run |
 
 `archon script types --out archon-script.d.ts` writes every export with its types, and the request and result of each forge operation. Put the file in the `tsconfig.json` that covers your scripts. Write it again after you update Archon; `--check` tells you when it is stale.
@@ -123,9 +123,9 @@ Every Bun script, inline or named, can import `archon:script`. There is nothing 
 Rules that prevent wrong results:
 
 - **Never call `process.exit()`.** It can cut off a large result, which then reads as a complete one. Let the script end.
-- **Never repeat a write whose outcome is unknown**; see [below](#act-outside-archon-once). `forge()` throws a `ForgeError`; when `error.mutation?.outcome` is `outcome_unknown`, the write may have happened. A `HostCommandError` after a write means the same.
+- **Never repeat a write whose outcome is unknown**; see [below](#act-outside-archon-once). `forge()` throws a `ForgeError`; when `error.mutation?.outcome` is `outcome_unknown`, the write may have happened. A `HostCommandError` after a write means the same when the host gave no answer or its store failed. When the host refused the write, such as a state value that is too large, nothing was written.
 - `forge()` can block for up to 65 minutes, because it waits for a rate limit to end and tries once more. A shorter `timeout` on the node ends that wait.
-- The `state` writes do not throw on a conflict. They return `{ ok: false, conflict }`, so check `ok`.
+- To change a [state document](/reference/state/#change-a-state-document), call `state.update`: it starts over when another run wrote first. The other `state` writes do not throw on a conflict. They return `{ ok: false, conflict }`, so check `ok`.
 - In a [container run](/guides/container-isolation/), everything that talks to Archon throws: `forge`, `repository`, `state`, `item`, `items`, `runResult`, `notice`, `trigger.fire` and the record functions.
 
 A script in another language, or a `bash:` node, calls `archon`: on the node's `PATH` it is the Archon that runs the node. Do not run `ARCHON_CLI_COMMAND` as a command. It is a JSON list of arguments, for programs that start a process without a shell.

@@ -17,11 +17,10 @@ export function labelSeenMarker(read: ObservedLabelRead): string {
 }
 
 /**
- * The receipt id of a read's seen marker, derived from the source and the marker's delivery
- * id so a pass can read the marker, and its time, by id. A persisted contract as the
- * delivery id is. Shaped as a version 8 UUID, the version for ids built this way.
+ * The id of a receipt that is found again by its source and delivery id: a read's seen marker, and
+ * a clock time's start (`clock-times`). A persisted contract as the delivery id is. Shaped as a version 8 UUID, the version for ids built this way.
  */
-export function seenMarkerId(sourceInstanceId: string, deliveryId: string): string {
+export function deliveryReceiptId(sourceInstanceId: string, deliveryId: string): string {
   const hex = createHash('sha256').update(`${sourceInstanceId}\n${deliveryId}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -35,7 +34,7 @@ export function seenMarkerAcceptance(
   const { deliveryId, reason } = marker;
   return {
     receipt: {
-      id: seenMarkerId(sourceInstanceId, deliveryId),
+      id: deliveryReceiptId(sourceInstanceId, deliveryId),
       sourceInstanceId,
       deliveryId,
       contentDigest: createHash('sha256').update(deliveryId).digest('hex'),

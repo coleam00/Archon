@@ -4,7 +4,7 @@
  * `./operator-declarations`, joined to the table through `./run-operations`.
  *
  * Core writes the restart as a receipt (`restartStart`); starting it is the surface's, as for a
- * `trigger retry`: the CLI prepares it before the operation reads it back, and a server's drain
+ * `start retry`: the CLI prepares it before the operation reads it back, and a server's drain
  * prepares it on its host. The restarted run is never touched: the new run is recorded as
  * replacing it, and lifecycle stays the engine's.
  *
@@ -13,8 +13,10 @@
  * nothing and is answered with the first (`alreadyRequested`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -103,14 +105,15 @@ export const runRestartInputSchema = z.union(
 
 /**
  * A run started again: `runId` is the stopped run, `status` where the restart's start stands,
- * `newRunId` the id of the run that replaces it, and `start` the restart's receipt. A queued
- * start has the id, but no run has it until the start is admitted; a pending one has none.
+ * `startId` the restart's id, which the run that replaces it gets, `newRunId` that id once the
+ * start is queued or admitted, and `start` the restart's receipt.
  * With `alreadyRequested`, an earlier restart of the run was waiting or its run was live, so
  * nothing was written, and the other fields describe that one.
  */
 export const runRestartedSchema = z.object({
   runId: z.string(),
   workflowName: z.string(),
+  startId: startIdSchema,
   receiptId: z.string(),
   status: startStandingSchema.shape.status,
   newRunId: startStandingSchema.shape.runId,
@@ -137,6 +140,7 @@ export const runRestartRefusalSchema = z.discriminatedUnion('code', [
   z.object({
     code: z.literal('refused'),
     message: z.string(),
+    startId: startIdSchema,
     receiptId: z.string(),
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
@@ -163,8 +167,7 @@ export const runRestartRefusals = refusalSet({
     },
     pr_head: {
       kind: 'conflict',
-      meaning:
-        "The run was started on a pull request's head, which a restart cannot fetch. Start it again from its binding.",
+      meaning: `The run was started on a pull request's head, which a restart cannot fetch. Start it again with ${START_AGAIN_WITH.binding}, or, when no binding started it, with ${START_AGAIN_WITH.operator}.`,
     },
     source_unreadable: {
       kind: 'conflict',
@@ -202,11 +205,13 @@ async function isListedStop(
   run: WorkflowRun
 ): Promise<boolean> {
   if (run.item_id === null) return false;
-  const listed = [
-    ...(await store.listStoppedItemRuns({ runs: [], items: [run.item_id] })),
-    ...(await store.listRunFailures([run.id])),
-  ];
-  return listed.some(entry => !('type' in entry) && entry.id === run.id);
+  const scope = { runs: [run.id], items: [] };
+  const stops = await store.listStoppedItemRuns(scope);
+  const failures = await store.listRunFailures(scope);
+  return (
+    stops.some(entry => !('type' in entry) && entry.id === run.id) ||
+    failures.some(entry => !('type' in entry) && entry.run.id === run.id)
+  );
 }
 
 /** The engine's refusal of `actor` restarting `run`, or undefined when they may. */
@@ -261,12 +266,13 @@ async function restartedAs(
   // Every restart is written matched; a refusal is its binding's.
   const read = await answerStart(deps, deps.runRestart.store, receiptId, { outcome: 'matched' });
   if ('notBegun' in read) return refuse(read.notBegun);
-  const { start, inspected, refused } = read;
+  const { startId, start, inspected, refused } = read;
   if (refused !== undefined)
     return refuse({
       code: 'refused',
       // The cause comes last, so nothing is appended to text that may end in its own period.
       message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with runRestart (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}\`). The cause: ${refused.reason}`,
+      startId,
       receiptId,
       ...refused,
     });
@@ -274,6 +280,7 @@ async function restartedAs(
   const restarted: RunRestarted = {
     runId: run.id,
     workflowName: run.workflow_name,
+    startId,
     receiptId,
     status,
     newRunId,

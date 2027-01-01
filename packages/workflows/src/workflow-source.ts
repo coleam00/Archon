@@ -33,7 +33,7 @@
  * still change shape across a resume. Bundled content is selected by the same inventory
  * in source and binary builds, then written into the run's capture so an engine upgrade
  * cannot replace its executable source. Installed workflow packs are copied too, each at
- * the commit its receipt records, so `archon plugin update` or `remove` affects only
+ * the revision its receipt records, so `archon plugin update` or `remove` affects only
  * runs that start afterwards.
  *
  * Runtime `workflow:` children are deliberately NOT part of the closure. A child is not a
@@ -57,7 +57,9 @@ export {
   liveSourceRoots,
   workflowSourceConfigForRoots,
   workflowSourceConfigFrom,
+  type ConfigWithSourceSettings,
   type InstalledPacksRoot,
+  type LiveWorkflowSourceRoots,
   type WorkflowSourceAnchor,
   type WorkflowSourceRoots,
 } from './workflow-source/roots';
@@ -66,6 +68,7 @@ export {
   installedWorkflowName,
   isPublishedAs,
   listInstalledPacks,
+  looseFilesOfPack,
   packDirectory,
   packagedWorkflowDirectory,
   splitInstalledPackKey,

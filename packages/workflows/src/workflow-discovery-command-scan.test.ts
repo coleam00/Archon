@@ -6,7 +6,8 @@ import { join } from 'path';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
+import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
 import { isLoopGroupNode, isLoopNode } from './schemas';
 import type { DagNode } from './schemas';
@@ -16,7 +17,7 @@ const tempDirectories: string[] = [];
 test('discovery reports an inaccessible global workflow scope but tolerates a missing one', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-global-workflow-read-'));
   const globalWorkflows = join(root, 'workflows');
-  const sourceRoots = { ...liveSourceRoots(null), globalWorkflows };
+  const sourceRoots = { ...liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG), globalWorkflows };
   const realAccess = fs.access;
   let code = 'EACCES';
   const accessSpy = spyOn(fs, 'access').mockImplementation(async (path, mode) => {
@@ -35,6 +36,7 @@ test('discovery reports an inaccessible global workflow scope but tolerates a mi
       error: 'global workflow scope unavailable',
       errorType: 'read_error',
       cause: expect.objectContaining({ code: 'EACCES' }),
+      source: 'global',
     });
     code = 'ENOENT';
     const missing = await discoverWorkflows(null, {
@@ -98,6 +100,29 @@ describe('discoverWorkflows — nested included command compilation', () => {
 
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     expect(result.workflows.map(item => item.workflow.name)).toContain('parent');
+  });
+
+  test("compiles an included command from the project config's command folder", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
+    tempDirectories.push(cwd);
+    const workflowDir = join(cwd, '.archon', 'workflows');
+    await mkdir(workflowDir, { recursive: true });
+    await mkdir(join(cwd, 'tools', 'cmds'), { recursive: true });
+    await writeFile(join(cwd, 'tools', 'cmds', 'hello.md'), 'Hello from tools');
+    const block = { name: 'block', description: 'd', nodes: [{ id: 'greet', command: 'hello' }] };
+    const parent = { name: 'parent', description: 'd', nodes: [{ id: 'b', include: 'block' }] };
+    await writeFile(join(workflowDir, 'block.yaml'), JSON.stringify(block));
+    await writeFile(join(workflowDir, 'parent.yaml'), JSON.stringify(parent));
+
+    const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, async () => ({
+      defaults: { loadDefaultWorkflows: false },
+      commands: { folder: 'tools/cmds' },
+    }));
+
+    expect(errors).toEqual([]);
+    expect(
+      workflows.find(({ workflow }) => workflow.name === 'parent')?.workflow.nodes[0]
+    ).toMatchObject({ source: { kind: 'inline', prompt: 'Hello from tools' } });
   });
 
   test('pre-resolves a command block included below nested loop_group bodies', async () => {
@@ -434,7 +459,7 @@ describe('INTEG-8 packaged command resolution', () => {
         def('loop-caller', [{ id: 'group', include: 'loop' }])
       );
       const roots = {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, 'global'),
         globalCommands: join(cwd, 'global-commands'),
       };
@@ -449,21 +474,8 @@ describe('INTEG-8 packaged command resolution', () => {
       const { validateWorkflowResources } = await import('./validator');
       const name = (workflow: string) =>
         formatPackagedResourceReference({ source: 'project', pack: 'pack', workflow }, 'check');
-      const load = (ref: string) =>
-        loadCommandPrompt(
-          {
-            loadConfig: async () => ({
-              assistant: 'claude',
-              assistants: { claude: {}, codex: {} },
-              commands: {},
-            }),
-          },
-          cwd,
-          ref,
-          undefined,
-          roots
-        );
-      const scan = (ref: string) => resolveCommandContentForScan(roots, ref, {});
+      const load = (ref: string) => loadCommandPrompt(roots, ref);
+      const scan = (ref: string) => resolveCommandContentForScan(roots, ref);
       const validate = async (workflow: Parameters<typeof validateWorkflowResources>[0]) =>
         (await validateWorkflowResources(workflow, cwd, providerRegistry)).filter(
           issue => issue.field === 'command' || issue.field === 'loop.command'
@@ -607,18 +619,11 @@ describe('INTEG-8 packaged command resolution', () => {
         anchor: { root: cwd, digest: 'fixture', config: roots.config },
       };
       const check = async (content: string, source: typeof roots | typeof frozenRoots = roots) => {
-        const deps: Parameters<typeof loadCommandPrompt>[0] = {
-          loadConfig: async () => ({
-            assistant: 'claude',
-            assistants: { claude: {}, codex: {} },
-            commands: {},
-          }),
-        };
-        expect(await loadCommandPrompt(deps, cwd, 'check', undefined, source)).toEqual({
+        expect(await loadCommandPrompt(source, 'check')).toEqual({
           success: true,
           content,
         });
-        expect(await resolveCommandContentForScan(source, 'check', {})).toEqual({
+        expect(await resolveCommandContentForScan(source, 'check')).toEqual({
           kind: 'found',
           path: 'check.md',
           content,
@@ -629,7 +634,9 @@ describe('INTEG-8 packaged command resolution', () => {
       await write(home, 'home');
       await write(bundled, 'bundled');
       await check('repository');
-      expect(await validateCommand('check', cwd)).toMatchObject({ valid: true });
+      expect(
+        await validateCommand('check', liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG))
+      ).toMatchObject({ valid: true });
       await fs.unlink(legacy);
       await check('home');
       // With the frozen default present too, home still comes first.
@@ -637,7 +644,7 @@ describe('INTEG-8 packaged command resolution', () => {
       await fs.unlink(home);
       await check('bundled', frozenRoots);
       await fs.unlink(bundled);
-      expect(await resolveCommandContentForScan(roots, 'check', {})).toBeNull();
+      expect(await resolveCommandContentForScan(roots, 'check')).toBeNull();
     } finally {
       await removeTempTree(fixture.cwd);
     }

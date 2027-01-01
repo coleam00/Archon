@@ -105,6 +105,7 @@ const report = (applied: boolean): RetentionReport => ({
       runs: 1,
       bytes: 2000,
       byKind: { artifacts: 2000, logs: 0, source: 0 },
+      runPaths: [],
       sourceEntries: [],
     },
   ],

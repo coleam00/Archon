@@ -161,8 +161,8 @@ describe('a --branch start on a promised worktree', () => {
     const [receipt] = fixture.rows<{ receipt_id: string }>(
       "SELECT receipt_id FROM remote_agent_start_receipt_bindings WHERE binding_id = 'build-on-promised'"
     );
-    const inspected = await fixture.cli(route.trigger, [
-      ...['trigger', 'inspect', receipt?.receipt_id ?? ''],
+    const inspected = await fixture.cli(route.start, [
+      ...['start', 'inspect', receipt?.receipt_id ?? ''],
     ]);
     const checkoutHeld = { runId: asking?.id, waitingFor: 'asks', itemKey: 'issue-1' };
     const advice = /answer or withdraw them; archon workflow runs --item issue-1/;
@@ -176,26 +176,26 @@ describe('a --branch start on a promised worktree', () => {
         },
       ],
     });
-    // So does the id the start was queued under, though its request reads `withdrawn`.
+    // So does the id the start was queued under, which is its own.
     const [queuedAs] = fixture.rows<{ id: string }>(
       "SELECT id FROM remote_agent_resource_start_requests WHERE resource_key = 'build'"
     );
     const oldId = queuedAs?.id ?? '';
     const got = await fixture.cli(route.get, ['workflow', 'get', oldId, '--json']);
-    expect(got.exitCode).toBe(1);
-    const answer = JSON.parse(got.stdout) as { message: string };
-    expect(answer).toMatchObject({
-      error: 'not_found',
+    expect(got.exitCode).toBe(2);
+    const { refusal } = JSON.parse(got.stdout) as { refusal: { message: string } };
+    expect(refusal).toMatchObject({
+      code: 'unknown_run',
       start: { status: 'refused', receiptId: receipt?.receipt_id },
     });
-    expect(answer.message).toStartWith('The start was refused: ');
-    expect(answer.message).toContain(`run ${asking?.id.slice(0, 8)}`);
-    const request = await fixture.cli(route.trigger, ['trigger', 'inspect', oldId]);
+    expect(refusal.message).toContain(' The start was refused: ');
+    expect(refusal.message).toContain(`run ${asking?.id.slice(0, 8)}`);
+    const request = await fixture.cli(route.start, ['start', 'inspect', oldId]);
     expect(JSON.parse(request.stdout)).toMatchObject({
-      status: 'withdrawn',
+      startId: oldId,
       receiptId: receipt?.receipt_id,
       bindingId: 'build-on-promised',
-      sentBack: true,
+      request: null,
       start: { status: 'refused', refused: { refusal: { checkoutHeld } } },
     });
     const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--json']);

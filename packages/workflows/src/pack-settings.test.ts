@@ -125,6 +125,14 @@ describe('parsePackDeclaration', () => {
     expect(declared.warnings?.[0]).toContain('secton');
   });
 
+  it.each(['5', '1.10'])('reads the number default %s as it is written', written => {
+    const declared = parsePackDeclaration(
+      `inputs:\n  version:\n    default: ${written}\n`,
+      'p/.pack/pack.yaml'
+    );
+    expect(declared.settings).toEqual({ version: { type: 'string', default: written } });
+  });
+
   it('refuses file: true on a non-string setting, naming the file and setting', () => {
     const parse = (): unknown =>
       parsePackDeclaration(
@@ -144,7 +152,7 @@ describe('parsePackDeclaration', () => {
     ['inputs:\n  strict:\n    type: bool\n    default: maybe\n', "input 'strict' default"],
     ['inputs:\n  x:\n    required: true\n    default: a\n', "input 'x' sets both"],
     ['inputs:\n  foo-bar: {}\n  foo_bar: {}\n', "both map to env var 'INPUTS_FOO_BAR'"],
-    ['inputs:\n  __proto__:\n    default: a\n', "'__proto__' cannot be a setting name"],
+    ['inputs:\n  __proto__:\n    default: a\n', "input '__proto__' is not a valid name"],
   ])('refuses %p, naming the file and key', (yaml, reason) => {
     expect(() => parsePackDeclaration(yaml, 'p/.pack/pack.yaml')).toThrow(PackSettingsError);
     expect(() => parsePackDeclaration(yaml, 'p/.pack/pack.yaml')).toThrow(reason);
@@ -428,6 +436,27 @@ describe('readProjectPackSettings', () => {
     await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(projectFile());
   });
 
+  it.each(['5', '1.10', '0123', '+4512345', '12345678901234567890', '5 # five'])(
+    'reads the number %s as it is written',
+    async written => {
+      const expected = { label: written.replace(' # five', '') };
+      await writeProject(`settings:\n  label: ${written}\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+      await writeProject(`settings:\r\n  label: ${written}\r\n`);
+      expect(await readProjectPackSettings({ root: cwd }, pack)).toEqual(expected);
+    }
+  );
+
+  it.each([
+    ['strict: 5', "must be true or false, got '5'"],
+    // Neither has a text that is certain to be the value read, so neither may arrive.
+    ['forge: gh\n  label: 1.10\n  label: 1.20', "setting 'label' must be a string"],
+    ['reviewers: &n 1.10\n  label: *n', "setting 'label' must be a string"],
+  ])('refuses the number in %p', async (settings, reason) => {
+    await writeProject(`settings:\n  ${settings}\n`);
+    await expect(readProjectPackSettings({ root: cwd }, pack)).rejects.toThrow(reason);
+  });
+
   it('refuses any setting for a pack that declares none', async () => {
     await writeProject('settings:\n  forge: gh\n');
     await expect(
@@ -672,6 +701,60 @@ describe('validateProjectPackSettings file settings', () => {
       expect(refusal?.fileSetting.origin).toBe(origin);
       expect(reported).toEqual(refusal === undefined ? [] : [refusal.message]);
     }
+  });
+});
+
+describe('validateProjectPackSettings required settings', () => {
+  type PackWorkflow = Pick<ResolvedWorkflow, 'pack' | 'inputs'>;
+  const settings: Record<string, PackSettingSpec> = {
+    max_usd: { type: 'string', required: true },
+    mode: { type: 'enum', values: ['fast', 'slow'], required: true },
+  };
+  const workflow: PackWorkflow = {
+    pack: { key: 'alpha', source: 'project', workflow: 'stage', settings },
+  };
+  const validate = (of: PackWorkflow, supplied?: string[]): Promise<string[]> =>
+    validateProjectPackSettings({ root: cwd }, { root: cwd }, of, supplied);
+
+  async function writeProject(yaml: string): Promise<void> {
+    await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), yaml);
+  }
+
+  it('reports what a start is refused for, and nothing when it starts', async () => {
+    const cases: { project: string; inputs?: PackWorkflow['inputs']; starts: boolean }[] = [
+      { project: 'settings: {}\n', starts: false },
+      { project: 'settings:\n  mode: fast\n', starts: false },
+      { project: 'settings:\n  mode: fast\n  max_usd: 5\n', starts: true },
+      {
+        project: 'settings:\n  mode: fast\n',
+        inputs: { max_usd: { default: '5' } },
+        starts: true,
+      },
+    ];
+    for (const { project, inputs, starts } of cases) {
+      await writeProject(project);
+      const of = { ...workflow, inputs };
+      const refusal = await resolveRunStartInputs({ root: cwd }, { root: cwd }, of, undefined).then(
+        () => [],
+        (e: unknown) => [(e as PackSettingsError).message]
+      );
+      expect(refusal).toHaveLength(starts ? 0 : 1);
+      expect(await validate(of)).toEqual(refusal);
+    }
+  });
+
+  it('reports a required setting with a refused value once', async () => {
+    await writeProject('settings:\n  mode: quick\n  max_usd: 5\n');
+    const errors = await validate(workflow);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("setting 'mode' must be one of");
+  });
+
+  it('counts a setting the start passes, or the workflow requires as its input, as set', async () => {
+    expect(await validate(workflow, ['max_usd', 'mode'])).toEqual([]);
+    const inputs = { max_usd: { required: true }, mode: { required: true } };
+    expect(await validate({ ...workflow, inputs })).toEqual([]);
   });
 });
 
@@ -925,6 +1008,75 @@ describe('discovery carries the pack', () => {
     expect(errors).toEqual([]);
     expect(workflows.map(w => w.workflow.name)).toEqual(['reader']);
   });
+
+  describe("a number as a workflow's own default for a setting", () => {
+    const workflowYaml = (name: string, inputs: string) =>
+      `name: ${name}\ndescription: d\ninputs:\n${inputs}nodes:\n  - id: a\n    bash: echo hi\n`;
+    beforeEach(() => writeDeclaration('alpha', 'inputs:\n  version:\n    default: "9"\n'));
+
+    it.each(['5', '1.10'])('starts a run with %s as it is written', async written => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', `  version:\n    default: ${written}\n`)
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const start = () =>
+        resolveRunStartInputs({ root: cwd }, { root: cwd }, workflows[0].workflow, undefined);
+      expect(await start()).toEqual({ inputs: { version: written } });
+
+      await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+      await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), 'settings:\n  version: 2.0\n');
+      expect(await start()).toEqual({ inputs: { version: '2.0' } });
+    });
+
+    it('keeps a quoted default, and the number of an input that is no setting', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', '  version:\n    default: "1.10"\n  own:\n    default: 1.10\n')
+      );
+      const { workflows } = await discover();
+      expect(workflows[0]?.workflow.inputs).toEqual({
+        version: { default: '1.10' },
+        own: { default: 1.1 },
+      });
+    });
+
+    it.each([
+      ['an alias', '  own:\n    default: &v 1.10\n  version:\n    default: *v\n'],
+      ['a duplicated key', '  version:\n    default: 1.10\n    default: 1.20\n'],
+    ])('refuses it with %s, but not for an admitted run', async (_case, inputs) => {
+      await writePackWorkflow('alpha', 'one', workflowYaml('one', inputs));
+      const { workflows, errors } = await discover();
+      expect(workflows).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ workflowName: 'one' });
+      expect(errors[0]?.error).toContain("Input 'version'");
+      expect(errors[0]?.error).toContain('in quotes');
+
+      const admitted = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows).toHaveLength(1);
+    });
+
+    it('reaches a workflow that includes the block', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'block',
+        'name: block\ndescription: d\ninputs:\n  version:\n    default: 1.10\nnodes:\n  - id: a\n    prompt: "v=$INPUTS.version"\n'
+      );
+      await writePackWorkflow(
+        'alpha',
+        'parent',
+        'name: parent\ndescription: d\nnodes:\n  - id: child\n    include: block\n'
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const parent = workflows.find(w => w.workflow.name === 'parent');
+      expect(JSON.stringify(parent?.workflow.nodes)).toContain('1.10');
+    });
+  });
 });
 
 describe('--input may set a pack setting for one run', () => {
@@ -935,14 +1087,14 @@ describe('--input may set a pack setting for one run', () => {
   };
 
   it('accepts a pack setting of the right type', () => {
-    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' })).toEqual({
+    expect(resolveTopLevelInputs(workflow, { forge: 'glab', own: 'y' }, '')).toEqual({
       forge: 'glab',
       own: 'y',
     });
   });
 
   it('refuses a pack setting of the wrong type', () => {
-    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' })).toThrow(
+    expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' }, '')).toThrow(
       "pack setting 'strict' must be true or false"
     );
   });
@@ -950,7 +1102,7 @@ describe('--input may set a pack setting for one run', () => {
   it('still refuses a name neither the workflow nor its pack declares, listing both', () => {
     let thrown: unknown;
     try {
-      resolveTopLevelInputs(workflow, { colour: 'red' });
+      resolveTopLevelInputs(workflow, { colour: 'red' }, '');
     } catch (error) {
       thrown = error;
     }

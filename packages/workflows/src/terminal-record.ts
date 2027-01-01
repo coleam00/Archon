@@ -21,6 +21,8 @@ import {
   skipCauseSchema,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { failuresNoJoinTook } from './fan-out-failures';
+import { shortError } from './short-error';
 import { observeArtifactManifest } from './terminal-artifact-manifest';
 import {
   isExecNodeRecord,
@@ -242,6 +244,18 @@ function keepFailedExecOutput(
   });
 }
 
+/** A node that has not ended has no error, output or place among the failures. */
+function foldUnsettled(
+  { nodes, outputs, failureOrder }: Pick<NodeEventFold, 'nodes' | 'outputs' | 'failureOrder'>,
+  key: string,
+  nodeId: string,
+  state: RunNodeState['state']
+): void {
+  nodes.set(key, { node_id: nodeId, state });
+  outputs.delete(key);
+  failureOrder.delete(key);
+}
+
 function foldNodeRecord(
   {
     nodes,
@@ -274,9 +288,7 @@ function foldNodeRecord(
     case 'node_retry_scheduled':
     case 'node_always_run_reset':
     case 'node_prior_cache_invalidated':
-      nodes.set(key, { node_id: nodeId, state });
-      outputs.delete(key);
-      failureOrder.delete(key);
+      foldUnsettled({ nodes, outputs, failureOrder }, key, nodeId, state);
       break;
     case 'node_completed':
       nodes.set(key, withFanOutOutcome({ node_id: nodeId, state }, record.data.fan_out_outcome));
@@ -417,13 +429,19 @@ export function buildRunSteps(
 /**
  * What a running node observes as `$NODE_OUTCOMES_FILE`: every node invocation the run
  * has recorded, in the order each first appeared, with a completed node's structured
- * output. Graph nodes that have recorded nothing yet are `pending`.
+ * output. Graph nodes that have recorded nothing yet are `pending`. The invocation that
+ * reads the listing is `running` whatever it last recorded: a resumed node may read it
+ * before its new start is recorded. With no `reader` the listing is the recorded state only.
  */
 export function buildNodeOutcomes(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
-  events: readonly TerminalRecordEvent[]
+  events: readonly TerminalRecordEvent[],
+  reader?: { path: string; loopPath: NodeInvocation['loopPath'] }
 ): NodeOutcomesListing {
-  const { nodes, outputs, failureOrder } = foldNodeEvents(run, events, nodeInvocationKey);
+  const folded = foldNodeEvents(run, events, nodeInvocationKey);
+  if (reader)
+    foldUnsettled(folded, nodeInvocationKey(reader.path, reader.loopPath), reader.path, 'running');
+  const { nodes, outputs, failureOrder } = folded;
   const outcomes = [...nodes].map(([key, state]): NodeOutcome => {
     const { loopPath } = parseNodeInvocationKey(key);
     // The fold keeps output only for a completed entry and drops it on every later
@@ -636,6 +654,20 @@ export function terminalArtifactsFor(
   };
 }
 
+/** The earliest node still failed whose failure no composed fan-out's join took, or null. */
+function firstFailedNode(
+  { failureOrder }: NodeEventFold,
+  reads: readonly NodeRowRead[]
+): string | null {
+  const failures = [...failureOrder]
+    .sort((left, right) => left[1] - right[1])
+    .map(([path, index]) => {
+      const read = reads[index];
+      return (read?.readable ? read.record : undefined) ?? { path };
+    });
+  return failuresNoJoinTook(failures)[0]?.path ?? null;
+}
+
 /** Fold ordered durable events; never reconstruct producer values from artifact contents. */
 export function buildTerminalRecord(input: {
   run: Pick<WorkflowRun, 'id' | 'status' | 'outcome' | 'completed_outcome' | 'metadata'>;
@@ -643,8 +675,8 @@ export function buildTerminalRecord(input: {
   artifacts: ArtifactManifest;
 }): TerminalRecord {
   const { run, events, artifacts } = input;
-  const folded = foldNodeEvents(run, events);
-  const { nodes, failureOrder } = folded;
+  const reads = events.map(event => readNodeRow(run.id, event));
+  const folded = foldNodeRows(run, reads);
   const worktreeDisposition = readWorktreeDisposition(run);
   const resultCommit = readResultCommit(run);
   return terminalRecordSchema.parse({
@@ -653,8 +685,8 @@ export function buildTerminalRecord(input: {
     outcome: run.outcome,
     completed_outcome: run.completed_outcome,
     error: typeof run.metadata?.error === 'string' ? run.metadata.error : null,
-    first_failed_node: [...failureOrder].sort((left, right) => left[1] - right[1])[0]?.[0] ?? null,
-    nodes: [...nodes.values()],
+    first_failed_node: firstFailedNode(folded, reads),
+    nodes: [...folded.nodes.values()],
     returns: selectRecordedReturn(folded),
     artifacts,
     ...(worktreeDisposition ? { worktree_disposition: worktreeDisposition } : {}),
@@ -752,17 +784,16 @@ export function failedOutcomeReason(record: TerminalRecord | null): string[] {
 
 /**
  * Why a run that ended needs a look, for a reader of that one run: the failed-outcome
- * reason, or for a failed run the first line of its first failed node's error, or else of
- * the run's own, led by that node's recorded failure kind. Error text is whatever a
+ * reason, or for a failed run its first failed node's error, or else the run's own, on one
+ * line (`shortError`), led by that node's recorded failure kind. Error text is whatever a
  * command or provider printed, so it stays out of the attention stream, which uses
  * structured failure facts and `launchFailureReason` instead.
  */
 export function terminalReason(record: TerminalRecord | null): string[] {
   if (record?.status !== 'failed') return failedOutcomeReason(record);
   const failed = firstFailedNodeState(record);
-  const reason = boundedReason([firstLine(failed?.error ?? record.error ?? '') ?? '']);
+  const reason = shortError(failed?.error ?? record.error ?? '', record.run_id);
+  if (reason === '') return [];
   const kind = failed?.failure_kind;
-  return kind === undefined
-    ? reason
-    : reason.map((line, i) => (i === 0 ? `(${kind}) ${line}` : line));
+  return [kind === undefined ? reason : `(${kind}) ${reason}`];
 }

@@ -1,4 +1,5 @@
-import type { RunUsageFigures } from '../schemas/run-usage';
+import { parseRunUsage, type RunUsageFigures } from '../schemas/run-usage';
+import type { WorkflowRun } from '../schemas/workflow-run';
 import {
   mergeTokenUsage,
   tokenUsageSchema,
@@ -114,4 +115,32 @@ function tokensAgree(a: RunUsageFigures, b: RunUsageFigures): boolean {
   const aUnknown = a.tokensUnknown === true;
   if (aUnknown || b.tokensUnknown === true) return aUnknown === (b.tokensUnknown === true);
   return RECONCILED_TOKEN_AXES.every(axis => a.tokens?.[axis] === b.tokens?.[axis]);
+}
+
+/**
+ * The stored total a failed run keeps when it is cancelled, or a live one when a signal fails it
+ * (`runEndUsageWrite`), or undefined when `recorded`, what its
+ * rows say it spent, replaces it. A stored total may be left from an earlier stop: a resume does
+ * not clear it, and a run whose process died has failed without a new one. It may also hold more
+ * than the rows, which are written best-effort. So it stands unless the rows recorded something it
+ * lacks; with `recorded` undefined, they could not be read and show nothing of the kind.
+ */
+export function keptRunUsage(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  recorded: RunUsageFigures | undefined
+): RunUsageFigures | undefined {
+  if (run.status !== 'failed') return undefined;
+  const stored = parseRunUsage(run.metadata);
+  if (stored.costUsd === undefined && stored.tokens === undefined && !stored.tokensUnknown)
+    return undefined;
+  return recorded === undefined || coversUsage(stored, recorded) ? stored : undefined;
+}
+
+function coversUsage(stored: RunUsageFigures, recorded: RunUsageFigures): boolean {
+  if ((recorded.costUsd ?? 0) > (stored.costUsd ?? 0) + COST_TOLERANCE_USD) return false;
+  if (stored.tokensUnknown) return true;
+  if (recorded.tokensUnknown) return false;
+  return RECONCILED_TOKEN_AXES.every(
+    axis => (recorded.tokens?.[axis] ?? 0) <= (stored.tokens?.[axis] ?? 0)
+  );
 }

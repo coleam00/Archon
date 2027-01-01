@@ -7,9 +7,17 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
-import { queuedStartJson, queuedStartLines } from './queued-start-text';
+import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
+import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import {
+  QUEUED_START,
+  queueStart,
+  RETURNED_START,
+  returnStart,
+} from '../test-support/queued-start-fixture';
+import { getRun } from '../test-support/get-run';
+import { answered } from '../test-support/answered';
+import { queuedStartLines } from './queued-start-text';
 import { workflowWaitCommand } from './workflow-query';
 
 describe('workflowWaitCommand', () => {
@@ -34,43 +42,61 @@ describe('workflowWaitCommand', () => {
     attention: { kind: 'terminal', runId: FULL_ID, status, at: new Date('2026-08-28T12:00:00Z') },
   });
 
+  /** A host on which the wait ends with what `run`'s row needs. */
+  function waitedOn(run: WorkflowRun) {
+    mockWaitForRunAttention.mockResolvedValueOnce({
+      kind: 'attention',
+      attention: runAttention(run),
+    });
+    const host = createTestWorkflowHost();
+    const read = host.deps.store.getWorkflowRun;
+    host.deps.store.getWorkflowRun = async id => (id === run.id ? run : read(id));
+    return host;
+  }
+  const pausedAt = (wait: Record<string, unknown>): WorkflowRun => ({
+    ...mockWorkflowRun,
+    id: FULL_ID,
+    status: 'paused',
+    metadata: {
+      wait: { owner: 'node', kind: 'attention', waitingSince: '2026-08-28T10:00:00Z', ...wait },
+    },
+  });
+
   it.each([false, true])(
     'returns live tool attention with exit 0 and no resume advice (json=%s)',
     async json => {
-      const attention = {
-        kind: 'stalled_tool_calls',
-        runId: 'child-run',
-        status: 'running',
-        calls: [
-          {
-            streamId: 's',
-            nodeId: 'implement',
-            provider: 'codex',
-            toolCallId: 'call',
-            name: 'bash',
-            title: 'bun test',
-            startedAt: '2026-10-01T00:00:00Z',
-            lastProgressAt: '2026-10-01T00:00:00Z',
-            raisedAt: '2026-10-01T00:30:00Z',
-            thresholdMs: 1800000,
-            elapsedMs: 1800000,
-            stalledForMs: 1800000,
-          },
-        ],
+      const child: WorkflowRun = {
+        ...mockWorkflowRun,
+        id: 'child-run',
+        metadata: {
+          tool_call_attention: [
+            {
+              streamId: 's',
+              nodeId: 'implement',
+              provider: 'codex',
+              toolCallId: 'call',
+              name: 'bash',
+              title: 'bun test',
+              startedAt: '2026-10-01T00:00:00Z',
+              lastProgressAt: '2026-10-01T00:00:00Z',
+              raisedAt: '2026-10-01T00:30:00Z',
+              thresholdMs: 1800000,
+            },
+          ],
+        },
       };
-      mockWaitForRunAttention.mockResolvedValueOnce({ kind: 'attention', attention });
-      expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, json, '/repo')).toBe(0);
+      expect(await workflowWaitCommand(waitedOn(child), FULL_ID, json, '/repo')).toBe(0);
       if (json)
         expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
           result: 'attention',
-          attention,
+          attention: { kind: 'stalled_tool_calls', runId: 'child-run', status: 'running' },
         });
       else {
         const printed = consoleSpy.mock.calls.flat().join(' ');
-        expect(printed).toContain('child-run is still running');
+        expect(printed).toContain(`Run ${FULL_ID} waits for sub-run child-run:`);
+        expect(printed).toContain('work remains running');
         expect(printed).toContain('implement');
         expect(printed).toContain('bun test');
-        expect(printed).toContain('1800s');
         expect(printed).not.toContain('resume');
       }
     }
@@ -88,17 +114,8 @@ describe('workflowWaitCommand', () => {
   });
 
   it('offers only abandon for a wait an older version recorded without a pause id', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'unreadable',
-        runId: FULL_ID,
-        reason: 'wait_without_pause_id',
-        detail: "paused by an older version at attention wait 'rerun-ci'",
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+    const host = waitedOn(pausedAt({ nodeId: 'rerun-ci', message: 'Rerun?' }));
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
@@ -108,25 +125,20 @@ describe('workflowWaitCommand', () => {
   });
 
   it('names how to answer a multi_select attention wait at its occurrence', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'attention',
-        runId: FULL_ID,
+    const host = waitedOn(
+      pausedAt({
         nodeId: 'pick',
-        occurrence: 'pause-7',
-        ref: `${FULL_ID}:pause-7`,
+        pauseId: 'pause-7',
         message: 'Which checks?',
         form: 'multi_select',
         options: [{ id: 'lint' }, { id: 'test', label: 'Tests' }],
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+      })
+    );
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain(`Run ${FULL_ID} needs attention: Which checks?`);
+    expect(printed).toContain(`Run ${FULL_ID}:\n  Needs attention: Which checks?`);
     expect(printed).toContain(
       `archon workflow answer --ref ${FULL_ID}:pause-7 --choose lint [--choose <id>]`
     );
@@ -137,14 +149,10 @@ describe('workflowWaitCommand', () => {
   });
 
   it('leads with the recommendation and says what each option does', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'attention',
-        runId: FULL_ID,
+    const host = waitedOn(
+      pausedAt({
         nodeId: 'ask',
-        occurrence: 'pause-8',
-        ref: `${FULL_ID}:pause-8`,
+        pauseId: 'pause-8',
         message: 'Merge it?',
         form: 'select',
         options: [
@@ -152,10 +160,9 @@ describe('workflowWaitCommand', () => {
           { id: 'hold' },
         ],
         recommendation: { option: 'merge', why: 'Review is ready.', confidence: 'high' },
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
+      })
+    );
+    const code = await workflowWaitCommand(host, FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
@@ -163,7 +170,7 @@ describe('workflowWaitCommand', () => {
       'Accept the recommendation: merge (high confidence). Review is ready.'
     );
     expect(printed).toContain(
-      `Merge it (merge): Squash-merges the pull request.\n  \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
+      `Merge it (merge): Squash-merges the pull request.\n    \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
     );
   });
 
@@ -190,20 +197,48 @@ describe('workflowWaitCommand', () => {
     });
   });
 
-  it('renders owner loss as an unchanged non-terminal run with an abandon action', async () => {
+  it('renders owner loss as an unchanged non-terminal run with the moves that are left', async () => {
     mockWaitForRunAttention.mockResolvedValueOnce({
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'running',
+      lost: { id: FULL_ID, status: 'running' },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain(`archon workflow resume --run ${FULL_ID}`);
     expect(printed).toContain(`lost its execution owner while still running`);
     expect(printed).toContain('The run was not changed');
     expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
+  });
+
+  it('names only abandon for a run asked to stop, and for the sub-run a parent waits on', async () => {
+    const stopRequested = { at: '2026-12-01T10:00:00.000Z', by: null };
+    const lostRuns = [
+      { id: FULL_ID, status: 'running', stopRequested },
+      { id: 'child-1', status: 'running', stopRequested },
+      { id: 'child-1', status: 'pending' },
+    ] as const;
+    for (const lost of lostRuns) {
+      consoleSpy.mockClear();
+      mockWaitForRunAttention.mockResolvedValueOnce({
+        kind: 'owner_lost',
+        runId: FULL_ID,
+        observedStatus: lost.id === FULL_ID ? 'running' : 'paused',
+        lost,
+      });
+      expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+        0
+      );
+      const printed = consoleSpy.mock.calls.flat().join(' ');
+      expect(printed).toContain(`archon workflow abandon --run ${lost.id}`);
+      expect(printed).not.toContain('resume');
+      if (lost.id !== FULL_ID)
+        expect(printed).toContain(`waits on its sub-run child-1, which is ${lost.status}`);
+    }
   });
 
   it('emits owner_lost JSON without inventing attention or terminal status', async () => {
@@ -211,6 +246,11 @@ describe('workflowWaitCommand', () => {
       kind: 'owner_lost',
       runId: FULL_ID,
       observedStatus: 'paused',
+      lost: {
+        id: 'child-1',
+        status: 'running',
+        stopRequested: { at: '2026-12-01T10:00:00.000Z', by: null },
+      },
     });
 
     const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');
@@ -226,6 +266,38 @@ describe('workflowWaitCommand', () => {
     });
     expect(payload).not.toHaveProperty('status');
     expect(payload).not.toHaveProperty('attention');
+  });
+
+  it('says where a quiet sub-run on another host ran and what to do, as text and as JSON', async () => {
+    const elsewhere = {
+      run: { id: 'far-child', parentRunId: FULL_ID },
+      owner: { host: 'other-host', pid: 7 },
+      lastSeenAt: '2026-12-30T07:00:00.000Z',
+      lastActivityAt: null,
+    };
+    const result = {
+      kind: 'owner_elsewhere',
+      runId: FULL_ID,
+      observedStatus: 'paused',
+      elsewhere,
+    } as const;
+    mockWaitForRunAttention.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo')).toBe(
+      0
+    );
+    const printed = consoleSpy.mock.calls.flat().join(' ');
+    expect(printed).toContain('on other-host: archon workflow resume --run far-child');
+
+    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(0);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+      ok: true,
+      action: 'wait',
+      runId: FULL_ID,
+      result: 'owner_elsewhere',
+      observedStatus: 'paused',
+      elsewhere,
+    });
   });
 
   it('announces the attachment on stderr, leaving stdout one --json document', async () => {
@@ -416,16 +488,17 @@ describe('workflowWaitCommand', () => {
     ).rejects.toThrow('Failed to wait for workflow run: database unreachable');
   });
 
-  it('exits 1 without waiting for an id that names neither a run nor a start', async () => {
+  it('refuses an id that names neither a run nor a start without waiting', async () => {
     mockLookupWorkflowRun.mockResolvedValue(null);
 
-    expect(await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo')).toBe(1);
+    const refused = workflowWaitCommand(createTestWorkflowHost(), FULL_ID, true, '/repo');
+    expect(await answered(refused)).toBe(2);
 
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       action: 'wait',
       runId: FULL_ID,
-      error: 'not_found',
+      refusal: { code: 'unknown_run', message: `Workflow run not found: ${FULL_ID}` },
     });
     expect(mockWaitForRunAttention).not.toHaveBeenCalled();
   });
@@ -458,21 +531,23 @@ describe('workflowWaitCommand', () => {
       expect(deadlineMs).toBeLessThan(60_000);
     });
 
-    it('exits 1 and says how the start ended when it is withdrawn meanwhile', async () => {
+    it('is refused and says how the start ended when it is withdrawn meanwhile', async () => {
       const { host, getResourceStartRequest } = queueStart(createTestWorkflowHost(), {
         status: 'withdrawn',
       });
       getResourceStartRequest.mockResolvedValueOnce(QUEUED_START.request);
 
-      expect(await workflowWaitCommand(host, id, true, '/repo')).toBe(1);
+      expect(await answered(workflowWaitCommand(host, id, true, '/repo'))).toBe(2);
 
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
         action: 'wait',
         runId: id,
-        error: 'not_found',
-        message: 'The start was withdrawn before it ran.',
         start: { status: 'withdrawn', receiptId: null },
+        refusal: {
+          code: 'unknown_run',
+          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+        },
       });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
     });
@@ -486,10 +561,82 @@ describe('workflowWaitCommand', () => {
       expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toEqual({
         ...queued,
         result: 'waiting',
-        start: queuedStartJson(QUEUED_START),
+        start: expect.objectContaining({ kind: 'start', id, status: 'queued', workflow: 'plan' }),
       });
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({ ...queued, result: 'deadline' });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
+    });
+
+    /** The `start` that wait announces under `--json`, which is what get prints for the id. */
+    async function announcedStart(host: ReturnType<typeof createTestWorkflowHost>) {
+      const claim = { id: 'project', name: 'acme', default_cwd: '/checkout', storage_key: null };
+      const codebases = { ...host.records.codebases, listCodebaseClaims: async () => [claim] };
+      Object.assign(host, { records: { ...host.records, codebases } });
+      expect(await workflowWaitCommand(host, id, true, '/repo', 0.05)).toBe(3);
+      const { start } = JSON.parse(String(stderrSpy.mock.calls[0]?.[0]));
+      stdoutSpy.mockClear();
+      expect(await getRun(host, id, { json: true })).toBe(0);
+      const { ok, ...got } = JSON.parse(firstJsonPayload(stdoutSpy));
+      expect(ok).toBe(true);
+      expect(start).toEqual(got);
+      return start;
+    }
+
+    it('describes a start queued behind a usage limit as get does, with that limit', async () => {
+      // Admission stores the paused run that waits for the limit as what the start queued behind.
+      const { host } = queueStart(createTestWorkflowHost(), {
+        resource: `start:${id}`,
+        blocker: { kind: 'run', id: 'limited' },
+        blockerRunStatus: 'paused',
+      });
+      const resumeAt = '2027-01-01T10:00:00.000Z';
+      const usageLimit = { provider: 'claude', resumeAt, runId: 'limited' };
+      Object.assign(host.deps.store, {
+        listResourceSlots: async () => [],
+        listUsageLimitedStarts: async () => [{ requestId: id, usageLimit }],
+      });
+
+      expect(await announcedStart(host)).toMatchObject({
+        status: 'queued',
+        project: { id: 'project', name: 'acme' },
+        slot: null,
+        blocker: { kind: 'run', id: 'limited', runStatus: 'paused' },
+        holds: [],
+        runHolds: [],
+        usageLimit: { provider: 'claude', resetAt: resumeAt, runId: 'limited' },
+      });
+    });
+
+    it('describes a held queued start as get does, with each hold that keeps it', async () => {
+      const { host } = queueStart(createTestWorkflowHost());
+      const set = { setBy: 'cli', setAt: '2026-12-22T10:00:00.000Z', setId: 's', until: null };
+      const hold = { ...set, id: 'h1', target: { scope: 'install' as const }, reason: 'upkeep' };
+      const runHold = {
+        ...set,
+        id: 'h2',
+        target: { scope: 'run' as const, runId: 'holder' },
+        reason: 'pid 7 was left running',
+      };
+      Object.assign(host.deps.store, {
+        listHeldStarts: async () => [{ requestId: id, kind: 'queued', holds: [hold] }],
+        listHolds: async () => ({ holds: [hold, runHold], allows: [] }),
+      });
+
+      expect(await announcedStart(host)).toMatchObject({ holds: [hold], runHolds: [runHold] });
+    });
+
+    it('describes a start still to be prepared as get does', async () => {
+      const { host } = returnStart(createTestWorkflowHost(), {
+        codebaseId: 'project',
+        hostId: 'host',
+      });
+
+      expect(await announcedStart(host)).toMatchObject({
+        status: 'pending',
+        project: { id: 'project', name: 'acme' },
+        hostId: 'host',
+        ...RETURNED_START,
+      });
     });
   });
 });

@@ -333,12 +333,17 @@ export function capacitySetLines(result: CapacitySetResult): string[] {
   ];
   for (const start of result.refusedStarts) lines.push(`Refused: ${start.lines.join('; ')}`);
   // The error comes last: it may end in its own period.
-  for (const failure of result.failures)
+  for (const failure of result.failures) {
+    if (failure.notRun) {
+      lines.push(`The drain could not run, so no waiting start was drained: ${failure.error}`);
+      continue;
+    }
     lines.push(
       failure.hostId === undefined
         ? `A trigger file did not read, so its host was not drained: ${failure.error}`
         : `Draining host ${failure.hostId} failed. Its next pass tries again; archon trigger drain --host ${failure.hostId} retries now. The cause: ${failure.error}`
     );
+  }
   if (result.undrainedHosts.length > 0)
     lines.push(
       `Starts queued for host(s) ${result.undrainedHosts.join(', ')} wait for that host's own drain.`

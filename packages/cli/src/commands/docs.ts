@@ -10,6 +10,7 @@ import { type DocsFiles, writeDocsFolder } from '../docs/docs-folder';
 import { fail } from '../routes/context';
 import type { PlainExit } from '../utils/exit-codes';
 import { writeStdout } from '../utils/stdout';
+import { WrongUse } from '../utils/wrong-use';
 
 export interface DocsEnvironment {
   groups: readonly DocsGroup[];
@@ -28,7 +29,7 @@ export async function docsCommand(
   env: DocsEnvironment
 ): Promise<PlainExit> {
   const [page, ...rest] = args;
-  if (rest.length > 0) return await fail(env.json, 'Usage: archon docs [<page>[#<heading>]]');
+  if (rest.length > 0) throw new WrongUse();
   if (page === undefined) return await printIndex(env);
   const { path, anchor } = parseReference(page);
   return path === EXAMPLES || path.startsWith(`${EXAMPLES}/`)

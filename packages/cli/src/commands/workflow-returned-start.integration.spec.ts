@@ -1,8 +1,8 @@
 // @archon-test-isolated
 /**
  * A followed `workflow run` start that queued and that a drain then sent back to preparation, on
- * real SQLite and through real preparation: the follow and every read of the id it queued under
- * answer for the start, which goes on under a new id. A start an operator withdrew stays
+ * real SQLite and through real preparation: the follow and every read of its id
+ * answer for the start, which keeps that id to its run. A start an operator withdrew stays
  * withdrawn. Only the runs' bodies are not executed: the test ends them in the store.
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
@@ -10,18 +10,19 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
+import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { operatorStart } from '@archon/core/workflows/operator-start';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { answered } from '../test-support/answered';
 import { captureStreams } from '../test-support/command';
 import { lastDocument, NO_BUNDLED_DEFAULTS } from '../test-support/trigger-store-fixture';
 import * as chatScope from '../workflow-scope';
-import { triggerCommand } from './trigger';
-import { workflowGetCommand } from './workflow-get';
+import { startCommand } from './start';
+import { getRun } from '../test-support/get-run';
 import { workflowWaitCommand } from './workflow-query';
 import { followStartedRun } from './workflow-run-follow';
 
@@ -101,7 +102,7 @@ async function queuedBehindARun() {
   const json = async (command: () => Promise<number | void>) => {
     let code: number | void = 0;
     const { stdout } = await captureStreams(async () => {
-      code = await command();
+      code = await answered(command());
     });
     return { code, document: lastDocument(`\n${stdout}`) };
   };
@@ -124,34 +125,38 @@ async function queuedBehindARun() {
       followStartedRun(
         host,
         {
+          startId: first,
           receiptId,
           workflowName: 'slotted',
           status: 'queued',
           runId: first,
           start: { receiptId, outcome: 'matched', bindings: [] },
         },
-        project
+        project,
+        undefined
       ),
-    get: (id: string) => json(() => workflowGetCommand(host, id, true)),
+    get: (id: string) => json(() => getRun(host, id, { json: true })),
     wait: (id: string) => json(() => workflowWaitCommand(host, id, true, project, 0.01)),
-    inspect: (id: string) => json(() => triggerCommand(host, 'inspect', [id], {})),
+    inspect: (id: string) => json(() => startCommand(host, 'inspect', [id])),
+    execute: (id: string) =>
+      captureStreams(() => startCommand(host, 'execute', [id], { host: 'host' })),
   };
 }
 
-test('a followed start sent back from the queue is followed to its run, and its first id answers for it', async () => {
+test('a followed start sent back from the queue is followed to its run, and one id answers for it throughout', async () => {
   const s = await queuedBehindARun();
   const errors = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     const followed = s.follow();
     await s.sendBack(s.first);
 
-    const pending = { id: s.first, status: 'pending', receipt_id: s.receiptId };
+    const pending = { kind: 'start', id: s.first, status: 'pending', receiptId: s.receiptId };
     expect(await s.get(s.first)).toMatchObject({ code: 0, document: pending });
     expect(await s.wait(s.first)).toMatchObject({
       code: 3,
       document: { ok: true, runId: s.first, result: 'deadline', observedStatus: 'pending' },
     });
-    const inspected = { status: 'withdrawn', receiptId: s.receiptId, sentBack: true };
+    const inspected = { startId: s.first, receiptId: s.receiptId };
     expect((await s.inspect(s.first)).document).toMatchObject({
       ...inspected,
       bindingId: 'operator-start',
@@ -169,57 +174,70 @@ test('a followed start sent back from the queue is followed to its run, and its 
     expect(said()).toEqual([[expect.stringContaining('did not begin; still following it')]]);
     expect((await s.get(s.first)).document).toMatchObject({ ...pending, problem: 'EBUSY' });
 
-    // Sent back once more: the first id still finds it.
+    // Sent back once more: it is queued under the same id.
     await s.drain();
-    await s.sendBack(await s.requestOf(s.receiptId));
+    await s.sendBack(s.first);
     await s.drain();
-    const last = await s.requestOf(s.receiptId);
+    expect(await s.requestOf(s.receiptId)).toBe(s.first);
     expect(await s.get(s.first)).toMatchObject({
       code: 0,
-      document: { id: last, status: 'queued' },
+      document: { kind: 'start', id: s.first, status: 'queued' },
     });
     expect((await s.inspect(s.first)).document).toMatchObject({
       ...inspected,
-      start: { status: 'queued', requestId: last },
+      start: { status: 'queued', requestId: s.first },
     });
 
     await s.freeSlot();
     await s.drain();
-    await s.complete(last);
+    await s.complete(s.first);
     expect(await followed).toBe(0);
     expect(errors.mock.calls.join('\n')).toContain('was sent back from the queue');
     expect(errors.mock.calls.join('\n')).not.toContain('withdrawn');
     expect(await s.get(s.first)).toMatchObject({
       code: 0,
-      document: { id: last, status: 'completed' },
+      document: { kind: 'run', id: s.first, status: 'completed' },
     });
-    expect(await s.wait(s.first)).toMatchObject({ code: 0, document: { ok: true, runId: last } });
+    expect(await s.wait(s.first)).toMatchObject({
+      code: 0,
+      document: { ok: true, runId: s.first },
+    });
   } finally {
     errors.mockRestore();
   }
 });
 
-test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 1', async () => {
+test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 2', async () => {
   const s = await queuedBehindARun();
   await s.store.withdrawQueuedResourceStart(s.first);
   const errors = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await s.follow()).toBe(1);
+    expect(await s.follow()).toBe(2);
     expect(errors.mock.calls).toEqual([['Error: The start was withdrawn before it ran.']]);
   } finally {
     errors.mockRestore();
   }
   const missing = {
-    ok: false,
-    error: 'not_found',
-    message: 'The start was withdrawn before it ran.',
-    start: { status: 'withdrawn', receiptId: s.receiptId },
+    code: 'unknown_run',
+    message: `Workflow run not found: ${s.first}\nThe start was withdrawn before it ran.`,
   };
-  expect(await s.get(s.first)).toMatchObject({ code: 1, document: missing });
-  expect(await s.wait(s.first)).toMatchObject({ code: 1, document: missing });
+  const start = { status: 'withdrawn', receiptId: s.receiptId };
+  expect(await s.get(s.first)).toMatchObject({
+    code: 2,
+    document: {
+      refusal: {
+        code: 'unknown_run',
+        message: expect.stringContaining('The start was withdrawn before it ran.'),
+        start,
+      },
+    },
+  });
+  expect(await s.wait(s.first)).toEqual({
+    code: 2,
+    document: { ok: false, runId: s.first, action: 'wait', start, refusal: missing },
+  });
   expect((await s.inspect(s.first)).document).toMatchObject({
-    status: 'withdrawn',
-    sentBack: false,
+    startId: s.first,
     start: { status: 'withdrawn' },
   });
 });
@@ -228,26 +246,27 @@ test('a start that was sent back is refused to another chat project like an unkn
   const s = await queuedBehindARun();
   await s.sendBack(s.first);
   const refusalOf = async (id: string) => {
-    const { code, document } = await s.get(id);
-    expect(code).toBe(1);
-    return String(document.error).replaceAll(id, '<id>');
+    const { code, document } = await s.wait(id);
+    expect(code).toBe(2);
+    return JSON.stringify(document).replaceAll(id, '<id>');
   };
   scopeSpy.mockReturnValue(crypto.randomUUID());
   expect(await refusalOf(s.first)).toBe(await refusalOf(crypto.randomUUID()));
   scopeSpy.mockReturnValue(s.codebaseId);
-  expect(await s.get(s.first)).toMatchObject({ code: 0, document: { status: 'pending' } });
+  expect(await s.wait(s.first)).toMatchObject({
+    code: 3,
+    document: { observedStatus: 'pending' },
+  });
 });
 
-test('trigger inspect never presents the blocking run as the start own run (queued or sent back and admitted)', async () => {
+test('start inspect never presents the blocking run as the start own run (queued or sent back and admitted)', async () => {
   const s = await queuedBehindARun();
 
   // Case 1: queued start has no run of its own; the run it queued behind is named as the blocker.
   const queued = (await s.inspect(s.first)).document;
   expect(queued).toMatchObject({
-    id: s.first,
-    status: 'queued',
-    blocker: { kind: 'run', id: s.holder },
-    blockerRunStatus: 'pending',
+    startId: s.first,
+    request: { blocker: { kind: 'run', id: s.holder }, blockerRunStatus: 'pending' },
     start: { status: 'queued', requestId: s.first },
     run: null,
     blockingRun: {
@@ -263,31 +282,40 @@ test('trigger inspect never presents the blocking run as the start own run (queu
     String((queued.blockingRun as { recovery?: { prerequisite?: string } })?.recovery?.prerequisite)
   ).toContain('blocking run');
 
-  // Case 2: sent back, holder completes, and start is admitted under a new run id.
+  // Case 2: sent back, holder completes, and start is admitted under its own id.
   // `run` must name the start's own pending run, never the completed blocker run.
   await s.sendBack(s.first);
   await s.freeSlot();
   await s.drain();
   const admittedRunId = await s.requestOf(s.receiptId);
-  expect(admittedRunId).not.toBe(s.holder);
+  expect(admittedRunId).toBe(s.first);
 
   const admitted = (await s.inspect(s.first)).document;
   expect(admitted).toMatchObject({
-    id: s.first,
-    status: 'withdrawn',
-    sentBack: true,
-    blocker: { kind: 'run', id: s.holder },
-    blockerRunStatus: 'completed',
+    startId: s.first,
+    // Prepared again once the slot was free, it queued behind nothing.
+    request: { status: 'admitted', blocker: null },
     start: { status: 'admitted', runId: admittedRunId },
     run: {
       id: admittedRunId,
       status: 'pending',
       inspectCommand: `archon workflow get ${admittedRunId}`,
     },
-    blockingRun: {
-      id: s.holder,
-      status: 'completed',
-      inspectCommand: `archon workflow get ${s.holder}`,
-    },
+    blockingRun: null,
   });
+});
+
+test('a start prepared by an older binary under another id runs by the id it was recorded with too', async () => {
+  const s = await queuedBehindARun();
+  await s.freeSlot();
+  await s.drain();
+  const recorded = crypto.randomUUID();
+  await getDatabase().query(
+    'UPDATE remote_agent_start_receipt_bindings SET start_id = $1 WHERE receipt_id = $2',
+    [recorded, s.receiptId]
+  );
+  const named = { startId: s.first, start: { status: 'admitted', runId: s.first } };
+  for (const id of [recorded, s.first]) expect((await s.inspect(id)).document).toMatchObject(named);
+  await s.execute(recorded);
+  expect((await s.store.getWorkflowRun(s.first))?.status).toBe('completed');
 });

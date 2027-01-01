@@ -1,32 +1,33 @@
 import { resolveBashPath } from '@archon/git';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { bashInvocation } from '../bash-invocation';
+import { checkLoopCompletion } from '../dag/loop-completion';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { inputEnvVars, type RequiredOutputRefContext } from '../dag/references';
+import { settleUntilBash } from '../dag/until-bash';
 import { readComposedMeta } from '../compiled-command';
 import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { substituteTemplate, templateToken } from '../output-ref';
-import { formatHostSpawnFailure, formatSubprocessFailure } from '../executor-shared';
+import { formatSubprocessFailure } from '../executor-shared';
 import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
+import { configCredentialValues } from '../config-credentials';
 import {
-  hostSpawnFailure,
   execOwnedProcessGroup,
-  isSubprocessTimeout,
   NODE_OUTPUT_MAX_BYTES,
   redactSubprocessError,
   type RawSubprocessRejection,
 } from '../subprocess';
 import {
+  DRY_RUN_ID,
   bindingShellContext,
   firstOperationalFailure,
   resolveText,
+  simulatedNodePath,
   type DryRunContext,
 } from './context';
-import { writeDryRunInvocationListings } from './invocation-listings';
-import { loopIterationCompletes, type SimulatedCompletion } from './loop-completion';
+import { withheldListingToken, writeDryRunInvocationListings } from './invocation-listings';
+import type { SimulatedCompletion } from './loop-completion';
+import type { LoopCheck } from './schemas';
 import { prepareCodeExecution } from './nodes/exec';
 import {
   assertAuthoredBindings,
@@ -41,77 +42,112 @@ export class DryRunProbeOperationalError extends Error {
   }
 }
 
+/** One simulated round of a loop, as its completion check reads it. */
+export interface SimulatedRound {
+  iteration: number;
+  output: NodeOutput;
+  /** The round before it; absent in the first. */
+  previous?: NodeOutput | undefined;
+  loopBodyScopes?: readonly LoopBodyScope[];
+}
+
+/**
+ * Whether the round finished its loop, decided by the run's {@link checkLoopCompletion}. Only
+ * how `until_bash` runs is the dry run's own: assumed to pass, or executed on the host.
+ */
 export async function evaluateLoopCompletion(
   node: LoopNode | LoopGroupNode,
-  hydrated: NodeOutput,
+  round: SimulatedRound,
   outputs: Map<string, NodeOutput>,
-  ctx: DryRunContext,
-  previous?: NodeOutput,
-  loopBodyScopes: readonly LoopBodyScope[] = ctx.loopBodyScopes
+  ctx: DryRunContext
 ): Promise<SimulatedCompletion> {
   const control = node.kind === 'loop' ? node.loop : node.loop_group;
-  const completion = loopIterationCompletes(
-    control,
-    hydrated,
-    ctx.execCode ? 'incomplete' : 'assumed'
-  );
+  const { output } = round;
+  let check: LoopCheck | undefined;
+  const completion = await checkLoopCompletion<never>(control, {
+    payload: 'structuredOutput' in output ? output.structuredOutput : undefined,
+    runUntilBash: async script => {
+      if (!ctx.execCode) return true;
+      check = await runProbe(node, script, round, outputs, ctx);
+      return check === undefined;
+    },
+  });
+  if (completion.kind === 'failed') return completion.failure;
+  const channel = completion.checks.find(({ completed }) => completed)?.channel;
+  if (channel === undefined) return { kind: 'incomplete', check };
+  if (channel === 'until_bash') return { kind: ctx.execCode ? 'bash' : 'assumed' };
   // Operational, like a probe that cannot run: no authored expectation may count a
   // missing verdict as the failure it exercised.
-  if (
-    ctx.execCode &&
-    control.until_bash !== undefined &&
-    ctx.generatedOutputs.has(hydrated) &&
-    completion.kind === 'field'
-  )
+  if (ctx.execCode && control.until_bash !== undefined && ctx.generatedOutputs.has(output))
     throw new DryRunProbeOperationalError(
       `Node '${node.id}' completion requires an authored or executed output, not a generated placeholder`
     );
-  if (completion.kind !== 'incomplete' || !ctx.execCode || control.until_bash === undefined)
-    return completion;
-  const label = `Node '${node.id}' ${node.kind === 'loop' ? 'loop' : 'loop_group'}.until_bash`;
-  const timeout = node.timeout ?? 300_000;
-  let credentialValues = collectCredentialValues(
-    { ...process.env, ...ctx.envVars },
-    ctx.protectedEnvKeys,
-    ctx.protectedCredentialValues
-  );
+  return { kind: 'field' };
+}
+
+/** Executes the check; returns how it exited when it did not complete the loop. */
+async function runProbe(
+  node: LoopNode | LoopGroupNode,
+  script: string,
+  round: SimulatedRound,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext
+): Promise<LoopCheck | undefined> {
+  const { output, previous, loopBodyScopes = ctx.loopBodyScopes } = round;
+  let credentialValues = configCredentialValues(ctx);
   try {
-    const inputEnv = inputEnvVars(
-      node,
-      { ...bindingShellContext(ctx, outputs), loopBodyScopes },
-      ctx.inputs
-    );
+    const inputEnv = inputEnvVars(node, { ...bindingShellContext(ctx, outputs), loopBodyScopes });
     const { listings, previousText, requiredContext, execution } = await prepareProbeData(
       node,
-      hydrated,
+      output,
       outputs,
       ctx,
       previous,
       loopBodyScopes,
-      control.until_bash
+      script
     );
     const { env, credentialValues: preparedCredentials } = await prepareCodeExecution(
       ctx,
       inputEnv,
       {
         nodeId: node.id,
-        source: { text: control.until_bash, label: `${node.kind}.until_bash`, runtime: 'sh' },
+        source: { text: script, label: `${node.kind}.until_bash`, runtime: 'sh' },
       },
-      execution,
-      { ...listings, loopPrevOutput: previousText }
+      { ...listings, loopPrevOutput: previousText },
+      execution
     );
     credentialValues = preparedCredentials;
-    const code = resolveText(control.until_bash, ctx, outputs, 'shell', previousText, ctx.inputs, {
+    const code = resolveText(script, ctx, outputs, 'shell', previousText, ctx.inputs, {
       listings,
       requiredContext,
       loopBodyScopes,
     });
-    const command = resolveBashPath();
+    const bashPath = resolveBashPath();
     const invocation = bashInvocation(code);
-    return await executeProbe(command, invocation, ctx, env, timeout, label, credentialValues);
+    const outcome = await settleUntilBash(
+      { node, iteration: round.iteration, bashPath, execContext: { kind: 'host' } },
+      () => spawnProbe(node, bashPath, invocation, ctx, env, credentialValues)
+    );
+    switch (outcome.kind) {
+      case 'completed':
+        return undefined;
+      case 'cancelled':
+        throw new Error(outcome.message);
+      case 'not_completed': {
+        const { rejection } = outcome;
+        const label = `Node '${node.id}' ${node.kind}.until_bash`;
+        return {
+          exitCode: rejection.code,
+          diagnostic: formatSubprocessFailure(rejection, label, bashPath).userMessage,
+        };
+      }
+    }
   } catch (error) {
     throw new DryRunProbeOperationalError(
-      `${label} failed: ${redactCredentialValues(error instanceof Error ? error.message : String(error), credentialValues)}`,
+      redactCredentialValues(
+        error instanceof Error ? error.message : String(error),
+        credentialValues
+      ),
       { cause: error }
     );
   }
@@ -130,30 +166,13 @@ async function prepareProbeData(
     consumerId: node.id,
     field: node.kind === 'loop' ? 'loop.until_bash' : 'loop_group.until_bash',
   };
-  const observationsAvailable = [hydrated, ...outputs.values()].every(
-    output => !ctx.generatedOutputs.has(output)
-  );
-  assertProbeOutputs(
-    node,
-    code,
-    outputs,
-    loopBodyScopes,
-    previous,
-    ctx,
-    requiredContext,
-    observationsAvailable
-  );
+  assertProbeOutputs(node, code, hydrated, outputs, loopBodyScopes, previous, ctx, requiredContext);
   // Shell and child-process environment reads are independent of template spelling, so a
   // generated previous output is absent (`undefined` omits LOOP_PREV_OUTPUT), never empty:
   // an empty value is what an authored empty stub delivers.
   const previousText =
     previous === undefined ? '' : ctx.generatedOutputs.has(previous) ? undefined : previous.output;
-  const listings = observationsAvailable
-    ? await writeDryRunInvocationListings(ctx, {
-        nodeId: node.id,
-        loopGroupPath: ctx.loopGroupPath,
-      })
-    : { typedArtifactsFile: '', nodeOutcomesFile: '' };
+  const listings = await writeDryRunInvocationListings(ctx, node.id, hydrated);
   return { listings, previousText, requiredContext, execution: probeExecution(node, ctx) };
 }
 
@@ -167,8 +186,8 @@ function probeExecution(
 ): ReturnType<typeof executionMetadata> {
   return executionMetadata(
     startNodeExecution({
-      runId: 'dry-run',
-      path: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+      runId: DRY_RUN_ID,
+      path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(
         ctx.loopGroupPath.map(frame => ({
@@ -183,12 +202,12 @@ function probeExecution(
 function assertProbeOutputs(
   node: LoopNode | LoopGroupNode,
   code: string,
+  hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
   scopes: readonly LoopBodyScope[],
   previous: NodeOutput | undefined,
   ctx: DryRunContext,
-  requiredContext: RequiredOutputRefContext,
-  observationsAvailable: boolean
+  requiredContext: RequiredOutputRefContext
 ): void {
   const references = authoredOutputReferences(
     outputs,
@@ -203,65 +222,43 @@ function assertProbeOutputs(
       assertAuthoredOutput(previous, ctx.generatedOutputs);
       return '';
     }),
-    templateToken(
-      String.raw`\$(?:(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\b|\{(?:TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE)\})`,
-      () => {
-        if (!observationsAvailable)
-          throw new Error('Completion probe observations require authored or executed outputs');
-        return '';
-      }
-    ),
+    withheldListingToken(ctx, node.id, hydrated),
   ]);
 }
 
-async function executeProbe(
+/** @throws the check's masked rejection, or an error without an exit code when nothing may follow it. */
+async function spawnProbe(
+  node: LoopNode | LoopGroupNode,
   command: string,
   invocation: ReturnType<typeof bashInvocation>,
   ctx: DryRunContext,
   env: NodeJS.ProcessEnv,
-  timeout: number,
-  label: string,
   credentialValues: readonly string[]
-): Promise<SimulatedCompletion> {
+): Promise<void> {
   // Re-read at the last synchronous point before spawn: a peer may have failed
   // operationally while this probe was still preparing, and no trusted command
-  // runs after the run is known to have stopped. The caller classifies the error.
+  // runs after the run is known to have stopped.
   const stopped = firstOperationalFailure(ctx.trace);
   if (stopped !== undefined)
-    throw new Error(`${label} not started: node '${stopped.nodeId}' already failed operationally`);
+    throw new Error(
+      `until_bash not started: node '${stopped.nodeId}' already failed operationally`
+    );
   try {
     await execOwnedProcessGroup(command, invocation.args, {
       input: invocation.input,
       cwd: ctx.execWorkspace,
       env,
-      timeout,
+      timeout: node.timeout,
       maxBuffer: NODE_OUTPUT_MAX_BYTES,
       // Windows has no keeper to end leftovers at exit; keep its whole-tree timeout mode.
       node:
         process.platform === 'win32' ? { recorder: undefined, endTreeOnTimeout: true } : undefined,
     });
-    return { kind: 'bash' };
   } catch (error) {
     const failure = redactSubprocessError(error as RawSubprocessRejection, credentialValues);
-    if (failure.treeSurvived) ctx.survivingProbeTree = true;
-    if (isSubprocessTimeout(failure))
-      throw new Error(`${label} timed out after ${String(timeout)}ms`);
-    const spawnMessage = formatHostSpawnFailure(
-      hostSpawnFailure({ kind: 'host' }, failure),
-      'sh',
-      command,
-      label,
-      ctx.execWorkspace
-    );
-    if (spawnMessage !== undefined) throw new Error(spawnMessage);
-    if (
-      typeof failure.code === 'number' &&
-      !failure.signal &&
-      !failure.cancelled &&
-      !failure.treeSurvived
-    )
-      return { kind: 'incomplete' };
-    const { userMessage } = formatSubprocessFailure(failure, label, command);
-    throw new Error(failure.signal ? `${userMessage} [signal ${failure.signal}]` : userMessage);
+    if (!failure.treeSurvived) throw failure;
+    // Whatever the check exited with, no round may start beside what it left running.
+    ctx.survivingProbeTree = true;
+    throw new Error(failure.message);
   }
 }

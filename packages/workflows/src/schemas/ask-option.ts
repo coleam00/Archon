@@ -1,7 +1,7 @@
 /**
- * An ask's option, and the options a workflow declares for every ask it leaves
- * (`returns.options`). Apart from `schemas/item-ask.ts` so the workflow schema can declare
- * them without importing the ask's run and store types, which import it back.
+ * An ask's option, and what a workflow declares about every ask it leaves (`returns.options`,
+ * `returns.names`, `returns.other`). Apart from `schemas/item-ask.ts` so the workflow schema
+ * can declare them without importing the ask's run and store types, which import it back.
  */
 import { z } from 'zod';
 import { attentionOptionSchema, OTHER_ATTENTION_OPTION } from './wait-node';
@@ -39,7 +39,7 @@ export function refineOptionIds(
       ctx.addIssue({
         code: 'custom',
         path: [...path, index, 'id'],
-        message: `'${OTHER_ATTENTION_OPTION.id}' is reserved: every ask offers it`,
+        message: `'${OTHER_ATTENTION_OPTION.id}' is reserved for an answer in the operator's own words; remove this option`,
       });
     else if (seen.has(option.id))
       ctx.addIssue({
@@ -57,25 +57,81 @@ export function refineOptionIds(
  * author's, never the model's, so `askOptionSchema`, the shape the model writes, stays
  * without it for OpenAI strict mode.
  */
-export const declaredAskOptionSchema = askOptionSchema.extend({
+const declaredAskOptionSchema = askOptionSchema.extend({
   label: z.string().trim().min(1).max(80).optional(),
 });
 export type DeclaredAskOption = z.infer<typeof declaredAskOptionSchema>;
 
 /**
  * The options a workflow declares for every ask it leaves (`returns.options`): at least
- * two, no id twice, and not the reserved `other`, which every ask offers anyway.
+ * two, no id twice, and not the reserved `other`, which only the engine offers.
  */
-export const declaredAskOptionsSchema = z
+const declaredAskOptionsSchema = z
   .array(declaredAskOptionSchema)
   .min(2)
   .superRefine((options, ctx) => refineOptionIds(options, ctx, []));
 
+/** A list of the names a workflow's asks may carry (`returns.names`): at least one, none twice. */
+const askNameListSchema = z
+  .array(attentionOptionSchema.shape.id)
+  .min(1)
+  .superRefine((names, ctx) => {
+    for (const [index, name] of names.entries())
+      if (names.indexOf(name) !== index)
+        ctx.addIssue({
+          code: 'custom',
+          path: [index],
+          message: `'${name}' is declared more than once`,
+        });
+  });
+
+/** The keys of `returns:` that say what every ask of the workflow is, with `returns.asks`. */
+export const askDeclarationFields = {
+  /**
+   * The one set of options every ask of the workflow offers. An answer's option id routes
+   * what starts next, so the workflow owns the ids, what each does and what it costs; the
+   * model writes no options and recommends a declared id or none (`schemas/item-ask.ts`).
+   * Without it, each ask carries the options the model wrote.
+   */
+  options: declaredAskOptionsSchema.optional(),
+  /**
+   * Each ask of the workflow carries a name, or null for none; a name is on at most one ask of
+   * a run. The stage that reads the answers finds one by its name, whatever the question says.
+   * A list holds the names an ask may carry. `true` lets the run choose each name, for asks
+   * about things known only at run time, such as one per package.
+   */
+  names: z.union([z.literal(true), askNameListSchema]).optional(),
+  /**
+   * `false`, with `options`: the declared options are the only answers, so no ask offers the
+   * reserved `other`.
+   */
+  other: z.boolean().optional(),
+};
+
+/** What a workflow declares about its asks; a workflow's `result` is one. */
+export type AskDeclaration = z.infer<z.ZodObject<typeof askDeclarationFields>>;
+
+/**
+ * Whether an ask offers the reserved `other`, read from the workflow's declaration or from
+ * the stored ask, which carries it: it does unless the workflow closed it.
+ */
+export function askOffersOther({ other }: { readonly other?: boolean }): boolean {
+  return other !== false;
+}
+
+/** The options an answer may choose: an ask's own, then the reserved `other` unless closed. */
+export function offeredAskOptions<Option extends { id: string }>(ask: {
+  readonly options: readonly Option[];
+  readonly other?: boolean;
+}): (Option | typeof OTHER_ATTENTION_OPTION)[] {
+  return askOffersOther(ask) ? [...ask.options, OTHER_ATTENTION_OPTION] : [...ask.options];
+}
+
 /**
  * The options every ask of a stage offers, as the pack graph serves them: its declared
  * `returns.options` in order, each with its `label` when it declares one, then the reserved
- * `other`, labelled by the engine. Null when the stage declares none (its asks write their
- * own options).
+ * `other`, labelled by the engine, unless the stage closed it. Null when the stage declares
+ * no options (its asks write their own).
  */
 export const stageAskOptionsSchema = z
   .array(
@@ -88,9 +144,10 @@ export const stageAskOptionsSchema = z
   )
   .nullable();
 
-export function stageAskOptions(
-  declared: readonly DeclaredAskOption[] | undefined
-): z.infer<typeof stageAskOptionsSchema> {
-  if (declared === undefined) return null;
-  return [...declared.map(option => ({ ...option })), { ...OTHER_ATTENTION_OPTION }];
+export function stageAskOptions({
+  options,
+  other,
+}: AskDeclaration = {}): z.infer<typeof stageAskOptionsSchema> {
+  if (options === undefined) return null;
+  return offeredAskOptions({ options, other }).map(option => ({ ...option }));
 }

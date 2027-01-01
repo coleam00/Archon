@@ -1,11 +1,10 @@
 /**
- * The host's attention observer. Some attention items open with no write and no deadline:
- * a run whose owner process is gone (`owner_lost`, including a start nobody executes), the
- * install's `no_waker` (work that waits for a waker while none passes), and trigger files that
- * do not read. Only a probe finds them. One process per host probes them, at
- * {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what it finds
- * changes, so every waiter in every process wakes on the sequence as it does for a write, and
- * none re-reads the list on a timer.
+ * The host's attention observer. Some attention items open or close with no write and no
+ * deadline, for example because a process ended or a file changed: the kinds `ATTENTION_WAKES`
+ * (`db/attention-wakes.ts`) declares as probed. Only a probe finds that. One process per host
+ * probes, at {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what
+ * it finds changes, so every waiter in every process wakes on the sequence as it does for a
+ * write, and none re-reads the list on a timer.
  *
  * Which process probes is a lease per host (`db/attention-observers.ts`). Every process
  * contends while it has an attention waiter: the process's attention watcher holds the
@@ -19,28 +18,41 @@
  * a missed observation delays an item and never loses it.
  *
  * It probes only its own host: an owner on another host or user reads as `unknown`
- * (`observeRunOwner`), and the waker and trigger files are this home's. It never changes a
- * run: its only writes are its own lease row and the sequence advance.
+ * (`observeRunOwner`), when one on another host was last seen is read from its run's row, and the
+ * waker and trigger files are this home's. It never changes a run: it writes its own lease row
+ * and the sequence advance, and, as a read of the attention list does, `trigger-host.json` when a
+ * file names a new host (`rememberFileHosts`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import { observeLostOwners } from '@archon/workflows/owner-observation';
+import { observeElsewhere, observeLostOwners } from '@archon/workflows/owner-observation';
+import {
+  preparationLostItems,
+  type PreparingItemStore,
+} from '@archon/workflows/queue-items-without-run';
 import { executionClaim } from '@archon/workflows/store';
 import {
   recordAttentionObservation,
   releaseAttentionObserverLease,
   takeAttentionObserverLease,
 } from '../db/attention-observers';
+import type { ProbedKind } from '../db/attention-wakes';
 import {
   hostOwnerObserver,
   installNoWakerItems,
+  installOverdueClockItems,
   unreadTriggerFiles,
 } from '../operations/attention-queue';
 import { eventSourceReports } from '../workflows/events-read';
-import { installTriggerHost, type RecordedHostsStore } from '../workflows/trigger-host';
+import {
+  installTriggerHost,
+  knownDrainedHosts,
+  type RecordedHostsStore,
+} from '../workflows/trigger-host';
+import { readLeftovers, type LeftoverStore } from './leftover-processes';
 
 /** How often the holder probes: the re-read every waiter made before, so no faster. */
 export const ATTENTION_OBSERVER_CADENCE_MS = 2000;
@@ -56,33 +68,68 @@ function getLog(): ReturnType<typeof createLogger> {
 /** What the observer reads: the probes' stores, and the host id's. */
 export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
   Parameters<typeof installNoWakerItems>[0] &
+  Parameters<typeof installOverdueClockItems>[0] &
+  PreparingItemStore &
+  LeftoverStore &
   RecordedHostsStore;
 
 /**
- * A digest of what this host observes now: the runs whose owner is proven gone, the install's
- * `no_waker` item, the unread trigger files and what its event files need, by the probes the
- * attention list runs. Only the digest is stored.
+ * A digest of what this host observes now of each probed kind, by the probes the attention list
+ * runs. Only the digest is stored. No field may hold an age or a time that differs between two
+ * probes of the same state: it would wake every waiter on every probe.
  */
-export async function observeHostAttention(store: ObservedStore): Promise<string> {
+export async function observeHostAttention(
+  store: ObservedStore,
+  now = new Date()
+): Promise<string> {
   const owners = hostOwnerObserver(store);
   const runs = splitAttentionRead(await owners.runs()).values;
   const lost = await observeLostOwners(owners, runs);
+  const elsewhere = await observeElsewhere(owners, runs, now.getTime());
+  const drained = await knownDrainedHosts(store);
+  const { left, failure } = await readLeftovers(store);
   const observation = {
-    lost: runs.flatMap((run, index) => {
+    // Which runs, never for how long.
+    owner_elsewhere: runs.flatMap((run, index) =>
+      elsewhere[index] == null
+        ? []
+        : [[run.id, executionClaim(run.metadata), elsewhere[index] === 'unreadable']]
+    ),
+    owner_lost: runs.flatMap((run, index) => {
       const owner = lost[index];
       return owner == null
         ? []
         : [[run.id, executionClaim(run.metadata), owner.start?.requestId ?? null]];
     }),
+    // Sorted: the store orders by when a row was last updated, which is no change here.
+    preparation_lost: (await preparationLostItems(store))
+      .map(({ start: { receiptId, bindingId, ownerId, unread } }) =>
+        JSON.stringify([receiptId, bindingId, ownerId, unread !== undefined])
+      )
+      .sort(),
+    // The hosts, not the starts queued off them: a queued start is a counted write already.
+    undrained_start: { hosts: [...drained.hostIds].sort(), complete: drained.complete },
     // The digest only detects change, and the item's commands are fixed for an install. The
     // observer lease moves between processes (CLI and server) on the install's trigger host,
     // so a fixed host fact keeps a change of holder from reading as a change.
-    noWaker: await installNoWakerItems(store, 'wakes_none'),
-    unread: await unreadTriggerFiles(),
+    no_waker: await installNoWakerItems(store, 'wakes_none'),
+    unread_trigger_files: await unreadTriggerFiles(),
+    overdue_clock: await installOverdueClockItems(store, now),
     // Read without this process's environment, which another holder of the lease may not share.
     // A watcher records what its own environment names, and that is read here.
-    events: await eventSourceReports({}),
-  };
+    event_sources: await eventSourceReports({}),
+    // Which processes, and nothing a repeated search may write differently: not when it ran, nor
+    // `startedAt`, which on Linux comes from the boot time each searching process reads. Sorted,
+    // since neither the process table nor the run query promises an order.
+    processes_left: {
+      processes: left
+        .flatMap(({ run, processes }) =>
+          processes.map(({ pid, start }) => `${run.id} ${String(pid)} ${start}`)
+        )
+        .sort(),
+      failure: failure?.reason ?? null,
+    },
+  } satisfies Record<ProbedKind, unknown>;
   return createHash('sha256').update(JSON.stringify(observation)).digest('hex');
 }
 

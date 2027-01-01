@@ -23,6 +23,8 @@ import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/g
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
+import { branchPullRequestReads } from '@archon/core/services/branch-pull-requests';
+import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
@@ -112,6 +114,7 @@ mock.module('@archon/paths/server-discovery', () => ({
   ensureStoreId: (): string => '00000000-0000-4000-8000-000000000000',
   readStoreId: (): null => null,
   readLiveServerRecord: (): null => null,
+  readLiveServerRecords: (): never[] => [],
   writeServerRecord: (): void => undefined,
   removeServerRecord: (): void => undefined,
 }));
@@ -183,6 +186,8 @@ mock.module('@archon/paths', () => ({
 
 // Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
 let cleanupSchedulerStarts = 0;
+/** What the schedule's first forge read answers for a remote that no plugin can serve. */
+let scheduledForgeRead: ReturnType<ReadBranchPullRequests> | undefined;
 /** The agent credential matrix boot reads; empty unless a test sets agents. */
 let bootMatrix: unknown[] = [];
 mock.module('@archon/core', () => ({
@@ -196,6 +201,12 @@ mock.module('@archon/core', () => ({
   classifyAndFormatError: (error: unknown): string => String(error),
   startCleanupScheduler: (): void => {
     cleanupSchedulerStarts++;
+    scheduledForgeRead = branchPullRequestReads()({
+      remote: '/srv/app.git',
+      branch: 'topic',
+      commits: [],
+      codebaseId: 'codebase',
+    });
     expect(retainsWorkspace('github')).toBe(false);
   },
   stopCleanupScheduler: (): void => undefined,
@@ -238,15 +249,10 @@ const installationTokenProvider = {
   getProjectToken: mock((_project: TokenProject, requested: { owner: string; repo: string }) =>
     mockInstallationToken(requested.owner, requested.repo)
   ),
-  getOctokitForInstallation: async () => {
-    throw new Error('Unexpected Octokit');
+  withApiToken: async () => {
+    throw new Error('Unexpected GitHub call');
   },
   primeInstallationLookup: () => {},
-  resolveInstallationId: async () => {
-    throw new Error('Unexpected installation lookup');
-  },
-  invalidateToken: () => {},
-  invalidateRepo: () => {},
 } satisfies IGitHubAppAuthProvider;
 
 const mockGitHubAuth = mock((_auth: GitHubAuth): void => undefined);
@@ -392,6 +398,7 @@ mock.module('./services/web-push', () => ({
 // no awaited pull request, which a tick reads.
 const mockDuePullRequests = mock(async () => []);
 const workflowHost = {
+  records: { users: { getUserById: async () => null } },
   deps: {
     store: {
       listQueuedStartsOffHosts: async () => [],
@@ -453,6 +460,8 @@ const credentialRun = {
 };
 mock.module('@archon/core/workflows/store-adapter', () => ({
   registeredGitHubAppAuth: () => null,
+  // Read only for a forge credential, which no test here needs.
+  createWorkflowDeps: () => ({}),
   createWorkflowStore: () => ({
     getWorkflowRun: async (runId: string) =>
       runId === credentialRun.id
@@ -1310,6 +1319,8 @@ describe('server platform composition', () => {
       expect(mockRegisterHostProviders).toHaveBeenCalledTimes(1);
       expect(retainsWorkspace('github')).toBe(false);
       expect(cleanupSchedulerStarts).toBe(before + 1);
+      // The source is set by then: a host without one answers a failure.
+      expect(await scheduledForgeRead).toEqual({ state: 'no_forge' });
     } finally {
       serveSpy.mockRestore();
     }

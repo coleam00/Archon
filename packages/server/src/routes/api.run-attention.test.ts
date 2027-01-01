@@ -38,6 +38,7 @@ import type {
 import {
   workflowRunSchema as apiWorkflowRunSchema,
   runsNeedingAttentionResponseSchema,
+  workflowRunDetailSchema,
 } from './schemas/workflow.schemas';
 
 test('the attention endpoint and detail expose the shared projection with wire dates', async () => {
@@ -78,6 +79,59 @@ test('the attention endpoint and detail expose the shared projection with wire d
   expect(detail.status).toBe(200);
   const detailBody = (await detail.json()) as { run: unknown };
   expect(apiWorkflowRunSchema.parse(detailBody.run).attention).toEqual(body.runs[0]?.attention);
+});
+
+test("the run detail lists the run's own attention items, as the attention list serves them", async () => {
+  const wait = { nodeId: 'build', resumeAt: '2026-10-12T01:00:00.000Z', pauseId: 'p1' };
+  const run: WorkflowRun = {
+    ...MOCK_RUNNING_RUN,
+    status: 'paused',
+    metadata: {
+      wait: { ...wait, owner: 'node', kind: 'quota', waitingSince: '2026-10-12T00:00:00.000Z' },
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: '2026-10-12T02:00:00.000Z',
+        attempts: 1,
+        path: '/gone',
+        cursor: { ...wait, kind: 'wait' },
+      },
+    },
+  };
+  const { app } = makeApp();
+  const detailOf = async (read: WorkflowRun) => {
+    mockGetWorkflowRun.mockImplementation(async () => read);
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    const response = await app.request(`/api/workflows/runs/${read.id}`);
+    expect(response.status).toBe(200);
+    return workflowRunDetailSchema.parse(await response.json()).run;
+  };
+  try {
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [makeDashboardWorkflowRun(run)]);
+    mockGetWorkflowRun.mockImplementation(async () => run);
+    const body = (await (await app.request('/api/runs/attention')).json()) as { runs: unknown[] };
+    // Read before parsing, which drops a field the schema does not declare.
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0]).not.toHaveProperty('attention_items');
+    const list = runsNeedingAttentionResponseSchema.parse(body);
+    const listed = list.items.filter(item => heldRunOf(item)?.id === run.id);
+    expect(listed).toMatchObject([{ kind: 'unreadable', reason: 'continuation_given_up' }]);
+
+    const detail = await detailOf(run);
+    expect(detail.attention_items).toEqual(listed);
+    // What the row's pause is stays what it was.
+    expect(detail.attention).toMatchObject({ kind: 'usage_limit', nodeId: 'build' });
+    expect((await detailOf(MOCK_RUNNING_RUN)).attention_items).toEqual([]);
+
+    // The owner it reports gone is the one its items are judged by, observed once.
+    mockObserveRunOwner.mockClear();
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    const lost = await detailOf(MOCK_RUNNING_RUN);
+    expect(lost.owner_observation).toBe('unreachable');
+    expect(lost.attention_items).toMatchObject([{ kind: 'owner_lost' }]);
+    expect(mockObserveRunOwner).toHaveBeenCalledTimes(1);
+  } finally {
+    mockGetWorkflowRun.mockImplementation(async () => null);
+  }
 });
 
 describe('the attention queue over HTTP', () => {
@@ -196,6 +250,48 @@ describe('the attention queue over HTTP', () => {
     }
   });
 
+  test('a quiet sub-run on another host is served with the text that says what to do', async () => {
+    const parent: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-parent',
+      status: 'paused',
+      metadata: {
+        wait: {
+          kind: 'children',
+          owner: 'node',
+          nodeId: 'parts',
+          pauseId: 'c1',
+          waitingSince: '2026-10-14T00:00:00.000Z',
+          childRunIds: ['run-child'],
+        },
+      },
+    };
+    const child: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-child',
+      parent_run_id: parent.id,
+      started_at: new Date('2026-10-14T00:00:00.000Z'),
+      last_activity_at: new Date('2026-10-14T00:00:00.000Z'),
+      metadata: { execution_owner: { host: 'other-host', pid: 7 } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id => (id === parent.id ? parent : null));
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([child]);
+    try {
+      const body = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(body.items).toMatchObject([
+        { kind: 'owner_elsewhere', run: { id: 'run-child', parentRunId: 'run-parent' } },
+      ]);
+      expect(body.lines['run-child']?.join('\n')).toContain(
+        'on other-host: archon workflow resume --run run-child'
+      );
+    } finally {
+      unfinished.mockRestore();
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
+
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
     mockListAttentionQueueRows.mockImplementation(async () => [
       makeDashboardWorkflowRun(other),
@@ -258,7 +354,7 @@ describe('the attention queue over HTTP', () => {
           `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
         );
         expect(response.status).toBe(404);
-        const refusal = unknownProjectRefusal(project, { byKey: true });
+        const refusal = unknownProjectRefusal(project);
         expect(await response.json()).toEqual({ error: refusal.message, refusal });
       }
 
@@ -524,7 +620,7 @@ describe('reading an item over HTTP', () => {
     ]) {
       const response = await app.request(path);
       expect(response.status).toBe(404);
-      const refusal = unknownProjectRefusal('acem/web', { byKey: true });
+      const refusal = unknownProjectRefusal('acem/web');
       expect(await response.json()).toEqual({ error: refusal.message, refusal });
     }
 
@@ -637,12 +733,26 @@ describe('stopped items over HTTP', () => {
     metadata: { item_stopped: { summary: null } },
   });
 
-  test('lists a failed observing run with the lines the console draws it from', async () => {
+  test('lists a failed observing run and a timer that failed, with the lines the console draws them from', async () => {
     const observing = onItem('run-observing', 'inspect', {
       status: 'failed',
       metadata: { error: 'refused', observes_item: true, run_failed: true },
     });
-    mockListRunFailures.mockImplementation(async () => [observing]);
+    const nightly = onItem('run-nightly', 'nightly', {
+      status: 'failed',
+      item_id: null,
+      metadata: { error: 'refused', run_failed: true },
+    });
+    const timer = {
+      sourceInstanceId: 'reports',
+      bindingId: 'nightly',
+      count: 3,
+      firstFailedAt: '2026-11-29T10:00:00.000Z',
+    };
+    mockListRunFailures.mockImplementation(async () => [
+      { run: observing },
+      { run: nightly, timer },
+    ]);
     mockListAttentionQueueRows.mockImplementation(async () => []);
     try {
       const response = await makeApp().app.request('/api/runs/attention');
@@ -653,8 +763,17 @@ describe('stopped items over HTTP', () => {
           failedIn: { runId: 'run-observing' },
           failed: { error: 'refused' },
         },
+        {
+          kind: 'run_failed',
+          ref: 'run-failed:timer:reports:nightly',
+          failedIn: { runId: 'run-nightly' },
+          timer: { ...timer, lastFailedAt: ended.toISOString() },
+        },
       ]);
       expect(lines['run-failed:run-observing']).toContain('inspect failed: refused');
+      expect(lines['run-failed:timer:reports:nightly']).toContain(
+        'nightly failed 3 times since 2026-11-29T10:00:00.000Z, last: refused'
+      );
     } finally {
       mockListRunFailures.mockImplementation(async () => []);
       mockListAttentionQueueRows.mockReset();
@@ -686,10 +805,10 @@ describe('stopped items over HTTP', () => {
         expect.stringContaining('archon workflow restart --run run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
-        expect.stringContaining('archon trigger retry --receipt receipt-1')
+        expect.stringContaining('archon start retry --start receipt-1')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
-        expect.stringContaining('archon trigger inspect receipt-1')
+        expect.stringContaining('archon start inspect receipt-1')
       );
     } finally {
       mockListStoppedItemRuns.mockImplementation(async () => []);
@@ -980,6 +1099,8 @@ mock.module('@archon/core/db/refused-starts', () => ({
 test('a linked refused start keeps the run that caused it in the body and its lines', async () => {
   mockListStoredRefusedStarts.mockImplementation(async () => [
     {
+      startId: null,
+      codebaseId: null,
       receiptId: 'receipt-7',
       bindingId: 'judge-order',
       hostId: 'host',
@@ -988,9 +1109,13 @@ test('a linked refused start keeps the run that caused it in the body and its li
       itemKey: 'order-1',
       refusal: { reason: 'no_default_provider' },
       refusedAt: '2026-12-01T10:00:00.000Z',
+      messages: null,
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
+      standsAlone: false,
+      laterRun: null,
       retryable: true,
     },
   ]);
@@ -1017,6 +1142,8 @@ test('a linked refused start keeps the run that caused it in the body and its li
 test("a refused start's reasonText names the file setting it could not use, not only the code", async () => {
   mockListStoredRefusedStarts.mockImplementation(async () => [
     {
+      startId: null,
+      codebaseId: null,
       receiptId: 'receipt-8',
       bindingId: 'review-on-plan',
       hostId: 'host',
@@ -1028,9 +1155,13 @@ test("a refused start's reasonText names the file setting it could not use, not 
         fileSetting: { setting: 'rubric', path: '/x/rubric.md', origin: 'project' },
       },
       refusedAt: '2026-12-01T10:00:00.000Z',
+      messages: null,
       causedBy: null,
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
+      standsAlone: false,
+      laterRun: null,
       retryable: true,
     },
   ]);

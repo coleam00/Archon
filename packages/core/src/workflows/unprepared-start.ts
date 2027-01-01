@@ -1,15 +1,17 @@
 /**
  * How a start whose preparation a fault stopped goes back to pending: with the reason stored on
- * its binding (`preparation_error`), so the command that made it, `trigger inspect` and
+ * its binding (`preparation_error`), so the command that made it, `start inspect` and
  * attention all read the same one. A later try that gets past the fault clears it. A preparation
  * that refuses its start stores the refusal instead and never comes here.
  */
 import { createLogger } from '@archon/paths';
+import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type {
   IResourceStartStore,
   StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import { storedFault } from './host-drain-record';
+import { preparationFailureText } from './preparation-refusal';
 import { UnrecordedFaultError } from './resource-start-drain-error';
 
 const log = createLogger('resource-start-host');
@@ -30,7 +32,7 @@ type PutBackStore = Pick<IResourceStartStore, 'resetStartBindingPreparation'>;
  * longer prepares it: whoever does now says how it goes. Only the fault's own message is stored:
  * a `cause` can hold what a plugin printed.
  */
-export async function putBackUnprepared(
+async function putBackUnprepared(
   store: PutBackStore,
   identity: BindingIdentity,
   fault: unknown
@@ -63,26 +65,75 @@ export async function recordUnclaimed(
 }
 
 /**
+ * Why a start waits for a process on the installed engine: this one's was replaced, and what
+ * failed (`failure`). Every reader shows this one text, in a later process too, so it names no
+ * "this server". `failure` comes last, since the stored text is cut from its end.
+ */
+function forInstalledEngine(failure: string, cause: unknown): Error {
+  return new Error(
+    `Left pending for a process on the installed engine: the process that tried it runs an older version, loaded before an update. Restart \`archon serve\` to have it tried again on the installed version, unless another process on that version takes it first. What failed: ${failure}`,
+    { cause }
+  );
+}
+
+/**
+ * Put a start back whose trigger file could not be followed, and throw why. On a replaced engine
+ * the reason names the installed one, since a file written for it may not read here. The start is
+ * still tried on every pass, so a file the operator repairs starts here.
+ */
+export async function putBackFault(
+  store: PutBackStore,
+  identity: BindingIdentity,
+  error: unknown
+): Promise<never> {
+  const fault = engineChangedSinceLoad() ? forInstalledEngine(storedFault(error), error) : error;
+  await putBackUnprepared(store, identity, fault);
+  throw fault;
+}
+
+/**
+ * The starts this process left for the installed engine, with the reason it stored on each.
+ * Kept in memory and not read from the stored reason: another replaced process may have left a
+ * start that this one, on different code, can prepare.
+ */
+const left = new Map<string, string>();
+
+const startKey = ({ receiptId, bindingId }: Pick<BindingIdentity, 'receiptId' | 'bindingId'>) =>
+  `${receiptId}\n${bindingId}`;
+
+/**
+ * Whether this process already failed to prepare `binding` on its replaced engine, so trying
+ * again would only fail and write the same reason. A start that no longer holds that reason was
+ * prepared or started again since, and is tried.
+ */
+export function leftByThisProcess(
+  binding: Pick<StartBindingInspection, 'error'> & Pick<BindingIdentity, 'receiptId' | 'bindingId'>
+): boolean {
+  const reason = left.get(startKey(binding));
+  return reason !== undefined && binding.error === reason && engineChangedSinceLoad();
+}
+
+/**
  * A preparation that failed in a process whose engine is no longer the installed one is put back
  * instead of being rejected: the failure may be this process's old code reading definitions
  * written for the new engine, so a process on the installed engine prepares it. Nothing was
- * admitted, so the start is neither lost nor run twice. `failure` is the stage it failed at. A
- * start this preparation no longer owns rethrows the original error.
+ * admitted, so the start is neither lost nor run twice. The reason names what failed, masked where
+ * it is stored and logged (`storedFault`). This process does not try it again
+ * (`leftByThisProcess`).
+ * A start this preparation no longer owns rethrows the original error.
  */
 export async function leaveForInstalledEngine(
   store: PutBackStore,
   identity: BindingIdentity,
-  failure: string,
   error: unknown
 ): Promise<never> {
-  const left = new Error(
-    `Left pending for a process on the installed engine: this process's engine changed since it started, and preparation ${failure}.`,
-    { cause: error }
-  );
-  if (!(await putBackUnprepared(store, identity, left))) throw error;
+  const reason = forInstalledEngine(preparationFailureText(error), error);
+  if (!(await putBackUnprepared(store, identity, reason))) throw error;
+  const stored = storedFault(reason);
+  left.set(startKey(identity), stored);
   log.warn(
-    { receiptId: identity.receiptId, bindingId: identity.bindingId, failure },
+    { receiptId: identity.receiptId, bindingId: identity.bindingId, reason: stored },
     'resource_start.left_for_installed_engine'
   );
-  throw left;
+  throw reason;
 }
