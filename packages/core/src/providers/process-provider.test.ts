@@ -121,8 +121,9 @@ test.each(['host', 'container'] as const)(
       const expected = kind === 'container' ? options.env : buildProviderSubprocessEnv(options);
       const actual = JSON.parse(result[0].text ?? '{}') as Record<string, unknown>;
       const missing = Object.entries(expected).filter(
-        // The shell that starts an owned tree sets `_` itself.
-        ([key, value]) => key !== '_' && value !== undefined && actual[key] !== value
+        // The shell that starts an owned tree sets `_` itself, and the one on macOS drops `OLDPWD`.
+        ([key, value]) =>
+          !['_', 'OLDPWD'].includes(key) && value !== undefined && actual[key] !== value
       );
       expect(missing.map(([key]) => key)).toEqual([]);
       expect(actual.PROCESS_CANARY).toBe('request-value');
