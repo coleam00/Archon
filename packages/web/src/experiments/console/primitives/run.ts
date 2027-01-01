@@ -154,10 +154,14 @@ export interface Run {
   currentItem?: DetailRun['current_item'];
   /**
    * The run's restart that waits or runs now, which an abandon leaves alone, as of this read of
-   * the run detail: on a list row its absence says nothing. While a failed run has one, the
-   * console offers and sends no resume of that run (`restartReplacing`).
+   * the run detail: on a list row its absence says nothing.
    */
   openRestart?: DetailRun['open_restart'];
+  /**
+   * What does a failed run's work again now, as of this read of the run detail; undefined on a run
+   * not read there. While it is set the console offers and sends no resume of the run.
+   */
+  repair?: DetailRun['repair'];
   /**
    * For a failed run the server refuses to resume, its own words for why and for the way on, and
    * whether that is a restart; undefined on a run not read from the run page.
@@ -364,6 +368,7 @@ export function toDetailRun(raw: DetailRun): Run {
     adoptedBy: raw.adopted_by,
     currentItem: raw.current_item,
     openRestart: raw.open_restart,
+    repair: raw.repair,
     refusedResume: raw.refused_resume,
     suppliedInputs: raw.supplied_inputs,
   };

@@ -30,7 +30,7 @@ import {
   sourcesResumedWithin,
   type ResumeLineage,
 } from '../../dag/resume-lineage';
-import { completionReason, unmetCompletionReason } from '../loop-completion';
+import { completionReason, exhaustedLoop } from '../loop-completion';
 import type { LoopCheck } from '../schemas';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
@@ -135,11 +135,14 @@ export async function simulateLoopGroup(
     );
     const groupCompletion = await evaluateLoopCompletion(
       node,
-      iterationResult,
+      {
+        iteration: current,
+        output: iterationResult,
+        previous: previousOutput,
+        loopBodyScopes: [...outerLoopBodyScopes, iterScope],
+      },
       bodyOutputs,
-      ctx,
-      previousOutput,
-      [...outerLoopBodyScopes, iterScope]
+      ctx
     );
     if (groupCompletion.kind !== 'incomplete') {
       publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
@@ -251,15 +254,15 @@ function endExhaustedGroup(
   bodyCursors: ReadonlyMap<string, SessionCursor>,
   lastCheck: LoopCheck | undefined
 ): void {
-  const unmet = unmetCompletionReason(node.loop_group, lastCheck);
-  if (node.loop_group.on_exhausted === 'complete') {
+  const { completes, reason } = exhaustedLoop(node, lastCheck);
+  if (completes) {
     publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
     outputs.set(node.id, lastOutput);
     ctx.trace.push({
       nodeId: node.id,
       nodeType: nodeTypeName(node),
       state: 'completed',
-      reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${unmet}; completed with the last output (on_exhausted: complete)`,
+      reason,
       output: lastOutput.output,
       ...(iteration ? { iteration } : {}),
       ...(lastCheck ? { lastCheck } : {}),
@@ -267,13 +270,5 @@ function endExhaustedGroup(
     });
     return;
   }
-  recordFailed(
-    node,
-    outputs,
-    ctx,
-    `Loop group exceeded max iterations (${String(node.loop_group.max_iterations)}) ${unmet}`,
-    undefined,
-    iteration,
-    { lastCheck }
-  );
+  recordFailed(node, outputs, ctx, reason, undefined, iteration, { lastCheck });
 }

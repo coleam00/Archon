@@ -61,6 +61,8 @@ const dryRunTraceBaseSchema = z.object({
   resolvedText: z.string().optional(),
   output: z.string().optional(),
   iteration: z.number().int().positive().optional(),
+  /** How often a step with a `retry:` ran; absent for a step nothing was executed for. */
+  attempts: z.number().int().positive().optional(),
   /** Present when a loop ran out of rounds and `--exec-code` ran its `until_bash`. */
   lastCheck: loopCheckSchema.optional(),
   /** Present for nodes that take an AI turn; absent for bash/script/wait/cancel. */

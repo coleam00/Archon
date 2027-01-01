@@ -122,7 +122,14 @@ export function isTypedOutputsDirective(value: unknown): value is TypedOutputsDi
  * every ref grammar); re-exported here so schema-side validators keep their import.
  */
 export { INPUT_NAME_SOURCE };
-export const INPUT_NAME_PATTERN = new RegExp(`^${INPUT_NAME_SOURCE}$`);
+/**
+ * Whether a name can be an input's. `__proto__` fits the grammar but is refused: assigning it
+ * to a plain object sets the prototype, so the input would vanish.
+ */
+export const INPUT_NAME_PATTERN = new RegExp(`^(?!__proto__$)${INPUT_NAME_SOURCE}$`);
+/** {@link INPUT_NAME_PATTERN} in words, for the message that refuses a name. */
+export const INPUT_NAME_RULE =
+  "a name must start with a letter or underscore, contain only letters, digits, underscores, and hyphens, and not be '__proto__'";
 
 /**
  * Env-var key an input name is delivered under to bash/script sub-run nodes (#2470):

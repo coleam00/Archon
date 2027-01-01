@@ -1,13 +1,22 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import { runAttemptsWithRetry, runNodeRetryLoop } from './retry';
-import { assertCheckoutUntouched } from './checkout-guard';
+import { runAttemptsWithRetry, runNodeRetryLoop, runRetryBoundary } from './retry';
+import { assertCheckoutUntouched, recordCheckoutViolation } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../node-record-serialization';
 import { createMockDeps, createMockPlatform, createMockStore, makeWorkflowRun } from './test-utils';
 
 const node = { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } } as const;
+const boundary = (store: ReturnType<typeof createMockStore>) =>
+  runRetryBoundary({
+    node,
+    platform: createMockPlatform(),
+    conversationId: 'conv',
+    workflowRun: makeWorkflowRun('retry'),
+    store,
+    stepName: node.id,
+  });
 const unpriced: NodeExecutionResult = {
   state: 'failed',
   output: '',
@@ -33,13 +42,9 @@ describe('retry usage completeness', () => {
       );
       const result = await runNodeRetryLoop(
         node,
-        createMockPlatform(),
-        'conv',
-        makeWorkflowRun('retry'),
-        store,
-        node.id,
         { maxRetries: 1, delayMs: 0, onError: 'all' },
-        run
+        run,
+        boundary(store)
       );
       expect(run).toHaveBeenCalledTimes(2);
       expect(result.costUsd).toBe(0.03);
@@ -57,13 +62,9 @@ describe('retry usage completeness', () => {
     );
     const result = await runNodeRetryLoop(
       node,
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      createMockStore(),
-      node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(createMockStore())
     );
     expect(result.costUsd).toBe(0.03);
   });
@@ -74,13 +75,9 @@ describe('retry usage completeness', () => {
     const run = mock(async () => ({ ...unpriced, costUsd: 0.01 }));
     const result = await runNodeRetryLoop(
       node,
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      store,
-      node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(store)
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
@@ -100,13 +97,9 @@ describe('retry usage completeness', () => {
     );
     const result = await runNodeRetryLoop(
       { id: 'exec', kind: 'exec', runtime: 'sh', script: 'work' },
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      createMockStore(),
-      'exec',
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(createMockStore())
     );
     expect(run).toHaveBeenCalledTimes(2);
     expect(result.costUsd).toBeUndefined();
@@ -128,9 +121,11 @@ describe('retry usage completeness', () => {
     const status = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
     try {
       const deps = createMockDeps();
+      const ctx = { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' };
+      const guarded = { ...node, mutates_checkout: false as const };
       const result = await assertCheckoutUntouched(
-        { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' },
-        { ...node, mutates_checkout: false },
+        ctx,
+        guarded,
         [],
         {
           paths: new Map([
@@ -146,7 +141,8 @@ describe('retry usage completeness', () => {
           head: undefined,
           absence: undefined,
         },
-        { ...serializeNodeOutput(execution), costPartial: true }
+        { ...serializeNodeOutput(execution), costPartial: true },
+        (violation, completed) => recordCheckoutViolation(ctx, guarded, violation, completed)
       );
       expect(result).toMatchObject({
         state: 'failed',
@@ -170,17 +166,9 @@ describe('runAttemptsWithRetry', () => {
       retryable: false as const,
     }));
     const retried = await runAttemptsWithRetry(
-      {
-        node,
-        platform: createMockPlatform(),
-        conversationId: 'conv',
-        workflowRun: makeWorkflowRun('retry'),
-        store,
-        stepName: node.id,
-      },
       { maxRetries: 2, delayMs: 0, onError: 'all' },
       { run, failure: result => result },
-      1
+      boundary(store)
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(retried.kind).toBe('done');

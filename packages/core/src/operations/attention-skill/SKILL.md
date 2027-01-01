@@ -81,7 +81,7 @@ Four reads answer different questions, the first three through `operate_read`:
 - `runGet`: one run by its full id, or the id of a start that still waits. It answers "why did it
   fail?" and "what does it wait for?": `error`, `firstFailedNode` and `reason`, `waits`, and
   `attentionItems`, whose `ref` is what you claim and answer. Read a run with it before you
-  resume it.
+  resume it: `refusedResume` says why a failed run cannot be resumed, and how to go on.
 - `attentionFeed`, which `attention_list` runs: what needs someone.
 
 ## Naming a project

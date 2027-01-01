@@ -16,7 +16,7 @@ describe('dry-run waits', () => {
     });
 
     expect(result.outcome).toBe('paused');
-    expect(createDryRunStubScaffold(workflow)).toEqual({});
+    expect(await createDryRunStubScaffold(workflow)).toEqual({});
     expect(result.trace).toEqual([
       {
         nodeId: 'delay',

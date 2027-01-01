@@ -42,6 +42,9 @@ import { ARTIFACT_POINTER_TYPE, artifactPointerSchema } from './schemas/artifact
 export { ARTIFACT_POINTER_TYPE, artifactPointerSchema };
 export type { ArtifactPointer } from './schemas/artifact-pointer';
 
+/** What a pointer is checked against: the run that produced the value. */
+export type ArtifactPointerRun = Pick<WorkflowRun, 'id' | 'output_root'>;
+
 /** One tagged object found inside a value, with the JSON path that located it. */
 interface TaggedCandidate {
   at: string;
@@ -79,7 +82,7 @@ function collectTagged(value: unknown, at: string, found: TaggedCandidate[]): vo
  */
 async function checkPointer(
   candidate: TaggedCandidate,
-  currentRun: WorkflowRun
+  currentRun: ArtifactPointerRun
 ): Promise<string | null> {
   const parsed = artifactPointerSchema.safeParse(candidate.value);
   if (!parsed.success) {
@@ -169,7 +172,7 @@ async function checkPointerFile(full: string, where: string): Promise<string | n
  */
 export async function validateArtifactPointers(
   value: unknown,
-  currentRun: WorkflowRun
+  currentRun: ArtifactPointerRun
 ): Promise<string | null> {
   const found: TaggedCandidate[] = [];
   collectTagged(value, '$', found);

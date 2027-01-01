@@ -372,6 +372,40 @@ describe('workflow run API wait metadata', () => {
     });
   });
 
+  test("the detail names what does a failed run's work again, also when the run can be resumed", async () => {
+    const resumable = { ...MOCK_FAILED_RUN, working_path: tmpdir() };
+    const runOf = async (run: typeof MOCK_FAILED_RUN) => {
+      mockGetWorkflowRun.mockImplementationOnce(async () => run);
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      return workflowRunDetailSchema.parse(await response.json()).run;
+    };
+    expect((await runOf(resumable)).repair).toBeNull();
+
+    const by = { by: 'run', runId: 'run-10' } as const;
+    const superseded = async () => new Map([[resumable.id, by]]);
+    const unknown = { ...resumable, metadata: { stop_reason: { reason: 'outcome_unknown' } } };
+    for (const run of [resumable, unknown]) {
+      mockRunsUnderRepair.mockImplementationOnce(superseded);
+      expect(await runOf(run)).toMatchObject({
+        resume_refusal: null,
+        refused_resume: null,
+        repair: by,
+      });
+    }
+
+    const of = resumable.id;
+    const restart = { startId: 's', receiptId: 'r', status: 'queued', runId: 's' } as const;
+    mockRunsUnderRepair.mockImplementationOnce(
+      async () => new Map([[of, { by: 'restart', of, restart }]])
+    );
+    expect((await runOf(resumable)).repair).toEqual({
+      by: 'restart',
+      of,
+      restart: { ...restart, withdrawCommand: 'archon start withdraw --start s' },
+    });
+  });
+
   test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {
     const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
     mockGetWorkflowRun.mockImplementationOnce(async () => run);

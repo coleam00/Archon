@@ -6,10 +6,10 @@
  * Some items open or close by the clock alone, with no write to move the sequence
  * (`attention-deadlines.ts`); the watcher also wakes at the earliest such deadline and reads it
  * again after every wake. It writes nothing, so each process wakes only its own subscribers,
- * and a deadline costs each waiter one read. It never reads the attention list. The kinds
- * that open with neither a write nor a deadline are probed by the host's observer, which
- * advances the sequence (`services/attention-observer.ts`); the process's watcher holds it
- * while it has a subscriber (`whileWatched`).
+ * and a deadline costs each waiter one read. It never reads the attention list. What opens or
+ * closes with neither a write nor a deadline is probed by the host's observer, which advances the
+ * sequence (`services/attention-observer.ts`); the process's watcher holds it while it has a
+ * subscriber (`whileWatched`). `attention-wakes.ts` says which of these wakes each kind has.
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionSignal } from '@archon/workflows/store';

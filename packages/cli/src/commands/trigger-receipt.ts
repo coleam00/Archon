@@ -13,14 +13,10 @@ import type {
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
-import {
-  failedRunAdvice,
-  restartCancelledText,
-  unknownOutcomeAdvice,
-} from '@archon/workflows/run-failed-text';
+import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
+import { failedRunWayOnLines, restartCancelledText } from '@archon/workflows/run-failed-text';
 import { runFailureReason } from '@archon/workflows/run-failure-reason';
 import { restartFrom } from '@archon/workflows/schemas/restart-from';
-import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
 import {
   refusedBindingRetryable,
   retryOrRouteLine,
@@ -211,7 +207,7 @@ async function answerOf(
       if (!isDeadRun(run)) return { note: runNote(run) };
       return {
         failure: [
-          `Run ${run.id} ${run.status === 'cancelled' ? 'was cancelled' : 'failed'}, so nothing does its work now.`,
+          `Run ${run.id} ${run.status === 'cancelled' ? 'was cancelled, so nothing does its work now' : 'failed'}.`,
           ...(await deadRunLines(store, run, deliveryId)),
         ],
       };
@@ -256,22 +252,22 @@ async function answerOf(
 
 const cause = (why: string | null): string => `The cause: ${why ?? 'no reason was recorded'}`;
 
-/** What starts dead run `run` again, and why it failed, as attention says both for a failed run. */
+/** How the work of dead run `run` goes on, and why it failed, as `workflow get` says both. */
 async function deadRunLines(
   store: WorkflowHost['deps']['store'],
   run: WorkflowRun,
   deliveryId: string | null
 ): Promise<string[]> {
   const about = [`show the run: archon workflow get ${run.id}`, ...repeatLines(deliveryId)];
-  const restart = restartFrom(run);
-  if (run.status === 'cancelled') return [restartCancelledText(run.id, restart), ...about];
+  if (run.status === 'cancelled') return [restartCancelledText(run.id, restartFrom(run)), ...about];
   const events =
     (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
-  const resume = await readFailedResume(store, run, events);
-  const advice = isOutcomeUnknownRun(run)
-    ? unknownOutcomeAdvice(run.id, resume)
-    : failedRunAdvice(run.id, resume, restart, []);
-  return [...advice, ...about, cause(runFailureReason(run, events)[0] ?? null)];
+  const wayOn = await readFailedRunWayOn(store, run, await readFailedResume(store, run, events));
+  return [
+    ...(wayOn === null ? [] : failedRunWayOnLines(run.id, wayOn)),
+    ...about,
+    cause(runFailureReason(run, events)[0] ?? null),
+  ];
 }
 
 /** Why firing a failed start's delivery again is no way on; nothing for a fire without an id. */

@@ -3,7 +3,8 @@
 **What breaks.** Scripts and workflows that read `archon workflow get <run-id> --json`. It
 printed the stored row of the run. It now prints the document that the new operation `runGet`
 returns over HTTP, MCP and chat. Without `--json` the command prints what it did, with the
-same exit codes, and for a queued start also the usage limit that holds it.
+same exit codes, for a queued start also the usage limit that holds it, and for a failed run
+also how to go on.
 
 **A `jq` filter for an old name gives `null` and does not fail.** A node that read a result
 this way goes on with an empty one.
@@ -22,6 +23,7 @@ Each run has the fields that `workflow runs --json` gives it, under the same nam
 | `metadata.error`, `terminal_record.error` | `error`: the whole recorded error, or null |
 | `outcome`, `completed_outcome` | `outcome`: `succeeded`, `failed` or the named outcome, or null |
 | `terminal_record.first_failed_node` | `firstFailedNode`, or null |
+| | `refusedResume`: `{ lines, restartable }` of a failed run that cannot be resumed: why, and how to go on, in the words of attention. `restartable` is true when that is a restart. Null for any other run |
 | `terminal_record.nodes` | `nodes`, for a run at any state: `nodeId`, `state`, and where recorded `error`, `failureKind`, `reason` and `cause` of a skip, and `fanOutOutcome` with the unfinished work of a fan-out |
 | `terminal_record.returns.value` | `result.value`, when `result.kind` is `result` |
 | `terminal_record.returns.reason`, `availability` | `result.reason`, when `result.kind` is `none` |
@@ -53,7 +55,7 @@ Each run has the fields that `workflow runs --json` gives it, under the same nam
 | `loop_rounds`, with `--verbose` | `loopRounds`: always a list. Each round has its `path`, `[{ groupId, iteration }]`, and its `nodes` |
 | `nodes`, with `--verbose` | The same details, added to `nodes`. `outputPreview` is gone: `output` has it all |
 | `throughput`, with `--throughput` | The same |
-| | `unread`: the fields that could not be read this time, such as `checkout.branch`. Each of them is null, whatever it would say. Normally `[]` |
+| | `unread`: the fields that could not be read this time, such as `checkout.branch` or `refusedResume`. Each of them is null, whatever it would say. Normally `[]` |
 | The rest of `metadata` | Gone: it is internal |
 | `user_id`, `conversation_id`, `parent_conversation_id`, `output_root`, `files_retired_at`, `active_phase_started_at` | Gone |
 

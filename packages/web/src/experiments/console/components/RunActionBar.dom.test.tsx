@@ -631,14 +631,46 @@ const admittedRestart = {
   runId: 'run-2',
 } as const;
 
+const restartOf = (
+  of: string,
+  restart: typeof pendingRestart | typeof queuedRestart | typeof admittedRestart
+): DetailRun['repair'] => ({ by: 'restart', of, restart });
+
 test.each([
-  ['no open restart', undefined, true, null, null],
-  ['a pending restart', pendingRestart, false, 'run-2', null],
-  ['a queued restart', queuedRestart, false, 'run-2', null],
-  ['an admitted restart', admittedRestart, false, 'run-2', '/console/r/run-2'],
+  ['nothing', null, null, null],
+  [
+    'a pending restart',
+    restartOf('failed-run', pendingRestart),
+    `Its restart (run-2) waits to start. To drop it: ${withdraw} run-2`,
+    null,
+  ],
+  [
+    'a queued restart',
+    restartOf('failed-run', queuedRestart),
+    `Its restart (run-2) waits to start. To drop it: ${withdraw} run-2`,
+    null,
+  ],
+  [
+    'an admitted restart',
+    restartOf('failed-run', admittedRestart),
+    'Its restart, run-2, is under way.',
+    '/console/r/run-2',
+  ],
+  [
+    'a later restart that waits',
+    restartOf('run-1', queuedRestart),
+    `A later restart (run-2) waits to start. To drop it: ${withdraw} run-2`,
+    null,
+  ],
+  [
+    'a run that supersedes it',
+    { by: 'run', runId: 'run-3' },
+    "Run run-3 is doing this run's work again.",
+    '/console/r/run-3',
+  ],
 ] as const)(
-  'a failed run with %s offers Resume only without one, and names the one it has',
-  async (_, open_restart, resume, name, href) => {
+  'a failed run whose work is done again by %s offers Resume only without one, and names it',
+  async (_, repair, note, href) => {
     const mounted = await mount(
       <MemoryRouter>
         <RunActionBar
@@ -649,7 +681,7 @@ test.each([
               codebase_id: null,
               status: 'failed',
               started_at: '2026-12-07T10:00:00.000Z',
-              open_restart,
+              repair,
             })
           )}
         />
@@ -657,16 +689,9 @@ test.each([
     );
     unmount = mounted.unmount;
     const { container } = mounted;
-    expect(hasResume(container)).toBe(resume);
+    expect(hasResume(container)).toBe(repair === null);
     expect(hasAbandon(container)).toBe(true);
-    if (name === null) expect(container.textContent).not.toContain('restart');
-    else expect(container.textContent).toContain(name);
-    const command =
-      open_restart !== undefined && 'withdrawCommand' in open_restart
-        ? open_restart.withdrawCommand
-        : undefined;
-    if (command === undefined) expect(container.textContent).not.toContain(withdraw);
-    else expect(container.textContent).toContain(command);
+    expect(container.querySelector('p')?.textContent ?? null).toBe(note);
     expect(container.querySelector('a')?.getAttribute('href') ?? null).toBe(href);
   }
 );

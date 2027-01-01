@@ -108,32 +108,37 @@ export type ExhaustionVerdict =
 
 /**
  * The end of a loop that reached its iteration limit unmet: it completes under
- * `on_exhausted: complete`, and otherwise fails after telling the operator.
+ * `on_exhausted: complete`, and otherwise fails.
  */
+export function exhaustionVerdict(
+  node: LoopNode | LoopGroupNode,
+  { startIteration, iterationLimit }: { startIteration: number; iterationLimit: number }
+): ExhaustionVerdict {
+  const control = loopControl(node);
+  // A resume past the cap runs nothing.
+  const iterations = Math.max(iterationLimit, startIteration - 1);
+  if (control.on_exhausted === 'complete')
+    return { kind: 'complete', iterations, exhaustedAt: iterationLimit };
+  const message = `${LOOP_KIND_WORDS[node.kind].label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
+  return { kind: 'fail', iterations, maxIterations: iterationLimit, message };
+}
+
+/** A run's {@link exhaustionVerdict}: logged, and a failure is told to the operator. */
 export async function exhaustLoop(
   ctx: Pick<RunLayersContext, 'platform' | 'conversationId' | 'workflowRun'>,
   node: LoopNode | LoopGroupNode,
   limits: { startIteration: number; iterationLimit: number }
 ): Promise<ExhaustionVerdict> {
-  const { startIteration, iterationLimit } = limits;
-  const { label, log } = LOOP_KIND_WORDS[node.kind];
-  const control = loopControl(node);
-  // A resume past the cap runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (control.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      `${log}.max_iterations_reached_completed`
-    );
-    return { kind: 'complete', iterations, exhaustedAt: iterationLimit };
+  const verdict = exhaustionVerdict(node, limits);
+  const { log } = LOOP_KIND_WORDS[node.kind];
+  const fields = { nodeId: node.id, maxIterations: limits.iterationLimit };
+  if (verdict.kind === 'complete') {
+    getLog().info(fields, `${log}.max_iterations_reached_completed`);
+    return verdict;
   }
-  const message = `${label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit },
-    `${log}.max_iterations_reached`
-  );
-  await safeSendMessage(ctx.platform, ctx.conversationId, message, msgContext(ctx, node));
-  return { kind: 'fail', iterations, maxIterations: iterationLimit, message };
+  getLog().warn(fields, `${log}.max_iterations_reached`);
+  await safeSendMessage(ctx.platform, ctx.conversationId, verdict.message, msgContext(ctx, node));
+  return verdict;
 }
 
 /**

@@ -11,13 +11,21 @@ import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { readContinuingRuns, readNeedsOf } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
-import { readRefusedResume, type RefusedResume } from '@archon/workflows/refused-resume';
+import {
+  readFailedRunWayOn,
+  refusedResume,
+  type RefusedResume,
+} from '@archon/workflows/failed-run-way-on';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { FailedResumeRefusal, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
-import { readOpenRestarts } from '@archon/workflows/schemas/start-acceptance';
+import {
+  readOpenRestarts,
+  reportRunRepair,
+  type ReportedRunRepair,
+} from '@archon/workflows/schemas/start-acceptance';
 import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
@@ -185,19 +193,26 @@ export function registerDashboardRunsRoute(
 
 /**
  * What one failed run's read says over the run row: `resume_refusal` as attention decides it, from
- * its events and sub-runs too, and what a refused one says of itself. A list serves what the row
- * says, without these reads per run.
+ * its events and sub-runs too, what does its work again now, and what a refused one says of
+ * itself. A list serves what the row says, without these reads per run.
  */
 async function failedRunFields(
   store: RouteStores['store'],
   run: WorkflowRun,
   events: readonly WorkflowEventRow[]
-): Promise<{ resume_refusal?: FailedResumeRefusal | null; refused_resume: RefusedResume | null }> {
-  if (run.status !== 'failed') return { refused_resume: null };
+): Promise<{
+  resume_refusal?: FailedResumeRefusal | null;
+  repair: ReportedRunRepair | null;
+  refused_resume: RefusedResume | null;
+}> {
+  if (run.status !== 'failed') return { repair: null, refused_resume: null };
   const resume = await readFailedResume(store, run, events);
+  const wayOn = await readFailedRunWayOn(store, run, resume);
+  const repair = wayOn?.repair ?? null;
   return {
     resume_refusal: resume.resumeRefusal,
-    refused_resume: await readRefusedResume(store, run, resume),
+    repair: repair === null ? null : reportRunRepair(repair),
+    refused_resume: refusedResume(run.id, wayOn, { page: true }),
   };
 }
 

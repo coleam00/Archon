@@ -4,7 +4,8 @@ import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { validateNodeOutput } from '../../../structured-output';
-import type { ExecNode, SkipCause, WorkflowRun } from '../../../schemas';
+import type { ArtifactPointerRun } from '../../../artifact-pointer';
+import type { ExecNode, SkipCause } from '../../../schemas';
 import {
   declaredOutputPathsFromSchema,
   type DeclaredOutputPaths,
@@ -148,12 +149,12 @@ export function certifyExecOutput(
  * @throws ExecOutputContractError when the stdout value names an artifact it cannot address.
  */
 export async function assertExecArtifactPointers(
-  workflowRun: WorkflowRun,
+  run: ArtifactPointerRun,
   node: ExecNode,
   value: JsonValue | undefined
 ): Promise<void> {
   if (value === undefined) return;
-  const badPointer = await rejectedArtifactPointer(workflowRun, value);
+  const badPointer = await rejectedArtifactPointer(run, value);
   if (badPointer === null) return;
   const label = execNodeLabel(node);
   throw new ExecOutputContractError(`${label}: ${badPointer}.`);
@@ -161,9 +162,9 @@ export async function assertExecArtifactPointers(
 
 export async function recordExecTimeoutSkip(
   ctx: RunLayersContext,
-  execution: NodeExecutionRecord
+  execution: NodeExecutionRecord,
+  cause: Extract<SkipCause, { kind: 'timeout' }>
 ): Promise<NodeExecutionResult> {
-  const cause: SkipCause = { kind: 'timeout' };
   getLog().info({ nodeId: execution.node.id }, 'dag_node_skipped_timeout');
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },

@@ -13,6 +13,7 @@ import {
   execNodeSchema,
 } from './schemas';
 import { NODE_MODE_KEYS, type NodeMode } from './schemas/dag-node';
+import { INPUT_NAME_RULE } from './schemas/node-bindings';
 import type { DagNode, ExecNode } from './schemas';
 import { validationError } from './schema-test-utils';
 
@@ -301,10 +302,10 @@ describe('dagNodeSchema — ExecNode', () => {
       const nameIssue = (issues: readonly { message: string }[]) =>
         issues.find(i => /invalid (script|command) input name/.test(i.message))?.message;
       expect(nameIssue(script.error.issues)).toBe(
-        "invalid script input name '1bad'; use letters, numbers, underscores, or hyphens and start with a letter or underscore"
+        `invalid script input name '1bad': ${INPUT_NAME_RULE}`
       );
       expect(nameIssue(command.error.issues)).toBe(
-        "invalid command input name '1bad'; use letters, numbers, underscores, or hyphens and start with a letter or underscore"
+        `invalid command input name '1bad': ${INPUT_NAME_RULE}`
       );
     }
   });

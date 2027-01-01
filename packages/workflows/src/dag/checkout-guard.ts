@@ -455,34 +455,44 @@ function violationError(
   return `The checkout changed while node \`${nodeId}\` ran: ${what}. The node declared \`mutates_checkout: false\`. Archon cannot see whether ${authors} changed it.`;
 }
 
+/** A guarded node that completed while the checkout changed, before anything was done about it. */
+export interface CheckoutViolation {
+  /** The sentence the node fails with. */
+  error: string;
+  changed: readonly string[];
+  headMove: string | undefined;
+  /** The other guarded nodes that ran in this layer. */
+  siblings: readonly string[];
+  before: GuardBaseline;
+  after: GuardObservation;
+}
+
+/** The result member a completed node has; the schema shares it with a running one. */
+type CompletedResult = Extract<NodeExecutionResult, { state: 'completed' | 'running' }>;
+
+/** What the surroundings do about a violation; the returned result is the node's. */
+export type OnCheckoutViolation = (
+  violation: CheckoutViolation,
+  result: CompletedResult
+) => Promise<NodeExecutionResult>;
+
 /**
  * Enforce a node's `mutates_checkout: false` declaration (#2771): when the node ran
  * successfully but its pre-run observation changed (a dirty path, or HEAD naming another
- * commit or branch, even with a clean tree), rewrite its result to a failure that names
- * the node and says what moved, and persist the standard `node_failed` event so
- * the violation surfaces like any other node failure. Applied OUTSIDE the retry loop so
- * the failure is non-retryable by construction: a retry could repeat a change the node
- * did make. A node that already failed keeps its own attributable
+ * commit or branch, even with a clean tree), `violated` gives its result instead. Applied
+ * OUTSIDE the retry loop so the failure is non-retryable by construction: a retry could
+ * repeat a change the node did make. A node that already failed keeps its own attributable
  * outcome. A half of the observation (paths or HEAD) that either side could not read is
  * not compared; when neither half was read before the node, there is no baseline.
- *
- * One exception (#6750): when the run may clean up (`guardedScratchCleanup`: it holds
- * its registered worktree alone) and no other guarded node ran in this layer, a change
- * made only of new scratch (`scratchOnly`), with HEAD unmoved, is moved out of the
- * checkout with a `workflow_cleanup_warning` and a transcript notice, and the node stays
- * completed.
  */
 export async function assertCheckoutUntouched(
-  ctx: Pick<
-    RunLayersContext,
-    'cwd' | 'deps' | 'logDir' | 'artifactsDir' | 'guardedLayerSnapshots' | 'guardedScratchCleanup'
-  >,
+  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots'>,
   node: DagNode,
   excludeDirs: readonly string[],
   before: GuardBaseline | undefined,
-  result: NodeExecutionResult
+  result: NodeExecutionResult,
+  violated: OnCheckoutViolation
 ): Promise<NodeExecutionResult> {
-  const { deps, logDir, guardedLayerSnapshots } = ctx;
   if (node.mutates_checkout !== false || before === undefined || result.state !== 'completed') {
     return result;
   }
@@ -491,7 +501,28 @@ export async function assertCheckoutUntouched(
   const headMove = headMoveBetween(before.head, after.head);
   const changed = changedPaths(before.paths, after.paths).sort();
   if (headMove === undefined && changed.length === 0) return result;
-  const siblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
+  const siblings = [...(ctx.guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
+  const error = violationError(node.id, siblings, headMove, changed);
+  return violated({ error, changed, headMove, siblings, before, after }, result);
+}
+
+/**
+ * A run's side of a violation: rewrite the completed result to a failure that names the
+ * node and says what moved, and persist the standard `node_failed` event so the violation
+ * surfaces like any other node failure.
+ *
+ * One exception (#6750): when the run may clean up (`guardedScratchCleanup`: it holds
+ * its registered worktree alone) and no other guarded node ran in this layer, a change
+ * made only of new scratch (`scratchOnly`), with HEAD unmoved, is moved out of the
+ * checkout with a `workflow_cleanup_warning` and a transcript notice, and the node stays
+ * completed.
+ */
+export async function recordCheckoutViolation(
+  ctx: Pick<RunLayersContext, 'cwd' | 'deps' | 'logDir' | 'artifactsDir'>,
+  node: DagNode,
+  { error, changed, headMove, siblings, before, after }: CheckoutViolation,
+  result: CompletedResult
+): Promise<NodeExecutionResult> {
   // A moved HEAD is never scratch: a commit or a switch cannot be moved out of the checkout.
   const scratch =
     siblings.length === 0 && headMove === undefined
@@ -504,7 +535,6 @@ export async function assertCheckoutUntouched(
   ) {
     return result;
   }
-  const error = violationError(node.id, siblings, headMove, changed);
   getLog().error(
     { nodeId: node.id, changed: changed.slice(0, MAX_LISTED_PATHS).join(', '), head: headMove },
     'dag_mutates_checkout_violation'
@@ -514,7 +544,7 @@ export async function assertCheckoutUntouched(
   }
   // This amends an already-recorded attempt. Keep its facts without charging its spend twice.
   const amended = await recordNodeState(
-    { store: deps.store, logDir },
+    { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(
       { ...result.execution, accounting: 'amendment' },
       { status: 'failed', error, failureKind: 'output_contract' },

@@ -28,7 +28,7 @@
  * included workflow has no message of its own: its includer fills the input through `with:`.
  */
 import type { WorkflowDefinition, WorkflowInputSpec } from './schemas/workflow';
-import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE } from './schemas/node-bindings';
 import type { InputDeclaration, JsonValue } from './output-ref';
 import { packSettingsKey } from './pack-key';
 
@@ -308,8 +308,5 @@ export function defaultRunInputs(declared: DeclaredInputs): Record<string, JsonV
 export function assertInputNames(names: Iterable<string>): void {
   for (const name of names)
     if (!INPUT_NAME_PATTERN.test(name))
-      throw new WorkflowInputContractError(
-        `Invalid input name '${name}': a name must start with a letter or ` +
-          'underscore and contain only letters, digits, underscores, and hyphens.'
-      );
+      throw new WorkflowInputContractError(`Invalid input name '${name}': ${INPUT_NAME_RULE}.`);
 }
