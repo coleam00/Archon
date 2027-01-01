@@ -7,30 +7,15 @@
 import { runDocument, runDocumentSchema } from '@archon/workflows/run-document';
 import { z } from 'zod';
 import type { RunReader } from '../workflows/run-read';
-import { endedStartText, missingStartField } from '../workflows/start-state';
 import { waitingStartDocument, waitingStartSchema } from '../workflows/waiting-start-read';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { unknownRunMessage } from './run-target';
+import { unknownRunRefusal, unknownRunRefusals, unknownRunRefusalSchema } from './run-target';
 
 const runGetRefusals = refusalSet({
   name: 'RunGetRefusal',
-  schema: z.discriminatedUnion('code', [
-    z.object({
-      code: z.literal('unknown_run'),
-      message: z.string(),
-      /** How the start with this id ended, when one had it. */
-      start: z.object({ status: z.string(), receiptId: z.string().nullable() }).optional(),
-    }),
-    inputInvalidRefusalSchema,
-  ]),
-  byCode: {
-    unknown_run: {
-      kind: 'unknown',
-      meaning:
-        'No run has this id. When a start had it, start and the message say how that start ended.',
-    },
-  },
+  schema: z.discriminatedUnion('code', [unknownRunRefusalSchema, inputInvalidRefusalSchema]),
+  byCode: unknownRunRefusals,
 });
 
 /** Anyone may read a run. */
@@ -59,14 +44,7 @@ const runGet = operationOver<{ runReads: RunReader }>()(operatorDeclarations.run
       case 'start':
         return { ok: true, result: waitingStartDocument(named.start, named.project) };
       case 'missing':
-        return runGetRefusals.refuse({
-          code: 'unknown_run',
-          message:
-            named.start === undefined
-              ? unknownRunMessage(id)
-              : `No run has id '${id}'. ${endedStartText(named.start.state)}`,
-          ...missingStartField(named),
-        });
+        return runGetRefusals.refuse(unknownRunRefusal(id, named));
     }
   },
 });

@@ -376,8 +376,10 @@ describe('help shows only flags the command accepts', () => {
   it('a command accepts --json exactly when its usage shows [--json]', () => {
     for (const entry of helpEntries) {
       if (entry.kind === 'group') continue;
+      // The flags outside brackets are the ones that select the mode the entry describes.
+      const selecting = flagsIn(entry.spec.replace(/\[[^\]]*\]/g, ''));
       for (const positionals of invocationsOf(entry.spec, []))
-        expect(refusal(positionals, ['json']) === undefined, positionals.join(' ')).toBe(
+        expect(refusal(positionals, ['json', ...selecting]) === undefined, entry.spec).toBe(
           flagsIn(entry.spec).includes('json')
         );
     }
@@ -893,7 +895,7 @@ describe('what the help of an operator command says from the operator table', ()
       [[], {}],
       [['workflow'], {}],
       [['isolation'], {}],
-      [['workflow', 'artifacts'], {}],
+      [['workflow', 'status'], {}],
       [['workflow', 'attention'], { watch: true }],
     ] as const) {
       expect(helpOperations(argv, values)).toEqual([]);

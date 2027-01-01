@@ -14,7 +14,7 @@ import { workflowEventEmitCommand } from './workflow';
 import { getRun } from '../test-support/get-run';
 import { workflowLogsCommand, workflowWaitCommand } from './workflow-query';
 import { resolveRunIdArg } from './workflow-shared';
-import { workflowArtifactsCommand } from './workflow-artifacts';
+import { fullRunId, readRunTarget } from './run-target';
 import { resolveAttentionRunId, workflowAttentionCommand } from './workflow-attention';
 import { commandHostOf } from '../utils/command-host';
 import type { CommandRefused } from '../utils/print-refusal';
@@ -121,10 +121,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       // The id names a run of another project, which each read refuses like an unknown id.
       host.deps.store.getWorkflowRun = async () => ({ ...run, codebase_id: 'cb-2' });
       const refused = [
-        ...[false, true].flatMap(json => [
-          () => workflowWaitCommand(host, FULL_ID, json, '/repo'),
-          () => workflowArtifactsCommand(host, [FULL_ID], { json, cwd: '/repo' }),
-        ]),
+        ...[false, true].map(json => () => workflowWaitCommand(host, FULL_ID, json, '/repo')),
         ...[false, true].flatMap(follow => [
           () => workflowLogsCommand(host, FULL_ID, follow, '/repo', 'jsonl'),
           () => workflowLogsCommand(host, FULL_ID, follow, '/repo', 'text'),
@@ -176,37 +173,24 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       scopeSpy.mockRestore();
     });
 
-    /** Everything `workflow artifacts` gave: its exit code, or what it threw, and its output. */
-    async function read(host: ReturnType<typeof createTestWorkflowHost>, json: boolean) {
-      consoleSpy.mockClear();
-      stdoutSpy.mockClear();
-      const end = await workflowArtifactsCommand(host, [id], { json, cwd: '/repo' }).catch(String);
-      const [document] = stdoutSpy.mock.calls;
-      return { end, text: consoleSpy.mock.calls, json: document?.[0] };
-    }
-
-    it.each([false, true])(
-      'gives its own project what it gives without a scope (json=%s)',
-      async json => {
-        const { host } = queueStart(createTestWorkflowHost());
-        scopeSpy.mockReturnValue(undefined);
-        const unscoped = await read(host, json);
-        expect(unscoped.end).toContain('is queued and has not started');
-        scopeSpy.mockReturnValue('project');
-        expect(await read(host, json)).toEqual(unscoped);
-      }
-    );
+    it('is the same start as without a scope', async () => {
+      const { host } = queueStart(createTestWorkflowHost());
+      scopeSpy.mockReturnValue(undefined);
+      const unscoped = await readRunTarget(host, id, '/repo');
+      expect(unscoped.kind).toBe('queued');
+      scopeSpy.mockReturnValue('project');
+      expect(await readRunTarget(host, id, '/repo')).toEqual(unscoped);
+    });
 
     it.each(['queued', 'withdrawn'] as const)(
       'refuses the %s start of another project as an unknown id',
       async status => {
         const { host, listResourceSlots } = queueStart(createTestWorkflowHost(), { status });
         scopeSpy.mockReturnValue('other-project');
-        for (const json of [false, true]) {
-          const unknown = await read(createTestWorkflowHost(), json);
-          expect(JSON.stringify(unknown)).toContain(`No workflow run '${id}' in this project.`);
-          expect(await read(host, json)).toEqual(unknown);
-        }
+        for (const read of [createTestWorkflowHost(), host])
+          await expect(readRunTarget(read, id, '/repo')).rejects.toThrow(
+            `No workflow run '${id}' in this project.`
+          );
         expect(listResourceSlots).not.toHaveBeenCalled();
       }
     );
@@ -297,9 +281,9 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     ],
     [
       'artifacts',
-      () => workflowArtifactsCommand(host(), ['0b1ee8da'], { json: true, cwd: '/repo' }),
-      { runId: '0b1ee8da' },
-      '',
+      () => fullRunId(host(), 'workflow artifacts', '0b1ee8da', '/repo'),
+      undefined,
+      'Error: Failed to get workflow run: ',
     ],
     [
       'attention',

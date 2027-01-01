@@ -92,10 +92,10 @@ describe('the OAuth consent page', () => {
     clientName = 'Hosted Client';
     await visit();
     const text = container.textContent ?? '';
-    expect(text).toContain('See runs, attention and state on this install as you.');
-    expect(text).toContain(
-      'See runs, attention and state on this install, and act on it as you: answer, approve, start and cancel.'
-    );
+    // Each line says what its scope covers; reading covers every run's files and log on both.
+    const lines = [...container.querySelectorAll('li')].map(item => item.textContent ?? '');
+    for (const line of lines.slice(0, 2)) expect(line).toContain('full log of every run');
+    expect(lines[1]).toContain('answer, approve, start and cancel');
     expect(text).toContain('Stay signed in until you revoke it.');
   });
 

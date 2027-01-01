@@ -5053,6 +5053,187 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/artifacts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List the files a run wrote as its artifacts, or read one of them */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunArtifactsInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunArtifactsResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_run`: No run has this id. When a start had it, start and the message say how that start ended.
+         *     - `unknown_artifact`: The path is no file of the run: nothing is there, or a directory, or it leaves the run's files.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_started`: The id is of a start that still waits, so it has no files yet.
+         *     - `location_unknown`: Where the run's files are is not known: it recorded no place, and its project gives none.
+         *     - `files_absent`: The files are not there. The message says whether retention removed them. It never means that the run wrote nothing.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/log': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Read a run's log, its transcript as one JSON document per line: what its agents said and what its commands printed */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunLogInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunLogResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /** @description - `unknown_run`: No run has this id. When a start had it, start and the message say how that start ended. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /**
+         * @description - `not_started`: The id is of a start that still waits, so it has no files yet.
+         *     - `location_unknown`: Where the run's files are is not known: it recorded no place, and its project gives none.
+         *     - `files_absent`: The files are not there. The message says whether retention removed them. It never means that the run wrote nothing.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/list': {
     parameters: {
       query?: never;
@@ -10401,74 +10582,6 @@ export interface paths {
         };
         /** @description The catalog on archon.diy could not be read */
         503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/runs/{runId}/artifacts': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * List a run's artifact files
-     * @description Walks the run's artifact directory and returns relative file paths with size + mtime. Drives the console Artifacts tab. Leaves out the engine's own `.archon` child at the root, the same rule `archon workflow get` applies; a workflow's own dotfiles are listed. Resolves for every project kind — `owner/repo`, `_local/<basename>`, and `_folder/<slug>` — preferring the run's persisted `output_root` and re-deriving from the codebase when it is absent or no longer inside ARCHON_HOME. A link is listed when it names a file inside the directory; one that points out, at a directory or at nothing is left out. What could not be read is named in `unreadable` and the rest is still listed, so a run wrote nothing only when both lists are empty. Returns 404 when the output location cannot be resolved at all.
-     */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ListArtifactsResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
           headers: {
             [name: string]: unknown;
           };
@@ -20985,6 +21098,115 @@ export interface components {
       /** @description Add the effective output tokens per second of each agent attempt */
       throughput?: boolean;
     };
+    RunArtifactsResult:
+      | {
+          /** @enum {string} */
+          kind: 'listing';
+          runId: string;
+          /** @description The folder the paths are in, on the machine that holds the files */
+          artifactsDir: string;
+          files: {
+            path: string;
+            size: number;
+            modifiedAt: string;
+          }[];
+          /** @description How many more files there are: in chat and over MCP a list names at most 200 */
+          omitted: number;
+          /** @description Paths that could not be read, so what they hold is missing from files; an empty string is the folder itself */
+          unreadable: string[];
+        }
+      | {
+          runId: string;
+          /** @description The size of the whole file in bytes */
+          size: number;
+          modifiedAt: string;
+          /** @description The byte the content starts at: past the offset asked for when that was inside a character */
+          offset: number;
+          /** @description The offset that reads on; null at the end of the file, and for a binary file without content */
+          next: number | null;
+          /**
+           * @description How content holds the bytes. A part that is not UTF-8 text is base64, and in chat and over MCP binary: its content is left out
+           * @enum {string}
+           */
+          encoding: 'utf-8' | 'base64' | 'binary';
+          content: string | null;
+          /** @enum {string} */
+          kind: 'file';
+          path: string;
+        };
+    RunRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRefusal'];
+    };
+    RunRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+          start?: {
+            status: string;
+            receiptId: string | null;
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_started';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'location_unknown';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'files_absent';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_artifact';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunArtifactsInput: {
+      /** @description The full id of the run; never a prefix */
+      run: string;
+      /** @description The file to read, relative to the run's artifacts, as the list names it. Left out, the files are listed */
+      path?: string;
+      /** @description The byte to start at, such as the next of the part before (default: 0) */
+      offset?: number;
+      /** @description The most bytes to read (default: the rest of the file; in chat and over MCP never more than 32768) */
+      limit?: number;
+    };
+    RunLogResult: {
+      runId: string;
+      /** @description The size of the whole file in bytes */
+      size: number;
+      modifiedAt: string;
+      /** @description The byte the content starts at: past the offset asked for when that was inside a character */
+      offset: number;
+      /** @description The offset that reads on; null at the end of the file, and for a binary file without content */
+      next: number | null;
+      /**
+       * @description How content holds the bytes. A part that is not UTF-8 text is base64, and in chat and over MCP binary: its content is left out
+       * @enum {string}
+       */
+      encoding: 'utf-8' | 'base64' | 'binary';
+      content: string | null;
+    };
+    RunLogInput: {
+      /** @description The full id of the run; never a prefix */
+      run: string;
+      /** @description The byte to start at, such as the next of the part before (default: 0) */
+      offset?: number;
+      /** @description The most bytes to read (default: the rest of the file; in chat and over MCP never more than 32768) */
+      limit?: number;
+    };
     RunListResult: {
       project: {
         id: string;
@@ -30974,16 +31196,6 @@ export interface components {
         compatible: boolean;
         installCommand: string;
       }[];
-    };
-    ListArtifactsResponse: {
-      files: components['schemas']['ArtifactFile'][];
-      /** @description Paths relative to the artifacts directory that could not be read, so whatever they hold is missing from `files`. An empty string is the artifacts directory itself. */
-      unreadable: string[];
-    };
-    ArtifactFile: {
-      path: string;
-      size: number;
-      modifiedAt: string;
     };
     ConfigResponse: {
       config: components['schemas']['SafeConfig'];

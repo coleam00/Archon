@@ -158,19 +158,12 @@ export const commandRefusals = {
     unknown_workflow: workflowValidateRefusals.byCode.unknown_workflow,
     no_workflows: { meaning: 'The --workflow-source holds no workflows.' },
   },
-  'workflow artifacts': {
-    unknown_run: endedStart,
-    run_ambiguous,
-    not_started: { meaning: 'The id is of a start that still waits, so it has no files yet.' },
-    unknown_artifact: {
-      meaning:
-        "The path is no file of the run: nothing is there, or a directory, or it leaves the run's files.",
-    },
-  },
+  'workflow artifacts': { unknown_run: endedStart, run_ambiguous },
   'workflow attention': { ...projectTargetRefusals, unknown_run, run_ambiguous },
   'workflow dry-run': { unknown_workflow },
   'workflow get': { unknown_run: endedStart, run_ambiguous },
   'workflow list': { unknown_workflow },
+  'workflow logs': { unknown_run: endedStart, run_ambiguous },
   'workflow notice': {
     invalid: { meaning: 'The text or a label is over its bound or not one line.' },
     run_not_running: { meaning: 'The run no longer runs, so it can say nothing.' },

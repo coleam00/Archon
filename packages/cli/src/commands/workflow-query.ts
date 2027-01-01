@@ -24,7 +24,8 @@ import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-r
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
-import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
+import { getLog, RunIdRefusedError } from './workflow-shared';
+import { locateRunFiles } from '@archon/core/workflows/run-files-read';
 import { missingStartField } from '@archon/core/workflows/start-state';
 import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
 import { waitingStartLines } from './queued-start-text';
@@ -242,7 +243,7 @@ export async function followRunTranscript(
 }
 
 /**
- * The run whose transcript `workflow logs` prints. A start that waits has none yet: a follower
+ * The run whose transcript `workflowLogsCommand` prints. A start that waits has none yet: a follower
  * waits until it is admitted, any other reader is told so. Undefined, with the reason on
  * stderr, when there is no run to read.
  */
@@ -268,7 +269,10 @@ async function readTranscriptRun(
   return undefined;
 }
 
-/** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
+/**
+ * `workflow logs --follow` and `--format`: follow one run's append-only JSONL transcript, or print
+ * it as text, without mutating the run. Plain `workflow logs` is the `runLog` operation.
+ */
 export async function workflowLogsCommand(
   host: CliReaders,
   runId: string,
@@ -282,12 +286,13 @@ export async function workflowLogsCommand(
     if (!run) return 1;
     resolvedId = run.id;
 
-    const transcriptPath = await resolveRunTranscriptPath(host, run);
-    if (!transcriptPath) {
+    const located = await locateRunFiles(host.records.codebases, run);
+    if (located === null) {
       await writeStderr(`Transcript path is unavailable for workflow run ${run.id}.\n`);
       return 1;
     }
 
+    const { logPath: transcriptPath } = located;
     const state: TranscriptReadState = {
       offset: 0,
       decoder: new TextDecoder(),

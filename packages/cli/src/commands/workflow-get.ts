@@ -4,7 +4,7 @@
  */
 import type { runGetOperationEntries } from '@archon/core/operations/run-get-operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { isFullRunId } from '@archon/core/workflows/run-id';
+import { locateRunFiles } from '@archon/core/workflows/run-files-read';
 import {
   RunHistoryError,
   type NamedRunRead,
@@ -13,19 +13,12 @@ import {
 import { readNamedRun } from '@archon/core/workflows/start-state';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { CliReaders } from '../utils/command-host';
-import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
-import { runsProject } from './cwd-project-scope';
 import type { OperationHost } from './operator-operations';
 import { waitingStartLines } from './queued-start-text';
-import { missingRunLines } from './run-target';
+import { fullRunId, missingRunLines } from './run-target';
 import { readLeftArtifacts, runDetailLines } from './workflow-inspect';
-import {
-  getLog,
-  resolveRunIdArg,
-  resolveRunTranscriptPath,
-  RunIdRefusedError,
-} from './workflow-shared';
+import { getLog } from './workflow-shared';
 
 type RunGet = (typeof runGetOperationEntries)['runGet'];
 
@@ -49,20 +42,6 @@ export function keptRunReader(reader: RunReader): KeptRunReader {
   };
 }
 
-/** The full id of `runId`, which may be the short one `workflow runs` prints for a run in `cwd`'s project. */
-async function fullRunId(host: CliReaders, runId: string, cwd: string): Promise<string> {
-  if (isFullRunId(runId)) return runId;
-  const project = (await runsProject(host, cwd)) ?? undefined;
-  try {
-    return await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project', project);
-  } catch (error) {
-    if (!(error instanceof RunIdRefusedError)) throw error;
-    throw refused('workflow get', error.refusal, {
-      text: `Error: Failed to get workflow run: ${error.message}`,
-    });
-  }
-}
-
 /** A fact only the text shows; it is left out when it does not read. */
 async function textFact<T>(
   run: WorkflowRun,
@@ -83,20 +62,20 @@ export const runGetHost = (
   cwd: string,
   reads: KeptRunReader
 ): OperationHost<RunGet, 'runGet'> => ({
-  input: async input => ({ ...input, run: await fullRunId(host, input.run, cwd) }),
+  input: async input => ({ ...input, run: await fullRunId(host, 'workflow get', input.run, cwd) }),
   text: async (_result, _store, { input }) => {
     const { read } = reads.last();
     if (read.kind === 'missing') throw new Error('A missing run has no text');
     if (read.kind === 'start') return waitingStartLines(read.start).join('\n');
     const { run } = read.read;
-    const transcriptPath = await textFact(run, 'cli.workflow_get_transcript_failed', () =>
-      resolveRunTranscriptPath(host, run)
+    const located = await textFact(run, 'cli.workflow_get_transcript_failed', () =>
+      locateRunFiles(host.records.codebases, run)
     );
     const artifacts = await textFact(run, 'cli.workflow_get_leave_behind_failed', () =>
       readLeftArtifacts(host, run)
     );
     return runDetailLines(read, {
-      transcriptPath: transcriptPath ?? null,
+      transcriptPath: located?.logPath ?? null,
       artifacts,
       verbose: input.verbose,
     }).join('\n');
@@ -127,7 +106,7 @@ export async function writeRunEvents(
   cwd: string
 ): Promise<boolean> {
   const { store } = host.deps;
-  const named = await readNamedRun(store, await fullRunId(host, runId, cwd));
+  const named = await readNamedRun(store, await fullRunId(host, 'workflow get', runId, cwd));
   if (named.kind !== 'run') return false;
   const { id } = named.run;
   const events = await store.listWorkflowEvents(id);

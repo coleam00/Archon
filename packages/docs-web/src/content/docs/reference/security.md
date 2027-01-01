@@ -67,7 +67,7 @@ archon user link <user-id> slack:U123      # one person, two logins
 | A member | only runs they started |
 | Someone Archon cannot identify | none |
 
-To act means to answer, resume, cancel, abandon, restart or signal. Only the operator and admins change a project's variables and the install's credentials and models. **Reading is open:** whoever gets in sees every run. With web login or `ARCHON_WEB_AUTH_HEADER`, web chats are private to their owner. A member who started a run in Slack cannot answer it on the web until you link the two logins.
+To act means to answer, resume, cancel, abandon, restart or signal. Only the operator and admins change a project's variables and the install's credentials and models. **Reading is open:** whoever gets in sees every run, with its files and its full log. That includes a hosted AI client that [signed in over `/mcp`](/guides/mcp-connector/#who-the-agent-acts-as) with only the scope `operator:read`. A log can hold a secret that an agent repeated, see [Secrets](#secrets). With web login or `ARCHON_WEB_AUTH_HEADER`, web chats are private to their owner. A member who started a run in Slack cannot answer it on the web until you link the two logins.
 
 Users from an install older than roles are admins. Check `archon user list` once and demote those who should not be.
 
@@ -111,7 +111,7 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow artifacts`, `workflow logs`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
 - **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.

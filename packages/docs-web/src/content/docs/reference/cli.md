@@ -32,7 +32,7 @@ Do not print `archon --help` into an agent's context: it lists every command in 
 
 ## Read the result
 
-Add `--json` when a program reads the output. `--help` shows which commands take it. Any other command refuses it and does nothing. Most print one JSON document. Streams print one document per line: `workflow attention --watch`, `workflow wake --watch`, and `workflow logs`, which is JSON lines without the flag.
+Add `--json` when a program reads the output. `--help` shows which commands take it. Any other command refuses it and does nothing. Most print one JSON document. Streams print one document per line: `workflow attention --watch`, `workflow wake --watch`, and `workflow logs`, which is JSON lines without the flag. With `--json` it prints one document that holds the log as text.
 
 The exit code says what happened:
 

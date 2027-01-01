@@ -156,6 +156,7 @@ export const COMMAND_EXITS = {
   'workflow dry-run': { refused: REFUSAL_EXIT },
   'workflow get': { refused: REFUSAL_EXIT },
   'workflow list': { refused: REFUSAL_EXIT },
+  'workflow logs': { refused: REFUSAL_EXIT },
   'workflow notice': { refused: REFUSAL_EXIT },
   'workflow result': { refused: REFUSAL_EXIT },
   'workflow runs': { refused: REFUSAL_EXIT },

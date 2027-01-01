@@ -21,8 +21,18 @@ afterEach(async () => {
   invalidate(K.artifacts('run-1'));
 });
 
-/** The panel over `artifacts`, with `served` answering the read of the file it opens. */
-async function panel(artifacts: RunArtifacts, served?: Response): Promise<HTMLElement> {
+/** The panel over the files `listed`, with `served` answering the read of the file it opens. */
+async function panel(
+  listed: Pick<RunArtifacts, 'files' | 'unreadable'>,
+  served?: Response
+): Promise<HTMLElement> {
+  const artifacts: RunArtifacts = {
+    kind: 'listing',
+    runId: 'run-1',
+    artifactsDir: '/artifacts/run-1',
+    omitted: 0,
+    ...listed,
+  };
   set(K.artifacts('run-1'), artifacts);
   if (served) {
     globalThis.fetch = Object.assign(async () => served, {
@@ -52,6 +62,23 @@ test('an unreadable artifacts directory is not shown as a run that wrote nothing
   const container = await panel({ files: [], unreadable: [''] });
   expect(notice(container)).toEqual(['$ARTIFACTS_DIR']);
   expect(container.textContent).not.toContain('No artifacts written to disk');
+});
+
+test('a refused list says why, and not that the run wrote nothing', async () => {
+  const message = 'The files of run run-1 are not on disk.';
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json(
+        { error: message, refusal: { code: 'files_absent', message } },
+        { status: 409 }
+      ),
+    { preconnect: globalThis.fetch.preconnect }
+  );
+  const mounted = await mount(<ArtifactPanel runId="run-1" />);
+  unmount = mounted.unmount;
+  await settle();
+  expect(mounted.container.textContent).toContain(message);
+  expect(mounted.container.textContent).not.toContain('No artifacts written to disk');
 });
 
 test('says a run wrote nothing when there is nothing listed or unreadable', async () => {

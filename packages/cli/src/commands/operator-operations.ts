@@ -51,6 +51,7 @@ import {
   type RunStarted,
   type RunStartRefusal,
 } from '@archon/core/operations/run-start-operation';
+import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -65,7 +66,7 @@ import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStdout } from '../utils/stdout';
 import { inputFlagName } from '../args';
 import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
@@ -82,6 +83,7 @@ import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost } from './run-list-text';
 import { type KeptRunReader, keptRunReader, runGetHost } from './workflow-get';
+import { runArtifactsHost, runLogHost } from './run-files-text';
 import { RUN_LIST_ENDED_TEXT } from './run-list-ended-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -148,7 +150,8 @@ export interface OperationCall<Op extends AnyOperation> {
  * not, such as the working directory's project, into the parsed input. `settle` reads the
  * result before it is printed, and may refuse it instead, by the address's switches (a start
  * `--no-queue` withdrew); `text` is the result as text where that depends on the call too, by its
- * switches or its input, in place of an `OperationText`; `follow` goes on after it is printed and gives the exit code, such
+ * switches or its input, in place of an `OperationText`: a string is printed as lines, bytes
+ * exactly as they are and whole, also into a pipe; `follow` goes on after it is printed and gives the exit code, such
  * as a start followed to its run's end. `refusal` and `failure` give a refusal's or a thrown
  * error's text where the command answers with it on stdout; undefined leaves it to stderr.
  */
@@ -158,7 +161,11 @@ export interface OperationHost<Op extends AnyOperation, N = never> {
     result: ResultOf<Op>,
     flags: OperationFlags
   ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
-  text?(result: ResultOf<Op>, store: OperationTextStore, call: OperationCall<Op>): Promise<string>;
+  text?(
+    result: ResultOf<Op>,
+    store: OperationTextStore,
+    call: OperationCall<Op>
+  ): Promise<string | Uint8Array>;
   follow?(
     result: ResultOf<Op>,
     flags: OperationFlags,
@@ -302,7 +309,11 @@ async function finish<Op extends AnyOperation, N extends string>(
 ): Promise<CliExit> {
   const { json, text, host, store, call } = context;
   if (json || host?.text === undefined) await printResult(result, json, text, store);
-  else console.log(await host.text(result, store, call));
+  else {
+    const shown = await host.text(result, store, call);
+    if (typeof shown === 'string') console.log(shown);
+    else await writeStdout(shown);
+  }
   if (host?.follow !== undefined)
     return operationExit(name, await host.follow(result, call.flags, json));
   return text?.exitCode === undefined ? 0 : operationExit(name, text.exitCode(result));
@@ -432,6 +443,8 @@ function cliHosts(
         ),
     },
     runGet: runGetHost(host, cwd, reads),
+    runArtifacts: runArtifactsHost(host, cwd),
+    runLog: runLogHost(host, cwd),
     runList: runListHost(host, cwd, flags, json),
     runListEnded: {
       input: input =>
@@ -587,6 +600,7 @@ export async function cliOperatorDeps(
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runReads: runReader({ store: host.deps.store, ...host.records }),
+    runFiles: runFilesReader({ store: host.deps.store, codebases: host.records.codebases }),
     runLists: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     startRepairs: { store: host.deps.store },

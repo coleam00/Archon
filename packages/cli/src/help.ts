@@ -427,7 +427,7 @@ export interface HelpCommand {
 /**
  * The command mode the help of one command is about, when it can refuse. None for a group of
  * commands or the index, and none where only operator operations are shown, whose refusals the
- * operator table gives.
+ * operator table gives, unless the command itself adds some (a short id that fits several runs).
  */
 function commandFor(
   entries: readonly HelpEntry[],
@@ -443,7 +443,7 @@ function commandFor(
           ...flagModesShown(pathOf(entry), selectFlagsFor([...entries])).map(({ mode }) => mode),
         ]
       : [selected];
-  if (!modes.some(({ kind }) => kind === 'command')) return undefined;
+  if (modes.length > 0 && !modes.some(({ kind }) => kind === 'command')) return undefined;
   const byCaller: HelpCommand['byCaller'] = [
     ...(modes.every(openToMember) ? [] : (['not_permitted'] as const)),
     ...(modes.every(openToDryRun) ? [] : (['dry_run'] as const)),

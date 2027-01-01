@@ -11,26 +11,13 @@ import { readChatProjectScope } from '../workflow-scope';
 
 import type { CliReaders } from '../utils/command-host';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 export function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('cli.workflow');
   return cachedLog;
-}
-
-export async function resolveRunTranscriptPath(
-  host: CliReaders,
-  run: WorkflowRun
-): Promise<string | null> {
-  const codebase = run.codebase_id
-    ? await host.records.codebases.getCodebase(run.codebase_id)
-    : null;
-  const root = archonPaths.resolveRunStorageRoot(run, codebase);
-  return root ? archonPaths.getRunLogPathForRoot(root, run.id) : null;
 }
 
 /**

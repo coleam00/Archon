@@ -262,7 +262,7 @@
     ],
     [
       "src/commands/project.test.ts",
-      "src/commands/workflow-artifacts.test.ts"
+      "src/commands/run-files-text.test.ts"
     ],
     [
       "src/commands/auth.test.ts"

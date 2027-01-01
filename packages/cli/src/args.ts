@@ -233,12 +233,12 @@ export function inputFlagName(key: string, input: CliInputFlag): string {
 
 /**
  * Each flag an operation's CLI address declares, with its kind: its input flags (a pairs
- * flag's `files` flag beside it), its mode flag and its switches. The input its word gives
- * (`CliAddress.word`) has no flag.
+ * flag's `files` flag beside it), its mode flag and its switches. The inputs its words
+ * give (`CliAddress.words`) have no flag.
  */
 export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
   const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] => {
-    if (input === undefined || key === cli.word) return [];
+    if (input === undefined || cli.words?.includes(key)) return [];
     const files: [string, CliFlagKind][] =
       input.files !== undefined ? [[input.files.flag, 'pairs']] : [];
     return [[inputFlagName(key, input), input.kind], ...files];
