@@ -11,10 +11,7 @@ import { probeRunOwner, startRunLiveOwner } from '@archon/core/services/run-live
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { claimDetachedRunProcessOwner } from '../detached-run-control';
 import { spawnAdmitted } from '../spawn-admitted';
-import {
-  createProvider,
-  descriptor,
-} from '../../../../provider-contract/src/fixtures/test-provider/main';
+import { descriptor } from '../../../../core/src/providers/fixtures/process-provider-data';
 
 /*
  * A real detached run owner for the Windows stop tests. Every process it starts carries
@@ -150,7 +147,10 @@ if (mode === 'agent') {
   await serveProvider({
     descriptor,
     create: () => ({
-      ...createProvider(),
+      getType: () => descriptor.id,
+      getCapabilities: () => descriptor.capabilities,
+      checkCredential: async () => ({ state: 'usable', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
       async *sendQuery() {
         const shell = Bun.spawn([process.execPath, import.meta.path, runId, dir, 'relay'], {
           stdio: ['ignore', 'ignore', 'inherit'],
