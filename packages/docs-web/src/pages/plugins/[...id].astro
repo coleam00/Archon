@@ -2,6 +2,7 @@
 import MarketplaceShell from '../../components/MarketplaceShell.astro';
 import { installsLabel, kindLabel, nextStep, OFFICIAL_NOTICE, platformsLabel } from '../../data/plugin-labels';
 import { UNVETTED_PLUGIN_NOTICE } from '@archon/plugin-manifest/catalog';
+import { refusedToday } from '../../data/plugin-release';
 import { getPluginIndex, type ListedPlugin } from '../../data/plugins';
 export async function getStaticPaths() {
   return (await getPluginIndex()).map(plugin => ({ params: { id: plugin.id }, props: { plugin } }));
@@ -10,7 +11,8 @@ interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
 const { manifest } = plugin;
 const next = nextStep(plugin);
-const { problems, platforms } = plugin.published;
+const { platforms } = plugin.published;
+const problems = refusedToday(plugin.published);
 const installable = problems.length === 0;
 const report = `https://github.com/coleam00/Archon/issues/new?${new URLSearchParams({ title: `Plugin report: ${plugin.id}` })}`;
 ---

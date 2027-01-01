@@ -11,10 +11,12 @@ import {
 
 export interface PublishedState {
   /**
-   * Why the install is refused; empty when nothing found here refuses it. A workflow pack's
-   * files are not checked, so for a pack this covers the Archon version only.
+   * Why every Archon refuses an install that names no tag; empty when nothing found here does.
+   * Another release may still install. A workflow pack's files are not checked, so a pack has none.
    */
   problems: string[];
+  /** Why the latest Archon release refuses it, when its range does. Another release may not. */
+  latestArchon?: string;
   /** Where an executable plugin installs; absent for a workflow pack. */
   platforms?: ReleasePlatform[];
 }
@@ -40,15 +42,23 @@ export async function publishedState(
   lookup: Lookup
 ): Promise<PublishedState> {
   return manifest.kind === 'workflow-pack'
-    ? { problems: versionProblems(manifest, lookup.archonVersion) }
+    ? { problems: [], ...archonRefusal(manifest, lookup.archonVersion) }
     : releasedState(lookup);
 }
 
-function versionProblems(manifest: PluginManifest, archonVersion: string): string[] {
+/** Why `archon plugin add` on the latest Archon release refuses it, for the site to show. */
+export function refusedToday({ latestArchon, problems }: PublishedState): string[] {
+  return latestArchon === undefined ? problems : [latestArchon, ...problems];
+}
+
+function archonRefusal(
+  manifest: PluginManifest,
+  archonVersion: string
+): Pick<PublishedState, 'latestArchon'> {
   const range = manifest.compatibility?.archon;
   return acceptsArchon(range, archonVersion)
-    ? []
-    : [`It accepts Archon ${range}, and the latest release is ${archonVersion}`];
+    ? {}
+    : { latestArchon: `It accepts Archon ${range}, and the latest release is ${archonVersion}` };
 }
 
 async function releasedState(lookup: Lookup): Promise<PublishedState> {
@@ -65,8 +75,8 @@ async function releasedState(lookup: Lookup): Promise<PublishedState> {
   // The install reads the manifest at the release's tag, which can differ from the listed one.
   const manifest = await manifestAt(tag, lookup);
   if (typeof manifest === 'string') return stopped(manifest);
-  const version = versionProblems(manifest, archonVersion);
-  if (manifest.kind === 'workflow-pack') return { problems: version };
+  const version = archonRefusal(manifest, archonVersion);
+  if (manifest.kind === 'workflow-pack') return { problems: [], ...version };
   const checksums = assets.find(asset => asset.name === 'checksums.txt');
   const { platforms, problems } = releaseSupport(manifest, {
     repo,
@@ -74,7 +84,7 @@ async function releasedState(lookup: Lookup): Promise<PublishedState> {
     files: new Set(assets.map(asset => asset.name)),
     checksums: checksums && (await download(checksums.browser_download_url)),
   });
-  return { platforms, problems: [...version, ...problems] };
+  return { platforms, problems, ...version };
 }
 
 /**
