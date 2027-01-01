@@ -91,7 +91,7 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
+import { copyLines, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { writeGenerated } from './pack-replaced-files';
 import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
@@ -514,27 +514,6 @@ function workflowNameFor(pack: DeclaredPack, id: string, declared: string): stri
       ...pack.looseFiles,
     ].join('\n')
   );
-}
-
-/**
- * Which copy of the pack was read, and every other copy in reach with how to choose it.
- * A binding discovered from `--workflow-source` refuses an installed workflow, so with an
- * explicit source the hint for an installed copy drops the flag.
- */
-function copyLines(
-  packKey: string,
-  { loaded, otherCopies }: { loaded: readonly PackCopy[]; otherCopies: readonly PackCopy[] },
-  source: string,
-  explicitSource: boolean
-): string[] {
-  const choose = (copy: PackCopy): string =>
-    copy.source === 'installed' && explicitSource
-      ? `Drop --workflow-source and name '${copy.key}' to use it.`
-      : `Name '${copy.key}' to use it.`;
-  return [
-    ...loaded.map(copy => loadedLine(packKey, copy, source)),
-    ...otherCopies.map(copy => `${otherCopyLine(copy, source)} ${choose(copy)}`),
-  ];
 }
 
 /**
