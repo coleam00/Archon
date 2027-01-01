@@ -788,6 +788,74 @@ process.exit(9);`,
       const listing = listingAt(cwd);
       expect(listing.first_failed_node).toBe('fast');
       expect(listing.nodes.map(node => node.node_id)).toEqual(['slow', 'child', 'fast', 'reads']);
+      expect(listing.nodes.find(node => node.node_id === 'child')?.state).toBe('completed');
+    });
+
+    test.each([
+      ['before', true],
+      ['after', false],
+    ])(
+      'reports a failing loop-group body before a slower failing sibling (group %s slow)',
+      async (_order, groupFirst) => {
+        const cwd = temporaryDirectory();
+        const failingGroup = rounds([{ id: 'work', bash: 'exit 1' }]);
+        const slowStep = { id: 'slow', bash: 'sleep 0.25; exit 1' };
+        const layer = groupFirst ? [failingGroup, slowStep] : [slowStep, failingGroup];
+        await dryRunWorkflow({
+          cwd,
+          execCode: true,
+          workflow: makeTestWorkflow({
+            name: `failing-group-beside-slow-${_order}`,
+            nodes: [...layer, { ...reads, depends_on: ['rounds', 'slow'] }],
+          }),
+        });
+        const listing = listingAt(cwd);
+        expect(listing.first_failed_node).toBe('rounds.work');
+        expect(listing.nodes.map(node => node.node_id)).toEqual([
+          ...(groupFirst ? ['rounds', 'slow'] : ['slow', 'rounds']),
+          'reads',
+          'rounds.work',
+        ]);
+      }
+    );
+
+    test('keeps file order in the listing when two concurrent loop groups finish in reverse order', async () => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'two-concurrent-loop-groups',
+          nodes: [
+            {
+              id: 'first',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'work', bash: 'sleep 0.2; echo first' }],
+              },
+            },
+            {
+              id: 'second',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'work', bash: 'echo second' }],
+              },
+            },
+            { ...reads, depends_on: ['first', 'second'] },
+          ],
+        }),
+      });
+      const listing = listingAt(cwd);
+      expect(listing.first_failed_node).toBeNull();
+      expect(listing.nodes.map(node => node.node_id)).toEqual([
+        'first',
+        'second',
+        'reads',
+        'first.work',
+        'second.work',
+      ]);
     });
 
     test('hold stubbed, failed and executed steps, in its text and its environment', async () => {

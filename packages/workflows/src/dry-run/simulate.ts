@@ -9,6 +9,7 @@ import {
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
 import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
+import type { NodeOutcome } from '../schemas/node-outcomes';
 import {
   DRY_RUN_ID,
   executesCode,
@@ -203,56 +204,121 @@ async function simulatePhase(
   iteration?: number
 ): Promise<void> {
   if (ctx.interactionAdmission && phase.some(canSuspend)) {
-    const peers = peerAdmissions(ctx.interactionAdmission, phase.length);
-    await Promise.all(
-      phase.map(async (node, index) => {
-        const nodeCtx = { ...ctx, interactionAdmission: peers[index].admission };
-        try {
-          await simulateLayerNode(node, outputs, nodeCtx, iteration);
-          if (nodeCtx.halted) ctx.halted = nodeCtx.halted;
-          if (nodeCtx.survivingProbeTree) ctx.survivingProbeTree = true;
-        } finally {
-          peers[index].finished();
-        }
-      })
-    );
+    await simulateInteractivePhase(phase, outputs, ctx, ctx.interactionAdmission, iteration);
+    return;
+  }
+
+  if (!parallelCode) {
+    await simulateSequential(phase, outputs, ctx, iteration);
     return;
   }
 
   for (const segment of phaseSegments(phase)) {
-    if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-    if (!parallelCode || segment.filter(node => executesCode(node, ctx)).length <= 1) {
-      for (const node of segment) {
-        if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-        await simulateLayerNode(node, outputs, ctx, iteration);
-      }
-      continue;
-    }
-    // Reserve loop-body listing slots in file order before running concurrent peers, then
-    // run any non-halting loop groups on `ctx` without racing on its swapped scope fields.
-    if (ctx.loopGroupPath.length > 0) {
-      for (const node of segment) recordNodeOutcome(node, undefined, ctx);
-    }
-    const peers = segment.filter(node => node.kind !== 'loop_group');
-    const loopGroups = segment.filter(node => node.kind === 'loop_group');
-    const guardedLayerSnapshots = new Set<string>();
-    // All peers settle before the simulation can release their shared scratch.
-    const results = await Promise.allSettled(
-      peers.map(async node => {
-        const peerCtx: DryRunContext = { ...ctx, guardedLayerSnapshots };
-        try {
-          await simulateLayerNode(node, outputs, peerCtx, iteration);
-        } finally {
-          if (peerCtx.survivingProbeTree) ctx.survivingProbeTree = true;
-        }
-      })
-    );
-    settledValuesOrThrow(results, DRY_RUN_ID);
-    for (const group of loopGroups) {
-      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-      await simulateLayerNode(group, outputs, ctx, iteration);
+    if (shouldStopDryRun(ctx)) return;
+    if (segment.filter(node => runsConcurrentCode(node, ctx)).length <= 1) {
+      await simulateSequential(segment, outputs, ctx, iteration);
+    } else {
+      await simulateParallelSegment(segment, outputs, ctx, iteration);
     }
   }
+}
+
+function shouldStopDryRun(ctx: DryRunContext): boolean {
+  return Boolean(ctx.halted || firstOperationalFailure(ctx.trace));
+}
+
+function runsConcurrentCode(node: DagNode, ctx: DryRunContext): boolean {
+  return node.kind === 'loop_group' || executesCode(node, ctx);
+}
+
+async function simulateInteractivePhase(
+  phase: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  interactionAdmission: NonNullable<DryRunContext['interactionAdmission']>,
+  iteration?: number
+): Promise<void> {
+  const peers = peerAdmissions(interactionAdmission, phase.length);
+  await Promise.all(
+    phase.map(async (node, index) => {
+      const nodeCtx = { ...ctx, interactionAdmission: peers[index].admission };
+      try {
+        await simulateLayerNode(node, outputs, nodeCtx, iteration);
+        if (nodeCtx.halted) ctx.halted = nodeCtx.halted;
+        if (nodeCtx.survivingProbeTree) ctx.survivingProbeTree = true;
+      } finally {
+        peers[index].finished();
+      }
+    })
+  );
+}
+
+async function simulateSequential(
+  nodes: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration?: number
+): Promise<void> {
+  for (const node of nodes) {
+    if (shouldStopDryRun(ctx)) return;
+    await simulateLayerNode(node, outputs, ctx, iteration);
+  }
+}
+
+async function simulateParallelSegment(
+  segment: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration?: number
+): Promise<void> {
+  if (ctx.loopGroupPath.length > 0) {
+    for (const node of segment) recordNodeOutcome(node, undefined, ctx);
+  }
+  const existingKeys = new Set(ctx.nodeOutcomes.byInvocation.keys());
+  const guardedLayerSnapshots = new Set<string>();
+  // Each peer runs on its own context copy so loop groups swap scope fields without racing;
+  // loop groups omit `guardedLayerSnapshots` so the enclosing layer's snapshot set does not
+  // leak into their body. `phaseSegments` already isolates any node that can set `halted`.
+  const results = await Promise.allSettled(
+    segment.map(async node => {
+      const peerCtx: DryRunContext =
+        node.kind === 'loop_group' ? { ...ctx } : { ...ctx, guardedLayerSnapshots };
+      try {
+        await simulateLayerNode(node, outputs, peerCtx, iteration);
+      } finally {
+        if (peerCtx.survivingProbeTree) ctx.survivingProbeTree = true;
+      }
+    })
+  );
+  settledValuesOrThrow(results, DRY_RUN_ID);
+  orderParallelOutcomes(
+    ctx.nodeOutcomes.byInvocation,
+    existingKeys,
+    segment,
+    ctx.loopGroupPath.length
+  );
+}
+
+/** Keeps entries added by concurrent peers (such as loop-group bodies) in segment file order. */
+function orderParallelOutcomes(
+  byInvocation: Map<string, NodeOutcome | undefined>,
+  existingKeys: ReadonlySet<string>,
+  segment: readonly DagNode[],
+  depth: number
+): void {
+  const added: [string, NodeOutcome | undefined][] = [];
+  for (const entry of byInvocation) {
+    if (!existingKeys.has(entry[0])) added.push(entry);
+  }
+  if (added.length <= 1) return;
+  const rank = new Map(segment.map((node, index) => [node.id, index]));
+  const ownerRank = (outcome: NodeOutcome | undefined): number => {
+    const id = outcome?.loop_group_path?.[depth]?.groupId ?? outcome?.node_id.split('.')[depth];
+    return (id !== undefined ? rank.get(id) : undefined) ?? segment.length;
+  };
+  added.sort(([, a], [, b]) => ownerRank(a) - ownerRank(b));
+  for (const [key] of added) byInvocation.delete(key);
+  for (const [key, value] of added) byInvocation.set(key, value);
 }
 
 /** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
