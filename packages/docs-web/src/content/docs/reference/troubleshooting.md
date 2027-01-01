@@ -137,6 +137,8 @@ archon project move --project <id|name|key> --path <new-absolute-path>
 
 The project keeps its runs, items and state. After a folder moved, also [repair the worktree](/guides/failure-and-resume/#what-a-resume-runs-again) of each unfinished run that has one; until then the run is not resumed. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
+The command also records a Git remote that [lost its SSH port](/reference/forge/#an-ssh-remote-with-a-port). Any other change of remote is not recorded.
+
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 
 ### Runs start from an old base branch

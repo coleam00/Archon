@@ -342,7 +342,7 @@ export const operatorHelp: HelpGroup = {
     operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(
       'projectMove',
-      'Move a project to another checkout path; refused on a held checkout or a storage move'
+      'Move a project to another checkout path; refused on a held checkout or a storage move.\nAlso records a git remote that lost its SSH port, for which --path can be the path it has'
     ),
     operationEntry(
       'projectSet',

@@ -13,7 +13,7 @@ import {
   type ForgePluginConfig,
 } from './plugin-config';
 import { runPluginProcess, type PluginArgv } from './plugin-process';
-import { httpsDefaultPortRemoteHost, remoteHost } from './remote-url';
+import { httpsDefaultPortRemoteHost, remoteHost, sshRemotePort } from './remote-url';
 
 /**
  * What launches a plugin, which decides how the operator replaces it: `scanned` is an
@@ -52,8 +52,11 @@ export interface DispatchHosts {
   repository: string;
   /** The claim whose plugin and credential serve the request. */
   selected: string;
-  /** Whether the remote's authority is a declared alias, so its answer names the canonical host. */
-  aliased: boolean;
+  /**
+   * The one other spelling of `repository` a resolver may answer with, where the remote writes
+   * its scheme's default port: a released plugin may drop that port, or keep it.
+   */
+  normalized?: string;
 }
 
 /**
@@ -63,31 +66,37 @@ export interface DispatchHosts {
  * same plugin declares for the authority, so a claim the operator configured keeps the
  * credential they chose. The identity stays the alias's canonical host: that is what the
  * plugin's own parser answers with, so an exact claim never makes a resolve fail. An authority
- * no plugin claims and no alias names falls back to the bare host of an HTTPS remote on its
- * default port, which released resolvers normalize away.
+ * no plugin claims and no alias names falls back to the bare host where the port is the default
+ * of its scheme. An SSH remote then dispatches exactly as the one without the port. An HTTPS
+ * authority keeps its port in the identity, and only its claim is the bare host's.
  */
 export function remoteDispatchHosts(
   discovery: PluginDiscovery,
   remote: string,
   authority: string
 ): DispatchHosts {
-  const canonical = discovery.remoteAliases.get(authority);
   const claimed = discovery.byHost.has(authority);
-  if (canonical !== undefined) {
-    return { repository: canonical, selected: claimed ? authority : canonical, aliased: true };
+  const ssh = sshRemotePort(remote);
+  if (ssh?.isDefault && !claimed && !discovery.remoteAliases.has(authority)) {
+    return { ...authorityHosts(discovery, ssh.host), normalized: authority };
   }
-  return {
-    repository: authority,
-    selected: claimed ? authority : (httpsDefaultPortRemoteHost(remote) ?? authority),
-    aliased: false,
-  };
+  const hosts = authorityHosts(discovery, authority);
+  const bare = httpsDefaultPortRemoteHost(remote);
+  if (bare === undefined || discovery.remoteAliases.has(authority)) return hosts;
+  return { ...hosts, selected: claimed ? authority : bare, normalized: bare };
+}
+
+/** The hosts `authority` names as it is written, by its alias and its own claim. */
+function authorityHosts(discovery: PluginDiscovery, authority: string): DispatchHosts {
+  const repository = discovery.remoteAliases.get(authority) ?? authority;
+  return { repository, selected: discovery.byHost.has(authority) ? authority : repository };
 }
 
 /**
  * Why nobody can say whether a forge serves `claim`, or undefined when a plugin claims it or
  * every plugin answered: a plugin whose handshake failed may be the one that claims it.
  */
-export function unansweredClaim(discovery: PluginDiscovery, claim: string): ForgeError | undefined {
+function unansweredClaim(discovery: PluginDiscovery, claim: string): ForgeError | undefined {
   if (discovery.unavailable.length === 0 || discovery.byHost.has(claim)) return undefined;
   return {
     kind: 'process_failed',
@@ -103,6 +112,35 @@ export function unansweredRemote(
   const host = remoteHost(remote);
   if (host === undefined) return undefined;
   return unansweredClaim(discovery, remoteDispatchHosts(discovery, remote, host).selected);
+}
+
+/**
+ * Why no plugin was selected by `claim`, or undefined when no forge serves it: a plugin did not
+ * answer, or the `remote` asked for writes an SSH port that no claim names, on a host a plugin
+ * does serve. That port selects no plugin by itself, since two forges can share a host name and
+ * the credential of one must not reach the other. The remote is not echoed: it can hold a
+ * credential.
+ */
+export function unselectedClaim(
+  discovery: PluginDiscovery,
+  claim: string,
+  remote: string | null
+): ForgeError | undefined {
+  const unanswered = unansweredClaim(discovery, claim);
+  if (unanswered || remote === null) return unanswered;
+  const ssh = sshRemotePort(remote);
+  if (!ssh || ssh.isDefault) return undefined;
+  const { host, port } = ssh;
+  if (!discovery.byHost.has(host) && !discovery.remoteAliases.has(host)) return undefined;
+  return {
+    kind: 'no_plugin_for_host',
+    message:
+      `a forge plugin serves ${host}, but the SSH remote names port ${port}, which no plugin claims. ` +
+      `If it is the same forge: 1. put the lines \`Host ${host}\` and \`Port ${port}\` in ~/.ssh/config; ` +
+      '2. change the Git remote to the same address without the port; ' +
+      '3. if the project is already registered, run ' +
+      '`archon project move --project <id|name|key> --path <its checkout>`, which records the new address',
+  };
 }
 
 /** The claim whose plugin serves `repo`, whose own host is `host`. */

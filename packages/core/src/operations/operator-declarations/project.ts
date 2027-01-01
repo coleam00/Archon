@@ -120,7 +120,8 @@ export const projectDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Move a registered project to another checkout path',
+      summary:
+        'Move a registered project to another checkout path; also records the remote of the checkout when it is the recorded one without its SSH port',
       failure: 'Failed to move the project',
     },
   },

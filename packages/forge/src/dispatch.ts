@@ -21,8 +21,8 @@ import {
   PluginDiscoveryError,
   repoClaim,
   remoteDispatchHosts,
-  unansweredClaim,
   unboundClaim,
+  unselectedClaim,
   type DispatchHosts,
   type DiscoveredPlugin,
   type PluginDiscovery,
@@ -118,9 +118,9 @@ function dispatchHosts(
   host: string
 ): DispatchHosts {
   if (request.op !== 'resolve') {
-    return { repository: host, selected: repoClaim(requestRepo(request), host), aliased: false };
+    return { repository: host, selected: repoClaim(requestRepo(request), host) };
   }
-  if (request.remote === null) return { repository: host, selected: host, aliased: false };
+  if (request.remote === null) return { repository: host, selected: host };
   return remoteDispatchHosts(discovery, request.remote, host);
 }
 
@@ -332,8 +332,9 @@ function unclaimedHost(
   selectedHost: string,
   host: string | undefined
 ): ForgeResponse {
-  const unanswered = unansweredClaim(discovery, selectedHost);
-  if (unanswered) return errorResponse(request, unanswered);
+  const remote = request.op === 'resolve' ? request.remote : null;
+  const unselected = unselectedClaim(discovery, selectedHost, remote);
+  if (unselected) return errorResponse(request, unselected);
   if (request.op === 'resolve') return noForge(request);
   return errorResponse(request, {
     kind: 'no_plugin_for_host',
@@ -492,9 +493,9 @@ export async function checkForgeAccess(
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
-    const unanswered = unansweredClaim(discovery, host);
-    return unanswered
-      ? { ok: false, error: unanswered }
+    const unselected = unselectedClaim(discovery, host, request.remote ?? null);
+    return unselected
+      ? { ok: false, error: unselected }
       : refused({ kind: 'no_plugin_for_host', message: `no forge plugin claims ${host}` });
   }
   const { name, version, capabilities } = plugin.metadata;

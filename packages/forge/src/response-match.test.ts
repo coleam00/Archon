@@ -34,7 +34,6 @@ const discovery: PluginDiscovery = {
 const forgeHosts: DispatchHosts = {
   repository: 'forge.example',
   selected: 'forge.example',
-  aliased: false,
 };
 
 test.each([
@@ -79,6 +78,7 @@ test.each([
   ['ssh://git@forge.example:443/team/repo', 'forge.example', false],
   ['ssh://git@forge.example:443/team/repo', 'forge.example:443', true],
   ['ssh://git@forge.example:22/team/repo', 'forge.example:22', true],
+  ['ssh://git@forge.example:22/team/repo', 'forge.example', true],
   ['git@forge.example:team/repo.git', 'forge.example', true],
 ] as const)('validates normalized resolver identity for %s returning %s', (remote, host, valid) => {
   const requestedHost = remote.includes('://')
