@@ -54,7 +54,6 @@ test('open runs read each parent and item once within one listing', async () => 
     getHoldingItemEnd: mock(
       async (id: string): Promise<ItemEnd | null> => (id === 'item' ? end : null)
     ),
-    listItemStarts: mock(async () => []),
   };
   expect(await idsOf(store)).toEqual(['never-ended', 'reopened']);
   expect(store.getWorkflowRunForAttention).toHaveBeenCalledTimes(1);
@@ -76,7 +75,6 @@ test("open runs hide a sub-run on its root's item's end, not the item it records
     ],
     getWorkflowRunForAttention: async () => root('root', 'root-item'),
     getHoldingItemEnd: async (id: string) => (endedItems.has(id) ? end : null),
-    listItemStarts: async () => [],
   };
   expect(await idsOf(store)).toEqual([]);
   // An end on an item the child recorded itself does not reach it: its root's item does.
@@ -95,7 +93,6 @@ test('open runs propagate an ancestor query failure', async () => {
         throw failure;
       },
       getHoldingItemEnd: async () => null,
-      listItemStarts: async () => [],
     })
   ).rejects.toBe(failure);
 });

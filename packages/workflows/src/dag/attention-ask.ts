@@ -1,4 +1,5 @@
 import type { NodeOutput } from '../schemas';
+import type { ArtifactPointer } from '../schemas/artifact-pointer';
 import {
   type AttentionLabels,
   type AttentionOption,
@@ -17,13 +18,14 @@ export function resolveAttentionAsk(
   message: string;
   options?: AttentionOption[];
   recommendation?: AttentionRecommendation;
+  artifacts?: ArtifactPointer[];
   labels?: AttentionLabels;
 } {
   const message = render(condition.message).trim();
   if (message === '') {
     throw new Error(`Wait node '${nodeId}' resolved 'attention' to an empty message`);
   }
-  const { options, recommendation } = resolveAttentionDeclaration(nodeId, condition, nodeOutputs);
+  const declaration = resolveAttentionDeclaration(nodeId, condition, nodeOutputs, render);
   const labels =
     condition.labels === undefined
       ? undefined
@@ -32,8 +34,7 @@ export function resolveAttentionAsk(
         );
   return {
     message,
-    ...(options !== undefined ? { options } : {}),
-    ...(recommendation !== undefined ? { recommendation } : {}),
+    ...declaration,
     ...(labels !== undefined ? { labels } : {}),
   };
 }

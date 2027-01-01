@@ -63,7 +63,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `done`: its change merged, or it has parts and every one of them is done.
  * - `resting`, when it has parts and no refused start: its work goes on in them, the stop list does not list a
  *   quiet stop on it (`goesOnElsewhere`), and an end its outcome recorded does not finish them.
- * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
+ * - `done`, when the end that holds on it (`getHoldingItemEnd`) is the engine's: a run's
  *   outcome its workflow declares finishes the item (`returns.ends`).
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
@@ -130,7 +130,7 @@ export function itemStanding(facts: {
   questions: readonly StandingQuestion[];
   merged: boolean;
   /**
-   * Who recorded the end that holds on the item (`readHoldingItemEnd`), or null: the engine,
+   * Who recorded the end that holds on the item (`getHoldingItemEnd`), or null: the engine,
    * for an outcome that finishes the item (`via: 'engine'`), or an operator.
    */
   ended: 'outcome' | 'operator' | null;
