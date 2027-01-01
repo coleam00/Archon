@@ -13,8 +13,14 @@ export interface OwnedRunHooks {
   guardOwnedRun?: (owned: {
     runId: string;
     liveOwner: RunLiveOwner;
-    /** The claim of this execution; undefined until the engine admits it. */
+    /** The claim of this execution; undefined until it can be settled under that claim. */
     getExecutionClaim: () => string | null | undefined;
+    /**
+     * Supplied by a resume: fail it with `reason` instead of executing it. Call it while
+     * `getExecutionClaim` is undefined. What the resume is doing then, such as restarting a
+     * container, finishes first. A resume the engine had not admitted yet can still be refused.
+     */
+    interruptPreparation?: (reason: Error) => void;
   }) => () => void;
   /**
    * The PID of a detached process that leads its own process group. Registering it lets

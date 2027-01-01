@@ -1,6 +1,5 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
-import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
@@ -12,7 +11,7 @@ import {
   workflowWaitDue,
   type WorkflowDeadlineWaitContext,
 } from '@archon/workflows/schemas/run-wait';
-import { getLog, resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
+import { getLog } from './workflow-shared';
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
@@ -121,42 +120,6 @@ export async function awaitDurableWaitDeadline(
   return 'resume';
 }
 
-/** The invocation parameters of one continuation attempt, in `executeResumedRun`'s shape. */
-export interface WaitResumeAttempt {
-  cwd: string;
-  workflowName: string;
-  userMessage: string;
-  options: WorkflowRunOptions;
-}
-
-/** Mirror `continueResumedRun`'s continuation options for a container run this process owns. */
-export async function buildWaitResumeAttempt(
-  host: WorkflowHost,
-  run: WorkflowRun,
-  wait: DurableWaitCursor
-): Promise<WaitResumeAttempt> {
-  if (!run.working_path) {
-    throw new Error(
-      `Workflow run '${run.id}' has no working path recorded.\n` +
-        'Cannot determine where to resume. The run may be too old.'
-    );
-  }
-  const discoveryCwd = run.codebase_id
-    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id)
-    : undefined;
-  return {
-    cwd: run.working_path,
-    workflowName: run.workflow_name,
-    userMessage: run.user_message ?? '',
-    options: {
-      continuationRun: run,
-      continuationCursor: wait.cursor,
-      codebaseId: run.codebase_id ?? undefined,
-      discoveryCwd,
-    },
-  };
-}
-
 /**
  * Whether `refusal`, met by the wait loop's own continuation of run `ownWaitRunId`, means another
  * actor took that run between segments, so this process says so and stops instead of reporting
@@ -191,21 +154,4 @@ export function reportTakenOver(
     'cli.wait_continuation_superseded'
   );
   console.log(message);
-}
-
-/** The refusal in the cause chain of a container run's attempt that says it was `takenOver`. */
-export function supersedingRefusal(
-  error: unknown,
-  ownWaitRunId: string
-): ResumeRefusal | undefined {
-  const MAX_CAUSE_DEPTH = 5;
-  for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
-    const refusal = resumeRefusalOf(current);
-    const anotherRun =
-      current instanceof RunLiveOwnerAlreadyOwnedError && current.runId !== ownWaitRunId;
-    if (refusal !== undefined && !anotherRun && takenOver(refusal, ownWaitRunId)) return refusal;
-    if (depth >= MAX_CAUSE_DEPTH) return undefined;
-    current = current.cause;
-  }
-  return undefined;
 }

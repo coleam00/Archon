@@ -18,10 +18,10 @@ export interface OwnedRunTerminationInput {
     Parameters<typeof readRunEndUsage>[0];
   /** The one run this process proved it executes. Never a conversation-wide lookup. */
   runId: string;
-  /** The engine supplies this execution's claim; undefined until admission. */
+  /** The claim of this execution; undefined until it can be settled under that claim. */
   getExecutionClaim: () => string | null | undefined;
-  /** A result settled by this process retains resource cleanup authority after the status write. */
-  isExecutionSettled?: () => boolean;
+  /** While the claim is undefined, a signal goes here and the process exits through the error. */
+  interruptPreparation?: (reason: Error) => void;
   /** Logger module of the command that owns the run, so its lines name that command. */
   logModule: string;
   liveOwner: Pick<RunLiveOwner, 'close' | 'isStopRequested' | 'registerTerminationPreparation'>;
@@ -39,6 +39,9 @@ export interface OwnedRunTerminationInput {
  * any not confirmed gone, and only then record it `failed`. Returns the function that
  * removes the handlers; call it once the run's lifecycle is settled, so a late signal
  * never touches a settled run and repeated runs in one process do not stack handlers.
+ *
+ * While a resume is being prepared, a signal only interrupts it (`interruptPreparation`): exiting
+ * then would leave Docker work running, or the run `running` with no owner.
  *
  * Only a CLI process that executes exactly one run may install this: the handlers are
  * process-wide and end the process. A long-lived host running many runs must not.
@@ -59,8 +62,17 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
     : undefined;
   let registered = true;
   let terminating = false;
-  const cleanup = (signal: TerminationSignal): void => {
-    if (!registered || terminating) return;
+  const handle = (signal: TerminationSignal): void => {
+    if (!registered) return;
+    const preparing = !liveOwner.isStopRequested() && input.getExecutionClaim() === undefined;
+    if (preparing && input.interruptPreparation) {
+      log.info({ runId, signal }, 'workflow.resume_interrupted');
+      input.interruptPreparation(new Error(`Resume interrupted (${signal})`));
+      return;
+    }
+    // The same signal again gets default handling, so it ends a process whose cleanup hangs.
+    process.off(signal, handle);
+    if (terminating) return;
     terminating = true;
     let cleanupAllowed = true;
     log.info({ runId, signal }, 'workflow.process_terminating');
@@ -104,18 +116,12 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
         void exitWithDrain(1);
       });
   };
-  const sigtermHandler = (): void => {
-    cleanup('SIGTERM');
-  };
-  const sigintHandler = (): void => {
-    cleanup('SIGINT');
-  };
-  process.once('SIGTERM', sigtermHandler);
-  process.once('SIGINT', sigintHandler);
+  process.on('SIGTERM', handle);
+  process.on('SIGINT', handle);
   return () => {
     registered = false;
-    process.off('SIGTERM', sigtermHandler);
-    process.off('SIGINT', sigintHandler);
+    process.off('SIGTERM', handle);
+    process.off('SIGINT', handle);
     unregisterPreparation?.();
     nodeTrees?.release();
   };
@@ -145,8 +151,8 @@ async function settleOnSignal(
     return true;
   }
   const expectedExecutionClaim = input.getExecutionClaim();
-  // Settled by this process, or not yet admitted: there is no run to fail.
-  if (input.isExecutionSettled?.() || expectedExecutionClaim === undefined) {
+  // Not yet admitted: there is no run to fail.
+  if (expectedExecutionClaim === undefined) {
     await endTrees();
     return true;
   }
@@ -170,29 +176,4 @@ async function settleOnSignal(
     }
   );
   return failed;
-}
-
-/**
- * Let in-flight setup settle before failing the run. Exiting or racing setup
- * would leave Docker work running after the claim becomes available to a successor.
- */
-export function registerResumePreparationTermination(): {
-  signal: AbortSignal;
-  dispose: () => void;
-} {
-  const controller = new AbortController();
-  const interrupt = (signal: TerminationSignal): void => {
-    controller.abort(new Error(`Resume preparation interrupted (${signal})`));
-  };
-  const sigint = (): void => interrupt('SIGINT');
-  const sigterm = (): void => interrupt('SIGTERM');
-  process.on('SIGINT', sigint);
-  process.on('SIGTERM', sigterm);
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      process.off('SIGINT', sigint);
-      process.off('SIGTERM', sigterm);
-    },
-  };
 }
