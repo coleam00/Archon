@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
+import { loadRepoConfig } from '../config/config-loader';
 import { BaseChangedRefusedError, definitionsStartCommit } from './binding-definitions';
 import {
   DefinitionSourceError,
@@ -775,6 +776,37 @@ describe("a run's definitions", () => {
     expect(await names(await discoverBindingWorkflows(binding(launch), deps))).toContain(
       'release-stage'
     );
+  }, 30_000);
+
+  test("a binding's config is the base's with the checkout's uncommitted edit, not its committed one", async () => {
+    const { checkout, upstream } = project();
+    const config = (model: string) => `aliases: {"@fast": {provider: claude, model: ${model}}}\n`;
+    const read = async () => {
+      const found = await discoverBindingWorkflows(
+        binding({ cwd: checkout, workflowName: 'build', isolation: { kind: 'default' as const } }),
+        {
+          ...checkDeps(checkout, 'dev'),
+          loadConfig: async (root: string) => ({
+            assistant: 'claude',
+            assistants: { claude: {}, codex: {} },
+            commands: {},
+            aliases: (await loadRepoConfig(root)).aliases,
+          }),
+        }
+      );
+      if ('refused' in found) throw new Error(found.refused.problems.join());
+      return (await found.config()).aliases?.['@fast']?.model;
+    };
+    write(checkout, '.archon/config.yaml', config('branch-model'));
+    commitAll(checkout, 'on the branch');
+    expect(await read()).toBe('old-model');
+
+    write(checkout, '.archon/config.yaml', config('local-model'));
+    expect(await read()).toBe('local-model');
+
+    git(checkout, 'checkout', '-q', '.');
+    land(upstream, { '.archon/config.yaml': config('landed-model') });
+    expect(await read()).toBe('landed-model');
   }, 30_000);
 
   test('bindings checked in one operation share one read of the base; the next operation reads it afresh', async () => {

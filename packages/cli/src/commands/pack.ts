@@ -37,8 +37,6 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
-import * as codebaseDb from '@archon/core/db/codebases';
-import { getUserById } from '@archon/core/db/users';
 import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import {
   registeredProjectForPath,
@@ -78,8 +76,8 @@ import {
   liveSourceRoots,
   looseFilesOfPack,
 } from '@archon/workflows/workflow-source';
-import { arrowText, groupLines } from './pack-graph-text';
-import { createCliGithubDeps } from '../utils/command-host';
+import { arrowText, groupLines, roleLines } from './pack-graph-text';
+import { createCliCommandHost, createCliGithubDeps } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
@@ -102,6 +100,7 @@ import {
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
+import { installedTimers } from '../triggers/installed-timers';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { refused } from '../utils/print-refusal';
 import { defaultedLines, type PackBindingsOptions, type Target, targetFrom } from './pack-target';
@@ -719,6 +718,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
   lines.push(...groupLines(graph));
   lines.push('', `Arrows: ${String(graph.arrows.length)}`);
   for (const arrow of graph.arrows) lines.push(arrowText(arrow));
+  lines.push(...roleLines(graph));
   // `stops` counts an arrow to an observing stage as starting no step.
   const nothing = graph.stages.flatMap(stage => {
     const stops =
@@ -743,17 +743,26 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
   return lines.join('\n');
 }
 
-async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
+async function packGraph(
+  packKey: string,
+  options: PackBindingsOptions,
+  schedules: NativeScheduleOptions
+): Promise<void> {
   const { cwd = process.cwd(), workflowSource } = options;
+  const { deps, records } = await createCliCommandHost();
   const graph = await readPackGraph(
     cwd,
     packKey,
     {
-      loadConfig,
+      loadConfig: deps.loadConfig,
+      providers: deps.providers,
+      getUserAiPrefs: deps.getUserAiPrefs,
       triggersDirectory: getTriggersPath,
-      projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
-      projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
-      isKnownUser: knownUserIn({ getUserById }),
+      timerFiles: async () =>
+        (await installedTimers(schedules)).flatMap(({ configPath }) => configPath ?? []),
+      projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, records.codebases)),
+      projectOf: cwd => registeredProjectForPath(cwd, records.codebases),
+      isKnownUser: knownUserIn(records.users),
       githubDeps: createCliGithubDeps,
     },
     workflowSource === undefined ? {} : { workflowSource }
@@ -762,7 +771,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
   else console.log(graphText(graph, workflowSource ?? cwd, workflowSource !== undefined));
 }
 
-/** `schedules` is the scheduler `bindings --apply` reads and changes; by default this host's. */
+/** `schedules` is the scheduler `graph` reads and `bindings --apply` also changes; by default this host's. */
 export async function packCommand(
   subcommand: string | undefined,
   args: readonly string[],
@@ -773,7 +782,7 @@ export async function packCommand(
   const graph = subcommand === 'graph';
   if ((!graph && subcommand !== 'bindings') || !packKey || args.length !== 1) throw new WrongUse();
   try {
-    if (graph) await packGraph(packKey, options);
+    if (graph) await packGraph(packKey, options, schedules);
     else await packBindings(packKey, options, schedules);
   } catch (error) {
     if (!(error instanceof PackNotFoundError)) throw error;

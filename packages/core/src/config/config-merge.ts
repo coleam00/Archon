@@ -120,6 +120,7 @@ export function getDefaults(): MergedConfig {
     botName: DEFAULT_BOT_NAME,
     assistant: providers.length === 1 ? providers[0].id : undefined,
     assistants: registeredAssistants,
+    projectBindings: [],
     streaming,
     attentionNotices: [],
     concurrency: {
@@ -334,6 +335,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
 
   result.aliases = mergeAliases(result.aliases, repo.aliases);
   result.tiers = mergeTiers(result.tiers, repo.tiers);
+  result.projectBindings = Object.keys({ ...repo.tiers, ...repo.aliases });
 
   if (repo.workflows) {
     result.workflows = { ...result.workflows, ...repo.workflows };

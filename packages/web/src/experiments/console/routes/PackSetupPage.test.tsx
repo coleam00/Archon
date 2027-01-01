@@ -8,6 +8,8 @@ import {
   providerState,
   watcherLine,
 } from './PackSetupPage';
+import { smallGraph } from '../factory/__fixtures__/small-pack';
+import { stageModels } from './pack-setup-roles';
 import type { EventList, PackGraph } from '../skills/items';
 
 type Arrow = PackGraph['arrows'][number];
@@ -160,6 +162,38 @@ test('event bindings show their labels, and one that does not load is never read
   expect(broken).toContain('not JSON. Fix: fix the source');
   expect(broken.split(fault.reason)).toHaveLength(2);
   expect(broken).not.toContain('None is registered');
+});
+
+test('two rules that run a role on different models are told apart, and a shared answer once', () => {
+  const rule = (name: string, model: string): PackGraph['rules'][number] => ({
+    rule: name,
+    file: `/t/${name}.json`,
+    starts: 'acme/flow:build',
+    configSource: `/c/${name}.yaml`,
+    runAsUserId: 'u1',
+    roles: [
+      {
+        names: ['@builder'],
+        fallback: 'large',
+        resolution: { provider: 'claude', model, uses: '@builder', setBy: 'run' },
+      },
+      {
+        names: ['@judge'],
+        fallback: 'small',
+        resolution: { provider: 'claude', model: 'tiny', uses: 'small', setBy: 'built-in' },
+      },
+    ],
+    problems: [],
+  });
+  const answers = stageModels({
+    stages: [{ ...smallGraph.stages[0]!, name: 'acme/flow:build', workflow: 'build' }],
+    rules: [rule('one', 'model-one'), rule('two', 'model-two')],
+  })[0]?.answers;
+
+  expect(answers?.map(answer => answer.rules)).toEqual([['one'], [], ['two']]);
+  expect(answers?.[0]?.text).toContain('model-one');
+  expect(answers?.[0]?.text).toContain('/c/one.yaml');
+  expect(answers?.[2]?.text).toContain('model-two');
 });
 
 test('the header links back to the board of the project, not of the pack', () => {

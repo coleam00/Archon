@@ -1,10 +1,11 @@
 /**
  * GET /api/packs/{pack}/graph: a pack's stage graph in this install, for one codebase's
- * project (`readPackGraph`), the same read `archon pack graph` prints.
+ * project (`readPackGraph`), the same read `archon pack graph` prints, but for the rules
+ * installed timers fire: only the CLI reads the scheduler, and `timerRulesRead` says so.
  *
  * The graph's workflow discovery, nearly all of its cost, is kept while the files it reads are
  * unchanged (`createDiscoveryCache`, which the server passes in); the rest of the read
- * (bindings, trigger checks, settings, capacity) runs on every request, so a later request
+ * (bindings, trigger checks, role models, settings, capacity) runs on every request, so a later request
  * reads the pack as it is then.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -47,7 +48,8 @@ const getPackGraphRoute = createRoute({
   method: 'get',
   path: '/api/packs/{pack}/graph',
   tags: ['Workflows'],
-  summary: "A pack's stages, outcomes and run-ended arrows, each active or declared",
+  summary:
+    "A pack's stages, outcomes and run-ended arrows, and the model each role runs on for each registered rule",
   request: { params: packGraphParamsSchema, query: packGraphQuerySchema },
   responses: {
     200: {

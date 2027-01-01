@@ -4,9 +4,10 @@
  * as a binding's `launch.discoveryCwd` discovers them), which copy of the pack that was
  * and the other copies in reach (`packCopies`), its declared bindings, and the
  * run-ended and asks-settled trigger files whose binding launches in that project, each
- * checked as `trigger check` checks it, and the files that do not read beside them. The
- * CLI's `archon pack graph` and
- * `GET /api/packs/{pack}/graph` both read it here.
+ * checked as `trigger check` checks it, and the files that do not read beside them. `rules`
+ * are the registered rules of every kind, with the models their stages' roles run on
+ * (`readPackRules`). The CLI's `archon pack graph` and `GET /api/packs/{pack}/graph` both
+ * read it here.
  */
 import { loadStoreSelection } from '../config/store-selection';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -48,25 +49,19 @@ import {
   liveSourceRoots,
   looseFilesOfPack,
 } from '@archon/workflows/workflow-source';
-import { missingCheckout } from './binding-acceptance';
-import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definition-source';
+import { withOneDefinitionsRead } from './definition-source';
 import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settings';
-import {
-  bindingProjectKey,
-  readOnBindings,
-  type OnBinding,
-  type RunEndedStartsDependencies,
-} from './run-ended';
+import { type PackRulesDeps, readPackRules, rulePlace } from './pack-rules';
+import { readOnBindings, type OnBinding } from './run-ended';
 import { onBindingCheck } from './on-binding-checks';
 
-type GraphDeps = BindingDefinitionsDeps &
-  Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
-    /**
-     * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
-     * result while the files discovery reads are unchanged; without it every read discovers.
-     */
-    discover?: (root: string) => Promise<WorkflowLoadResult>;
-  };
+interface GraphDeps extends PackRulesDeps {
+  /**
+   * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
+   * result while the files discovery reads are unchanged; without it every read discovers.
+   */
+  discover?: (root: string) => Promise<WorkflowLoadResult>;
+}
 
 /**
  * Each resource the registered arrows start work on, with its stages and the capacity their
@@ -117,17 +112,17 @@ function arrowOf(
 }
 
 /**
- * The run-ended and asks-settled files that touch the pack and launch in the project of `cwd`, each with what keeps the engine from starting it. `touches` says whether a workflow name is one of
+ * The run-ended and asks-settled files that touch the pack and launch in `project`, each with
+ * what keeps the engine from starting it. `touches` says whether a workflow name is one of
  * the pack's: a stage, or a name its declared bindings use, so a file about a stage that
  * failed to load still shows. `unread` are the files that do not read and may touch the pack:
  * they name one of its workflows loosely, or none a reader can tell.
  */
 async function installedArrows(
-  cwd: string,
+  project: string,
   touches: (workflowName: string) => boolean,
   deps: GraphDeps
 ): Promise<{ arrows: InstalledArrow[]; unread: TriggerFileReport[] }> {
-  deps = withOneDefinitionsRead(deps);
   const read = await readOnBindings(deps.triggersDirectory());
   const unread = read.unread
     .filter(
@@ -144,9 +139,6 @@ async function installedArrows(
     throw new FileStoreUnsupportedError(
       `Run-ended and asks-settled triggers (${drawn.map(({ file }) => file.file).join(', ')})`
     );
-  // A path no project is registered at yet is a project of its own, as `trigger check`
-  // counts it.
-  const project = (await deps.projectKeyOf(cwd)) ?? cwd;
   const installed: InstalledArrow[] = [];
   for (const { file, from, linked, readsRole } of drawn) {
     const launchWorkflow = file.binding.launch.workflowName;
@@ -160,16 +152,12 @@ async function installedArrows(
       launchWorkflow,
       linked,
     };
-    // A start from a missing checkout is in no project, so the end of a run never starts
-    // it (`launchProjectKey`). Which project it was meant for cannot be known, so a file
-    // about this pack is shown with the problem `trigger check` gives it, not hidden.
-    const missing = await missingCheckout(file, deps.isKnownUser);
-    if (missing !== null) {
-      installed.push({ ...entry, startsStep: true, problems: missing.problems });
+    const place = await rulePlace(file, project, deps);
+    if (place === 'elsewhere') continue;
+    if (place !== 'here') {
+      installed.push({ ...entry, startsStep: true, problems: place.problems });
       continue;
     }
-    const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;
-    if (launches !== project) continue;
     // The binding check: a binding with a problem refuses its own starts.
     const { problems, startsStep } = await onBindingCheck(file, deps);
     installed.push({ ...entry, startsStep: !readsRole || startsStep, problems });
@@ -265,6 +253,8 @@ export async function readPackGraph(
   deps: GraphDeps,
   options: { workflowSource?: string } = {}
 ): Promise<PackGraph> {
+  // The arrows and the rules are mostly the same files: each base is read once for both.
+  deps = withOneDefinitionsRead(deps);
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
     discoverWorkflowsWithConfig(source, deps.loadConfig));
@@ -279,7 +269,10 @@ export async function readPackGraph(
   );
   const touches = (name: string): boolean => own.has(name);
   const copies = await packCopies(discovered, roots, packKey);
-  const { arrows: installed, unread } = await installedArrows(cwd, touches, deps);
+  // A path no project is registered at yet is a project of its own, as `trigger check`
+  // counts it.
+  const project = (await deps.projectKeyOf(cwd)) ?? cwd;
+  const { arrows: installed, unread } = await installedArrows(project, touches, deps);
   const graph = buildPackGraph({
     packKey,
     stages,
@@ -321,5 +314,6 @@ export async function readPackGraph(
     ...(await packSettings(cwd, packKey, workflows, options.workflowSource, deps)),
     capacity: packCapacity(installed),
     unreadTriggerFiles: unread,
+    ...(await readPackRules(project, touches, deps)),
   };
 }

@@ -27,7 +27,7 @@ import {
 import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
 import { redactKnownSecrets } from '@archon/paths/credential-redaction';
-import type { WorkflowDeps } from '@archon/workflows/deps';
+import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
@@ -637,11 +637,20 @@ type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
   };
 };
 
+/** What a binding's start reads: its workflows, and the project config it runs with. */
+interface BindingDefinitions {
+  discovered: WorkflowLoadResult;
+  /** Read when called, except from a base, whose directory is gone by then. */
+  config: () => Promise<WorkflowConfig>;
+}
+
 /**
  * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
  * the binding's base, else the registered project's default branch, as fetched now by the
  * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
  * is read as it is, and its run's pack settings are composed as the start composes them.
+ * `config` is the project config that start reads (`preparedSourceConfigRoot`): the base's
+ * with those changes, else the launch checkout's, also beside an explicit source.
  *
  * A binding its starts refuse (`bindingRefusal`) comes back refused before anything is read, so
  * no one is told to give an unknown run-as user access to the remote.
@@ -655,7 +664,7 @@ type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
 export async function discoverBindingWorkflows(
   file: CheckedBinding,
   deps: BindingDefinitionsDeps
-): Promise<{ discovered: WorkflowLoadResult } | { refused: BindingCheck }> {
+): Promise<BindingDefinitions | { refused: BindingCheck }> {
   const { runAsUserId, launch } = file.binding;
   const refusal = await bindingRefusal(file.binding, deps.isKnownUser, file);
   if (refusal !== null) return { refused: { problems: [refusal.problem], fix: refusal.fix } };
@@ -665,14 +674,16 @@ export async function discoverBindingWorkflows(
   };
   const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>
     readOnce(deps, `directory:${root}`, () => discover(root));
+  const asItIsIn = async (root: string): Promise<BindingDefinitions> => ({
+    discovered: await discoverOnce(root),
+    config: () => deps.loadConfig(launch.cwd),
+  });
   const project = await deps.projectOf(launch.cwd);
   if (!project && !(await readOnce(deps, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
-    return { discovered: await discoverOnce(launch.discoveryCwd ?? launch.cwd) };
+    return await asItIsIn(launch.discoveryCwd ?? launch.cwd);
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
   const asItIs = plan.kind === 'directory' ? plan.root : launch.cwd;
-  const fromCheckout = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
-    discovered: await discoverOnce(asItIs),
-  });
+  const fromCheckout = (): Promise<BindingDefinitions> => asItIsIn(asItIs);
   const layers = plan.kind === 'directory' ? plan.settings : plan.input;
   if (layers === undefined) return await fromCheckout();
   // Resolved before the read, as the start does, so a failure never reaches the fallback to
@@ -694,13 +705,15 @@ export async function discoverBindingWorkflows(
   const readsAs = identity.user === 'none' ? null : runAsUserId;
   const input = { ...layers, remoteIdentity: async () => identity };
   const layersKey = JSON.stringify([layers, readsAs]);
-  const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => {
+  const fromBase = async (): Promise<BindingDefinitions> => {
     if (plan.kind === 'base')
-      return {
-        discovered: await readOnce(deps, `base:${layersKey}`, () =>
-          withLayeredDefinitions(input, composed => discover(composed.root))
-        ),
-      };
+      return await readOnce(deps, `base:${layersKey}`, () =>
+        withLayeredDefinitions(input, async ({ root }) => {
+          const discovered = await discover(root);
+          const config = await deps.loadConfig(root);
+          return { discovered, config: async () => config };
+        })
+      );
     // The start freezes the project's settings beside this source, so it is refused when they
     // cannot be composed.
     await readOnce(deps, `settings:${layersKey}`, () =>
