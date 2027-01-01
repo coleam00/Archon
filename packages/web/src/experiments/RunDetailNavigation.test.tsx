@@ -569,3 +569,17 @@ test('a click inside a loop selects Log, the step and the round shown in one his
   await act(async () => router.navigate(`${base}?view=graph&node=&loop=rounds&round=9`));
   expect(query().has('round')).toBe(false);
 });
+
+test('a round chosen in the graph shows its states there, and the Log tab shows that round alone', async () => {
+  seedLoop();
+  await open(`${base}?view=graph&node=`);
+  await act(async () => container.querySelector<HTMLElement>('[data-step="rounds"]')?.click());
+  expect(fixStep()?.title).toBe('rounds.fix · prompt · completed');
+  await choose('Round of rounds', '1');
+  expect(fixStep()?.title).toBe('rounds.fix · prompt · failed');
+
+  await tab('Log');
+  expect(query().get('node')).toBe('');
+  expect(container.textContent).toContain('broken');
+  expect(container.textContent).not.toContain('mended');
+});

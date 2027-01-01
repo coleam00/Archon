@@ -148,6 +148,13 @@ test('a loop opens in place at its current round, and an earlier round shows its
   // The include and the step after it are joined: `rounds.ask` depends on a step in the box.
   expect(container.querySelectorAll('svg path[stroke-width="1.5"]')).toHaveLength(1);
 
+  // Closing the include hides its step, and opening it again shows it.
+  const include = (): HTMLButtonElement | null => container.querySelector('[title^="rounds.pr ·"]');
+  await act(async () => include()?.click());
+  expect(titles()).not.toContain('rounds.pr__open · bash · waiting');
+  await act(async () => include()?.click());
+  expect(titles()).toContain('rounds.pr__open · bash · waiting');
+
   const select = container.querySelector('select');
   if (!select) throw new Error('Missing round choice');
   await act(async () => {
