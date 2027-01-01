@@ -13,6 +13,7 @@ import {
   readAttentionQueueItem,
 } from './attention-queue';
 import {
+  compareAge,
   parseAttentionLabelPairs,
   parseAttentionQueueCountBy,
   parseAttentionQueueOrder,
@@ -21,6 +22,8 @@ import {
 import { projectRefForRun } from './project-ref';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
 import { fanOutPosition } from './run-queue-items';
+import { splitAttentionRead } from './schemas/attention-degraded';
+import { continuationRefusal } from './schemas/continuation-refusal';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 
 describe('attention queue arguments', () => {
@@ -532,6 +535,57 @@ describe('a continuation a host gave up on', () => {
       'end the parent (run parent-run), then start it again from its record'
     );
     for (const { cause } of [top, child]) expect(cause).not.toContain('archon');
+  });
+
+  test('a paused run that cannot continue is dated by its pause and sorted by that age', async () => {
+    const refused = (id: string, metadata: Record<string, unknown>): WorkflowRun => ({
+      ...paused({
+        ...metadata,
+        continuation_refused: continuationRefusal(metadata, {
+          kind: 'checkout_missing',
+          message: 'its directory is missing',
+        }),
+      }),
+      id,
+    });
+    const event = {
+      owner: 'node',
+      kind: 'event',
+      nodeId: 'checks',
+      event: 'checks.complete',
+      pauseId: 'pause-1',
+      waitingSince: '2026-11-25T10:00:00.000Z',
+      resumeAt: '2026-11-25T11:00:00.000Z',
+    };
+    const question = {
+      owner: 'node',
+      kind: 'attention',
+      nodeId: 'ask',
+      pauseId: 'pause-2',
+      waitingSince: '2026-11-25T09:00:00.000Z',
+      message: 'Go on?',
+    };
+    const rows = [
+      // The wait beside a source release is over; the release is the pause.
+      refused('released', {
+        wait,
+        source_release: { nodeId: 'delay', releasedAt: '2026-11-25T11:00:00.000Z' },
+      }),
+      refused('event', { wait: event }),
+      { ...paused({ wait: question }), id: 'question' },
+      refused('timed', { wait }),
+    ];
+    const read = await listAttentionQueue({
+      ...source,
+      store: { ...source.store, listAttentionQueueRows: async () => rows },
+    });
+    const { values } = splitAttentionRead(read);
+    expect(values.sort(compareAge).map(({ ref, pausedAt }) => [ref, pausedAt])).toEqual([
+      ['timed', '2026-11-25T08:00:00.000Z'],
+      ['question:pause-2', '2026-11-25T09:00:00.000Z'],
+      ['event', '2026-11-25T10:00:00.000Z'],
+      ['released', '2026-11-25T11:00:00.000Z'],
+    ]);
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {
