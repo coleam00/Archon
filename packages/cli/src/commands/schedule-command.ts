@@ -18,10 +18,7 @@ export type ScheduleOperation = 'install' | 'remove' | 'status';
 /** The one operation `args` names; anything else is a wrong use. */
 export function parseScheduleOperation(args: readonly string[]): ScheduleOperation {
   const [operation] = args;
-  if (
-    args.length !== 1 ||
-    (operation !== 'install' && operation !== 'remove' && operation !== 'status')
-  )
+  if (operation !== 'install' && operation !== 'remove' && operation !== 'status')
     throw new WrongUse();
   return operation;
 }

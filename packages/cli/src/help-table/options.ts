@@ -4,7 +4,7 @@ import {
   operatorDeclarations,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-declarations';
-import { COMMAND_FLAGS } from '../accepted-flags';
+import { COMMANDS } from '../accepted-flags';
 import {
   inputFlagSpec,
   OPERATION_FLAG_VALUES,
@@ -19,8 +19,8 @@ import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp } from '.
  * offer it.
  */
 function ownersAccepting(flag: string): FlagOwner[] {
-  return Object.entries(COMMAND_FLAGS)
-    .filter(([, flags]) => (flags as readonly string[]).includes(flag))
+  return Object.entries(COMMANDS)
+    .filter(([, { flags }]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
       // The help entry `workflow event` covers `workflow event emit`.
       const [command = '', subcommand] = path.split(' ');

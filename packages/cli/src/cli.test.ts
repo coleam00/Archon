@@ -44,16 +44,12 @@ import { dirname, join } from 'node:path';
 import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
-import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
+import { COMMANDS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
 import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import {
-  operationOf,
-  operationPositionalRefusal,
-  operationUsage,
-} from './routes/operator-operations';
+import { operationOf, operationUsage } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
@@ -929,7 +925,7 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts --%s on an operation', flag => {
-    expect(rejectFlags(['workflow', 'run', 'wf'], { [flag]: true })).toBeUndefined();
+    expect(rejectFlags(['workflow', 'run'], { [flag]: true })).toBeUndefined();
   });
 
   it("refuses workflow run's --input-file on trigger fire, pointing at --inputs", () => {
@@ -1203,16 +1199,8 @@ describe('isolation list and cleanup as operator operations', () => {
       strict: true,
     });
     const operation = operationOf(operatorDeclarations, positionals, values);
-    const flagRefusal = rejectFlags(positionals, values);
-    return {
-      accepted: flagRefusal === undefined,
-      operation,
-      refusal:
-        flagRefusal ??
-        (operation === undefined
-          ? undefined
-          : operationPositionalRefusal(operatorDeclarations[operation].cli, positionals)),
-    };
+    const refusal = rejectFlags(positionals, values);
+    return { accepted: refusal === undefined, operation, refusal };
   }
 
   // A timer installed by 0.19 carries this argv; reinstalling it is not required.
@@ -1298,14 +1286,9 @@ describe('a three-word operation command', () => {
   });
 
   it('refuses a positional past its third word', () => {
-    expect(
-      operationPositionalRefusal(operatorDeclarations.operatorTokenList.cli, [
-        'operator',
-        'token',
-        'list',
-        'extra',
-      ])
-    ).toStartWith("'extra' does not apply to this command.\nUsage: archon operator token list");
+    expect(rejectFlags(['operator', 'token', 'list', 'extra'], {})).toStartWith(
+      "'extra' does not apply to this command.\nUsage: archon operator token list"
+    );
   });
 });
 
@@ -1987,7 +1970,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 
   it('home takes only the status subcommand', async () => {
-    for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
+    for (const argv of [['home'], ['home', 'clean']]) {
       const refused = await jsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
       expect(refused.status).toBe(1);
       expect(refused.envelope()).toMatchObject({ ok: false });
@@ -2375,52 +2358,38 @@ const WRONG_USES: readonly (readonly [command: string, args: string[], says?: st
   ['ai tier set', ['large', 'claude'], '(small, medium, large), a provider and a model'],
   ['ai tier unset', []],
   ['chat', ['']],
-  ['docs', ['a', 'b']],
   ['event add', []],
-  ['event move', ['x']],
-  ['event remove', ['a', 'b']],
-  ['event set', ['a', 'b'], '--no-labellers'],
+  ['event remove', []],
+  ['event set', [], '--no-labellers'],
   ['event source add', []],
   ['event source remove', []],
   ['event source set', ['x'], 'Pass what to set: --every'],
   ['home backup-schedule', ['install'], 'Pass --to <dir> and --keep <n>.'],
-  ['home status', ['x']],
-  ['isolation cleanup schedule', ['install', 'x'], '--interval'],
-  ['metrics', ['a', 'b']],
   ['pack bindings', ['x'], '--labellers'],
   ['pack graph', []],
   ['plugin add', []],
-  ['plugin list', ['x']],
   ['project config', []],
   ['provider add', []],
   ['script preload', []],
   ['script types', ['--check'], 'need --out <file>'],
-  ['skill add', ['a', 'b']],
   ['skill export', []],
   ['start execute', ['x']],
   ['start inspect', []],
-  ['tracker sync', ['x']],
   ['trigger add', []],
   ['trigger drain', []],
   ['trigger fire', [], '--delivery-id'],
   ['trigger remove', []],
   ['trigger schedule', ['install'], '--binding <file>'],
   ['user link', ['x']],
-  ['user list', ['x']],
   ['user role', ['x']],
   ['workflow artifacts', []],
-  ['workflow attention', ['a', 'b']],
   ['workflow dry-run', [], '--input-file'],
   ['workflow event emit', ['--run-id', 'x'], '--type is required'],
-  ['workflow items', ['x'], '--after'],
-  ['workflow list', ['a', 'b']],
   ['workflow logs', []],
   ['workflow notice', []],
   ['workflow result', ['x']],
-  ['workflow status', ['x'], 'archon workflow get <run-id>'],
   ['workflow types', []],
   ['workflow wait', ['x', '--item', 'y'], 'not both'],
-  ['workflow wake', ['schedule', 'install', 'x'], '--interval'],
 ];
 
 describe('a command used wrongly', () => {
@@ -2444,19 +2413,15 @@ describe('a command used wrongly', () => {
     const rows = lines.filter(line => /^ {2}\S/.test(line));
     const path = declaredCommand([...words, ...args]).path.join(' ');
     expect(flagsIn([...usage, ...rows].join('\n'))).toEqual(
-      expect.arrayContaining([...(COMMAND_FLAGS[path] ?? [])])
+      expect.arrayContaining([...(COMMANDS[path]?.flags ?? [])])
     );
   });
 
-  it.each([
-    [['workflow', 'dry-run'], '--input-file'],
-    [['workflow', 'wake', 'schedule', 'install', 'x'], 'archon workflow wake'],
-    [['isolation', 'cleanup', 'schedule', 'install', 'x'], '--interval'],
-    [['plugin', 'list', 'x'], '--updates'],
-  ])('%j --json prints one document', async (argv, says) => {
-    const { status, envelope } = await jsonError([...argv, '--json', '--cwd', listRepo]);
+  it('prints one document with --json', async () => {
+    const argv = ['workflow', 'dry-run', '--json', '--cwd', listRepo];
+    const { status, envelope } = await jsonError(argv);
     expect(status).toBe(1);
-    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining(says) });
+    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining('--input-file') });
   });
 });
 
@@ -2472,6 +2437,42 @@ describe('setup argument refusals', () => {
     const result = await captureCli(argv, { ARCHON_HOME: jsonEnvelopeHome });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(refusal);
+  });
+});
+
+/** What `archon <argv>` prints, on a scratch home it must leave as it was, its store unopened. */
+async function refusedUntouched(argv: string[]) {
+  const home = mkdtempSync(join(tmpdir(), 'archon-refused-'));
+  const store = spyOn(routeLoader, 'usesDatabaseStore');
+  try {
+    const result = await captureCli(argv, { ARCHON_HOME: home });
+    expect(store).not.toHaveBeenCalled();
+    // No config, database or install record.
+    expect(readdirSync(home)).toEqual([]);
+    return result;
+  } finally {
+    store.mockRestore();
+    await removeTempTree(home);
+  }
+}
+
+describe('a word the command does not read', () => {
+  it.each([
+    [['doctor', '/other/dir', '--json'], '/other/dir'],
+    [['version', 'extra'], 'extra'],
+    [['ai', 'tier', 'list', 'extra', '--json'], 'extra'],
+    [['ai', 'default', 'claude', 'sonnet', 'extra'], 'extra'],
+    [['update', '1.2.3', '--json'], '1.2.3'],
+    [['trigger', 'check', 'my-rule.json', '--json'], 'my-rule.json'],
+    [['trigger', 'list', 'extra', '--json'], 'extra'],
+    [['workflow', 'runs', '--item', 'x', 'extra', '--json'], 'extra'],
+    [['workflow', 'event', 'emit', '--run-id', 'x', '--type', 'node_started', 'extra'], 'extra'],
+  ])('%j is refused by name and does nothing else', async (argv, word) => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    const says = expect.stringContaining(`'${word}'`);
+    if (argv.includes('--json')) expect(JSON.parse(stdout)).toEqual({ ok: false, error: says });
+    else expect(stderr).toEqual(says);
   });
 });
 
@@ -2493,22 +2494,12 @@ describe('--json on a command that prints only text', () => {
       'It already prints JSON, one document per line; --format text prints it as text.',
     ],
   ])('refuses %j in JSON and does nothing else', async (argv, path, reason) => {
-    const home = mkdtempSync(join(tmpdir(), 'archon-no-json-'));
-    const store = spyOn(routeLoader, 'usesDatabaseStore');
-    try {
-      const result = await captureCli([...argv, '--json'], { ARCHON_HOME: home });
-      expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
-        status: 1,
-        stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
-        stderr: '',
-      });
-      expect(store).not.toHaveBeenCalled();
-      // No config, database or install record.
-      expect(readdirSync(home)).toEqual([]);
-    } finally {
-      store.mockRestore();
-      await removeTempTree(home);
-    }
+    const result = await refusedUntouched([...argv, '--json']);
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
+      status: 1,
+      stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
+      stderr: '',
+    });
   });
 
   it('is accepted where Archon itself passes it: an update, the wake timer and a run', () => {

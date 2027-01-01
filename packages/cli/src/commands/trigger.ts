@@ -328,8 +328,8 @@ async function scheduleTrigger(
 }
 
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [file, ...rest] = args;
-  if (file === undefined || rest.length > 0) throw new WrongUse();
+  const [file] = args;
+  if (file === undefined) throw new WrongUse();
   const added = await addTriggerFile(host.deps.store, file);
   await recordByHand(file);
   await writeJsonLine({ added, ...(await addedRule(added)) });
@@ -353,8 +353,8 @@ async function addedRule(added: string): Promise<{
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0) throw new WrongUse();
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
   await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 

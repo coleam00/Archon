@@ -32,7 +32,7 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
 import {
   ACCEPTED_FLAGS,
-  COMMAND_FLAGS,
+  COMMANDS,
   hasOwnDocument,
   declaredCommand,
   declaredPaths,
@@ -250,7 +250,7 @@ describe('help shows only flags the command accepts', () => {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
         // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
         // its own test below: a synopsis may offer it in place of another flag.
-        const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
+        const relativeTo = flag.spec.split(/[ ,]/, 1)[0] === entry.command ? [] : base;
         for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
             refusal(
@@ -357,7 +357,7 @@ describe('help shows only flags the command accepts', () => {
   it('the usage of a wrong use is a line of its --help, with every flag its command declares', () => {
     // `isolation cleanup` prints the usage of the two operations it chooses between.
     const without = [...UNADVERTISED_PATHS, 'isolation cleanup'];
-    for (const [path, flags] of Object.entries(COMMAND_FLAGS)) {
+    for (const [path, { flags }] of Object.entries(COMMANDS)) {
       const words = path.split(' ');
       if (without.includes(path) || hasOwnDocument(words[0])) continue;
       const usage = usageFor(words);

@@ -44,7 +44,6 @@ import {
 import { attentionLoop } from './wake-attention';
 import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
-import { WrongUse } from '../utils/wrong-use';
 
 type Values = Record<string, unknown>;
 function errorMessage(error: unknown): string {
@@ -202,7 +201,6 @@ export async function continueSignaledWait(
  * observation, loaded only when wake asks for it, runs over the same host.
  */
 export async function cliWorkflowContinuationCommand(
-  args: string[],
   values: Values,
   forgeTrustedEnv: NodeJS.ProcessEnv,
   onFailure?: (reason: string) => void
@@ -213,7 +211,6 @@ export async function cliWorkflowContinuationCommand(
   const host = await createCliWorkflowHost({ forgeTrustedEnv, onRunEndStarts });
   return workflowContinuationCommand(
     host,
-    args,
     values,
     async () => {
       const { wakeObservation } = await import('./wake-observation');
@@ -235,7 +232,6 @@ export async function cliWorkflowContinuationCommand(
 
 export async function workflowContinuationCommand(
   host: WorkflowHost,
-  args: string[],
   values: Values,
   observation?: () => Promise<WakeObservation>,
   /** Told the error that fails the command, so a watch's exit record can name it. */
@@ -243,7 +239,6 @@ export async function workflowContinuationCommand(
   /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
 ): Promise<CommandExit<'workflow wake'>> {
-  if (args.length) throw new WrongUse(); // Before the try: no failed start of the watch.
   const json = values.json === true;
   try {
     return await wake(host, values, json, started, await observation?.());

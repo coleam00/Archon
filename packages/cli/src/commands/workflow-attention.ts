@@ -408,9 +408,7 @@ function rejectConflictingAttentionOptions(
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
     throw new Error('workflow attention --notices --since takes no run id or --sort');
-  // The flags `--watch` does not read are refused before dispatch (`modeOf`).
-  if (opts.watch && runId !== undefined)
-    throw new Error('workflow attention --watch takes no run id');
+  // A run id or a flag that `--watch` does not read is refused before dispatch (`modeOf`).
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
     throw new Error(
