@@ -8,6 +8,7 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
+  cancellationApplies,
   cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
   runEndUsageWrite,
@@ -312,12 +313,7 @@ export class InMemoryStore {
   // Both cancels write their terminal event in the same step, as the SQL transitions do.
   cancelWorkflowRun: IWorkflowStore['cancelWorkflowRun'] = (id, event, options) => {
     const r = this.runs.get(id);
-    if (
-      r &&
-      r.status !== 'completed' &&
-      r.status !== 'cancelled' &&
-      (!options?.pendingOnly || r.status === 'pending')
-    ) {
+    if (r && cancellationApplies(r, options)) {
       const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
       const spent = runEndUsageWrite(r, options?.usage);
       r.metadata = mergeRunMetadata(r.metadata, { ...spent?.metadata, ...recorded });

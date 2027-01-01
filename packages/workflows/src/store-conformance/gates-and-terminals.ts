@@ -246,6 +246,22 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       });
       expect(harness.terminalReports()).toEqual([pending.id, pending.id, paused.id, completed.id]);
     });
+    test('a cancel under a claim ends only the execution that was read', async () => {
+      const run = await running(store);
+      await store.failWorkflowRun(run.id, 'interrupted');
+      const { metadata } = await store.resumeWorkflowRun(run.id);
+      const before = await store.getWorkflowRun(run.id);
+      const events = await store.listWorkflowEvents(run.id);
+      const cancel = (expectedExecutionClaim: string | null, id = run.id) =>
+        store.cancelWorkflowRun(id, { cancel_reason: 'operator' }, { expectedExecutionClaim });
+      for (const stale of [null, 'stale'])
+        expect(await cancel(stale)).toEqual({ cancelled: false });
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+      expect(await store.listWorkflowEvents(run.id)).toEqual(events);
+
+      expect(await cancel(executionClaim(metadata))).toEqual({ cancelled: true });
+      expect(await cancel(null, (await running(store)).id)).toEqual({ cancelled: true });
+    });
     const haltNode = { step_name: 'review.stop', reason: 'rejected on purpose' } as const;
     const cancelledByNode = async (id: string) =>
       (await store.getWorkflowRun(id))?.metadata.cancelled_by_node;

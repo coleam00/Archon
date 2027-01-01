@@ -19,7 +19,10 @@ import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { z } from 'zod';
 import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
-import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import {
+  inheritedStopRequest,
+  type RunStopRequest,
+} from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 import { executorRefusal, probeRunExecutor } from './run-executor-probe';
@@ -626,9 +629,10 @@ async function findProcesses(ctx: OperationContext, leases: OwnerLeases): Promis
 }
 
 /**
- * Leave `ask` on every live run of the tree, the root first: its executor stops the sub-runs a
- * request has not reached yet. A sub-run nobody executes is recorded cancelled here, which
- * releases what it used, except one whose row reads running: only abandon calls that dead.
+ * Leave `ask` on every live run of the tree, the root first and inherited by the sub-runs: the
+ * root's executor stops those a request has not reached yet. A sub-run nobody executes is
+ * recorded cancelled here, which releases what it used, except one whose row reads running: only
+ * abandon calls that dead.
  */
 async function askMembers(
   ctx: OperationContext,
@@ -642,7 +646,7 @@ async function askMembers(
     try {
       if (run.status === 'pending' && (await cancelPending(ctx, run.id))) continue;
       const idle = process.kind === 'gone' && run.status === 'paused';
-      if (!idle && (await ctx.store.requestRunStop(run.id, ask)) !== undefined) continue;
+      if (!idle && (await ctx.store.requestRunStop(run.id, inheritedStopRequest(ask)))) continue;
     } catch (err) {
       getLog().warn({ err, childId: run.id }, 'operations.workflow_subrun_stop_request_failed');
       failures++;

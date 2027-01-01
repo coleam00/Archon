@@ -19,6 +19,7 @@ import { executionClaim } from './store';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
 import type { WorkflowDeps } from './deps';
+import { inheritedStopRequest } from './schemas/run-stop-request';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
@@ -580,7 +581,13 @@ nodes:
       fanAskParent('fan-interrupted', name, '["done","left"]', '      max_parallel: 1')
     );
     const store = new InMemoryStore();
-    const deps = makeDeps(store);
+    const released: string[] = [];
+    const deps: WorkflowDeps = {
+      ...makeDeps(store),
+      releaseRunResources: async id => {
+        released.push(id);
+      },
+    };
     const platform = makePlatform();
     const parentRun = await store.createWorkflowRun({
       workflow_name: 'fan-interrupted',
@@ -640,11 +647,32 @@ nodes:
       parentId: parentRun.id,
       done: done.id,
       left: left.id,
+      released,
       notices: (platform.sendMessage as ReturnType<typeof mock>).mock.calls
         .map(([, message]) => String(message))
         .join('\n'),
     };
   }
+
+  const stopRequest = { at: '2027-01-01T00:00:00.000Z', by: null };
+
+  it('resuming the parent ends a child that was itself asked to stop, and runs no node of it', async () => {
+    const run = await resumeOverInterrupted('running', {
+      execution_owner: goneOwner(),
+      stop_requested: stopRequest,
+    });
+
+    // The join is all_done, so it completes with the cancelled item in its output.
+    expect(run.result.success).toBe(true);
+    const work = run.store.events.find(
+      e => e.event_type === 'node_completed' && e.step_name === 'work'
+    );
+    expect(work?.data?.structured_output).toMatchObject(['kept', { status: 'cancelled' }]);
+    expect(await run.store.getWorkflowRun(run.left)).toMatchObject({ status: 'cancelled' });
+    expect(await run.store.getWorkflowRun(run.done)).toMatchObject({ status: 'completed' });
+    expect([run.started(run.done), run.started(run.left)]).toEqual([0, 0]);
+    expect(run.released).toContain(run.left);
+  });
 
   it.each([
     ['whose process is gone', 'running', { execution_owner: goneOwner() }],
@@ -654,6 +682,11 @@ nodes:
       { execution_owner: goneOwner(), execution_claim: 'earlier' },
     ],
     ['that never started', 'pending', {}],
+    [
+      'that was only asked to stop because its parent was cancelled',
+      'running',
+      { execution_owner: goneOwner(), stop_requested: inheritedStopRequest(stopRequest) },
+    ],
   ] as const)(
     'resuming the parent runs a child %s again in its own row, and no finished one',
     async (_case, status, metadata) => {
@@ -688,6 +721,17 @@ nodes:
     ['with no recorded process', {}],
     ['whose process is alive', { execution_owner: { host: hostname(), pid: process.ppid } }],
     ['whose process is on another host', { execution_owner: { ...goneOwner(), host: 'other' } }],
+    [
+      'asked to stop whose process is alive',
+      {
+        execution_owner: { host: hostname(), pid: process.ppid },
+        stop_requested: stopRequest,
+      },
+    ],
+    [
+      'asked to stop whose process is on another host',
+      { execution_owner: { ...goneOwner(), host: 'other' }, stop_requested: stopRequest },
+    ],
   ])(
     'resuming the parent waits on a running child %s and starts it no second time (C1)',
     async (_case, metadata) => {
@@ -695,21 +739,28 @@ nodes:
     }
   );
 
-  it('a child resumed by hand while its parent recovers is left to that resume', async () => {
-    await expectHeld(
-      await resumeOverInterrupted(
-        'running',
-        { execution_owner: goneOwner() },
-        async (store, childId) =>
-          store.updateWorkflowRun(childId, {
-            metadata: {
-              execution_claim: 'by-hand',
-              execution_owner: { host: hostname(), pid: process.ppid },
-            },
-          })
-      )
-    );
-  });
+  it.each([
+    ['', {}],
+    [' after it was asked to stop', { stop_requested: stopRequest }],
+  ])(
+    'a child resumed by hand%s while its parent recovers is left to that resume',
+    async (_case, asked) => {
+      await expectHeld(
+        await resumeOverInterrupted(
+          'running',
+          { execution_owner: goneOwner(), ...asked },
+          async (store, childId) =>
+            store.updateWorkflowRun(childId, {
+              metadata: {
+                execution_claim: 'by-hand',
+                execution_owner: { host: hostname(), pid: process.ppid },
+                stop_requested: null,
+              },
+            })
+        )
+      );
+    }
+  );
 
   it('an orphan of a shrunk list whose process may still run it fails the node, naming it (I2)', async () => {
     await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));

@@ -193,8 +193,8 @@ async function suspendOnHeldChildren(
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
  *     child is unfinished, the parent pauses on a `children` wait listing them, and
  *     re-enters here when they finish. On a recovery, a child whose process is gone or
- *     that never started is re-driven like a failed one (`settleInterruptedChild`); one a
- *     process may still run is held;
+ *     that never started is re-driven like a failed one, or settled as cancelled when it was
+ *     itself asked to stop (`settleInterruptedChild`); one a process may still run is held;
  *   - an operator's pause request with items left suspends the node once the running
  *     children end; the resume continues with the next item;
  *   - otherwise EVERY index is spawned and every child runs to its own terminal state — no
@@ -334,7 +334,7 @@ export async function executeFanOutWorkflowNode(
   }
 
   // 3. Re-entry: index this node's existing children by child_index. A RECOVERY, unlike a
-  //    CONTINUATION (`readFanOutPass`), records the children a crash interrupted as failed.
+  //    CONTINUATION (`readFanOutPass`), records the end of the children a crash interrupted.
   const pass = readFanOutPass(ctx, stepName);
   let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
@@ -346,7 +346,7 @@ export async function executeFanOutWorkflowNode(
       items,
       endOrphan
     );
-    if (!pass.continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
+    if (!pass.continuing) await settleInterruptedChildren(deps, indexed.existingByIndex);
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
     // store error was the single fan-out failure that reached the user only via the

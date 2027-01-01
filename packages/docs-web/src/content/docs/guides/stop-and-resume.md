@@ -66,9 +66,14 @@ After a crash or a reboot, a run can still say `running`. Archon does not end it
 archon workflow status --all --lost
 ```
 
-Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. A run that you had cancelled can only be abandoned: a `resume` drops the cancel and runs the work again. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
+Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. A run that you had cancelled can only be abandoned: a `resume` of that run drops the cancel and runs the work again. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
 
 If the run was in the middle of a child or a list, resume the parent. Completed items are kept. Failed items run again, and items that had not started start now. An interrupted item goes on from its first unfinished node. That node starts over, as [any interrupted node does](/guides/failure-and-resume/#what-a-resume-runs-again).
+
+A child that you had cancelled is treated differently:
+
+- **You cancelled the child itself.** Resuming the parent does not start it again. Once its process is gone, it is recorded as cancelled. The parent reads it so, and can fail because of it. To run its work again, `restart` the parent. A cancel recorded by an older version of Archon counts as one of the child itself.
+- **You cancelled the parent, and it is not recorded as cancelled yet.** Resuming the parent takes that cancel back, and its interrupted children run again. A child that was already recorded as cancelled stays cancelled, and so does one that was paused.
 
 A `workflow:` child whose process may still run, or ran on another machine, is not started a second time. The parent pauses on it and waits for it to end.
 
