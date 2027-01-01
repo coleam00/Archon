@@ -23,21 +23,35 @@
  *
  * The READ side owns reachability and real-path checks by design: whether a reader may
  * see the named run, and whether the path still resolves inside that run's artifacts
- * directory once symlinks are followed, are decided when the file is read — by a future
- * in-workflow resolver, the terminal run record, or `GET /api/artifacts/:runId/<path>`.
- * That route and `archon workflow artifacts` read through `@archon/paths/run-artifacts`,
- * which does. Producer-time `realpath` would not be a guarantee — the tree can change
- * between the producing node and any read — so it is deliberately not attempted here.
+ * directory once symlinks are followed, are decided when the file is read.
+ * `GET /api/artifacts/:runId/<path>` and `archon workflow artifacts` read through
+ * `@archon/paths/run-artifacts`, which does. A question that names files is a reader too:
+ * its pause looks at each one by that same rule (`checkQuestionArtifacts`), so it never
+ * shows a file those surfaces would refuse. Producer-time `realpath` would not be a
+ * guarantee — the tree can change between the producing node and any read — so it is
+ * deliberately not attempted there.
  *
  * The value stays a run id plus a RELATIVE path everywhere — in events, in APIs, and on a
  * resumed run. The engine never expands it into an absolute path and never loads the file.
  */
 import { stat } from 'node:fs/promises';
-import { isAbsolute, join, normalize } from 'node:path';
-import { getRunArtifactsDirForRoot, isInsideArchonHome, isPathInside } from '@archon/paths';
+import { join, normalize } from 'node:path';
+import {
+  createLogger,
+  getRunArtifactsDirForRoot,
+  isInsideArchonHome,
+  isPathInside,
+} from '@archon/paths';
+import { resolveRunArtifact, type ResolvedRunArtifact } from '@archon/paths/run-artifacts';
 import type { WorkflowRun } from './schemas';
 
-import { ARTIFACT_POINTER_TYPE, artifactPointerSchema } from './schemas/artifact-pointer';
+import {
+  ARTIFACT_POINTER_TYPE,
+  artifactPathProblem,
+  artifactPointerSchema,
+  type ArtifactPointer,
+  type QuestionArtifact,
+} from './schemas/artifact-pointer';
 
 export { ARTIFACT_POINTER_TYPE, artifactPointerSchema };
 export type { ArtifactPointer } from './schemas/artifact-pointer';
@@ -97,21 +111,31 @@ async function checkPointer(
   const pointer = parsed.data;
   const where = `the artifact pointer at ${candidate.at} (run '${pointer.run_id}', path '${pointer.path}')`;
 
+  const located = locatePointer(pointer, currentRun);
+  return 'problem' in located
+    ? `${where} ${located.problem}`
+    : checkPointerFile(join(located.dir, pointer.path), where);
+}
+
+/**
+ * The artifacts directory a pointer's path is read in, or why `currentRun` may not use the
+ * pointer, phrased to follow the pointer's name. Decided without opening the file.
+ */
+function locatePointer(
+  pointer: ArtifactPointer,
+  currentRun: ArtifactPointerRun
+): { dir: string } | { problem: string } {
   // Path shape first: it is decided by the value alone, so a malformed path is reported
   // the same way whichever run it names.
-  if (pointer.path.includes('\0')) return `${where} contains a NUL byte in its path`;
-  if (isAbsolute(pointer.path) || pointer.path.startsWith('/') || pointer.path.startsWith('\\')) {
-    return `${where} must use a path relative to this run's artifacts directory, not an absolute one`;
-  }
-  if (pointer.path.split(/[\\/]/).includes('..')) {
-    return `${where} may not contain '..' path segments`;
-  }
+  const pathProblem = artifactPathProblem(pointer.path);
+  if (pathProblem !== undefined) return { problem: pathProblem };
 
   if (pointer.run_id !== currentRun.id) {
-    return (
-      `${where} names another run — a result may only point at its own run's artifacts today ` +
-      `(this run is '${currentRun.id}')`
-    );
+    return {
+      problem:
+        "names another run — a result may only point at its own run's artifacts today " +
+        `(this run is '${currentRun.id}')`,
+    };
   }
 
   // The artifacts location comes from this run's own persisted `output_root`, so a renamed
@@ -121,24 +145,28 @@ async function checkPointer(
   // value, so an out-of-tree one is a hand edit that must not steer a containment check.
   const outputRoot = currentRun.output_root;
   if (outputRoot === null || outputRoot.trim() === '') {
-    return `${where} cannot be addressed because this run's artifacts location was never recorded (output_root is null)`;
+    return {
+      problem:
+        "cannot be addressed because this run's artifacts location was never recorded (output_root is null)",
+    };
   }
   if (!isInsideArchonHome(outputRoot)) {
-    return `${where} cannot be addressed because this run's recorded artifacts location is outside the Archon home directory`;
+    return {
+      problem:
+        "cannot be addressed because this run's recorded artifacts location is outside the Archon home directory",
+    };
   }
 
-  const root = normalize(getRunArtifactsDirForRoot(outputRoot, currentRun.id));
-  const full = normalize(join(root, pointer.path));
-  if (!isPathInside(root, full, { lexical: true })) {
-    return `${where} resolves outside this run's artifacts directory`;
-  }
-
-  return checkPointerFile(full, where);
+  const dir = normalize(getRunArtifactsDirForRoot(outputRoot, currentRun.id));
+  return isPathInside(dir, normalize(join(dir, pointer.path)), { lexical: true })
+    ? { dir }
+    : { problem: OUTSIDE };
 }
 
+const OUTSIDE = "resolves outside this run's artifacts directory";
+
 async function checkPointerFile(full: string, where: string): Promise<string | null> {
-  // Lexical containment plus existence. Real-path resolution belongs to the read side by
-  // design and is not implemented anywhere yet (#3160); see the module comment.
+  // Existence only. Real-path resolution belongs to the read side; see the module comment.
   let stats: Awaited<ReturnType<typeof stat>>;
   try {
     stats = await stat(full);
@@ -181,4 +209,47 @@ export async function validateArtifactPointers(
     if (rejection !== null) return rejection;
   }
   return null;
+}
+
+/**
+ * The files a question names, each with what the pause found when there is nothing to read,
+ * or why the question cannot be asked: a pointer at another run, or a path that leads out of
+ * this run's artifacts directory, links followed. Links are followed here because every
+ * reader follows them and would refuse the file to the operator.
+ */
+export async function checkQuestionArtifacts(
+  pointers: readonly ArtifactPointer[],
+  currentRun: ArtifactPointerRun
+): Promise<{ artifacts: QuestionArtifact[] } | { refusal: string }> {
+  const artifacts: QuestionArtifact[] = [];
+  for (const { type, run_id, path } of pointers) {
+    const pointer = { type, run_id, path };
+    const where = `the artifact '${path}' it names (run '${run_id}')`;
+    const located = locatePointer(pointer, currentRun);
+    if ('problem' in located) return { refusal: `${where} ${located.problem}` };
+    const found = await resolveRunArtifact(located.dir, path);
+    if (found.kind === 'outside') return { refusal: `${where} ${OUTSIDE}` };
+    if (found.kind === 'unreadable')
+      createLogger('workflow.artifact-pointer').warn(
+        { err: found.error, workflowRunId: run_id, path },
+        'question_artifact_unreadable'
+      );
+    const unavailable = unavailableFile(found);
+    artifacts.push(unavailable === undefined ? pointer : { ...pointer, unavailable });
+  }
+  return { artifacts };
+}
+
+function unavailableFile(
+  found: Exclude<ResolvedRunArtifact, { kind: 'outside' }>
+): QuestionArtifact['unavailable'] {
+  switch (found.kind) {
+    case 'file':
+      return found.size === 0 ? 'empty' : undefined;
+    case 'missing':
+      return 'missing';
+    case 'directory':
+    case 'unreadable':
+      return 'unreadable';
+  }
 }

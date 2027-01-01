@@ -389,7 +389,7 @@ async function createClonedRow(
       },
       {
         place: async () => {
-          await placeCheckout(clonePath, targetPath, () =>
+          await placeCheckout(clonePath, targetPath, 'new_project', () =>
             ensureProjectStructure(project.owner, project.repo)
           );
           placed = true;
@@ -604,7 +604,9 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
   if (key.kind !== 'repo')
     throw new ProjectRegistrationError(`Cannot derive project storage for ${localPath}`);
   const { owner, repo } = key;
-  await createProjectSourceSymlink(owner, repo, localPath).catch(refuseOccupiedSource);
+  await createProjectSourceSymlink(owner, repo, localPath).catch(
+    refuseOccupiedSource('new_project')
+  );
   getLog().info(
     { owner, repo, path: getProjectSourcePath(owner, repo) },
     'project_structure_created'

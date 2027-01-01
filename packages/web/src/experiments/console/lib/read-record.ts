@@ -1,4 +1,5 @@
-/** Reads one field of an event row's `data`, which the API types as unknown values. */
+/** Reads of a stored event's open `data` record. A value of another type reads as absent. */
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }

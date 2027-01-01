@@ -8,7 +8,7 @@ import {
   workflowEnding,
 } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatDateTime, ensureUtc } from '../lib/format';
-import { ReportedCost } from './ReportedCost';
+import { ReportedCost, ReportedTokens } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { RunReturnDetails } from './RunReturnDetails';
 
@@ -67,6 +67,8 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
           {run.activePhaseStartedAt != null ? ' since it last started' : ''}
           {run.cost !== null ? ' · ' : ''}
           <ReportedCost cost={run.cost} />
+          {run.tokens !== null ? ' · ' : ''}
+          <ReportedTokens tokens={run.tokens} />
         </span>
       </div>
       <RunReturnDetails terminalRecord={run.terminalRecord} currentItem={run.currentItem} />

@@ -195,6 +195,7 @@ function SectionHeader({ section, view }: { section: LogSection; view: LogView }
       status={node.status}
       durationMs={node.durationMs}
       timestamp={node.startedAt}
+      binding={node.binding}
       costUsd={node.costUsd}
       costPartial={node.costPartial}
       costScope={node.costScope}

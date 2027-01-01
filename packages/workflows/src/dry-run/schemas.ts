@@ -8,6 +8,7 @@ import {
   attentionRecommendationSchema,
 } from '../schemas/wait-node';
 import { workflowNoticeDataSchema } from '../workflow-notice';
+import { artifactPointerSchema } from '../schemas/artifact-pointer';
 import { dryRunFireSchema } from './fires';
 
 // The result is what a dry run shows, its secrets masked, so a text here can be longer than
@@ -87,6 +88,8 @@ const dryRunTraceBaseSchema = z.object({
         .array(attentionOptionSchema.omit({ value: true }).extend({ id: z.string() }))
         .optional(),
       recommendation: attentionRecommendationSchema.extend({ option: z.string() }).optional(),
+      /** The files the question names. A dry run writes none, so it does not look for them. */
+      artifacts: z.array(artifactPointerSchema).optional(),
       labels: attentionLabelsSchema.optional(),
       other: z.literal(true).optional(),
     })

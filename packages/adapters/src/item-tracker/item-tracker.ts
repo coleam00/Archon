@@ -25,7 +25,12 @@ import {
   type ForgeSubjectRef,
   type RepoRef,
 } from '@archon/forge';
-import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
+import {
+  checkForgeAccess,
+  dispatchForge,
+  type ForgeAccessCheck,
+  type GitHubAppForHost,
+} from '@archon/forge/dispatch';
 import { ForgeConfigError, keptForgeConfig } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
@@ -96,10 +101,18 @@ export interface TrackerUpsert {
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
  * installed plugins and, from a source checkout, the bundled GitHub plugin. The config is
  * kept (`keptForgeConfig`): a host whose check or write failed reads it again next time, so
- * a project's fixed config is picked up without a restart.
+ * a project's fixed config is picked up without a restart. On a machine with no `gh` login,
+ * comments are written as `githubApp`, the install's GitHub App.
  */
-export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
-  const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv: env });
+export function hostItemTrackerForge(
+  githubApp: GitHubAppForHost | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): ItemTrackerForge {
+  const use = keptForgeConfig(env, {
+    readConfig: readForgeBlock,
+    credentialEnv: env,
+    githubApp,
+  });
   return {
     check: request => use(request.host, options => checkForgeAccess(request, options)),
     upsertComment: async request => {

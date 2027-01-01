@@ -57,6 +57,7 @@ import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conf
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlMetricRecordConformance } from './metric-records.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlOtherHomeRunConformance } from './other-home-runs.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
@@ -693,6 +694,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlStartProjectConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
+  describeSqlOtherHomeRunConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
   describeSqlItemAttentionScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
