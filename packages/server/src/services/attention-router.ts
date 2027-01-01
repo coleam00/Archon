@@ -2,12 +2,8 @@ import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded
 import { createLogger } from '@archon/paths';
 import type { IDatabase } from '@archon/core/db/adapters/types';
 import { getDatabase } from '@archon/core/db/connection';
-import {
-  findChildRuns,
-  getWorkflowRun,
-  listAttentionQueueRows,
-  listNotifiedTerminalRuns,
-} from '@archon/core/db/workflows';
+import { findChildRuns, getWorkflowRun, listAttentionQueueRows } from '@archon/core/db/workflows';
+import { listNotifiedTerminalRuns, settleNotifiedRuns } from '@archon/core/db/push-notice-runs';
 import {
   attentionConversationPlatforms,
   insertWorkflowEvent,
@@ -207,6 +203,7 @@ export class AttentionRouter {
         event_type: 'attention_notice_sent',
         data,
       });
+    await settleNotifiedRuns();
   }
 
   start(): void {
