@@ -3,8 +3,7 @@
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
  * resume, restart and end-turn) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
- * `runTargetByItemSchema`).
+ * Restart and end-turn take the same target without `all` (`runTargetByRun`, `runTargetByItem`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
  * it, as a run target by item extends it.
@@ -40,9 +39,6 @@ import { projectRefForCodebase, type RegisteredProjectRef } from './attention-qu
 import type { DeclaredRefusal } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 
-/** A run named by its exact id. */
-export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
-
 /**
  * One item, named by its project (project id, project name or project key) and its key: the
  * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
@@ -51,30 +47,48 @@ export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
  * is each operation's own rule: a ruling writes it.
  */
 export const itemTargetSchema = z.strictObject({
-  project: z.string().min(1),
-  item: itemKeySchema,
+  project: z.string().min(1).describe('The project the item is in, by id, name or key'),
+  item: itemKeySchema.describe("The item's key"),
 });
+
+/** A run named by its exact id; `run` describes which runs the operation acts on. */
+export function runTargetByRun(run: string) {
+  return z.strictObject({ run: z.string().min(1).describe(run) });
+}
+
+/** An item whose one matching run is the target; `item` describes which run that is. */
+export function runTargetByItem(item: string) {
+  return itemTargetSchema.extend({
+    project: itemTargetSchema.shape.project.describe(
+      'With item: the project the item is in, by id, name or key'
+    ),
+    item: itemTargetSchema.shape.item.describe(item),
+  });
+}
 
 /**
- * An item target: without `all`, the item's one matching run; with it, each matching run.
- * Its fields are described as a run operation takes them, beside `run`.
+ * One run, or an item: without `all`, the item's one matching run; with it, each matching run.
+ * `verb` is what the operation does, and `statuses` which runs of an item it does it to, both as
+ * the descriptions read them; `byId` says which runs it takes by id, where those differ.
  */
-export const runTargetByItemSchema = itemTargetSchema.extend({
-  project: itemTargetSchema.shape.project.describe(
-    'With item: the project the item is in, by id, name or key'
-  ),
-  item: itemTargetSchema.shape.item.describe('Instead of run: the item whose run to act on'),
-  all: z
-    .literal(true)
-    .optional()
-    .describe("With item: act on each of the item's matching runs, not only one"),
-});
-
-export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
-  error:
-    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
-});
-export type RunTarget = z.infer<typeof runTargetSchema>;
+export function runTargetSchema(verb: string, statuses: string, byId?: string) {
+  return z.union(
+    [
+      runTargetByRun(`The run to ${verb}, by its full id${byId === undefined ? '' : `: ${byId}`}`),
+      runTargetByItem(`Instead of run: the item whose ${statuses} run to ${verb}`).extend({
+        all: z
+          .literal(true)
+          .optional()
+          .describe(`With item: ${verb} each ${statuses} run of the item, not only one`),
+      }),
+    ],
+    {
+      error:
+        'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+    }
+  );
+}
+export type RunTarget = z.infer<ReturnType<typeof runTargetSchema>>;
 
 /** A run an item refusal lists, for the operator to choose from. */
 export const targetRunSchema = z.object({

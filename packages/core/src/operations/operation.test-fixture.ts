@@ -40,22 +40,20 @@ const declared = declareOperations({
           kind: 'string',
           required: true,
           value: '<value>',
-          description: 'The value to echo',
         },
-        times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
-        tag: { kind: 'pairs', value: '<k=v>', description: 'A tag to echo; repeatable' },
+        times: { kind: 'integer', value: '<n>' },
+        tag: { kind: 'pairs', value: '<k=v>' },
         notes: {
           kind: 'pairs',
           flag: 'note',
           value: '<k=text>',
-          description: 'A note to echo; repeatable',
           files: {
             flag: 'note-file',
             value: '<k=path>',
             description: "A note from a file's content",
           },
         },
-        doc: { kind: 'document', value: '<path>', description: 'A YAML or JSON document to echo' },
+        doc: { kind: 'document', value: '<path>' },
       },
     },
     http: { method: 'post', summary: 'Echo a value', failure: 'Failed to echo' },
@@ -69,7 +67,7 @@ const declared = declareOperations({
     cli: {
       command: ['test', 'tally'],
       input: {
-        atMost: { kind: 'integer', required: true, value: '<n>', description: 'The most to tally' },
+        atMost: { kind: 'integer', required: true, value: '<n>' },
       },
       selectedBy: 'atMost',
     },
@@ -84,7 +82,7 @@ const declared = declareOperations({
     cli: {
       command: ['test', 'tally'],
       modeFlag: { flag: 'tally-all', description: 'Tally every item' },
-      input: { includeHidden: { kind: 'boolean', description: 'Count hidden items too' } },
+      input: { includeHidden: { kind: 'boolean' } },
     },
     http: { method: 'post', summary: 'Tally', failure: 'Failed to tally' },
   },
@@ -96,12 +94,11 @@ const declared = declareOperations({
     cli: {
       word: 'value',
       input: {
-        whole: { kind: 'boolean', description: 'Show all of it' },
+        whole: { kind: 'boolean' },
         value: {
           kind: 'string',
           required: true,
           value: '<value>',
-          description: 'The value to show',
         },
       },
     },
@@ -111,11 +108,11 @@ const declared = declareOperations({
 
 const testEcho = operationOver<object>()(declared.testEcho, {
   input: z.strictObject({
-    value: z.string().min(1),
-    times: z.number().int().min(1).optional(),
-    tag: z.record(z.string(), z.string()).optional(),
-    notes: z.record(z.string(), z.string()).optional(),
-    doc: z.record(z.string(), z.unknown()).optional(),
+    value: z.string().min(1).describe('The value to echo'),
+    times: z.number().int().min(1).optional().describe('How many times to echo it'),
+    tag: z.record(z.string(), z.string()).optional().describe('Tags to echo'),
+    notes: z.record(z.string(), z.string()).optional().describe('Notes to echo'),
+    doc: z.record(z.string(), z.unknown()).optional().describe('A document to echo'),
   }),
   result: z.object({
     value: z.string(),
@@ -139,14 +136,16 @@ export const echoOperations = operationTable({ testEcho });
  * flag at all.
  */
 const testTally = operationOver<object>()(declared.testTally, {
-  input: z.strictObject({ atMost: z.number().int().min(0) }),
+  input: z.strictObject({ atMost: z.number().int().min(0).describe('The most to tally') }),
   result: z.object({ atMost: z.number() }),
   refusals: { set: echoRefusals, codes: [] },
   run: async (_deps, { atMost }) => ({ ok: true, result: { atMost } }),
 });
 
 const testTallyEvery = operationOver<object>()(declared.testTallyEvery, {
-  input: z.strictObject({ includeHidden: z.boolean().optional() }),
+  input: z.strictObject({
+    includeHidden: z.boolean().optional().describe('Count hidden items too'),
+  }),
   result: z.object({ includeHidden: z.boolean() }),
   refusals: { set: echoRefusals, codes: [] },
   run: async (_deps, { includeHidden = false }) => ({ ok: true, result: { includeHidden } }),
@@ -155,7 +154,10 @@ const testTallyEvery = operationOver<object>()(declared.testTallyEvery, {
 export const tallyOperations = operationTable({ testTally, testTallyEvery });
 
 const testShow = operationOver<object>()(declared.testShow, {
-  input: z.strictObject({ value: z.string().min(1), whole: z.boolean().optional() }),
+  input: z.strictObject({
+    value: z.string().min(1).describe('The value to show'),
+    whole: z.boolean().optional().describe('Show all of it'),
+  }),
   result: z.object({ value: z.string(), whole: z.boolean() }),
   refusals: { set: echoRefusals, codes: [] },
   run: async (_deps, { value, whole = false }) => ({ ok: true, result: { value, whole } }),

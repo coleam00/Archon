@@ -22,14 +22,11 @@ export const linkDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<depends_on|part_of|duplicate_of>',
-          description:
-            'What the item is to the other: waits for it, is a piece of it, or a duplicate of it',
         },
         to: {
           kind: 'string',
           required: true,
           value: '<key>',
-          description: 'The item the link points at, in the same project',
         },
       },
       noProjectScope: ITEM_SCOPE,
@@ -53,12 +50,10 @@ export const linkDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<id>',
-          description: 'The link to withdraw, by its id',
         },
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description: 'Refuse unless the link is from an item of this project',
         },
       },
       noProjectScope: LINK_SCOPE,

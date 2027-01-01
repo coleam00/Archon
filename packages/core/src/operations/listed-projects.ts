@@ -8,14 +8,14 @@ import type { ListedProject } from '@archon/workflows/run-fields';
 import { z } from 'zod';
 import { resolveTargetProject, type ProjectTargetRefusal, type RunTargetDeps } from './run-target';
 
-/** How a list of runs takes its scope: one project, or the whole install. */
+/** How a list takes its scope, a list of runs or the attention feed: one project, or the whole install. */
 export const listScopeInput = {
   project: z
     .string()
     .min(1)
     .optional()
     .describe('One project, by id, name or key; without it, the whole install'),
-  all: z.literal(true).optional().describe('The whole install'),
+  all: z.literal(true).optional().describe('The whole install, every project'),
 } as const;
 
 export interface ListedProjects {

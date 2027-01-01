@@ -121,11 +121,10 @@ export type CliFlagKind =
   'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs' | 'document';
 
 /**
- * One input flag as an operation declares it: the kind its value parses as and the help row
- * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
- * a switch has none. A flag whose key every variant of the input requires is marked
- * `required`, and only such a flag (`operationOver` checks the mark against the input type),
- * so usage and help show which flags a call must give without reading the schema.
+ * One input flag as an operation declares it: its kind and how it is written. What the input
+ * means is its schema's description, so stating one here does not compile; `onCli` is a sentence
+ * help adds to it, only where the CLI really behaves differently. A flag with a value names its
+ * placeholder (`<ref>`); only one whose key every variant of the input requires is `required`.
  *
  * The flag is spelled as its key in kebab case unless `flag` names another spelling, for a
  * key whose flag reads better singular (`inputs` is `--input name=value`, repeatable). A
@@ -133,10 +132,12 @@ export type CliFlagKind =
  * fills the same map, so a long value is not typed on the command line.
  */
 export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
-  ? { kind: K; description: string }
-  : { kind: K; value: string; description: string }) & {
+  ? { kind: K }
+  : { kind: K; value: string }) & {
   required?: true;
   flag?: string;
+  onCli?: string;
+  description?: never;
 } & (K extends 'pairs' ? { files?: CliFilesFlag } : { files?: never });
 
 /** A pairs flag's second flag, `--<flag> key=path`, whose file's content is the key's value. */
@@ -206,17 +207,16 @@ export interface CliAddress<Input = FlaggedInput> {
   command: readonly [string, string] | readonly [string, string, string];
   /**
    * The flags that carry the input, each keyed by the input key it fills, with the kind its
-   * value's type allows and its help. The CLI spells a key's flag in kebab case
-   * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
-   * from here; they, the mode flag, `--data-file`, `--as` when `takesAs` is set and the global
-   * flags are all the operation takes.
+   * value's type allows. The CLI parses and accepts them from here; help adds what each means
+   * from the operation's schema. They, the mode flag, `--data-file`, `--as` when `takesAs` is
+   * set and the global flags are all the operation takes.
    */
   input: {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
   };
   /**
    * The input the word after the command gives (`workflow get <run-id>`), so it has no flag. Its
-   * entry in `input` still says its placeholder and help.
+   * entry in `input` still says its placeholder.
    */
   word?: TextKey<Input>;
   /**

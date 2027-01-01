@@ -58,10 +58,27 @@ export function unservedCommand({ positionals }: Pick<CliRouteContext, 'position
 }
 
 /**
+ * What `render` gives once it has the text of every operation input it shows. The texts are on the
+ * operations' schemas, in a module that loads every operation's implementation, so it is loaded
+ * only when `render` asks for one: the index and a command outside the operator table never do.
+ */
+async function withInputTexts(
+  render: (input: NonNullable<HelpFacts['input']>) => string
+): Promise<string> {
+  let asked = false;
+  const text = render(() => {
+    asked = true;
+    return '';
+  });
+  if (!asked) return text;
+  return render((await import('../help-table/operation-facts')).inputText);
+}
+
+/**
  * Print help somebody asked for (`--help`, `archon help`): `printUsageFor`'s text and, for one
  * command, how it refuses and what the operator table says of each operation it runs. The first
  * comes from a module that loads core, the second from one that loads every operation's
- * implementation, so nothing else that prints help loads them.
+ * implementation, so nothing else that prints help loads them for these sections.
  */
 export async function printHelpFor(
   positionals: readonly string[],
@@ -73,7 +90,9 @@ export async function printHelpFor(
     facts.command = (await import('../help-table/command-refusals')).commandFacts;
   if (helpOperations(positionals, values).length > 0)
     facts.operation = (await import('../help-table/operation-facts')).operationFacts;
-  console.log(renderHelpFor(positionals, values, facts));
+  console.log(
+    await withInputTexts(input => renderHelpFor(positionals, values, { ...facts, input }))
+  );
 }
 
 /**
@@ -86,7 +105,7 @@ export async function printUsageFor(
   values: Readonly<Record<string, unknown>> = {}
 ): Promise<void> {
   const { renderHelpFor } = await import('../help');
-  console.log(renderHelpFor(positionals, values));
+  console.log(await withInputTexts(input => renderHelpFor(positionals, values, { input })));
 }
 
 /** Report a command that was used wrongly (`WrongUse`): what is wrong, then its usage from help. */
@@ -97,6 +116,6 @@ export async function failWrongUse(
   detail?: string
 ): Promise<1> {
   const { usageFor } = await import('../help');
-  const usage = usageFor(positionals, values);
+  const usage = await withInputTexts(input => usageFor(positionals, values, { input }));
   return await fail(json, detail === undefined ? usage : `${detail}\n${usage}`);
 }

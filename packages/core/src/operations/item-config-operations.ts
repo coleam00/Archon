@@ -81,12 +81,18 @@ export const itemConfigSetRefusals = refusalSet({
 const { refuse } = itemConfigSetRefusals;
 
 export const setItemConfigInputSchema = z.strictObject({
-  project: z.string().min(1),
-  /** Without it, every open item of the project. */
-  item: z.string().min(1).optional(),
-  config: z.string().refine(isAbsolute, {
-    message: 'config must be an absolute path: the file is read where the operation runs.',
-  }),
+  project: z.string().min(1).describe('The project the items are in, by id, name or key'),
+  item: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The item to set; without it, every open item of the project'),
+  config: z
+    .string()
+    .refine(isAbsolute, {
+      message: 'config must be an absolute path: the file is read where the operation runs.',
+    })
+    .describe('The run config file the items run on from their next start, by its absolute path'),
 });
 
 /** What already has its config and keeps it: the item's live runs and its waiting starts. */

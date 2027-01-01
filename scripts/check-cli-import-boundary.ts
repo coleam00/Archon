@@ -10,10 +10,10 @@ import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/regis
 
 const repoRoot = join(import.meta.dir, '..');
 /**
- * The operator operations' declarations: plain data the CLI parses, routes and helps from at
- * startup, joined here from one file per resource under `OPERATOR_DECLARATION_FAMILIES`. With
+ * The operator operations' declarations: plain data the CLI parses and routes from at startup,
+ * joined here from one file per resource under `OPERATOR_DECLARATION_FAMILIES`. With
  * `OPERATION_NAMES`, the only core modules CLI startup may load; the operations'
- * implementations load only when one is selected.
+ * implementations load only when one is selected, or when help prints its inputs.
  */
 const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
 const OPERATOR_DECLARATION_FAMILIES = 'packages/core/src/operations/operator-declarations/';
@@ -247,19 +247,16 @@ const DEFINITION_FREE_ENTRIES = [
 ];
 
 /**
- * Invocations that select no operation: the help of the index, of a group and of a command
- * outside the operator table, an option error, a usage error on an operator command, and an
- * unrelated two-word command. Routing them reads declarations only, so none loads an
- * implementation. The help of one operator command is the one help form that does: it prints
- * what the table says of the operation.
+ * Invocations that select no operation and show no operation's input: the help of the index and
+ * of a command outside the operator table, a usage error on such a command, an option error, and
+ * an unrelated two-word command. Routing them reads declarations only, so none loads an
+ * implementation. Help and usage that list an operation's input flags do: the text of an input is
+ * on the operation's schema, and nowhere else.
  */
 const NO_OPERATION_INVOCATIONS = [
   ['--help'],
-  ['help', 'workflow'],
-  ['workflow', '--help'],
-  ['isolation', '--help'],
   ['workflow', 'artifacts', '--help'],
-  ['workflow', 'abandon', '--days', '3'],
+  ['workflow', 'logs', '--days', '3'],
   ['version', '--json=oops'],
   ['trigger', 'list'],
 ];

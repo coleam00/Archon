@@ -131,13 +131,13 @@ const operation = operationOver<LandingDeps>();
 /** Record the branch an item lands on, writing the item on first use, as a start does. */
 const landingRecord = operation(operatorDeclarations.landingRecord, {
   input: itemTargetSchema.extend({
-    branch: z.string().min(1),
+    branch: z.string().min(1).describe("The branch the item's change lands on"),
     from: z
       .string()
       .min(1)
       .optional()
       .describe(
-        "Create the branch on the project's remote from this commit or branch (origin/main for that remote's tip) before recording it; a branch the remote already has is left where it is"
+        "Create the branch on the project's remote from this commit or branch (the remote's name and a branch, such as origin/main, for that remote's tip) before recording it; a branch the remote already has is left where it is"
       ),
   }),
   result: landingResultSchema,

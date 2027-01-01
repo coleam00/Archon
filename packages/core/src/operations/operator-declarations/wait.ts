@@ -16,8 +16,7 @@ export const waitDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description:
-            'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
+          onCli: 'No flag gives event data: to send it, pass ref and data as JSON with --data-file',
         },
       },
       noProjectScope: REF_SCOPE,

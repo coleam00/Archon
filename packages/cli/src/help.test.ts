@@ -5,18 +5,20 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
+import { z } from 'zod';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import {
   formatSpecLine,
   helpEntries,
   helpOperations,
-  helpOptionGroups,
-  renderHelp,
-  renderHelpFor,
-  usageFor,
+  helpOptionGroups as helpOptionGroupsWith,
+  type HelpFacts,
+  renderHelp as renderHelpWith,
+  renderHelpFor as renderHelpForWith,
+  usageFor as usageForWith,
 } from './help';
 import { callerRefusals, commandFacts, commandRefusals } from './help-table/command-refusals';
-import { operationFacts } from './help-table/operation-facts';
+import { inputText, operationFacts } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
 import { cliArgOptions, SHARED_FLAGS } from './args';
@@ -40,12 +42,25 @@ import {
   UNADVERTISED_PATHS,
 } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
-import { operationSpec, takesDataFile } from './routes/operator-operations';
+import { inputFlagSpec, operationSpec, takesDataFile } from './routes/operator-operations';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './utils/exit-codes';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureCli } from './test-support/command';
+
+// Help as the CLI renders it: with the text of each operation input it shows.
+type Values = Readonly<Record<string, unknown>>;
+const helpOptionGroups = (argv: readonly string[], values: Values = {}) =>
+  helpOptionGroupsWith(argv, values, { input: inputText });
+const renderHelp = (command?: string, subcommand?: string): string =>
+  renderHelpWith(command, subcommand, undefined, { input: inputText });
+const renderHelpFor = (
+  argv: readonly string[],
+  values: Values = {},
+  facts: HelpFacts = {}
+): string => renderHelpForWith(argv, values, { ...facts, input: inputText });
+const usageFor = (argv: readonly string[]): string => usageForWith(argv, {}, { input: inputText });
 
 function indentType(type: string): string {
   return type.replace(/^/gm, '  ');
@@ -93,13 +108,13 @@ it("renders every scopedFlags entry in its command's own --help", () => {
   for (const { command, subcommand, scopedFlags = [] } of owners) {
     const argv = [command, ...(subcommand?.split(' ') ?? [])];
     // In the bare command's block, or in that of the mode the flag selects.
-    const options = helpOptionGroups(argv)
-      .flatMap(({ flags }) => flags)
-      .map(({ spec, description }) => formatSpecLine(spec, description));
+    const options = helpOptionGroups(argv).flatMap(({ flags }) => flags);
     for (const flag of scopedFlags) {
-      expect(options, `archon ${argv.join(' ')} --help`).toContain(
-        formatSpecLine(flag.spec, flag.description)
-      );
+      const shown = options.filter(({ spec }) => spec === flag.spec);
+      expect(shown, `archon ${argv.join(' ')} --help ${flag.spec}`).not.toBeEmpty();
+      // An operation input's row has no text of its own; its operation's help is checked below.
+      if ('description' in flag)
+        expect(shown.map(({ description }) => description)).toContain(flag.description);
     }
   }
 });
@@ -316,6 +331,29 @@ describe('help shows only flags the command accepts', () => {
         expect(overview.get(title), argv.join(' ')).toEqual(accepted);
         const commandMode = acceptedOf(argv, {});
         for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
+      }
+    }
+  });
+
+  it("an operation's help describes each input flag as its schema does", () => {
+    const descriptionOf = (field: z.ZodType): string | undefined =>
+      field.description ??
+      (field instanceof z.ZodOptional ? descriptionOf(field.unwrap() as z.ZodType) : undefined);
+    const inputs = (schema: z.ZodType): [string, z.ZodType][] =>
+      schema instanceof z.ZodUnion
+        ? schema.options.flatMap(option => inputs(option as z.ZodType))
+        : Object.entries((schema as z.ZodObject).shape as Record<string, z.ZodType>);
+    for (const { name, cli, input } of Object.values<AnyOperation>(operatorOperations)) {
+      const rows = helpOptionGroups(cli.command, selectionOf(cli).selector).flatMap(
+        ({ flags }) => flags
+      );
+      for (const [key, field] of inputs(input)) {
+        const flag = cli.input[key];
+        if (flag === undefined || key === cli.word) continue;
+        const shown = rows.find(({ spec }) => spec === inputFlagSpec(key, flag))?.description;
+        expect(shown?.replace(/\s+/g, ' '), `${name}.${key}`).toStartWith(
+          descriptionOf(field) ?? 'a description on the schema'
+        );
       }
     }
   });
@@ -901,7 +939,7 @@ describe('what the help of an operator command says from the operator table', ()
         renderHelpFor(argv, values)
       );
     }
-    // A usage error prints the text without the table.
+    // A usage error prints no refusals.
     expect(renderHelpFor(['workflow', 'abandon'])).not.toContain('Refusals');
   });
 

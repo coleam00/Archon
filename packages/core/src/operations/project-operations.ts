@@ -230,15 +230,21 @@ function registrationRefusal(error: unknown) {
 /** Present only when the base branch was stored without a check: why, and how to get it checked. */
 const baseBranchUnchecked = { baseBranchUnchecked: uncheckedBaseBranchSchema.optional() };
 
-/** The project's id, name or key. */
-const namedProject = { project: z.string().min(1) };
+const namedProject = { project: z.string().min(1).describe('The project, by id, name or key') };
+
+/** What a base branch is, for an add and a set. */
+const BASE_BRANCH =
+  'The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote';
 
 export const setBaseBranchInputSchema = z.union(
   [
-    /** The branch its worktrees start from. */
-    z.strictObject({ ...namedProject, baseBranch: z.string().min(1) }),
-    /** Follow the remote's default branch instead of a pinned one. */
-    z.strictObject({ ...namedProject, clearBaseBranch: z.literal(true) }),
+    z.strictObject({ ...namedProject, baseBranch: z.string().min(1).describe(BASE_BRANCH) }),
+    z.strictObject({
+      ...namedProject,
+      clearBaseBranch: z
+        .literal(true)
+        .describe("Follow the remote's default branch instead of a pinned one"),
+    }),
   ],
   {
     error: 'Name a branch with baseBranch, or clear it with clearBaseBranch: true: one of the two.',
@@ -301,14 +307,13 @@ const projectSet = operation(operatorDeclarations.projectSet, {
 });
 
 export const removeProjectInputSchema = z.strictObject({
-  /** The project's id, name or key. */
-  project: z.string().min(1),
-  /**
-   * Remove even while runs, waiting starts, or open asks or waits hold its checkouts, and
-   * remove the managed clone with any other checkout inside it. Containers, and a worktree
-   * Git will not remove, still keep the project.
-   */
-  force: z.literal(true).optional(),
+  ...namedProject,
+  force: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Remove even while runs, waiting starts, or open asks or waits hold its checkouts, and remove the managed clone with any other checkout inside it. Containers, and a worktree Git will not remove, still keep the project'
+    ),
 });
 
 export const removeProjectResultSchema = z.object({
@@ -358,23 +363,45 @@ const localPathSchema = z
     message: 'path must be absolute, or start with ~',
   });
 
-/** The branch its worktrees start from; omitted, it follows the remote's default branch. */
-const addedBaseBranch = { baseBranch: z.string().trim().min(1).optional() };
+const addedBaseBranch = {
+  baseBranch: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      `${BASE_BRANCH}. Omit to follow the remote's default branch, or with no remote the checked-out branch`
+    ),
+};
 
 /** A local directory to register in place. */
 export const addLocalProjectInputSchema = z.strictObject({
-  path: localPathSchema,
-  /** Register `path`, with or without git, as a folder project that runs in place. */
-  folder: z.literal(true).optional(),
+  path: localPathSchema.describe(
+    'A local directory to register in place, instead of url: absolute, or starting with ~; a path in a git repository registers its root, unless folder is given'
+  ),
+  folder: z
+    .literal(true)
+    .optional()
+    .describe('Register path, with or without git, as a folder project that runs in place'),
   ...addedBaseBranch,
-  /** The project's name; a clone is named after its owner and repository. */
-  name: z.string().trim().min(1).max(255).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .optional()
+    .describe("The project's name, for path; a clone is named owner/repo"),
 });
 
 export const addProjectInputSchema = z.union(
   [
-    /** A repository URL to clone as a managed checkout. */
-    z.strictObject({ url: z.string().min(1), ...addedBaseBranch }),
+    z.strictObject({
+      url: z
+        .string()
+        .min(1)
+        .describe('A repository URL to clone as a managed checkout, instead of path'),
+      ...addedBaseBranch,
+    }),
     addLocalProjectInputSchema,
   ],
   {
@@ -514,16 +541,23 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
 });
 
 export const renameProjectInputSchema = z.strictObject({
-  /** The project's id, name or key. */
-  project: z.string().min(1),
-  /** Its new name. */
-  name: z.string().trim().min(1).max(255),
-  /**
-   * The path its repository has now on the same forge host (`owner/repo`), after the forge
-   * renamed or transferred it. Changes the recorded remote, and the URLs of the git remotes in
-   * the project's checkout that point at it.
-   */
-  repository: z.string().trim().min(1).optional(),
+  ...namedProject,
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .describe(
+      'Its new name, refused when another project has it; the project keeps its key and storage'
+    ),
+  repository: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Where its repository is now on the same forge (owner/repo), after a rename or transfer there. Updates the recorded remote, and rewrites the git remotes in the project checkout that point at the old repository'
+    ),
 });
 
 export const renameProjectResultSchema = z.object({
@@ -575,10 +609,10 @@ const projectRename = operation(operatorDeclarations.projectRename, {
 });
 
 export const moveProjectInputSchema = z.strictObject({
-  /** The project's id, name or key. */
-  project: z.string().min(1),
-  /** The directory to move it to; a path in a git repository moves a repository project to its root. */
-  path: localPathSchema,
+  ...namedProject,
+  path: localPathSchema.describe(
+    'The directory to move it to: absolute, or starting with ~; a path in a git repository moves a repository project to its root'
+  ),
 });
 
 export const moveProjectResultSchema = z.object({

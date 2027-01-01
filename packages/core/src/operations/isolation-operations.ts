@@ -658,10 +658,16 @@ export async function sweepMergedCleanup(options: {
 /** Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote. */
 const isolationCleanupMerged = operation(operatorDeclarations.isolationCleanupMerged, {
   input: z.strictObject({
-    /** Also remove worktrees covered by closed pull requests. */
-    includeClosed: z.boolean().optional(),
-    /** Release the records of a project whose checkout is gone. */
-    releaseGone: z.boolean().optional(),
+    includeClosed: z
+      .boolean()
+      .optional()
+      .describe('Also remove worktrees covered by closed pull requests'),
+    releaseGone: z
+      .boolean()
+      .optional()
+      .describe(
+        "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base"
+      ),
   }),
   result: cleanupMergedResultSchema,
   refusals: NO_REFUSALS,
@@ -678,11 +684,16 @@ const isolationCleanupMerged = operation(operatorDeclarations.isolationCleanupMe
 /** Remove a branch's worktree and local branch, keeping its remote branch. */
 const isolationComplete = operation(operatorDeclarations.isolationComplete, {
   input: z.strictObject({
-    branch: z.string().min(1).describe('The branch whose worktree and local branch to remove'),
+    branch: z
+      .string()
+      .min(1)
+      .describe('The branch whose worktree and local branch to remove; its remote branch is kept'),
     force: z
       .literal(true)
       .optional()
-      .describe('Remove even when the completion checks or a holder refuse it'),
+      .describe(
+        'Remove even when the completion checks or a holder refuse it (uncommitted work, a run, an open pull request, unpushed or unique commits); ownership checks still apply'
+      ),
   }),
   result: completeBranchResultSchema,
   refusals: {

@@ -50,7 +50,9 @@ const operation = operationOver<object>();
  * nothing to free, and the operator's aim, a free pass, holds.
  */
 const trackerRelease = operation(operatorDeclarations.trackerRelease, {
-  input: z.strictObject({ project: z.string().min(1) }),
+  input: z.strictObject({
+    project: z.string().min(1).describe('The tracked project, as the itemTracker config names it'),
+  }),
   result: z.object({ project: z.string(), outcome: z.enum(['released', 'not_held']) }),
   refusals: { set: trackerReleaseRefusals, codes: ['untracked_project', 'owner_running'] },
   run: async (_deps, { project }) => {

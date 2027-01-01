@@ -48,6 +48,7 @@ import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
+import { inputText } from './help-table/operation-facts';
 import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
@@ -625,7 +626,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     const refused = await invoke(['get', 'r', '--workflow-source', 'src']);
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe(
-      `${renderHelpFor(['workflow', 'get', 'r'], { 'workflow-source': 'src' })}\n`
+      `${renderHelpFor(['workflow', 'get', 'r'], { 'workflow-source': 'src' }, { input: inputText })}\n`
     );
     expect(refused.stdout).not.toContain('workflow answer');
     // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
@@ -882,7 +883,7 @@ describe('a usage refusal is followed by the help of the command typed (#7789)',
     const { status, stdout, stderr } = await captureCli(argv, { ARCHON_HOME: join(root, 'home') });
     expect(status).toBe(1);
     expect(stderr).toStartWith(`Error parsing arguments: ${error}`);
-    expect(stdout).toBe(`${renderHelpFor(path)}\n`);
+    expect(stdout).toBe(`${renderHelpFor(path, {}, { input: inputText })}\n`);
   });
 
   it('a parse error where no command is named offers the words, and prints no page', async () => {
@@ -2441,7 +2442,7 @@ describe('a command used wrongly', () => {
     const lines = result.stderr.trimEnd().split('\n');
     const usage = lines.filter(line => line.startsWith('Usage: '));
     expect(usage).toEqual([`Usage: archon ${specs[0]}`]);
-    expect(renderHelpFor(words)).toContain(`\n  ${specs[0]}`);
+    expect(renderHelpFor(words, {}, { input: inputText })).toContain(`\n  ${specs[0]}`);
     // Every flag the command declares reaches the operator, in the line or an option row.
     const rows = lines.filter(line => /^ {2}\S/.test(line));
     const path = declaredCommand([...words, ...args]).path.join(' ');

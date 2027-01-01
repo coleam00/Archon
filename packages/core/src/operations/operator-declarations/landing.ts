@@ -17,13 +17,10 @@ export const landingDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<name>',
-          description: "The branch the item's change lands on",
         },
         from: {
           kind: 'string',
           value: '<start-point>',
-          description:
-            "Create the branch on the project's remote from this commit or branch (<remote>/main for the remote's tip) before recording it; a branch the remote has is left where it is",
         },
       },
       noProjectScope: ITEM_SCOPE,

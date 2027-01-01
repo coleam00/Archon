@@ -36,6 +36,11 @@ import {
   type RunTargetDeps,
 } from './run-target';
 
+/** The change, for the change record and the merge record. */
+const itemChange = itemMergeChangeSchema.describe(
+  "The item's change, such as its pull request URL"
+);
+
 export type ItemRecordDeps = RunTargetDeps & {
   itemRecords: {
     store: Pick<
@@ -86,8 +91,12 @@ const operation = operationOver<ItemRecordDeps>();
 /** Record the item's change, writing the item on first use; recording again replaces it. */
 const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
   input: itemTargetSchema.extend({
-    change: itemMergeChangeSchema,
-    number: itemChangeNumberSchema.optional(),
+    change: itemChange,
+    number: itemChangeNumberSchema
+      .optional()
+      .describe(
+        "The forge's number for the change, shown with it by the reads of runs and items; without it they show none"
+      ),
   }),
   result: itemChangeSchema,
   refusals: { set: itemChangeRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
@@ -116,12 +125,14 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
  */
 const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
   input: itemTargetSchema.extend({
-    change: itemMergeChangeSchema,
+    change: itemChange,
     at: isoTime({
       offset: true,
       error: 'must be an ISO time with an offset, such as 2026-11-02T10:00:00Z',
-    }),
-    commit: itemMergeCommitSchema.optional(),
+    }).describe('When the forge says the change merged, with an offset'),
+    commit: itemMergeCommitSchema
+      .optional()
+      .describe('The full merge commit, when the forge gave one'),
     branch: z
       .string()
       .min(1)

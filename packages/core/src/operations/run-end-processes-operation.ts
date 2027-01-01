@@ -16,7 +16,7 @@ import {
 } from './run-authorization';
 import {
   resolveRunTarget,
-  runTargetByRunSchema,
+  runTargetByRun,
   runTargetRefusals,
   runTargetRefusalSchemas,
   type RunTargetDeps,
@@ -72,7 +72,9 @@ const operation = operationOver<RunEndProcessesDeps>();
 
 /** End the processes an ended run left, or some of them. */
 const runEndProcesses = operation(operatorDeclarations.runEndProcesses, {
-  input: runTargetByRunSchema.extend({
+  input: runTargetByRun(
+    'The ended run whose processes to end, by its full id, as attention lists it'
+  ).extend({
     processes: z
       .array(
         // A positive id names one process: 0 or a negative one would address a group.
@@ -80,7 +82,9 @@ const runEndProcesses = operation(operatorDeclarations.runEndProcesses, {
       )
       .min(1)
       .optional()
-      .describe('Only these processes, by the ids attention lists; all of them when left out'),
+      .describe(
+        'Only these processes, by the ids attention lists for the run; all of them when left out'
+      ),
   }),
   result: z.object({
     runId: z.string(),

@@ -31,7 +31,7 @@ export interface NodeSessionDeps {
 }
 
 const target = {
-  workflow: z.string().min(1).describe('The workflow whose persisted sessions to delete'),
+  workflow: z.string().min(1).describe('The workflow whose persisted node sessions to delete'),
   node: z.string().min(1).optional().describe("Only this node's sessions"),
 };
 
@@ -44,7 +44,7 @@ export const nodeSessionResetInputSchema = z.union(
         .string()
         .min(1)
         .describe(
-          'The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node'
+          'The one scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node'
         ),
     }),
     z.strictObject({

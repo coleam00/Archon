@@ -8,7 +8,6 @@ const CHANGE = {
   kind: 'string',
   required: true,
   value: '<ref>',
-  description: "The item's change, such as its pull request URL",
 } as const;
 
 export const itemDeclarations = declareOperations({
@@ -25,14 +24,12 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<url>',
-          description: "The issue's or pull request's web URL; it names the project and the item",
         },
-        priority: { kind: 'boolean', description: 'Give the item priority with the order' },
+        priority: { kind: 'boolean' },
         inputs: {
           kind: 'pairs',
           flag: 'input',
           value: '<name=value>',
-          description: 'A further input the order binding accepts; repeatable',
         },
       },
       noProjectScope: 'an order: its URL names the project.',
@@ -55,13 +52,10 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<id|name|key>',
-          description: 'The project, by project id, project name or project key',
         },
         state: {
           kind: 'strings',
           value: '<state>',
-          description:
-            'Keep the items standing in this state; repeatable. Without it, every state but done and resting',
         },
       },
       noProjectScope: "a list of a project's items: it names its project with --project.",
@@ -89,18 +83,15 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<project>',
-          description: 'The project the items are in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'The item to set; without it, every open item of the project',
         },
         config: {
           kind: 'string',
           required: true,
           value: '<absolute path>',
-          description: 'The run config file the items run on from their next start',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -128,7 +119,6 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<text>',
-          description: 'Why nothing more will happen on the item',
         },
       },
       noProjectScope: ITEM_SCOPE,
@@ -155,7 +145,6 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<title>',
-          description: 'What the item is called; setting it again replaces it',
         },
       },
       noProjectScope: ITEM_SCOPE,
@@ -209,8 +198,6 @@ export const itemDeclarations = declareOperations({
         number: {
           kind: 'integer',
           value: '<n>',
-          description:
-            "The forge's number for the change, shown with it by the reads of runs and items; without it they show none",
         },
       },
       noProjectScope: ITEM_SCOPE,
@@ -236,18 +223,14 @@ export const itemDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ISO time>',
-          description: 'When the forge says the change merged, with an offset',
         },
         commit: {
           kind: 'string',
           value: '<sha>',
-          description: 'The full merge commit, when the forge gave one',
         },
         branch: {
           kind: 'string',
           value: '<name>',
-          description:
-            "The branch the change landed on; recorded as the item's landing when it has none",
         },
       },
       noProjectScope: ITEM_SCOPE,

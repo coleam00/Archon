@@ -40,13 +40,13 @@ const runListInputSchema = z
       .min(1)
       .optional()
       .describe(
-        `Only the runs in one of these statuses; without it, every status. A run that has not ended is ${LIVE_WORKFLOW_STATUSES.join(', ')}`
+        `Only the runs in one of these statuses (${workflowRunStatusSchema.options.join(', ')}); without it, every status. A run that has not ended is ${LIVE_WORKFLOW_STATUSES.join(' or ')}`
       ),
     open: z
       .literal(true)
       .optional()
       .describe(
-        'Only the failed runs nobody took over: no other run adopted or superseded them, and their item was not ended'
+        'Only the failed runs nobody took over: no other run adopted or superseded them, and their item was not ended; not with status'
       ),
     limit: z
       .number()
@@ -63,7 +63,9 @@ const runListInputSchema = z
       .string()
       .min(1)
       .optional()
-      .describe('next of the page before, with the same project, status and open'),
+      .describe(
+        'The following page: next of the page before, with the same project, status and open'
+      ),
   })
   .refine(input => !(input.project !== undefined && input.all === true), {
     message: 'Use project or all, not both',

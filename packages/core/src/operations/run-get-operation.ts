@@ -39,15 +39,19 @@ const runGet = operationOver<{ runReads: RunReader }>()(operatorDeclarations.run
     run: z
       .string()
       .min(1)
-      .describe('The full id of the run, or of a start that has no run yet; never a prefix'),
+      .describe("The run's full id, or that of a start that has no run yet; never a prefix"),
     verbose: z
       .boolean()
       .optional()
-      .describe("Add each node's output, timing, execution and provider sessions"),
+      .describe(
+        "Add each node's output, timing, execution and provider sessions, in every loop round too"
+      ),
     throughput: z
       .boolean()
       .optional()
-      .describe('Add the effective output tokens per second of each agent attempt'),
+      .describe(
+        'Add the effective output tokens per second of each recorded agent attempt and of the run'
+      ),
   }),
   result: z.discriminatedUnion('kind', [runDocumentSchema, waitingStartSchema]),
   refusals: { set: runGetRefusals, codes: ['unknown_run'] },

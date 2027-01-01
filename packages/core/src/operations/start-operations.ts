@@ -139,7 +139,9 @@ const refusedTarget = {
     .string()
     .min(1)
     .optional()
-    .describe('The refused binding; needed only when start is a receipt that refused several'),
+    .describe(
+      'The refused binding to start again; needed only when start is a receipt that refused several'
+    ),
 };
 
 export const startRetryInputSchema = z.union(
@@ -504,7 +506,12 @@ export type StartWithdrawResult = z.infer<typeof startWithdrawResultSchema>;
 /** Withdraw a start that has not run: unprepared, queued, or refused and stopping no item (`withdrawStart`). */
 const startWithdraw = repair(operatorDeclarations.startWithdraw, {
   input: z.strictObject({
-    start: z.string().min(1).describe('The start to withdraw, by its id, or its receipt'),
+    start: z
+      .string()
+      .min(1)
+      .describe(
+        'The start to withdraw, by the id its request returned or attention names, or its receipt'
+      ),
     binding: z
       .string()
       .min(1)
@@ -602,8 +609,15 @@ const startRecoverPreparation = repair(operatorDeclarations.startRecoverPreparat
       .string()
       .min(1)
       .optional()
-      .describe('The binding stuck in preparation; needed only when start is a receipt of several'),
-    owner: z.string().min(1).describe('The preparation owner the start records'),
+      .describe(
+        'The binding stuck in preparation; needed only when start is a receipt that made several'
+      ),
+    owner: z
+      .string()
+      .min(1)
+      .describe(
+        'The preparation owner the start records; nothing is reset once another process owns it'
+      ),
     yes: z
       .literal(true, { error: 'Confirm the recorded owner process has stopped: yes' })
       .describe('Confirm the recorded owner process has stopped'),

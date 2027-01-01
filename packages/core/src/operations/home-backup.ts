@@ -121,7 +121,7 @@ export type HomeBackupManifest = z.infer<typeof homeBackupManifestSchema>;
 const fileSummarySchema = z.object({ name: z.string(), secret: z.boolean(), bytes: z.number() });
 
 export const backupHomeInputSchema = z.strictObject({
-  to: absolutePath,
+  to: absolutePath.describe('The absolute directory the new backup directory is made in'),
   insideHome: z
     .literal(true)
     .optional()
@@ -419,7 +419,9 @@ const backupCreate = operation(operatorDeclarations.backupCreate, {
   run: async (deps, input) => takeBackup(deps, input),
 });
 
-export const listBackupsInputSchema = z.strictObject({ from: absolutePath });
+export const listBackupsInputSchema = z.strictObject({
+  from: absolutePath.describe('The absolute directory whose backups to list'),
+});
 
 const listedFileSchema = fileSummarySchema.extend({
   /** Whether every item the manifest lists for this file is in the backup. */

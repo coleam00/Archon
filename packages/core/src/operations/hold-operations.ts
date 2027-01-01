@@ -138,7 +138,8 @@ const { refuse } = holdRefusals;
 /** The item in the project, and the items part_of it; the install and a run have no item. */
 const heldItem = itemKeySchema.describe('With project: the item in it, and the items part_of it');
 const holdItemField = heldItem.optional();
-const projectScope = { project: z.string().min(1), item: holdItemField };
+const HELD_PROJECT = 'The registered project, by id, name or key';
+const projectScope = { project: z.string().min(1).describe(HELD_PROJECT), item: holdItemField };
 /** The whole install, named: never the default of a missing project. */
 const installScope = {
   install: z.literal(true).describe('The whole install, every new run on it, instead of project'),
@@ -260,7 +261,9 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
   };
 }
 
-const reasonField = { reason: z.string().optional() };
+const reasonField = {
+  reason: z.string().optional().describe('Why, shown wherever the hold is read'),
+};
 /** A web URL that carries no login: it is stored, and shown wherever the hold is. */
 const pullRequestUrlSchema = z.string().refine(text => {
   if (!URL.canParse(text)) return false;
@@ -275,7 +278,7 @@ export const setHoldInputSchema = z.union(
       project: projectScope.project,
       item: heldItem,
       untilItem: itemKeySchema.describe(
-        'Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title'
+        'With project and item: hold the item only until this item of the same project has landed, then start what it kept. An item has landed when its merge is recorded, or, for a work order, when every part has. Archon must already know the item: something is recorded on it, such as a title'
       ),
       ...reasonField,
     }),
@@ -283,7 +286,7 @@ export const setHoldInputSchema = z.union(
       project: projectScope.project,
       item: heldItem,
       untilPullRequest: pullRequestUrlSchema.describe(
-        'Hold the item only until the pull request at this URL has merged, whoever merges it. It need not belong to an item'
+        'With project and item: hold the item only until the pull request at this URL has merged, whoever merges it, then start what it kept. It need not belong to an item or to the project'
       ),
       ...reasonField,
     }),
@@ -401,9 +404,10 @@ export const allowHoldInputSchema = z.strictObject({
     .string({
       error: 'nothing is broader than the install, so an allow names project, or project and item',
     })
-    .min(1),
+    .min(1)
+    .describe(HELD_PROJECT),
   item: holdItemField,
-  reason: z.string().optional(),
+  ...reasonField,
 });
 export const allowHoldResultSchema = z.object({
   allows: z.array(holdAllowSchema),
@@ -451,7 +455,7 @@ const setIdField = {
     .min(1)
     .optional()
     .describe(
-      "Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way"
+      "Withdraw only the scope's hold whose setId, as the hold list shows it, is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way"
     ),
 };
 export const withdrawHoldInputSchema = z.union(
@@ -463,7 +467,7 @@ export const withdrawHoldInputSchema = z.union(
         .string()
         .min(1)
         .describe(
-          'The ended run whose hold to withdraw, once what its commands left running has stopped'
+          'The ended run whose hold to withdraw: the engine held it because its commands were not confirmed stopped, so withdraw it once you have stopped them'
         ),
       ...setIdField,
     }),

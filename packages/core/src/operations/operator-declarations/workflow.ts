@@ -15,19 +15,14 @@ export const workflowDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<project>',
-          description: 'The registered project to check, by id, name or key',
         },
         workflow: {
           kind: 'string',
           value: '<name>',
-          description:
-            "The one workflow to check; without it, the project's and the Archon home's own",
         },
         checkout: {
           kind: 'path',
           value: '<dir>',
-          description:
-            "The project's checkout to check, such as a worktree; without it, the registered one",
         },
       },
       selectedBy: 'project',

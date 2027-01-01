@@ -1,5 +1,5 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import type { CliAddress } from '@archon/core/operations/operation';
+import type { CliAddress, CliFlagKind, CliInputFlag } from '@archon/core/operations/operation';
 import {
   operatorDeclarations,
   type OperatorOperationName,
@@ -7,11 +7,12 @@ import {
 import { COMMAND_FLAGS } from '../accepted-flags';
 import {
   inputFlagSpec,
+  isRepeatable,
   OPERATION_FLAG_VALUES,
   type OPERATION_FLAGS,
   operationSpec,
 } from '../routes/operator-operations';
-import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp } from './types';
+import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp, OptionRow } from './types';
 
 /**
  * The commands that read `flag` themselves, as help owners, from the flag declaration. An
@@ -58,20 +59,6 @@ export const orderedFlags: FlagHelp[] = [
     description:
       'The directory to work in (default: the current directory). A relative path in a flag\nor an argument is read from it',
     owners: [],
-  },
-  {
-    spec: '--base-branch <name>',
-    description:
-      "The branch the project's worktrees start from; omit at registration to follow the remote\ndefault. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
-    owners: [
-      { command: 'project', subcommand: 'add' },
-      { command: 'project', subcommand: 'set' },
-    ],
-  },
-  {
-    spec: '--folder',
-    description: 'Register the directory --path names, with or without git, as a folder project',
-    owners: [{ command: 'project', subcommand: 'add' }],
   },
   {
     spec: '--input <name>=<value>',
@@ -223,17 +210,31 @@ export const orderedFlags: FlagHelp[] = [
   },
 ];
 
+/** What the kind of an input's flag means to whoever types it, beside being repeatable. */
+const KIND_NOTES: Partial<Record<CliFlagKind, string>> = {
+  document: 'Read from a YAML or JSON file',
+  path: 'On the CLI, a relative path is read from the working directory',
+};
+
+/** What help adds to the schema's text of an input: what its flag's kind means, then `onCli`. */
+function noteOf(input: CliInputFlag): string | undefined {
+  const notes = [isRepeatable(input) ? 'Repeatable' : KIND_NOTES[input.kind], input.onCli];
+  return notes.filter(note => note !== undefined).join('. ') || undefined;
+}
+
 /**
  * The help rows of an operator operation's mode flag, input flags (a pairs flag's `files` flag
  * after it) and switches, from its declaration, so a flag an operation gains is in its help
- * with no second edit. The input its word gives is in its usage line.
+ * with no second edit. An input's row names the input whose schema gives its text. The input its
+ * word gives is in its usage line.
  */
-export function inputFlagRows(cli: CliAddress): FlagHelp[] {
+export function inputFlagRows(operation: OperatorOperationName): OptionRow[] {
+  const cli: CliAddress = operatorDeclarations[operation].cli;
   const mode =
     cli.modeFlag === undefined
       ? []
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
-  const inputs = Object.entries(cli.input).flatMap(([key, input]) => {
+  const inputs = Object.entries(cli.input).flatMap(([key, input]): OptionRow[] => {
     if (input === undefined || key === cli.word) return [];
     const files =
       input.files !== undefined
@@ -244,7 +245,8 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
             },
           ]
         : [];
-    return [{ spec: inputFlagSpec(key, input), description: input.description }, ...files];
+    const row = { spec: inputFlagSpec(key, input), input: { operation, key }, note: noteOf(input) };
+    return [row, ...files];
   });
   const switches = Object.entries(cli.switches ?? {}).map(([flag, description]) => ({
     spec: `--${flag}`,

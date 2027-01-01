@@ -51,7 +51,10 @@ const oauthGrantList = operation(operatorDeclarations.oauthGrantList, {
 });
 
 const oauthGrantRevoke = operation(operatorDeclarations.oauthGrantRevoke, {
-  input: z.strictObject({ clientId: z.string().min(1), userId: z.string().min(1) }),
+  input: z.strictObject({
+    clientId: z.string().min(1).describe('The client id of the grant, as the grant list shows it'),
+    userId: z.string().min(1).describe('The user id of the grant, as the grant list shows it'),
+  }),
   result: z.object({ clientId: z.string(), userId: z.string() }),
   refusals: { set: oauthGrantRefusals, codes: ['unknown_grant'] },
   run: async (deps, grant) =>

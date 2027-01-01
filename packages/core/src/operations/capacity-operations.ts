@@ -136,7 +136,11 @@ async function listProviderAttempts(resource: string | undefined): Promise<Provi
 
 const operation = operationOver<CapacityDeps>();
 
-export const listCapacityInputSchema = z.strictObject({ resource: resourceNameSchema.optional() });
+export const listCapacityInputSchema = z.strictObject({
+  resource: resourceNameSchema
+    .optional()
+    .describe('Show only this resource, and no provider attempts'),
+});
 export const listCapacityResultSchema = z.object({
   resources: z.array(resourceSlotInspectionSchema),
   attempts: z.array(providerAttemptSchema),
@@ -167,8 +171,10 @@ const capacityList = operation(operatorDeclarations.capacityList, {
 });
 
 export const setCapacityInputSchema = z.strictObject({
-  resource: resourceNameSchema,
-  limit: declaredCapacitySchema,
+  resource: resourceNameSchema.describe('The resource to set'),
+  limit: declaredCapacitySchema.describe(
+    'How many runs it admits at once, a positive whole number'
+  ),
 });
 
 /**
@@ -253,7 +259,12 @@ export const capacityReleaseRefusals = refusalSet({
  * Attempt holders live only in the SQL store.
  */
 const capacityRelease = operation(operatorDeclarations.capacityRelease, {
-  input: z.strictObject({ attempt: z.string().min(1) }),
+  input: z.strictObject({
+    attempt: z
+      .string()
+      .min(1)
+      .describe('The provider attempt to release, by its id in the capacity list'),
+  }),
   result: z.object({ attempt: z.string() }),
   refusals: { set: capacityReleaseRefusals, codes: ['unknown_attempt', 'owner_running'] },
   run: async (_deps, { attempt }) => {

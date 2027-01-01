@@ -83,7 +83,7 @@ function mergeVariants(name: string, variants: readonly unknown[]): JsonSchema {
 
 /**
  * The JSON Schema of `operation`'s input as a tool takes it: an object, its union variants
- * merged, each property described by the entry's CLI flag help when its schema carries none.
+ * merged, each property with the description its schema gives it.
  * Throws for an input with no object form, so a new entry of that kind fails the table's
  * test rather than reaching a provider.
  */
@@ -95,19 +95,21 @@ export function toolInputSchema(operation: AnyOperation): JsonSchema {
   const object = Array.isArray(union) ? mergeVariants(operation.name, union) : schema;
   if (!isObjectSchema(object))
     throw new Error(`Operation ${operation.name}: its input is not an object.`);
-  const flags: Readonly<Record<string, { description: string } | undefined>> = operation.cli.input;
-  const properties = Object.fromEntries(
-    Object.entries((object.properties ?? {}) as Record<string, JsonSchema>).map(([key, prop]) => {
-      const description = flags[key]?.description;
-      return [
-        key,
-        prop.description === undefined && description !== undefined
-          ? { ...prop, description }
-          : prop,
-      ];
-    })
-  );
-  return { ...object, properties };
+  return object;
+}
+
+/**
+ * What input `key` of `operation` means, as its schema describes it: the text a tool's schema
+ * shows, for a surface that prints it. Any operation has one, also those a model may not call.
+ */
+export function inputDescription(operation: AnyOperation, key: string): string {
+  const properties = toolInputSchema(operation).properties as
+    | Readonly<Record<string, JsonSchema | undefined>>
+    | undefined;
+  const description = properties?.[key]?.description;
+  if (typeof description !== 'string' || description === '')
+    throw new Error(`Operation ${operation.name}: its input '${key}' has no description.`);
+  return description;
 }
 
 /**

@@ -149,7 +149,7 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
       .min(0)
       .optional()
       .describe(
-        `Delete runs that ended more than this many days ago, and state revisions older than that (default: ${String(DEFAULT_DELETE_OLD_DAYS)})`
+        `Delete runs that ended more than this many days ago, with their files, and state revisions older than that (default: ${String(DEFAULT_DELETE_OLD_DAYS)})`
       ),
     yes: yesInput,
   }),

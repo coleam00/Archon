@@ -38,8 +38,14 @@ const itemList = operationOver<{
   runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
 }>()(operatorDeclarations.itemList, {
   input: z.object({
-    project: z.string().min(1),
-    state: z.array(z.enum(ITEM_STANDING_STATES)).min(1).optional(),
+    project: z.string().min(1).describe('The project, by id, name or key'),
+    state: z
+      .array(z.enum(ITEM_STANDING_STATES))
+      .min(1)
+      .optional()
+      .describe(
+        'Only the items standing in one of these states; without it, every state but done and resting'
+      ),
   }),
   result: itemListSchema,
   refusals: { set: itemListRefusals, codes: ['unknown_project', 'project_ambiguous'] },

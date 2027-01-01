@@ -73,7 +73,17 @@ const { refuse } = credentialRefusals;
 
 const CREDENTIAL_OR_CLEAR =
   'Name the credential with name, or clear the default with clear: true: one of the two.';
-const credentialScope = { vendor: z.string().min(1), project: z.string().min(1).optional() };
+const credentialScope = {
+  vendor: z.string().min(1).describe('The AI vendor, such as anthropic or openai'),
+  project: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The registered project whose default this is, by id, name or key; without it, the install's. A project's default never falls back to the install's"
+    ),
+};
+const clearDefault = z.boolean().describe('Clear the default instead of setting one');
 
 /** `clear: false` says the same as leaving it out, so both forms take a boolean and the rule is one refine. */
 export const useCredentialInputSchema = z
@@ -81,10 +91,10 @@ export const useCredentialInputSchema = z
     [
       z.strictObject({
         ...credentialScope,
-        name: z.string().min(1),
-        clear: z.boolean().optional(),
+        name: z.string().min(1).describe('The stored credential the scope spends for the vendor'),
+        clear: clearDefault.optional(),
       }),
-      z.strictObject({ ...credentialScope, clear: z.boolean() }),
+      z.strictObject({ ...credentialScope, clear: clearDefault }),
     ],
     { error: CREDENTIAL_OR_CLEAR }
   )

@@ -1,7 +1,7 @@
 /**
  * How an operator operation names one item, shared by every item family: the flags of
- * `itemTargetSchema` (`../run-target`), which an item operation spreads into its input. The
- * table's join checks them against that schema.
+ * `itemTargetSchema` (`../run-target`), which describes both inputs and which an item operation
+ * spreads into its input. The table's join checks the flags against that schema.
  */
 
 /** Why `--chat-project-id` does not apply to an operation on an item target. */
@@ -13,7 +13,6 @@ export const ITEM_TARGET = {
     kind: 'string',
     required: true,
     value: '<id|name|key>',
-    description: 'The project the item is in, by project id, project name or project key',
   },
-  item: { kind: 'string', required: true, value: '<key>', description: "The item's key" },
+  item: { kind: 'string', required: true, value: '<key>' },
 } as const;

@@ -1920,7 +1920,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
-          /** @description The open attention item to read, by the ref the attention queue lists */
+          /** @description The open attention item to read, by the ref the attention queue lists; refused once it closed or moved */
           ref: string;
         };
         header?: never;
@@ -3335,8 +3335,11 @@ export interface paths {
     get: {
       parameters: {
         query: {
+          /** @description The registered project to check, by id, name or key */
           project: string;
+          /** @description The one workflow to check; without it, the project's and the Archon home's own */
           workflow?: string;
+          /** @description The checkout of the project to check, such as a worktree, by its absolute path; without it, the registered one */
           checkout?: string;
         };
         header?: never;
@@ -3857,6 +3860,7 @@ export interface paths {
     get: {
       parameters: {
         query?: {
+          /** @description Only this project's bindings, by id, name or key */
           project?: string;
         };
         header?: never;
@@ -7017,6 +7021,7 @@ export interface paths {
     get: {
       parameters: {
         query?: {
+          /** @description Show only this resource, and no provider attempts */
           resource?: string;
         };
         header?: never;
@@ -7828,6 +7833,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
+          /** @description The absolute directory whose backups to list */
           from: string;
         };
         header?: never;
@@ -15201,14 +15207,16 @@ export interface components {
           outcome: 'not_attempted';
         };
     AttentionAnswerInput: {
+      /** @description The attention item to answer, by the ref the attention queue lists */
       ref: string;
-      /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
+      /** @description The options to choose, by id: one, or several at a multi_select item; omit for a message form */
       choose?: string[];
       /**
        * @description Accept the option the item recommends, instead of choose
        * @enum {boolean}
        */
       recommended?: true;
+      /** @description Free text recorded with the answer */
       text?: string;
     };
     AttentionWithdrawResult: {
@@ -15390,6 +15398,7 @@ export interface components {
     };
     AttentionLabelInput:
       | {
+          /** @description The attention wait to label, by the ref the attention queue lists */
           ref: string;
           /** @description The labels to set, each replacing any value its key had */
           set: {
@@ -15399,6 +15408,7 @@ export interface components {
           unset?: string[];
         }
       | {
+          /** @description The attention wait to label, by the ref the attention queue lists */
           ref: string;
           /** @description The label keys to remove */
           unset: string[];
@@ -15464,7 +15474,7 @@ export interface components {
       /** @description One project, by id, name or key; without it, the whole install */
       project?: string;
       /**
-       * @description The whole install
+       * @description The whole install, every project
        * @enum {boolean}
        */
       all?: true;
@@ -15481,8 +15491,9 @@ export interface components {
       renewed: boolean;
     };
     AttentionClaimInput: {
+      /** @description The attention item to claim, by the ref the attention queue lists; claiming again as the holder renews the lease from now */
       ref: string;
-      /** @description How many minutes the claim holds, at most 120 (default 15) */
+      /** @description How many minutes the claim holds, 1 to 120 (default 15) */
       minutes?: number;
     };
     AttentionReleaseResult: {
@@ -15492,6 +15503,7 @@ export interface components {
       unchanged: boolean;
     };
     AttentionReleaseInput: {
+      /** @description The attention item whose claim to let go, by the ref the attention queue lists */
       ref: string;
     };
     WaitSignalResult: {
@@ -15812,14 +15824,22 @@ export interface components {
     };
     ProjectAddInput:
       | {
+          /** @description A repository URL to clone as a managed checkout, instead of path */
           url: string;
+          /** @description The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch */
           baseBranch?: string;
         }
       | {
+          /** @description A local directory to register in place, instead of url: absolute, or starting with ~; a path in a git repository registers its root, unless folder is given */
           path: string;
-          /** @enum {boolean} */
+          /**
+           * @description Register path, with or without git, as a folder project that runs in place
+           * @enum {boolean}
+           */
           folder?: true;
+          /** @description The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch */
           baseBranch?: string;
+          /** @description The project's name, for path; a clone is named owner/repo */
           name?: string;
         };
     ProjectRenameResult: {
@@ -15831,8 +15851,11 @@ export interface components {
       remotes?: string[];
     };
     ProjectRenameInput: {
+      /** @description The project, by id, name or key */
       project: string;
+      /** @description Its new name, refused when another project has it; the project keeps its key and storage */
       name: string;
+      /** @description Where its repository is now on the same forge (owner/repo), after a rename or transfer there. Updates the recorded remote, and rewrites the git remotes in the project checkout that point at the old repository */
       repository?: string;
     };
     ProjectMoveResult: {
@@ -15845,7 +15868,9 @@ export interface components {
       moved: boolean;
     };
     ProjectMoveInput: {
+      /** @description The project, by id, name or key */
       project: string;
+      /** @description The directory to move it to: absolute, or starting with ~; a path in a git repository moves a repository project to its root */
       path: string;
     };
     ProjectSetResult: {
@@ -15862,12 +15887,18 @@ export interface components {
     };
     ProjectSetInput:
       | {
+          /** @description The project, by id, name or key */
           project: string;
+          /** @description The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote */
           baseBranch: string;
         }
       | {
+          /** @description The project, by id, name or key */
           project: string;
-          /** @enum {boolean} */
+          /**
+           * @description Follow the remote's default branch instead of a pinned one
+           * @enum {boolean}
+           */
           clearBaseBranch: true;
         };
     ProjectRemoveResult: {
@@ -15883,8 +15914,12 @@ export interface components {
       };
     };
     ProjectRemoveInput: {
+      /** @description The project, by id, name or key */
       project: string;
-      /** @enum {boolean} */
+      /**
+       * @description Remove even while runs, waiting starts, or open asks or waits hold its checkouts, and remove the managed clone with any other checkout inside it. Containers, and a worktree Git will not remove, still keep the project
+       * @enum {boolean}
+       */
       force?: true;
     };
     WorkflowValidateResult: {
@@ -16477,7 +16512,7 @@ export interface components {
       | {
           /** @description The refused start, by the id attention or the trigger list gives, or its receipt */
           start: string;
-          /** @description The refused binding; needed only when start is a receipt that refused several */
+          /** @description The refused binding to start again; needed only when start is a receipt that refused several */
           binding?: string;
           /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
           grant?: boolean;
@@ -16485,7 +16520,7 @@ export interface components {
       | {
           /** @description The refused start, by the id attention or the trigger list gives, or its receipt */
           start: string;
-          /** @description The refused binding; needed only when start is a receipt that refused several */
+          /** @description The refused binding to start again; needed only when start is a receipt that refused several */
           binding?: string;
           /**
            * @description Start every kept message its event binding refused for the same fault, up to this one, as attention lists them in one entry: each once, by the binding as it is now
@@ -16579,7 +16614,7 @@ export interface components {
           message: string;
         };
     StartWithdrawInput: {
-      /** @description The start to withdraw, by its id, or its receipt */
+      /** @description The start to withdraw, by the id its request returned or attention names, or its receipt */
       start: string;
       /** @description The binding whose start to withdraw; needed only when start is a receipt that has several that can be */
       binding?: string;
@@ -16629,9 +16664,9 @@ export interface components {
     StartRecoverPreparationInput: {
       /** @description The start stuck in preparation, by its id, or its receipt */
       start: string;
-      /** @description The binding stuck in preparation; needed only when start is a receipt of several */
+      /** @description The binding stuck in preparation; needed only when start is a receipt that made several */
       binding?: string;
-      /** @description The preparation owner the start records */
+      /** @description The preparation owner the start records; nothing is reset once another process owns it */
       owner: string;
       /**
        * @description Confirm the recorded owner process has stopped
@@ -17241,15 +17276,16 @@ export interface components {
         };
     RunCancelInput:
       | {
+          /** @description The run to cancel, by its full id */
           run: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose pending or running run to cancel */
           item: string;
           /**
-           * @description With item: act on each of the item's matching runs, not only one
+           * @description With item: cancel each pending or running run of the item, not only one
            * @enum {boolean}
            */
           all?: true;
@@ -17443,15 +17479,16 @@ export interface components {
         };
     RunAbandonInput:
       | {
+          /** @description The run to abandon, by its full id: a pending, running, paused or failed run, or a cancelled run whose worktree release is retried */
           run: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose pending, running or paused run to abandon */
           item: string;
           /**
-           * @description With item: act on each of the item's matching runs, not only one
+           * @description With item: abandon each pending, running or paused run of the item, not only one
            * @enum {boolean}
            */
           all?: true;
@@ -17593,15 +17630,16 @@ export interface components {
         };
     RunPauseInput:
       | {
+          /** @description The run to pause, by its full id */
           run: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose running run to pause */
           item: string;
           /**
-           * @description With item: act on each of the item's matching runs, not only one
+           * @description With item: pause each running run of the item, not only one
            * @enum {boolean}
            */
           all?: true;
@@ -18315,15 +18353,16 @@ export interface components {
         };
     RunResumeInput:
       | {
+          /** @description The run to resume, by its full id: a failed or paused one, or a running one whose owner is gone */
           run: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose failed or paused run to resume */
           item: string;
           /**
-           * @description With item: act on each of the item's matching runs, not only one
+           * @description With item: resume each failed or paused run of the item, not only one
            * @enum {boolean}
            */
           all?: true;
@@ -18715,12 +18754,13 @@ export interface components {
         };
     RunRestartInput:
       | {
+          /** @description The run to start again from its record, by its full id: a failed, cancelled or completed top-level run */
           run: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose stopped run to start again, as attention lists it */
           item: string;
         };
     RunStartResult: {
@@ -19059,28 +19099,45 @@ export interface components {
           message: string;
         };
     RunStartInput: {
+      /** @description The workflow to start, by name */
       workflow: string;
+      /** @description The project to start it in, by id, name or key */
       project: string;
+      /** @description The item the run is on, by its key */
       item?: string;
+      /** @description The run's message, its $ARGUMENTS */
       message?: string;
+      /** @description Values for the workflow's declared inputs, by name */
       inputs?: {
         [key: string]: unknown;
       };
+      /** @description A run config layer for this run: only the settings it changes */
       config?: {
         [key: string]: unknown;
       };
+      /** @description Run on the config the run with this id, or id prefix, started with */
       configFromRun?: string;
+      /** @description Tiers or @aliases to rebind for this run, each to a model as provider/model */
       model?: {
         [key: string]: string;
       };
+      /** @description Work in a worktree on this branch, reusing its checkout when one exists */
       branch?: string;
+      /** @description Cut the run's worktree from this branch or commit */
       from?: string;
+      /** @description Cut the run's worktree from, and read its workflows and pack settings on, this base branch */
       base?: string;
+      /** @description Run in the project's checkout, without a worktree */
       noWorktree?: boolean;
+      /** @description Run a folder project in a container; false runs it on the host, whatever its config says */
       container?: boolean;
+      /** @description Continue an ended run's checkout, by id or id prefix in the project */
       adopt?: string;
+      /** @description Record the run as replacing an ended run, by id or id prefix; for the same workflow it takes over that run's inputs, except those read from the item, which are read again, and each input you give replaces that one */
       supersedes?: string;
+      /** @description An Archon conversation, by record id, that records the run's messages, and its result card on a hosted chat platform (streaming live when a server drains it); one you cannot reach is refused */
       conversation?: string;
+      /** @description Work on this pull request's head, in a worktree of its own detached at that commit */
       pullRequest?: {
         repo: {
           host: string;
@@ -19188,6 +19245,7 @@ export interface components {
         };
     RunEndTurnInput:
       | {
+          /** @description The running run whose stalled turns to end, by its full id; the run keeps running */
           run: string;
           /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
           stalls?: {
@@ -19200,7 +19258,7 @@ export interface components {
       | {
           /** @description With item: the project the item is in, by id, name or key */
           project: string;
-          /** @description Instead of run: the item whose run to act on */
+          /** @description Instead of run: the item whose running run has a stalled turn */
           item: string;
           /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
           stalls?: {
@@ -19255,6 +19313,7 @@ export interface components {
           message: string;
         };
     RunReleaseContainerInput: {
+      /** @description The ended run whose managed container to remove again, by its full id, as attention lists it */
       run: string;
     };
     RunEndProcessesResult: {
@@ -19307,8 +19366,9 @@ export interface components {
           message: string;
         };
     RunEndProcessesInput: {
+      /** @description The ended run whose processes to end, by its full id, as attention lists it */
       run: string;
-      /** @description Only these processes, by the ids attention lists; all of them when left out */
+      /** @description Only these processes, by the ids attention lists for the run; all of them when left out */
       processes?: string[];
     };
     RunGetResult: components['schemas']['RunDocument'] | components['schemas']['WaitingStart'];
@@ -21268,11 +21328,11 @@ export interface components {
           message: string;
         };
     RunGetInput: {
-      /** @description The full id of the run, or of a start that has no run yet; never a prefix */
+      /** @description The run's full id, or that of a start that has no run yet; never a prefix */
       run: string;
-      /** @description Add each node's output, timing, execution and provider sessions */
+      /** @description Add each node's output, timing, execution and provider sessions, in every loop round too */
       verbose?: boolean;
-      /** @description Add the effective output tokens per second of each agent attempt */
+      /** @description Add the effective output tokens per second of each recorded agent attempt and of the run */
       throughput?: boolean;
     };
     RunListResult: {
@@ -21467,20 +21527,20 @@ export interface components {
       /** @description One project, by id, name or key; without it, the whole install */
       project?: string;
       /**
-       * @description The whole install
+       * @description The whole install, every project
        * @enum {boolean}
        */
       all?: true;
-      /** @description Only the runs in one of these statuses; without it, every status. A run that has not ended is pending, running, paused */
+      /** @description Only the runs in one of these statuses (pending, running, completed, failed, cancelled, paused); without it, every status. A run that has not ended is pending or running or paused */
       status?: ('pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused')[];
       /**
-       * @description Only the failed runs nobody took over: no other run adopted or superseded them, and their item was not ended
+       * @description Only the failed runs nobody took over: no other run adopted or superseded them, and their item was not ended; not with status
        * @enum {boolean}
        */
       open?: true;
       /** @description How many runs to list, newest start first (default 20, at most 500); total counts every match */
       limit?: number;
-      /** @description next of the page before, with the same project, status and open */
+      /** @description The following page: next of the page before, with the same project, status and open */
       after?: string;
     };
     RunListEndedResult: {
@@ -21573,34 +21633,34 @@ export interface components {
         };
     RunListEndedInput:
       | {
-          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time. Give failed or outcome with it. A failed run that was resumed leaves the list until it ends again */
           since: string;
           /** @description One project, by id, name or key; without it, the whole install */
           project?: string;
           /**
-           * @description The whole install
+           * @description The whole install, every project
            * @enum {boolean}
            */
           all?: true;
-          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          /** @description How many runs to list, newest end first (default 20, at most 500); total counts every match */
           limit?: number;
           /**
-           * @description The runs that failed: status failed, or completed with the boolean outcome failed
+           * @description The runs that failed, each with why: status failed, or completed with the boolean outcome failed. Named outcomes are counted, not judged
            * @enum {boolean}
            */
           failed: true;
         }
       | {
-          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
+          /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time. Give failed or outcome with it. A failed run that was resumed leaves the list until it ends again */
           since: string;
           /** @description One project, by id, name or key; without it, the whole install */
           project?: string;
           /**
-           * @description The whole install
+           * @description The whole install, every project
            * @enum {boolean}
            */
           all?: true;
-          /** @description How many runs to list, newest end first (default 20); total counts every match */
+          /** @description How many runs to list, newest end first (default 20, at most 500); total counts every match */
           limit?: number;
           /** @description The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed */
           outcome: string;
@@ -21673,7 +21733,7 @@ export interface components {
           };
         };
     RunDeleteOldInput: {
-      /** @description Delete runs that ended more than this many days ago, and state revisions older than that (default: 7) */
+      /** @description Delete runs that ended more than this many days ago, with their files, and state revisions older than that (default: 7) */
       days?: number;
       /** @description Remove what is listed; without it, nothing is removed */
       yes?: boolean;
@@ -21987,15 +22047,15 @@ export interface components {
         };
     NodeSessionResetInput:
       | {
-          /** @description The workflow whose persisted sessions to delete */
+          /** @description The workflow whose persisted node sessions to delete */
           workflow: string;
           /** @description Only this node's sessions */
           node?: string;
-          /** @description The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node */
+          /** @description The one scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node */
           scope: string;
         }
       | {
-          /** @description The workflow whose persisted sessions to delete */
+          /** @description The workflow whose persisted node sessions to delete */
           workflow: string;
           /** @description Only this node's sessions */
           node?: string;
@@ -22105,8 +22165,11 @@ export interface components {
           message: string;
         };
     ItemConfigSetInput: {
+      /** @description The project the items are in, by id, name or key */
       project: string;
+      /** @description The item to set; without it, every open item of the project */
       item?: string;
+      /** @description The run config file the items run on from their next start, by its absolute path */
       config: string;
     };
     ItemOrderResult: {
@@ -22467,8 +22530,11 @@ export interface components {
           message: string;
         };
     ItemOrderInput: {
+      /** @description The issue's or pull request's web URL; it names the project and the item */
       url: string;
+      /** @description Give the item priority with the order */
       priority?: boolean;
+      /** @description Values for the further inputs the order binding accepts, by name */
       inputs?: {
         [key: string]: string;
       };
@@ -22511,8 +22577,11 @@ export interface components {
           message: string;
         };
     ItemTitleSetInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description What the item is called; setting it again replaces it */
       title: string;
     };
     ItemPrioritySetResult: {
@@ -22531,7 +22600,9 @@ export interface components {
       };
     };
     ItemPrioritySetInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
     };
     ItemPriorityWithdrawResult: {
@@ -22584,7 +22655,9 @@ export interface components {
           message: string;
         };
     ItemPriorityWithdrawInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
     };
     ItemChangeRecordResult: {
@@ -22627,9 +22700,13 @@ export interface components {
           message: string;
         };
     ItemChangeRecordInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description The item's change, such as its pull request URL */
       change: string;
+      /** @description The forge's number for the change, shown with it by the reads of runs and items; without it they show none */
       number?: number;
     };
     ItemMergeRecordResult: {
@@ -22688,11 +22765,18 @@ export interface components {
           message: string;
         };
     ItemMergeRecordInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description The item's change, such as its pull request URL */
       change: string;
-      /** Format: date-time */
+      /**
+       * Format: date-time
+       * @description When the forge says the change merged, with an offset
+       */
       at: string;
+      /** @description The full merge commit, when the forge gave one */
       commit?: string;
       /** @description The base branch the change landed on; recorded as the item's landing when it has none, never replacing one */
       branch?: string;
@@ -22803,8 +22887,11 @@ export interface components {
           message: string;
         };
     ItemEndInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description Why nothing more will happen on the item */
       reason: string;
     };
     ItemListResult: {
@@ -23076,7 +23163,9 @@ export interface components {
           message: string;
         };
     ItemListInput: {
+      /** @description The project, by id, name or key */
       project: string;
+      /** @description Only the items standing in one of these states; without it, every state but done and resting */
       state?: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
     };
     RulingRecordResult: {
@@ -23187,8 +23276,11 @@ export interface components {
           message: string;
         };
     RulingRecordInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description The decision, as the stages that read the item's answers will see it */
       text: string;
     };
     RulingWithdrawResult: {
@@ -23295,6 +23387,7 @@ export interface components {
           message: string;
         };
     RulingWithdrawInput: {
+      /** @description The ruling to withdraw, by its id */
       ruling: string;
     };
     LandingRecordResult: {
@@ -23365,10 +23458,13 @@ export interface components {
           message: string;
         };
     LandingRecordInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
+      /** @description The branch the item's change lands on */
       branch: string;
-      /** @description Create the branch on the project's remote from this commit or branch (origin/main for that remote's tip) before recording it; a branch the remote already has is left where it is */
+      /** @description Create the branch on the project's remote from this commit or branch (the remote's name and a branch, such as origin/main, for that remote's tip) before recording it; a branch the remote already has is left where it is */
       from?: string;
     };
     LinkRecordResult: {
@@ -23472,10 +23568,16 @@ export interface components {
           message: string;
         };
     LinkRecordInput: {
+      /** @description The project the item is in, by id, name or key */
       project: string;
+      /** @description The item's key */
       item: string;
-      /** @enum {string} */
+      /**
+       * @description What the item is to the other: waits for it, is a piece of it, or a duplicate of it
+       * @enum {string}
+       */
       kind: 'depends_on' | 'part_of' | 'duplicate_of';
+      /** @description The item the link points at, in the same project */
       to: string;
     };
     LinkWithdrawResult: {
@@ -23588,7 +23690,9 @@ export interface components {
           message: string;
         };
     LinkWithdrawInput: {
+      /** @description The link to withdraw, by its id */
       link: string;
+      /** @description Refuse unless the link is from an item of this project, by id, name or key */
       project?: string;
     };
     CapacityListResult: {
@@ -23785,7 +23889,9 @@ export interface components {
       undrainedHosts: string[];
     };
     CapacitySetInput: {
+      /** @description The resource to set */
       resource: string;
+      /** @description How many runs it admits at once, a positive whole number */
       limit: number;
     };
     CapacityReleaseResult: {
@@ -23817,6 +23923,7 @@ export interface components {
           message: string;
         };
     CapacityReleaseInput: {
+      /** @description The provider attempt to release, by its id in the capacity list */
       attempt: string;
     };
     TrackerReleaseResult: {
@@ -23850,6 +23957,7 @@ export interface components {
           message: string;
         };
     TrackerReleaseInput: {
+      /** @description The tracked project, as the itemTracker config names it */
       project: string;
     };
     IsolationListResult: {
@@ -24144,7 +24252,9 @@ export interface components {
       };
     };
     IsolationCleanupMergedInput: {
+      /** @description Also remove worktrees covered by closed pull requests */
       includeClosed?: boolean;
+      /** @description Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base */
       releaseGone?: boolean;
     };
     IsolationCompleteResult: {
@@ -24156,10 +24266,10 @@ export interface components {
       notes: string[];
     };
     IsolationCompleteInput: {
-      /** @description The branch whose worktree and local branch to remove */
+      /** @description The branch whose worktree and local branch to remove; its remote branch is kept */
       branch: string;
       /**
-       * @description Remove even when the completion checks or a holder refuse it
+       * @description Remove even when the completion checks or a holder refuse it (uncommitted work, a run, an open pull request, unpushed or unique commits); ownership checks still apply
        * @enum {boolean}
        */
       force?: true;
@@ -24302,6 +24412,7 @@ export interface components {
           message: string;
         };
     BackupCreateInput: {
+      /** @description The absolute directory the new backup directory is made in */
       to: string;
       /**
        * @description Allow a destination inside the home, which deleting the home would delete too
@@ -24569,9 +24680,11 @@ export interface components {
         };
     HoldSetInput:
       | {
+          /** @description The registered project, by id, name or key */
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item?: string;
+          /** @description Why, shown wherever the hold is read */
           reason?: string;
         }
       | {
@@ -24580,22 +24693,27 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
+          /** @description Why, shown wherever the hold is read */
           reason?: string;
         }
       | {
+          /** @description The registered project, by id, name or key */
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item: string;
-          /** @description Hold the item only until this item of the same project has landed: its merge is recorded, or, for a work order, every part has landed. Archon must already know the item: something is recorded on it, such as a title */
+          /** @description With project and item: hold the item only until this item of the same project has landed, then start what it kept. An item has landed when its merge is recorded, or, for a work order, when every part has. Archon must already know the item: something is recorded on it, such as a title */
           untilItem: string;
+          /** @description Why, shown wherever the hold is read */
           reason?: string;
         }
       | {
+          /** @description The registered project, by id, name or key */
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item: string;
-          /** @description Hold the item only until the pull request at this URL has merged, whoever merges it. It need not belong to an item */
+          /** @description With project and item: hold the item only until the pull request at this URL has merged, whoever merges it, then start what it kept. It need not belong to an item or to the project */
           untilPullRequest: string;
+          /** @description Why, shown wherever the hold is read */
           reason?: string;
         };
     HoldAllowResult: {
@@ -25015,9 +25133,11 @@ export interface components {
       undrainedHosts: string[];
     };
     HoldAllowInput: {
+      /** @description The registered project, by id, name or key */
       project: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /** @description Why, shown wherever the hold is read */
       reason?: string;
     };
     HoldWithdrawResult:
@@ -25941,10 +26061,11 @@ export interface components {
         };
     HoldWithdrawInput:
       | {
+          /** @description The registered project, by id, name or key */
           project: string;
           /** @description With project: the item in it, and the items part_of it */
           item?: string;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId, as the hold list shows it, is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         }
       | {
@@ -25953,13 +26074,13 @@ export interface components {
            * @enum {boolean}
            */
           install: true;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId, as the hold list shows it, is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         }
       | {
-          /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
+          /** @description The ended run whose hold to withdraw: the engine held it because its commands were not confirmed stopped, so withdraw it once you have stopped them */
           run: string;
-          /** @description Withdraw only the scope's hold whose setId is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
+          /** @description Withdraw only the scope's hold whose setId, as the hold list shows it, is this one; a condition (untilItem, untilPullRequest) is withdrawn only this way */
           setId?: string;
         };
     HoldListResult: {
@@ -26213,14 +26334,21 @@ export interface components {
         };
     CredentialUseInput:
       | {
+          /** @description The AI vendor, such as anthropic or openai */
           vendor: string;
+          /** @description The registered project whose default this is, by id, name or key; without it, the install's. A project's default never falls back to the install's */
           project?: string;
+          /** @description The stored credential the scope spends for the vendor */
           name: string;
+          /** @description Clear the default instead of setting one */
           clear?: boolean;
         }
       | {
+          /** @description The AI vendor, such as anthropic or openai */
           vendor: string;
+          /** @description The registered project whose default this is, by id, name or key; without it, the install's. A project's default never falls back to the install's */
           project?: string;
+          /** @description Clear the default instead of setting one */
           clear: boolean;
         };
     CredentialListResult: {
@@ -26307,6 +26435,7 @@ export interface components {
           message: string;
         };
     OperatorTokenCreateInput: {
+      /** @description The name every write made with the token records, 1 to 64 characters */
       name: string;
     };
     OperatorTokenListResult: {
@@ -26320,7 +26449,10 @@ export interface components {
       id: string;
     };
     OperatorTokenRevokeInput: {
-      /** Format: uuid */
+      /**
+       * Format: uuid
+       * @description The id of the token to revoke, as the token list shows it
+       */
       id: string;
     };
     OauthGrantListResult: {
@@ -26359,7 +26491,9 @@ export interface components {
       userId: string;
     };
     OauthGrantRevokeInput: {
+      /** @description The client id of the grant, as the grant list shows it */
       clientId: string;
+      /** @description The user id of the grant, as the grant list shows it */
       userId: string;
     };
     ItemRead: {

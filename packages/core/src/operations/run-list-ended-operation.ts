@@ -35,7 +35,7 @@ const window = {
     .string()
     .min(1)
     .describe(
-      'The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time'
+      'The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time. Give failed or outcome with it. A failed run that was resumed leaves the list until it ends again'
     ),
   ...listScopeInput,
   limit: z
@@ -45,7 +45,7 @@ const window = {
     .max(RUN_LIST_LIMIT.max)
     .optional()
     .describe(
-      `How many runs to list, newest end first (default ${String(RUN_LIST_LIMIT.default)}); total counts every match`
+      `How many runs to list, newest end first (default ${String(RUN_LIST_LIMIT.default)}, at most ${String(RUN_LIST_LIMIT.max)}); total counts every match`
     ),
 };
 
@@ -57,7 +57,7 @@ const runListEndedInputSchema = z
         failed: z
           .literal(true)
           .describe(
-            'The runs that failed: status failed, or completed with the boolean outcome failed'
+            'The runs that failed, each with why: status failed, or completed with the boolean outcome failed. Named outcomes are counted, not judged'
           ),
       }),
       z.strictObject({

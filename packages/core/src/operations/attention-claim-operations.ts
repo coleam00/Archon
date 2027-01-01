@@ -64,7 +64,9 @@ function refused(ref: string, result: Exclude<AttentionItemClaimResult, { kind: 
 }
 
 export const claimAttentionItemInputSchema = z.strictObject({
-  ref: refSchema,
+  ref: refSchema.describe(
+    'The attention item to claim, by the ref the attention queue lists; claiming again as the holder renews the lease from now'
+  ),
   minutes: z
     .number()
     .int()
@@ -72,7 +74,7 @@ export const claimAttentionItemInputSchema = z.strictObject({
     .max(CLAIM_LEASE_MAX_MINUTES)
     .optional()
     .describe(
-      `How many minutes the claim holds, at most ${String(CLAIM_LEASE_MAX_MINUTES)} (default ${String(CLAIM_LEASE_DEFAULT_MINUTES)})`
+      `How many minutes the claim holds, 1 to ${String(CLAIM_LEASE_MAX_MINUTES)} (default ${String(CLAIM_LEASE_DEFAULT_MINUTES)})`
     ),
 });
 
@@ -103,7 +105,9 @@ const attentionClaim = operation(operatorDeclarations.attentionClaim, {
 });
 
 export const releaseAttentionItemInputSchema = z.strictObject({
-  ref: refSchema,
+  ref: refSchema.describe(
+    'The attention item whose claim to let go, by the ref the attention queue lists'
+  ),
 });
 
 /** A release's result: `unchanged` when nobody held the item. */

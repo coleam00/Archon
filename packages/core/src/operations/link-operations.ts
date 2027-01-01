@@ -94,7 +94,12 @@ const operation = operationOver<LinkDeps>();
  * active link recorded again is returned with `created: false`.
  */
 const linkRecord = operation(operatorDeclarations.linkRecord, {
-  input: itemTargetSchema.extend({ kind: itemLinkKindSchema, to: itemKeySchema }),
+  input: itemTargetSchema.extend({
+    kind: itemLinkKindSchema.describe(
+      'What the item is to the other: waits for it, is a piece of it, or a duplicate of it'
+    ),
+    to: itemKeySchema.describe('The item the link points at, in the same project'),
+  }),
   result: z.object({ link: itemLinkSchema, created: z.boolean() }),
   refusals: {
     set: linkRecordRefusals,
@@ -123,7 +128,14 @@ const linkRecord = operation(operatorDeclarations.linkRecord, {
 
 /** End a link by its id, recording who ended it; its record stays and says so. */
 const linkWithdraw = operation(operatorDeclarations.linkWithdraw, {
-  input: z.strictObject({ link: z.string().min(1), project: z.string().min(1).optional() }),
+  input: z.strictObject({
+    link: z.string().min(1).describe('The link to withdraw, by its id'),
+    project: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Refuse unless the link is from an item of this project, by id, name or key'),
+  }),
   result: z.object({ link: itemLinkSchema }),
   refusals: {
     set: linkWithdrawRefusals,

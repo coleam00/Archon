@@ -6,7 +6,6 @@ import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
 const YES = {
   kind: 'boolean',
-  description: 'Remove what is listed; without it, nothing is removed',
 } as const;
 
 export const runDeclarations = declareOperations({
@@ -22,30 +21,25 @@ export const runDeclarations = declareOperations({
         workflow: {
           kind: 'string',
           value: '<name>',
-          description: 'The workflow to start, by name',
           required: true,
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'The project to start it in, by id, name or key',
           required: true,
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'The item the run is on',
         },
         message: {
           kind: 'string',
           value: '<text>',
-          description: "The run's message, its $ARGUMENTS",
         },
         inputs: {
           kind: 'pairs',
           flag: 'input',
           value: '<name=value>',
-          description: "A value for one of the workflow's declared inputs; repeatable",
           files: {
             flag: 'input-file',
             value: '<name=path>',
@@ -56,58 +50,45 @@ export const runDeclarations = declareOperations({
         config: {
           kind: 'document',
           value: '<path>',
-          description: 'A run config layer for this run, from a YAML or JSON file',
         },
         model: {
           kind: 'pairs',
           value: '<tier|@alias>=<provider>/<model>',
-          description: 'Rebind a tier or @alias for this run; repeatable',
         },
         configFromRun: {
           kind: 'string',
           value: '<run-id>',
-          description: 'Run on the config the run with this id, or id prefix, started with',
         },
         branch: {
           kind: 'string',
           value: '<name>',
-          description: 'Work in a worktree on this branch, reusing its checkout when one exists',
         },
         from: {
           kind: 'string',
           value: '<ref>',
-          description: "Cut the run's worktree from this branch or commit",
         },
         base: {
           kind: 'string',
           value: '<branch>',
-          description:
-            "Cut the run's worktree from, and read its workflows and pack settings on, this base branch",
         },
         noWorktree: {
           kind: 'boolean',
-          description: "Run in the project's checkout, without a worktree",
         },
         container: {
           kind: 'boolean',
-          description: 'Run a folder project in a container',
+          onCli: 'The flag only turns it on: for false, pass container: false with --data-file',
         },
         adopt: {
           kind: 'string',
           value: '<run-id>',
-          description: "Continue an ended run's checkout, by id or id prefix in the project",
         },
         supersedes: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            "Record the run as replacing an ended run, by id or id prefix; for the same workflow it takes over that run's inputs, except those read from the item, which are read again, and each input you give replaces that one",
         },
         conversation: {
           kind: 'string',
           value: '<id>',
-          description:
-            "An Archon conversation, by record id, that records the run's messages, and its result card on a hosted chat platform (streaming live when a server drains it); one you cannot reach is refused",
         },
       },
       switches: {
@@ -136,21 +117,17 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description: 'The run to cancel, by its full id',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'In place of --run: the item whose pending or running run to cancel',
         },
         all: {
           kind: 'boolean',
-          description: 'With --item: cancel each pending or running run of the item',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -174,23 +151,17 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            'The run to abandon, by its full id: a pending, running, paused or failed run, or a\ncancelled run whose worktree release is retried',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description:
-            'In place of --run: the item whose pending, running or paused run to abandon',
         },
         all: {
           kind: 'boolean',
-          description: 'With --item: abandon each pending, running or paused run of the item',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -215,21 +186,17 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description: 'The run to pause, by its full id',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'In place of --run: the item whose running run to pause',
         },
         all: {
           kind: 'boolean',
-          description: 'With --item: pause each running run of the item',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -253,22 +220,17 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            'The run to resume, by its full id: a failed or paused one, or a running one whose owner is gone',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'In place of --run: the item whose failed or paused run to resume',
         },
         all: {
           kind: 'boolean',
-          description: 'With --item: resume each failed or paused run of the item',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -292,17 +254,13 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description: "The run's id, or that of a start that has no run yet",
           required: true,
         },
         verbose: {
           kind: 'boolean',
-          description:
-            "Also each node's output, timing and provider sessions, in every loop round too",
         },
         throughput: {
           kind: 'boolean',
-          description: 'Also the effective output tok/s per recorded agent attempt and run',
         },
       },
       noProjectScope: 'this command: it reads the run its id names, in any project.',
@@ -327,17 +285,13 @@ export const runDeclarations = declareOperations({
         status: {
           kind: 'strings',
           value: '<status>',
-          description: 'Only runs in this status (running, completed, failed, ...); repeatable',
         },
         open: {
           kind: 'boolean',
-          description:
-            'Only failed runs nobody took over: no run adopted or superseded them, and their\nitem was not ended; not with --status',
         },
         after: {
           kind: 'string',
           value: '<next>',
-          description: 'The following page: next of the page before, from --json',
         },
       },
       switches: {
@@ -366,20 +320,14 @@ export const runDeclarations = declareOperations({
         since: {
           kind: 'string',
           value: '<40m|24h|7d|2w|ISO>',
-          description:
-            'List the runs that ended at or after this time, whenever they started; with\n--failed or --outcome. A failed run that was resumed leaves the list until it ends again',
           required: true,
         },
         failed: {
           kind: 'boolean',
-          description:
-            'With --since: the runs that failed, each with why: status failed, or completed\nwith the boolean outcome failed. Named outcomes are counted, not judged',
         },
         outcome: {
           kind: 'string',
           value: '<name>',
-          description:
-            'With --since: the runs that completed with this named outcome, one their workflow\ndeclares; never the boolean succeeded or failed',
         },
         ...RUN_LIST_FLAGS,
       },
@@ -405,18 +353,14 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            'The running run whose stalled turns to end, by its full id; the run keeps running',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description: 'In place of --run: the item whose running run has a stalled turn',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -440,19 +384,14 @@ export const runDeclarations = declareOperations({
         run: {
           kind: 'string',
           value: '<run-id>',
-          description:
-            'The run to start again from its record, by its full id: a failed, cancelled or completed top-level run',
         },
         project: {
           kind: 'string',
           value: '<project>',
-          description: 'With --item: the project the item is in, by id, name or key',
         },
         item: {
           kind: 'string',
           value: '<key>',
-          description:
-            'In place of --run: the item whose stopped run to start again, as attention lists it',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -477,8 +416,6 @@ export const runDeclarations = declareOperations({
           kind: 'string',
           value: '<run-id>',
           required: true,
-          description:
-            'The ended run whose managed container to remove again, by its full id, as attention lists it',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -503,14 +440,11 @@ export const runDeclarations = declareOperations({
           kind: 'string',
           value: '<run-id>',
           required: true,
-          description:
-            'The ended run whose processes to end, by its full id, as attention lists it',
         },
         processes: {
           kind: 'strings',
           flag: 'process',
           value: '<pid>',
-          description: 'Only this process of those attention lists for the run; repeatable',
         },
       },
       noProjectScope: RUN_TARGET_SCOPE,
@@ -538,8 +472,6 @@ export const runDeclarations = declareOperations({
         days: {
           kind: 'integer',
           value: '<n>',
-          description:
-            'Delete runs that ended more than <n> days ago, with their files, and state revisions older than that (default: 7)',
         },
         yes: YES,
       },
