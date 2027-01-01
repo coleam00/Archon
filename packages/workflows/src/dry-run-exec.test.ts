@@ -527,11 +527,15 @@ process.exit(9);`,
             {
               id: 'review',
               depends_on: ['step'],
-              loop: { prompt: 'review', max_iterations: 1, until_bash: 'true' },
+              loop: {
+                max_iterations: 1,
+                until_bash: 'true',
+                nodes: [{ id: 'turn', prompt: 'review' }],
+              },
             },
           ],
         }),
-        stubs: { review: 'authored' },
+        stubs: { turn: 'authored' },
         execCode: true,
       });
       expect(result.outcome).toBe('completed');
@@ -563,7 +567,7 @@ process.exit(9);`,
     }
 
     function rounds(nodes: unknown[]) {
-      return { id: 'rounds', loop_group: { max_iterations: 1, until_bash: 'true', nodes } };
+      return { id: 'rounds', loop: { max_iterations: 1, until_bash: 'true', nodes } };
     }
 
     test('names the failed loop body before its group without reordering the listing', async () => {
@@ -747,7 +751,7 @@ process.exit(9);`,
             steps[0],
             {
               id: 'mid',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [{ id: 'work', bash: 'echo ok' }],
@@ -829,7 +833,7 @@ process.exit(9);`,
           nodes: [
             {
               id: 'first',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [{ id: 'work', bash: 'sleep 0.2; echo first' }],
@@ -837,7 +841,7 @@ process.exit(9);`,
             },
             {
               id: 'second',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [{ id: 'work', bash: 'echo second' }],
@@ -874,7 +878,7 @@ process.exit(9);`,
             { id: 'broken', bash: 'exit 3' },
             {
               id: 'rounds',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [
@@ -931,7 +935,7 @@ process.exit(9);`,
             { id: 'off', bash: 'true', depends_on: ['plain'], when: "$plain.output == 'x'" },
             {
               id: 'wrapped',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [{ id: 'free', prompt: 'no declared format' }],
@@ -941,13 +945,13 @@ process.exit(9);`,
               id: 'outer',
               depends_on: ['child', 'children', 'plain', 'slow', 'off', 'wrapped'],
               trigger_rule: 'all_done',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [
                   {
                     id: 'inner',
-                    loop_group: { max_iterations: 1, until_bash: 'true', nodes: [reads] },
+                    loop: { max_iterations: 1, until_bash: 'true', nodes: [reads] },
                   },
                 ],
               },
@@ -1587,7 +1591,7 @@ process.exit(9);`,
         {
           id: 'rounds',
           depends_on: ['first'],
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 2,
             nodes: [{ id: 'judge', prompt: 'judge again', ...verdict }],

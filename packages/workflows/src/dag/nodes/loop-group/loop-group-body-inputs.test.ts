@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, type Mock } from 'bun:test';
 import { mkdir, writeFile, readFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -26,7 +26,7 @@ import { expandWorkflowIncludes } from '../../../include-expander';
 import type { IWorkflowStore } from '../../../store';
 import { commandBodies } from '../../../test-utils';
 
-describe('loop_group body inputs: included blocks, command files and loop variables', () => {
+describe('loop body inputs: included blocks, command files and loop variables', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -136,7 +136,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'review-block' }],
@@ -199,7 +199,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'typed-review-block' }],
@@ -330,7 +330,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     expect(new Set(artifacts.map(entry => entry.path)).size).toBe(2);
   });
 
-  it('resolves an included inner body previous output in nested loop_group until_bash (#2623)', async () => {
+  it('resolves an included inner body previous output in nested loop until_bash (#2623)', async () => {
     // This runs the authored include through real load-time expansion before executing the
     // nested groups. The inner gate combines three scopes: its included body's previous
     // iteration, that body's current output, and the enclosing group's previous iteration.
@@ -380,7 +380,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'outer',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash:
               `test $seed.output = "outer's second" && ` + `test $inner.output = "inner's ready"`,
@@ -391,7 +391,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               },
               {
                 id: 'inner',
-                loop_group: {
+                loop: {
                   max_iterations: 2,
                   until_bash:
                     `test $LOOP_PREV.pass__check.output = "inner's ready" && ` +
@@ -517,7 +517,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash:
               `test $LOOP_PREV.pass__check.output = "inner's ready" && ` +
@@ -643,13 +643,13 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       });
       const inner: DagNode = {
         id: 'inner',
-        kind: 'loop',
-        loop: {
-          prompt: 'Work',
+        kind: 'loop_group',
+        loop_group: {
           // Completes on iteration 2, the first with a previous output.
           until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
           max_iterations: 2,
           fresh_context: false,
+          nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],
         },
       };
       const group = (id: string, child: DagNode): DagNode => ({
@@ -725,13 +725,8 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                       nodes: [
                         {
                           id: 'inner',
-                          kind: 'loop',
-                          loop: {
-                            prompt: 'Unpriced',
-                            until_bash: 'true',
-                            max_iterations: 1,
-                            fresh_context: false,
-                          },
+                          kind: 'agent',
+                          source: { kind: 'inline', prompt: 'Unpriced' },
                         },
                       ],
                     },
@@ -754,79 +749,6 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       cost_usd: 0.03,
       spend: { costUsd: { source: 'provider', value: 0.03, partial: true } },
     });
-  });
-
-  it('runs a command-backed loop node inside a loop_group body with namespaced lifecycle events', async () => {
-    // A `loop:` body node may use `loop.command` like any top-level loop. The
-    // command body must reach the AI, and the loop's persisted lifecycle events
-    // must carry the `<groupId>.<nodeId>` namespaced step_name (#2090).
-    await writeFile(
-      join(testDir, '.archon', 'commands', 'body-loop-cmd.md'),
-      'Command-file body for the inner loop.'
-    );
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'agent_message_chunk',
-        text: 'inner work done.',
-      };
-      yield { type: 'result', sessionId: 'lg-cmd-sess' };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('dag-loopgroup-cmd');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'grp',
-        kind: 'loop_group',
-        loop_group: {
-          until_bash: 'true',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'inner-loop',
-              kind: 'loop',
-              loop: {
-                command: 'body-loop-cmd',
-                until_bash: 'true',
-                max_iterations: 2,
-                fresh_context: false,
-              },
-              depends_on: [],
-            } as unknown as DagNode,
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'dag-loopgroup-cmd', nodes },
-        workflowRun,
-      })
-    );
-
-    // The command file's body (not a YAML inline prompt) reached the AI.
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    expect(mockSendQueryDag.mock.calls[0][0] as string).toContain(
-      'Command-file body for the inner loop.'
-    );
-    // Inner-loop lifecycle events are namespaced under the group id.
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const innerStarted = eventCalls.filter(
-      (call: unknown[]) =>
-        (call[0] as Record<string, unknown>).event_type === 'node_started' &&
-        (call[0] as Record<string, unknown>).step_name === 'grp.inner-loop'
-    );
-    expect(innerStarted.length).toBeGreaterThanOrEqual(1);
   });
 
   it('runs a nested body command file through every enclosing loop scope (#3954)', async () => {
@@ -938,7 +860,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'fix',
           depends_on: ['pr'],
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'ci', command: 'fix-ci' }],
@@ -947,7 +869,11 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'retry',
           depends_on: ['pr'],
-          loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
+          loop: {
+            until_bash: 'true',
+            max_iterations: 1,
+            nodes: [{ id: 'step', command: 'retry-ci' }],
+          },
         },
       ],
     });
@@ -991,7 +917,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'fix',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [
@@ -1050,7 +976,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'rounds',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'until-check $verdict.output.outcome',
             nodes: [
@@ -1151,7 +1077,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       nodes: [
         {
           id: 'rounds',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'until-check',
             nodes: [

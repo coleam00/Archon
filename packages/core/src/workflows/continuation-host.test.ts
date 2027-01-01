@@ -1017,7 +1017,7 @@ for (const scope of ['packaged', 'project', 'configured'] as const) {
                 ? [
                     {
                       id: 'group',
-                      loop_group: {
+                      loop: {
                         until_bash: 'true',
                         max_iterations: 1,
                         nodes: [{ id: 'act', command: commandName }],

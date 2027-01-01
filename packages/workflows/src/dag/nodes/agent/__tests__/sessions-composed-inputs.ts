@@ -30,7 +30,7 @@ export function registerComposedSessionInputTests(
       nodes: unknown[],
       depends_on: string[] = [],
       until_bash = 'true'
-    ) => ({ id, depends_on, loop_group: { max_iterations: 2, until_bash, nodes } });
+    ) => ({ id, depends_on, loop: { max_iterations: 2, until_bash, nodes } });
     const twoRounds = (id: string, nodes: unknown[], depends_on: string[] = []) =>
       group(id, nodes, depends_on, 'test "$LOOP_PREV_OUTPUT" = continue');
     const leaf = wf('leaf', [fix('fix')], { inputs });

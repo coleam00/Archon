@@ -13,6 +13,7 @@ import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { executionClaim } from '@archon/workflows/store';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { captureWorkflowSource } from '@archon/workflows/workflow-source';
 import { closeDatabase, resetDatabase } from '../db/connection';
 import { listWorkflowEvents } from '../db/workflow-events';
 import type { OwnedRunHooks } from '../services/owned-run-hooks';
@@ -259,4 +260,44 @@ test('a process that executes one run guards it from before the claim until the 
   expect(order).toEqual(['guarded', 'accepted', 'released']);
   expect(claimed?.()).toBe(executionClaim((await h.read(run.id)).metadata));
   expect(release).toHaveBeenCalledTimes(2);
+});
+
+test('a run whose captured workflow this version no longer loads is refused for good, with the load error', async () => {
+  const h = harness();
+  const run = await h.paused();
+  // What an upgrade past `loop_group:` leaves: an intact capture of a file that no longer loads.
+  const source = join(root, 'older-source');
+  await mkdir(join(source, '.archon', 'workflows'), { recursive: true });
+  const loop_group = { max_iterations: 1, until_bash: 'true', nodes: [{ id: 'b', bash: 'true' }] };
+  await writeFile(
+    join(source, '.archon', 'workflows', 'paused-work.yaml'),
+    JSON.stringify({
+      name: 'paused-work',
+      description: 'paused work',
+      nodes: [...nodes, { id: 'rounds', loop_group }],
+    })
+  );
+  const captureRoot = join(root, 'capture');
+  const { manifest } = await captureWorkflowSource({ sourceRoot: source, captureRoot });
+  await h.store.updateWorkflowRun(run.id, {
+    metadata: { workflow_source: { ...manifest, root: captureRoot } },
+  });
+
+  const cause = expect.stringContaining("'loop_group' is now 'loop'");
+  for (const minutes of [1, 3, 5, 7])
+    expect(await h.wake(due(minutes))).toMatchObject([
+      { kind: 'workflow_not_loadable', message: cause },
+    ]);
+  const refused = await h.read(run.id);
+  expect(refused.status).toBe('paused');
+  // The recorded refusal is the load error, never that the intact source cannot be used.
+  const [item] = await h.attention(refused);
+  expect(item).toMatchObject({ kind: 'unreadable', reason: 'workflow_not_loadable', cause });
+  expect(item?.kind === 'unreadable' && item.moves?.map(({ action }) => action)).toEqual([
+    'abandon',
+  ]);
+  expect(await h.resume(refused)).toMatchObject({
+    kind: 'refused',
+    refusal: { kind: 'workflow_not_loadable', message: cause },
+  });
 });

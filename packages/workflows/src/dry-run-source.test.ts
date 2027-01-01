@@ -156,50 +156,40 @@ describe('dry-run source integrity', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  test.each(['agent', 'loop'] as const)(
-    'rechecks a command-backed %s node after an earlier node changes the capture',
-    async kind => {
-      const cwd = temporaryDirectory();
-      const commandDir = join(cwd, '.archon', 'commands');
-      mkdirSync(commandDir, { recursive: true });
-      writeFileSync(join(commandDir, 'inspect.md'), 'original');
-      const capture = await captureProjectSource({
-        sourceRoot: cwd,
-        captureRoot: join(cwd, 'capture'),
-      });
-      const capturedCommand = join(
-        capture.anchor.root,
-        'project',
-        '.archon',
-        'commands',
-        'inspect.md'
-      );
-      const inspectedNode =
-        kind === 'agent'
-          ? { id: 'inspect', command: 'inspect', depends_on: ['mutate'] }
-          : {
-              id: 'inspect',
-              loop: { command: 'inspect', until_bash: 'true', max_iterations: 1 },
-              depends_on: ['mutate'],
-            };
-      const workflow = makeTestWorkflow({
-        name: `captured-${kind}-command-dry-run`,
-        nodes: [{ id: 'mutate', bash: `printf changed > "${capturedCommand}"` }, inspectedNode],
-      });
+  test('rechecks a command-backed agent node after an earlier node changes the capture', async () => {
+    const cwd = temporaryDirectory();
+    const commandDir = join(cwd, '.archon', 'commands');
+    mkdirSync(commandDir, { recursive: true });
+    writeFileSync(join(commandDir, 'inspect.md'), 'original');
+    const capture = await captureProjectSource({
+      sourceRoot: cwd,
+      captureRoot: join(cwd, 'capture'),
+    });
+    const capturedCommand = join(
+      capture.anchor.root,
+      'project',
+      '.archon',
+      'commands',
+      'inspect.md'
+    );
+    const inspectedNode = { id: 'inspect', command: 'inspect', depends_on: ['mutate'] };
+    const workflow = makeTestWorkflow({
+      name: `captured-agent-command-dry-run`,
+      nodes: [{ id: 'mutate', bash: `printf changed > "${capturedCommand}"` }, inspectedNode],
+    });
 
-      const result = await dryRunWorkflow({
-        workflow,
-        cwd,
-        sourceRoots: capturedSourceRoots(capture.anchor),
-        stubs: { inspect: 'DONE' },
-        execCode: true,
-      });
+    const result = await dryRunWorkflow({
+      workflow,
+      cwd,
+      sourceRoots: capturedSourceRoots(capture.anchor),
+      stubs: { inspect: 'DONE' },
+      execCode: true,
+    });
 
-      expect(result.outcome).toBe('failed');
-      expect(result.trace.find(entry => entry.nodeId === 'inspect')).toMatchObject({
-        state: 'failed',
-        reason: expect.stringContaining('captured source has changed'),
-      });
-    }
-  );
+    expect(result.outcome).toBe('failed');
+    expect(result.trace.find(entry => entry.nodeId === 'inspect')).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('captured source has changed'),
+    });
+  });
 });

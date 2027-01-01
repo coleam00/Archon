@@ -71,7 +71,7 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
             properties: { status: { type: 'string' } },
             required: ['status'],
           },
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: false,
@@ -379,17 +379,23 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
           nodes: [
             {
               id: 'iterate',
-              output_format: {
-                type: 'object',
-                properties: { done: { type: 'boolean' }, note: { type: 'string' } },
-                required: ['done'],
-              },
-              kind: 'loop',
-              loop: {
-                prompt: 'iterate',
-                until_field: 'done',
+              kind: 'loop_group',
+              loop_group: {
+                until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
+                nodes: [
+                  {
+                    id: 'step',
+                    kind: 'agent',
+                    source: { kind: 'inline', prompt: 'iterate' },
+                    output_format: {
+                      type: 'object',
+                      properties: { done: { type: 'boolean' }, note: { type: 'string' } },
+                      required: ['done'],
+                    },
+                  },
+                ],
               },
             },
             {

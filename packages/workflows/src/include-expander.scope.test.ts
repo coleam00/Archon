@@ -100,7 +100,7 @@ describe('the run-owned fields an include drops', () => {
     const inLoop = wf('host', [
       {
         id: 'rounds',
-        loop_group: {
+        loop: {
           nodes: [{ id: 'a', include: 'block' }],
           until_bash: 'true',
           max_iterations: 2,
@@ -221,7 +221,14 @@ describe('which nodes the workflow scope reaches, and the record of what it push
     const expanded = expandWorkflowIncludes(
       mapOf({
         ...wf('loops', [
-          { id: 'iterate', loop: { prompt: 'Work', until_bash: 'true', max_iterations: 1 } },
+          {
+            id: 'iterate',
+            loop: {
+              until_bash: 'true',
+              max_iterations: 1,
+              nodes: [{ id: 'step', prompt: 'Work' }],
+            },
+          },
           { id: 'shell', bash: 'echo hi' },
         ]),
         model: '@x',

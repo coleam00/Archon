@@ -32,7 +32,7 @@ nodes:
       notice(process.env.SHORT_KEY.repeat(40), {});
   - id: rounds
     depends_on: [script-says]
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: 'true'
       nodes:

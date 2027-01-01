@@ -63,7 +63,7 @@ test('CHECK-15 INTEG-5 named schemas load across blocks and each node owns its m
 description: A named schema inside a loop group.
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:

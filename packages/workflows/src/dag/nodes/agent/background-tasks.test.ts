@@ -146,65 +146,50 @@ describe('background task completion gating (#2083)', () => {
     expect(completed!.data.background_tasks_incomplete).toBeUndefined();
   });
 
-  for (const kind of ['agent', 'loop'] as const) {
-    for (const backgroundWork of ['reported', 'unobserved'] as const) {
-      it(`handles ${backgroundWork} settlement with live work in a ${kind} node`, async () => {
-        mockSendQueryDag.mockImplementation(async function* () {
-          yield { type: 'subtask', taskId: 'still-live', status: 'started' };
-          yield { type: 'result', sessionId: 's', text: 'Done.' };
-          yield { type: 'settled' };
-        });
-        const store = createMockStore();
-        const deps = createMockDeps(
-          store,
-          withProviderCapabilities(mockProviderRegistry, 'claude', {
-            ...mockClaudeCapabilities(),
-            backgroundWork,
-          })
-        );
-        deps.getAgentProvider = () => ({
-          ...mockGetAgentProviderDag('claude'),
-          getCapabilities: () => {
-            throw new Error('Instance capabilities are not the executor owner');
-          },
-        });
-        await executeDagWorkflow(
-          dagOptions({
-            deps,
-            platform: createMockPlatform(),
-            cwd: testDir,
-            workflow: {
-              name: 'contradictory-settlement',
-              nodes: [
-                kind === 'agent'
-                  ? { id: 'step1', kind, source: { kind: 'command', name: 'step1' } }
-                  : {
-                      id: 'step1',
-                      kind,
-                      loop: {
-                        prompt: 'Finish the work.',
-                        fresh_context: false,
-                        until_bash: 'true',
-                        max_iterations: 1,
-                      },
-                    },
-              ],
-            },
-            workflowRun: makeWorkflowRun(`contradictory-${kind}-${backgroundWork}`),
-          })
-        );
-        if (backgroundWork === 'reported') {
-          const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
-          expect(failed?.data?.failure_kind).toBe('unknown');
-          expect(failed?.data?.error).toContain('Subtask(s) still running: still-live.');
-          expect(findCompletedEvent(store)).toBeUndefined();
-          expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-        } else {
-          expect(findCompletedEvent(store)).toBeDefined();
-          expect(store.failWorkflowRun).not.toHaveBeenCalled();
-        }
+  for (const backgroundWork of ['reported', 'unobserved'] as const) {
+    it(`handles ${backgroundWork} settlement with live work in a agent node`, async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'subtask', taskId: 'still-live', status: 'started' };
+        yield { type: 'result', sessionId: 's', text: 'Done.' };
+        yield { type: 'settled' };
       });
-    }
+      const store = createMockStore();
+      const deps = createMockDeps(
+        store,
+        withProviderCapabilities(mockProviderRegistry, 'claude', {
+          ...mockClaudeCapabilities(),
+          backgroundWork,
+        })
+      );
+      deps.getAgentProvider = () => ({
+        ...mockGetAgentProviderDag('claude'),
+        getCapabilities: () => {
+          throw new Error('Instance capabilities are not the executor owner');
+        },
+      });
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflow: {
+            name: 'contradictory-settlement',
+            nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'step1' } }],
+          },
+          workflowRun: makeWorkflowRun(`contradictory-agent-${backgroundWork}`),
+        })
+      );
+      if (backgroundWork === 'reported') {
+        const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
+        expect(failed?.data?.failure_kind).toBe('unknown');
+        expect(failed?.data?.error).toContain('Subtask(s) still running: still-live.');
+        expect(findCompletedEvent(store)).toBeUndefined();
+        expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      } else {
+        expect(findCompletedEvent(store)).toBeDefined();
+        expect(store.failWorkflowRun).not.toHaveBeenCalled();
+      }
+    });
   }
 
   it('keeps a quiet live task running beyond the node idle timeout', async () => {
@@ -258,83 +243,68 @@ describe('background task completion gating (#2083)', () => {
 
   // Only a provider that declares `reported` can vouch that a silent subtask is
   // still alive; for any other provider a silent stream is a hung turn.
-  for (const kind of ['agent', 'loop'] as const) {
-    it(
-      `times out a silent ${kind} node whose unobserved provider left a subtask live`,
-      async () => {
-        let calls = 0;
-        let firstAttemptAborted = false;
-        mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, _session, options) {
-          calls++;
-          if (calls > 1) {
-            // Complete the retry after the watchdog aborts the first attempt.
-            yield { type: 'result', sessionId: 's', text: 'Done.' };
-            yield { type: 'settled' };
-            return;
-          }
-          yield { type: 'subtask', taskId: 'hung', status: 'started', description: 'hung' };
-          await new Promise<void>(resolve => {
-            // Bounds the test if the watchdog never fires.
-            const bound = setTimeout(resolve, 1_000);
-            options?.abortSignal?.addEventListener(
-              'abort',
-              () => {
-                firstAttemptAborted = true;
-                clearTimeout(bound);
-                resolve();
-              },
-              { once: true }
-            );
-          });
-        });
-        const store = createMockStore();
-        const deps = createMockDeps(store);
-        deps.getAgentProvider = () => ({
-          ...mockGetAgentProviderDag('claude'),
-          getCapabilities: () => {
-            throw new Error('Instance capabilities are not the executor owner');
-          },
-        });
-        await executeDagWorkflow(
-          dagOptions({
-            deps,
-            platform: createMockPlatform(),
-            cwd: testDir,
-            workflow: {
-              name: 'unobserved-silent-subtask',
-              nodes: [
-                kind === 'agent'
-                  ? {
-                      id: 'step1',
-                      kind,
-                      source: { kind: 'command', name: 'step1' },
-                      idle_timeout: 30,
-                      retry: { max_attempts: 0 },
-                    }
-                  : {
-                      id: 'step1',
-                      kind,
-                      idle_timeout: 30,
-                      retry: { max_attempts: 1, delay_ms: 0 },
-                      loop: {
-                        prompt: 'Finish the work.',
-                        fresh_context: false,
-                        until_bash: 'true',
-                        max_iterations: 1,
-                      },
-                    },
-              ],
+
+  it(
+    `times out a silent agent node whose unobserved provider left a subtask live`,
+    async () => {
+      let calls = 0;
+      let firstAttemptAborted = false;
+      mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, _session, options) {
+        calls++;
+        if (calls > 1) {
+          // Complete the retry after the watchdog aborts the first attempt.
+          yield { type: 'result', sessionId: 's', text: 'Done.' };
+          yield { type: 'settled' };
+          return;
+        }
+        yield { type: 'subtask', taskId: 'hung', status: 'started', description: 'hung' };
+        await new Promise<void>(resolve => {
+          // Bounds the test if the watchdog never fires.
+          const bound = setTimeout(resolve, 1_000);
+          options?.abortSignal?.addEventListener(
+            'abort',
+            () => {
+              firstAttemptAborted = true;
+              clearTimeout(bound);
+              resolve();
             },
-            workflowRun: makeWorkflowRun(`unobserved-silent-${kind}`),
-          })
-        );
-        expect(firstAttemptAborted).toBe(true);
-        if (kind === 'agent') expect(findCompletedEvent(store)).toBeUndefined();
-        else expect(calls).toBe(2);
-      },
-      testTimeout(10_000)
-    );
-  }
+            { once: true }
+          );
+        });
+      });
+      const store = createMockStore();
+      const deps = createMockDeps(store);
+      deps.getAgentProvider = () => ({
+        ...mockGetAgentProviderDag('claude'),
+        getCapabilities: () => {
+          throw new Error('Instance capabilities are not the executor owner');
+        },
+      });
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflow: {
+            name: 'unobserved-silent-subtask',
+            nodes: [
+              {
+                id: 'step1',
+                kind: 'agent',
+                source: { kind: 'command', name: 'step1' },
+                idle_timeout: 30,
+                retry: { max_attempts: 0 },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun(`unobserved-silent-agent`),
+        })
+      );
+      expect(firstAttemptAborted).toBe(true);
+      expect(findCompletedEvent(store)).toBeUndefined();
+    },
+    testTimeout(10_000)
+  );
 
   it('cancels a never-ending quiet task without waiting for another provider event', async () => {
     let silent = false;

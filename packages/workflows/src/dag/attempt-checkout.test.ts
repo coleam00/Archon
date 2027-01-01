@@ -36,12 +36,6 @@ const agent: DagNode = {
   source: { kind: 'inline', prompt: 'Repair it' },
   retry,
 };
-const loop: DagNode = {
-  id: 'repair',
-  kind: 'loop',
-  loop: { prompt: 'Repair it', until_bash: 'true', max_iterations: 1, fresh_context: false },
-  retry,
-};
 const ended: TurnProcesses = { running: async () => [], release: () => undefined };
 
 let home: string;
@@ -174,18 +168,15 @@ beforeEach(() => {
 afterEach(() => removeTempTree(home));
 
 describe('a retried attempt', () => {
-  test.each([
-    ['an agent node', agent],
-    ['a loop iteration', loop],
-  ])(
-    'of %s starts from the first checkout, and each interrupted one is on its own branch',
-    async (_, node) => {
+  test(
+    'starts from the first checkout, and each interrupted one is on its own branch',
+    async () => {
       const before = look();
       let commit = '';
-      const { seen, recoveries, messages, notices } = await run(
-        [() => (commit = interruptedWork()), () => write('new.txt', 'second attempt\n')],
-        { node }
-      );
+      const { seen, recoveries, messages, notices } = await run([
+        () => (commit = interruptedWork()),
+        () => write('new.txt', 'second attempt\n'),
+      ]);
 
       expect(seen.map(one => one.checkout)).toEqual([before, before, before]);
       const branches = recoveries.map(recovery => recovery?.branch ?? '');

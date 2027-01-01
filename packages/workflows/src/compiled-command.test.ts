@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  attachCompiledLoopCommand,
   attachComposedBindings,
   attachComposedFanOutBody,
   attachComposedMeta,
@@ -8,7 +7,6 @@ import {
   attachForwardedFanOutWith,
   attachHomeMcpDirectory,
   attachWorkflowScopedFields,
-  readCompiledLoopCommand,
   readComposedBindings,
   readComposedFanOutBody,
   readComposedMeta,
@@ -30,7 +28,6 @@ function bashNode(id: string): DagNode {
 }
 
 function attachEveryValue(node: DagNode, fanOutBody: DagNode): void {
-  attachCompiledLoopCommand(node, { prompt: 'compiled' });
   attachComposedBindings(node, { plan: 'bound' });
   setIncludeOutputAliases(node, { block: 'block__last' });
   attachHomeMcpDirectory(node, '/home/mcp');
@@ -48,7 +45,7 @@ describe('engine metadata', () => {
       { id: 'n', bash: 'true' },
       {
         id: 'g',
-        loop_group: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'm', bash: 'true' }] },
+        loop: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'm', bash: 'true' }] },
       },
     ]);
     const fanOutBody = bashNode('each');
@@ -73,7 +70,6 @@ describe('engine metadata', () => {
     ];
 
     for (const copy of copies) {
-      expect(readCompiledLoopCommand(copy)).toEqual({ prompt: 'compiled' });
       expect(readComposedBindings(copy)).toEqual({ plan: 'bound' });
       expect(readIncludeOutputAliases(copy)).toEqual({ block: 'block__last' });
       expect(readHomeMcpDirectory(copy)).toBe('/home/mcp');

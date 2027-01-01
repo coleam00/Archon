@@ -52,150 +52,124 @@ describe('executor capability ownership', () => {
     await removeTempTree(cwd);
   });
 
-  for (const kind of ['agent', 'loop'] as const) {
-    for (const correction of ['fresh-session', undefined] as const) {
-      it(`uses the descriptor's ${correction ?? 'no'} correction policy in a ${kind} node`, async () => {
-        let calls = 0;
-        const sendQuery = mock<ReturnType<WorkflowDeps['getAgentProvider']>['sendQuery']>(
-          async function* () {
-            calls++;
-            yield {
-              type: 'result',
-              sessionId: 'owner-session',
-              structuredOutput: calls === 1 ? { invalid: true } : { done: true },
-            };
-            yield { type: 'settled' };
-          }
-        );
-        const store = createMockStore();
-        const providers = withProviderCapabilities(mockProviderRegistry, 'claude', {
-          ...mockClaudeCapabilities(),
-          structuredOutputCorrection: correction,
-        });
-        const deps = createMockDeps(store, providers);
-        const factory = mock<WorkflowDeps['getAgentProvider']>(() => ({
-          sendQuery,
-          checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
-          listModels: async () => ({ state: 'unsupported' as const }),
-          getType: () => 'claude',
-          getCapabilities: () => {
-            throw new Error('Instance capabilities are not the executor owner');
-          },
-        }));
-        deps.getAgentProvider = factory;
-        const output_format = {
-          type: 'object',
-          properties: { done: { type: 'boolean' } },
-          required: ['done'],
-          additionalProperties: false,
-        };
-        const node: DagNode =
-          kind === 'agent'
-            ? {
-                id: 'work',
-                kind,
-                source: { kind: 'inline', prompt: 'work' },
-                output_format,
-                retry: { max_attempts: 0 },
-              }
-            : {
-                id: 'work',
-                kind,
-                output_format,
-                retry: { max_attempts: 0 },
-                loop: {
-                  prompt: 'work',
-                  fresh_context: false,
-                  max_iterations: 1,
-                  until_field: 'done',
-                },
-              };
-        await executeDagWorkflow(
-          dagOptions({
-            deps,
-            cwd,
-            workflow: { name: 'descriptor-reasks', nodes: [node] },
-            workflowRun: makeWorkflowRun(),
-          })
-        );
-        expect(factory).toHaveBeenCalledTimes(1);
-        expect(sendQuery).toHaveBeenCalledTimes(correction ? 2 : 1);
-        expect(
-          persistedEvents(store).some(
-            event => event.event_type === (correction ? 'node_completed' : 'node_failed')
-          )
-        ).toBe(true);
+  for (const correction of ['fresh-session', undefined] as const) {
+    it(`uses the descriptor's ${correction ?? 'no'} correction policy`, async () => {
+      let calls = 0;
+      const sendQuery = mock<ReturnType<WorkflowDeps['getAgentProvider']>['sendQuery']>(
+        async function* () {
+          calls++;
+          yield {
+            type: 'result',
+            sessionId: 'owner-session',
+            structuredOutput: calls === 1 ? { invalid: true } : { done: true },
+          };
+          yield { type: 'settled' };
+        }
+      );
+      const store = createMockStore();
+      const providers = withProviderCapabilities(mockProviderRegistry, 'claude', {
+        ...mockClaudeCapabilities(),
+        structuredOutputCorrection: correction,
       });
-    }
+      const deps = createMockDeps(store, providers);
+      const factory = mock<WorkflowDeps['getAgentProvider']>(() => ({
+        sendQuery,
+        checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' as const }),
+        getType: () => 'claude',
+        getCapabilities: () => {
+          throw new Error('Instance capabilities are not the executor owner');
+        },
+      }));
+      deps.getAgentProvider = factory;
+      const output_format = {
+        type: 'object',
+        properties: { done: { type: 'boolean' } },
+        required: ['done'],
+        additionalProperties: false,
+      };
+      const node: DagNode = {
+        id: 'work',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'work' },
+        output_format,
+        retry: { max_attempts: 0 },
+      };
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd,
+          workflow: { name: 'descriptor-reasks', nodes: [node] },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(sendQuery).toHaveBeenCalledTimes(correction ? 2 : 1);
+      expect(
+        persistedEvents(store).some(
+          event => event.event_type === (correction ? 'node_completed' : 'node_failed')
+        )
+      ).toBe(true);
+    });
+  }
 
-    for (const reports of [false, true]) {
-      it(`records descriptor reporting availability (${reports}) in a ${kind} node`, async () => {
-        const store = createMockStore();
-        const deps = createMockDeps(
-          store,
-          withProviderCapabilities(mockProviderRegistry, 'claude', {
-            ...mockClaudeCapabilities(),
-            costReporting: reports,
-            tokenReporting: reports,
-            turnCountReporting: reports,
-            stopReasonReporting: reports,
-            resolvedModelReporting: reports,
-          })
-        );
-        deps.getAgentProvider = mock<WorkflowDeps['getAgentProvider']>(() => ({
-          sendQuery: async function* () {
-            yield {
-              type: 'result',
-              sessionId: 'owner-session',
-              text: 'done',
-            };
-            yield { type: 'settled' };
-          },
-          checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
-          listModels: async () => ({ state: 'unsupported' as const }),
-          getType: () => 'claude',
-          getCapabilities: () => {
-            throw new Error('Instance capabilities are not the executor owner');
-          },
-        }));
-        const node: DagNode =
-          kind === 'agent'
-            ? { id: 'work', kind, source: { kind: 'inline', prompt: 'work' } }
-            : {
-                id: 'work',
-                kind,
-                loop: {
-                  prompt: 'work',
-                  fresh_context: false,
-                  max_iterations: 1,
-                  until_bash: 'true',
-                },
-              };
-        await executeDagWorkflow(
-          dagOptions({
-            deps,
-            cwd,
-            workflow: { name: 'descriptor-reporting', nodes: [node] },
-            workflowRun: makeWorkflowRun(),
-          })
-        );
-        const completed = persistedEvents(store).find(
-          event => event.event_type === 'node_completed'
-        );
-        expect(completed).toBeDefined();
-        const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
-        const unavailable = {
-          source: 'unavailable',
-          reason: reports ? 'not_reported' : 'unsupported',
-        } as const;
-        expect(record?.metadata?.spend.costUsd).toEqual(unavailable);
-        expect(record?.metadata?.spend.tokens).toEqual(unavailable);
-        expect(record?.metadata?.spend.numTurns).toEqual(unavailable);
-        expect(record?.metadata?.spend.stopReason).toEqual(unavailable);
-        expect(record?.metadata?.binding.model?.resolved).toEqual(unavailable);
-        expect(deps.getAgentProvider).toHaveBeenCalledTimes(1);
-      });
-    }
+  for (const reports of [false, true]) {
+    it(`records descriptor reporting availability (${reports})`, async () => {
+      const store = createMockStore();
+      const deps = createMockDeps(
+        store,
+        withProviderCapabilities(mockProviderRegistry, 'claude', {
+          ...mockClaudeCapabilities(),
+          costReporting: reports,
+          tokenReporting: reports,
+          turnCountReporting: reports,
+          stopReasonReporting: reports,
+          resolvedModelReporting: reports,
+        })
+      );
+      deps.getAgentProvider = mock<WorkflowDeps['getAgentProvider']>(() => ({
+        sendQuery: async function* () {
+          yield {
+            type: 'result',
+            sessionId: 'owner-session',
+            text: 'done',
+          };
+          yield { type: 'settled' };
+        },
+        checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' as const }),
+        getType: () => 'claude',
+        getCapabilities: () => {
+          throw new Error('Instance capabilities are not the executor owner');
+        },
+      }));
+      const node: DagNode = {
+        id: 'work',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'work' },
+      };
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd,
+          workflow: { name: 'descriptor-reporting', nodes: [node] },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+      const completed = persistedEvents(store).find(event => event.event_type === 'node_completed');
+      expect(completed).toBeDefined();
+      const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
+      const unavailable = {
+        source: 'unavailable',
+        reason: reports ? 'not_reported' : 'unsupported',
+      } as const;
+      expect(record?.metadata?.spend.costUsd).toEqual(unavailable);
+      expect(record?.metadata?.spend.tokens).toEqual(unavailable);
+      expect(record?.metadata?.spend.numTurns).toEqual(unavailable);
+      expect(record?.metadata?.spend.stopReason).toEqual(unavailable);
+      expect(record?.metadata?.binding.model?.resolved).toEqual(unavailable);
+      expect(deps.getAgentProvider).toHaveBeenCalledTimes(1);
+    });
   }
 });
 

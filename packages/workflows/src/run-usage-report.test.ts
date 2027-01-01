@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { serializeDeferredNodeUsage, startStoredLoop } from './test-utils';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { countedUsage, foldUsageHistory } from './dag-usage-fold';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { recordNodeState } from './node-event-write';
-import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
+import { serializeNodeStateRecord } from './node-record-serialization';
 import { aggregateUsageReports } from './item-usage-sum';
 import { buildRunUsageReport, collectRunUsageEvidence } from './run-usage-report';
 import { formatUsageReport } from './run-usage-format';
@@ -574,17 +575,7 @@ describe('recorded usage coverage', () => {
   });
 
   it('counts provider-backed loop continuations without inventing deferred provider or attempt identity', () => {
-    const start = startNodeExecution({
-      runId: 'run',
-      path: 'loop',
-      node: {
-        id: 'loop',
-        kind: 'loop',
-        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
-      },
-      invocation: newNodeInvocation(),
-      provider: 'claude',
-    });
+    const start = startStoredLoop();
     const failed = finishNodeExecution(
       start,
       { status: 'failed', error: 'config', failureKind: 'config' },
@@ -608,17 +599,7 @@ describe('recorded usage coverage', () => {
   });
 
   it('does not exclude paid loop work when the loop is skipped after execution', () => {
-    const start = startNodeExecution({
-      runId: 'run',
-      path: 'loop',
-      node: {
-        id: 'loop',
-        kind: 'loop',
-        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
-      },
-      invocation: newNodeInvocation(),
-      provider: 'claude',
-    });
+    const start = startStoredLoop();
     const skipped = finishNodeExecution(
       start,
       {

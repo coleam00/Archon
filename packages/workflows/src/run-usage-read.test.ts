@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { serializeDeferredNodeUsage } from './test-utils';
 import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
 import {
@@ -9,7 +10,7 @@ import {
   type RunUsageReadStore,
 } from './run-usage-read';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
-import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
+import { serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { makeRun, opsCwd } from './engine-contract-fixtures';
 import { foldDagResumeSnapshot } from './dag-resume-snapshot';
