@@ -343,7 +343,8 @@ describe('publishCapture', () => {
             : to === join(entry, 'manifest.json');
         if (fails && !failed) {
           failed = true;
-          throw Object.assign(new Error('EBUSY'), { code: 'EBUSY', syscall: 'rename' });
+          // Not a sharing error, which the move would retry on Windows.
+          throw Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'rename' });
         }
         rename(from, to);
       });

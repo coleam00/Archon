@@ -42,6 +42,7 @@ import {
 import { access, chmod, lstat, mkdir, readdir, readlink, realpath, rm } from 'fs/promises';
 import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
+import { retryWindowsHandlesSync } from '@archon/paths/windows-handles';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import { withFileStoreLockSync } from '../file-store/lock';
 import {
@@ -244,17 +245,24 @@ function replaceContents(staging: string, entry: string): void {
 
 /**
  * Rename `from` to `to`, keeping its mode, which the entry's key covers. POSIX refuses to move
- * a read-only directory to another parent, so a directory is writable for the move.
+ * a read-only directory to another parent, so a directory is writable for the move. Windows
+ * refuses to move one while a file in it is open, and other starts verify the entry without
+ * the lock, so the rename waits for them.
  */
 function moveSealed(from: string, to: string): void {
+  const rename = (): void => {
+    retryWindowsHandlesSync('rename', to, () => {
+      renameSync(from, to);
+    });
+  };
   const info = lstatSync(from);
   if (!info.isDirectory()) {
-    renameSync(from, to);
+    rename();
     return;
   }
   chmodSync(from, info.mode | 0o200);
   try {
-    renameSync(from, to);
+    rename();
   } catch (error) {
     chmodSync(from, info.mode);
     throw error;
