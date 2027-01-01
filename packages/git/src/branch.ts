@@ -494,7 +494,12 @@ export async function countCommitsNotReachedBy(
     const { stdout } = await execFileAsync(
       'git',
       ['-C', workingPath, 'rev-list', '--count', '--ignore-missing', '--stdin'],
-      { timeout: 10000, input: [...revs, '--not', ...tips].join('\n') }
+      // Git before 2.42 rejects `--not` over `--stdin` (`options not supported in --stdin mode`);
+      // `^<tip>` exclusion syntax works across all supported Git versions with `--ignore-missing`.
+      {
+        timeout: 10000,
+        input: [...revs, ...tips.map(tip => `^${tip}`)].join('\n'),
+      }
     );
     return parseInt(stdout.trim(), 10);
   } catch (error) {
