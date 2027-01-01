@@ -1,7 +1,8 @@
 /**
  * The link between a project's worktrees and its checkout: Git keeps the checkout's path in every
- * linked worktree, so moving the folder breaks it. A project move reconnects the worktrees here,
- * and every error over a broken link takes what the operator does about it from `worktreeLinkFix`.
+ * linked worktree, so moving the folder breaks it. A project move reconnects the worktrees here.
+ * `worktreeLinkFix` is the one wording of what the operator does about a broken link; an error
+ * that names a fix takes it from there, mostly through `explainWorktreeLink`.
  */
 import {
   GitFailure,
@@ -62,7 +63,11 @@ export function worktreeLinkFix(
 
 /** Git could not read a worktree because its link to a repository is broken. */
 export class WorktreeUnlinkedError extends Error {
-  constructor(cause: unknown, fix: string) {
+  constructor(
+    cause: unknown,
+    readonly failure: GitFailure,
+    fix: string
+  ) {
     super(`${sentence(messageOf(cause))} The worktree's link to its repository is broken. ${fix}`, {
       cause,
     });
@@ -88,15 +93,16 @@ export async function explainWorktreeLink(
       failure.kind !== 'ownership_unverified' &&
       failure.kind !== 'different_clone'
     )
-      return new WorktreeUnlinkedError(error, worktreeLinkFix(failure, worktree, project));
+      return new WorktreeUnlinkedError(error, failure, worktreeLinkFix(failure, worktree, project));
   }
   return error;
 }
 
 /**
- * The worktrees a move to `destination` looks at: those Archon records for the project and those
- * the destination's Git lists, each once, that are on disk. One whose path cannot be read stays
- * in, so that the move reports it.
+ * The worktrees a move to `destination` looks at, each once: all that Archon records for the
+ * project, so that the move reports one whose folder is not where the record says, and of the
+ * others the destination's Git lists those that are on disk. One whose path cannot be read stays
+ * in, so that the move reports it too.
  */
 export async function projectWorktreePaths(
   isolation: Pick<IWorkflowHostStore['isolation'], 'listByCodebase'>,
@@ -105,12 +111,13 @@ export async function projectWorktreePaths(
 ): Promise<WorktreePath[]> {
   const recorded = (await isolation.listByCodebase(codebaseId))
     .filter(env => env.provider === 'worktree')
-    .map(env => env.working_path);
+    .map(env => ({ path: env.working_path, recorded: true }));
+  const listed = (await listWorktreePaths(destination)).map(path => ({ path, recorded: false }));
   const found = new Set<string>();
-  for (const path of [...recorded, ...(await listWorktreePaths(destination))]) {
+  for (const { path, recorded: isRecorded } of [...recorded, ...listed]) {
     try {
       const canonical = await canonicalPath(path);
-      if (await checkoutExists(canonical)) found.add(canonical);
+      if (isRecorded || (await checkoutExists(canonical))) found.add(canonical);
     } catch (err) {
       getLog().warn({ err, path }, 'project.worktree_path_unreadable');
       found.add(path);
@@ -136,6 +143,10 @@ export async function reconnectProjectWorktrees(
   const unlinked: z.infer<typeof unlinkedWorktreeSchema>[] = [];
   for (const path of worktrees) {
     try {
+      if (!(await checkoutExists(path))) {
+        unlinked.push({ path, reason: missingFolderReason(project) });
+        continue;
+      }
       const outcome = await reconnectWorktree(path, toRepoPath(project.default_cwd));
       if (outcome === 'reconnected') reconnected.push(path);
     } catch (err) {
@@ -147,6 +158,11 @@ export async function reconnectProjectWorktrees(
     ...(reconnected.length > 0 ? { reconnectedWorktrees: reconnected } : {}),
     ...(unlinked.length > 0 ? { unlinkedWorktrees: unlinked } : {}),
   };
+}
+
+/** Git's repair is no fix here: Archon would still have the old path, and refuse the branch. */
+function missingFolderReason(project: LinkedProject): string {
+  return `Nothing is at this path, where Archon has the worktree. If its folder moved too, put it back at this path, then repeat the move: ${moveProjectRemedy(project.id, project.default_cwd)}. If the folder was deleted, there is nothing to reconnect.`;
 }
 
 function notReconnectedReason(error: unknown, path: string, project: LinkedProject): string {

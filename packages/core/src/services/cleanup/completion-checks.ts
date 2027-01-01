@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { loadRepoConfig } from '../../config/config-loader';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { branchPullRequestReads } from '../branch-pull-requests';
+import { explainWorktreeLink } from '../worktree-link';
 import { getLog } from './log';
 import { readBranchPrEvidence, readLocalTips } from './merge-verdict';
 import { readCleanupRemote } from './run-lock';
@@ -62,6 +63,15 @@ export interface CompletionCheck {
   notes: string[];
 }
 
+/** Why a read of the environment's worktree failed, with the fix when its link is broken. */
+async function worktreeReadFailure(env: CompletionEnvironment, error: unknown): Promise<string> {
+  const explained = await explainWorktreeLink(error, toWorktreePath(env.working_path), {
+    id: env.codebase_id,
+    default_cwd: env.codebase_default_cwd,
+  });
+  return explained instanceof Error ? explained.message : String(explained);
+}
+
 async function checkCompletionWorktree(
   env: CompletionEnvironment,
   check: CompletionCheck
@@ -82,7 +92,7 @@ async function checkCompletionWorktree(
     );
     check.blockers.push({
       reason: 'uncommitted_unverified',
-      message: 'could not verify uncommitted changes (worktree path may be missing)',
+      message: `could not verify uncommitted changes (${await worktreeReadFailure(env, error)})`,
     });
   }
 }
@@ -297,7 +307,7 @@ async function countUniqueCommits(
     getLog().warn({ err, branch }, 'isolation.complete_unique_commit_check_failed');
     check.blockers.push({
       reason: 'commits_unverified',
-      message: `could not determine unique commits (${err.message}) — refusing to delete unverified`,
+      message: `could not determine unique commits (${await worktreeReadFailure(env, error)}) — refusing to delete unverified`,
     });
     return undefined;
   }

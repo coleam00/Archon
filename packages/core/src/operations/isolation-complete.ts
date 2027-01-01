@@ -4,7 +4,7 @@
  * `force`, and remove it through `removeEnvironment`. The entry, and the refusal set these
  * refusals belong to, are in `./isolation-operations`.
  */
-import { toRepoPath } from '@archon/git';
+import { toRepoPath, toWorktreePath } from '@archon/git';
 import { z } from 'zod';
 import { getCodebase } from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
@@ -22,6 +22,7 @@ import {
   isOwnershipUnverified,
   unverifiedCheckoutAdvice,
 } from '../services/cleanup/unverified-checkout';
+import { explainWorktreeLink, WorktreeUnlinkedError } from '../services/worktree-link';
 import type { IsolationRefusal } from './isolation-operations';
 
 export const completeBranchResultSchema = z.object({
@@ -98,6 +99,23 @@ function notRemovable(branch: string, reason: string): CompleteBranchOutcome {
   });
 }
 
+/** Why the provider kept a checkout it could not prove is Archon's, and what to do about it. */
+async function ownershipRefusal(env: CompletionEnvironment, error: Error): Promise<string> {
+  const refusal = `${error.message}; force does not override an ownership check`;
+  const explained = await explainWorktreeLink(
+    new Error(refusal),
+    toWorktreePath(env.working_path),
+    {
+      id: env.codebase_id,
+      default_cwd: env.codebase_default_cwd,
+    }
+  );
+  const unlinked = explained instanceof WorktreeUnlinkedError ? explained : undefined;
+  // The move mends this link, so the checkout is not one to delete by hand.
+  if (unlinked?.failure.kind === 'repository_gone') return unlinked.message;
+  return `${unlinked?.message ?? `${refusal}.`} ${unverifiedCheckoutAdvice(env.working_path, 'complete the branch again')}`;
+}
+
 /** What an incomplete removal already did, for the operator who retries it. */
 function incompleteMessage(
   branch: string,
@@ -141,10 +159,7 @@ export async function completeBranch(input: {
     });
   } catch (error) {
     if (!isOwnershipUnverified(error)) throw error;
-    return notRemovable(
-      branch,
-      `${error.message}; force does not override an ownership check. ${unverifiedCheckoutAdvice(env.working_path, 'complete the branch again')}`
-    );
+    return notRemovable(branch, await ownershipRefusal(env, error));
   }
   const { outcome } = removal;
   switch (outcome.kind) {

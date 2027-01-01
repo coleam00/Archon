@@ -96,7 +96,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
   const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
   await mkdir(storage.stateRoot, { recursive: true });
   await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
-  expect(await move(project.name, join(repoPath, 'pkg'))).toEqual({
+  expect(await move(project.name, join(repoPath, 'pkg'))).toMatchObject({
     ok: true,
     result: {
       project: { id: project.id, name: project.name, path: repoPath },

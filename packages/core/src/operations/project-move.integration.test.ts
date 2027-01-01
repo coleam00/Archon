@@ -14,10 +14,12 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import * as codebases from '../db/codebases';
 import { closeDatabase, resetDatabase } from '../db/connection';
 import { registerRepository } from '../handlers/clone';
+import { setPlatformPolicies } from '../platforms/registry';
 import type { Codebase } from '../schemas/codebase';
 import { operatorDepsWith } from '../test/operator-deps';
 import { createRegisteredWorktree } from '../workflows/registered-worktree';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
+import { completeBranch } from './isolation-complete';
 import { invokeOperation } from './operation';
 import { operatorOperations } from './operator-operations';
 
@@ -39,6 +41,7 @@ beforeEach(async () => {
   await mkdir(process.env.ARCHON_HOME);
   delete process.env.DATABASE_URL;
   resetDatabase();
+  setPlatformPolicies([{ id: 'test', workspaceRetention: 'age-based' }]);
   original = join(root, 'demo');
   moved = join(root, 'demo2');
   await mkdir(original);
@@ -147,4 +150,42 @@ test('a move to a fresh clone reports a worktree the clone has no record of and 
   expect(result.reconnectedWorktrees).toBeUndefined();
   expect(result.unlinkedWorktrees).toEqual([{ path, reason: expect.any(String) }]);
   expect(await linkOf(path)).toBe(before);
+});
+
+test('a worktree whose own folder moved too is reported, and reconnected once it is back', async () => {
+  const path = await worktree('b1');
+  const away = join(root, 'away');
+  await rename(original, moved);
+  await rename(path, away);
+
+  const result = await move(moved);
+
+  expect(result.reconnectedWorktrees).toBeUndefined();
+  expect(result.unlinkedWorktrees).toEqual([{ path, reason: expect.any(String) }]);
+  await rename(away, path);
+  expect((await move(moved)).reconnectedWorktrees).toEqual([path]);
+});
+
+test('completing a branch whose worktree lost its repository names the move, forced or not', async () => {
+  const path = await worktree('b1');
+  await rename(original, moved);
+  await codebases.moveCodebase(project.id, moved);
+  const [env] = await createSqlWorkflowHost().records.isolation.listByCodebase(project.id);
+  if (!env?.branch_name) throw new Error('The worktree has no branch');
+
+  const blocked = await completeBranch({ branch: env.branch_name });
+  const forced = await completeBranch({ branch: env.branch_name, force: true });
+
+  const fix = expect.stringContaining('archon project move');
+  expect(blocked).toMatchObject({
+    refusal: {
+      code: 'completion_blocked',
+      blockers: [
+        { reason: 'uncommitted_unverified', message: fix },
+        { reason: 'commits_unverified', message: fix },
+      ],
+    },
+  });
+  expect(forced).toMatchObject({ refusal: { code: 'not_removable', message: fix } });
+  expect(await linkOf(path)).toContain('gitdir:');
 });
