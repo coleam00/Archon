@@ -114,6 +114,7 @@ const REFUSAL_STATUS = {
   no_start_user: 409,
   refused: 409,
   unknown_workflow: 404,
+  unknown_checkout: 404,
   missing_inputs: 400,
   continuation_refused: 409,
   not_a_repository: 400,

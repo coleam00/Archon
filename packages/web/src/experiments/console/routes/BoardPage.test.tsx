@@ -77,6 +77,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     answers: [],
     links: [],
     merged: null,
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,

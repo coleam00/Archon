@@ -66,6 +66,7 @@ function read(key: string, partOf: string | null = null): ItemRead {
             },
           ] as unknown as ItemRead['links']),
     merged: null,
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,

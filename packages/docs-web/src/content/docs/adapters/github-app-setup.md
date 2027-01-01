@@ -60,12 +60,21 @@ Restart `archon serve`, then check:
 
 ```bash
 archon doctor        # the key and the id fit together
-archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"operations":["pr.view"]}'
 ```
 
-The first is checked locally only. The second asks GitHub. For comments, continue with [how to use the bot](/adapters/github/).
+This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. `archon forge` in your own shell does not test the App: it uses your `gh` login. For comments, continue with [how to use the bot](/adapters/github/).
 
 If you had webhooks per repository from a token setup, you can remove them. While both exist, the bot still answers once.
+
+## What works without a `gh` login
+
+Runs always use the App. Outside a run, event sources, waits for checks and reviews, the item tracker and the console's reads use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed.
+
+- **A `gh` login wins, even an expired one.** Archon does not switch to the App: each read fails, often with only `HTTP 401`. To use the App, log out with `gh auth logout` as the user Archon runs as.
+- **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the App here too.** Delete both lines from the env file. An older `.env.example` had them.
+- A repository the App is not installed on gives an error that names the App.
+- Archon asks `gh` whether there is a login. That needs `gh` 2.81 or later, or no `gh` at all.
+- The tracker's comments then come from the bot.
 
 ## What a run's token reaches
 
@@ -86,7 +95,12 @@ githubApp:
 
 ## Long runs, and your own shell
 
-`git` and `gh` in a run ask Archon for a fresh token at each call, so a run may take longer than an hour. Two cases keep the token from the run's start and fail after it expires: **`gh` on Windows, and `gh` in the shell of a Codex agent.** Let a bash or script node do that step, or use `archon forge`.
+In a run that works as the App, `git`, `gh` and `archon forge` ask Archon for a fresh token at each call, so it may take longer than an hour. In two places only `git` does, and `gh` and `archon forge` fail once the token from the run's start has expired. That can be after an hour or after a few minutes, because Archon reuses a token until shortly before it ends:
+
+- **In the shell of a Codex agent.** Let a bash or script node do that step.
+- **On Windows, in every node.** Nothing in the run works around it. When such a step fails, resume the run: it then gets a token again.
+
+A run that works with a person's connected account keeps that person's token from its start, on every system. If it expires, resume the run. If that does not help, the person connects the account again first.
 
 **A clone that Archon made gives your own shell no token.** Log in with `gh auth login`, or use an SSH remote.
 
@@ -121,7 +135,8 @@ From then on, a run pushes and comments as the person who started it, and names 
 | Startup stops and names `GH_TOKEN` or `GITHUB_TOKEN` | Remove it from the environment that starts Archon |
 | `AppPrivateKeyError` | The key is not complete PEM text, or only one of id and key is set |
 | `AppNotInstalledError` | Install the App on that owner. The message has the link |
-| 401 on every call | Id and key belong to different Apps, or the installation is suspended. If you set `GITHUB_APP_INSTALLATION_ID`, remove it: reinstalling gives a new id |
+| 401 from event sources or the tracker, and the message does not name the App | They use an expired `gh` login. Run `gh auth logout` to use the App, or log in again |
+| 401 on every other call | Id and key belong to different Apps, or the installation is suspended. If you set `GITHUB_APP_INSTALLATION_ID`, remove it: reinstalling gives a new id |
 | A push is refused | Contents must be writable, and Workflows too for changes under `.github/workflows/` |
 | Archon cannot read CI | Checks and Commit statuses must be readable |
 | You added a permission and nothing changed | **Someone must accept it on each installation.** Until then the old ones count |

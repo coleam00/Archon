@@ -204,7 +204,8 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
-    if (rowQueuedAttention(run)?.kind === 'unreadable') return true;
+    // Only whether it needs someone is read here, never the advice, so no parent is read.
+    if (rowQueuedAttention(run, undefined)?.kind === 'unreadable') return true;
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;

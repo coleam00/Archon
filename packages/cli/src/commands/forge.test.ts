@@ -1537,12 +1537,13 @@ async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = tr
 test("a pull request a run opens or finds open is recorded as its item's change; outside a run it is not", async () => {
   const inRun = await runCreate({ WORKFLOW_ID: 'run-1' });
   expect(inRun.code).toBe(0);
-  expect(inRun.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  const change = { url: mergedPr.url, number: mergedPr.number };
+  expect(inRun.recorded).toEqual([{ runId: 'run-1', change }]);
   expect(inRun.output).toEqual([expect.objectContaining({ ok: true })]);
   // A run that finds its pull request already open gets `changed: false`; it is the same change.
   const found = await runCreate({ WORKFLOW_ID: 'run-1' }, undefined, false);
   expect(found.code).toBe(0);
-  expect(found.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  expect(found.recorded).toEqual([{ runId: 'run-1', change }]);
   const outside = await runCreate({});
   expect(outside.code).toBe(0);
   expect(outside.recorded).toEqual([]);

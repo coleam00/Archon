@@ -58,6 +58,7 @@ export type ItemMergeRecorded = z.infer<typeof itemMergeRecordedSchema>;
  * What recording a forge-reported merge wrote (`recordForgeMerge`). `recorded`: the merge and
  * the landing are written. `landing_kept`: the merge is written, and the landing the item
  * already had is kept. `already_recorded`: the item already has its merge and landing, or a
- * merge of another change, so nothing is written.
+ * merge of another change, and keeps them; a merge of its current change is still noted, so its
+ * pull request reads as merged.
  */
 export const forgeMergeRecordSchema = z.enum(['recorded', 'landing_kept', 'already_recorded']);
