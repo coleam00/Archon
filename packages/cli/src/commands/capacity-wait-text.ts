@@ -1,6 +1,6 @@
 /**
  * How the CLI words and prints what a paused run that is ready to continue waits for
- * (`readCapacityWaitNow`): `workflow get`, the follow of `workflow run` and `workflow runs --item`
+ * (`readCapacityWaitNow`): `workflow get`, the follow of `workflow run` and `item get`
  * all take it from here, so they say the same.
  */
 import type { CapacityWait } from '@archon/workflows/capacity-wait';

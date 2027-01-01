@@ -165,14 +165,14 @@ describe('a --branch start on a promised worktree', () => {
       ...['start', 'inspect', receipt?.receipt_id ?? ''],
     ]);
     const checkoutHeld = { runId: asking?.id, waitingFor: 'asks', itemKey: 'issue-1' };
-    const advice = /answer or withdraw them; archon workflow runs --item issue-1/;
+    const advice = `answer or withdraw them; archon item get --run ${asking?.id}`;
     expect(JSON.parse(inspected.stdout)).toMatchObject({
       bindings: [
         {
           status: 'rejected',
           run: null,
           refusal: { reason: 'checkout_refused', checkoutHeld },
-          refusedBecause: expect.stringMatching(advice),
+          refusedBecause: expect.stringContaining(advice),
         },
       ],
     });

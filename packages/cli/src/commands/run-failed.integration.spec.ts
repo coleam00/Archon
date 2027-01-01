@@ -21,6 +21,7 @@ import {
   type RunRow,
   runOf,
   runOn,
+  PROJECT,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -76,7 +77,17 @@ test('each failure of a run on an item starts the bound stage on that item, once
   ]);
 
   const read = itemReadSchema.parse(
-    JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    JSON.parse(
+      await fixture.cli(route.item, [
+        'item',
+        'get',
+        '--project',
+        PROJECT,
+        '--item',
+        'issue-1',
+        '--json',
+      ])
+    )
   );
   const cause = {
     kind: 'run_failed' as const,
@@ -85,9 +96,9 @@ test('each failure of a run on an item starts the bound stage on that item, once
   };
   // The failed run was started by hand.
   expect(read.runs.map(run => run.cause)).toEqual([{ kind: 'operator_start' }, cause, cause]);
-  expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-    `after run ${first?.id.slice(0, 8)} failed`
-  );
+  expect(
+    await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+  ).toContain(`after run ${first?.id.slice(0, 8)} failed`);
 });
 
 test('a rule that reads an input the failed workflow does not declare starts nothing until it is corrected', async () => {

@@ -42,11 +42,6 @@ export async function workflowLogsCommand(
 ): ReturnType<QueryModule['workflowLogsCommand']> {
   return (await import('./workflow-query')).workflowLogsCommand(...args);
 }
-export async function workflowRunsCommand(
-  ...args: Parameters<QueryModule['workflowRunsCommand']>
-): ReturnType<QueryModule['workflowRunsCommand']> {
-  return (await import('./workflow-query')).workflowRunsCommand(...args);
-}
 export async function workflowStatusCommand(
   ...args: Parameters<QueryModule['workflowStatusCommand']>
 ): ReturnType<QueryModule['workflowStatusCommand']> {

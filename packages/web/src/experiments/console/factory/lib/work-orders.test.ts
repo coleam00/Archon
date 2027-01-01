@@ -62,7 +62,7 @@ test('every item is read with the own read of each work order the window does no
   }) as typeof fetch;
   const items = await listOrderItems('web');
   // One window read and one item read, for 48 alone.
-  expect(asked).toEqual(['/api/items/window', '/api/items']);
+  expect(asked).toEqual(['/api/items/window', '/api/item/get']);
   const order = workOrders(items).find(entry => entry.item.key === '48');
   // Its own read names member 50, which has no run, and gives it its standing.
   expect(order === undefined ? null : orderSummary(order)).toEqual({

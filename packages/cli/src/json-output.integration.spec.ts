@@ -107,10 +107,6 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
     { argv: ['workflow', 'try', '--workflow', 'probe', '--project', 'project'] },
   ],
   'workflow status': () => [{ argv: ['workflow', 'status'] }],
-  'workflow runs': () => [
-    { argv: ['workflow', 'runs', '--item', 'issue-1'] },
-    { argv: ['workflow', 'runs', '--item-of', runs.ended] },
-  ],
   'workflow get': () => [{ argv: ['workflow', 'get', runs.ended] }],
   'workflow artifacts': () => [{ argv: ['workflow', 'artifacts', runs.ended] }],
   'workflow wait': () => [{ argv: ['workflow', 'wait', runs.ended] }],

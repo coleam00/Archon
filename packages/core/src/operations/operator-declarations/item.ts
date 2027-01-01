@@ -44,6 +44,36 @@ export const itemDeclarations = declareOperations({
       failure: 'Failed to order the item',
     },
   },
+  itemGet: {
+    resource: 'item',
+    action: 'get',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: { kind: 'string', value: '<key>', description: "With --project: the item's key" },
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'In place of --project and --item: the item this run is on, by the full id of the run',
+        },
+      },
+      noProjectScope: 'a read of one item: it names its project, or a run on the item, itself.',
+    },
+    http: {
+      // POST: the input is one of two forms, which a query does not carry.
+      method: 'post',
+      summary:
+        'Read one item whole, by its project and key or by a run on it: its runs, open questions, answers with the option chosen, rulings and links with their ids, and its pull request',
+      failure: 'Failed to read the item',
+    },
+  },
   itemList: {
     resource: 'item',
     action: 'list',

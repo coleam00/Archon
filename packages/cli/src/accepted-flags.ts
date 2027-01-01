@@ -232,8 +232,7 @@ export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-s
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
  * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
- * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
- * one item, where `workflow runs` lists runs (`runList`).
+ * `state get --raw` prints the text alone, so it has no JSON.
  */
 const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags: Flags }[]>> = {
   'workflow attention': [
@@ -245,10 +244,19 @@ const FLAG_MODES: Readonly<Record<string, readonly { selectedBy: CliFlag; flags:
   'state get': [{ selectedBy: 'raw', flags: STATE_FLAGS }],
   'workflow get': [{ selectedBy: 'events', flags: ['events', 'throughput', 'json'] }],
   'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'] }],
-  'workflow runs': [
-    { selectedBy: 'item', flags: ['item', 'json'] },
-    { selectedBy: 'item-of', flags: ['item-of', 'json'] },
-  ],
+};
+
+/**
+ * The command that took over from a flag its path no longer reads, by path and flag. The refusal
+ * of the flag names it (`rejectUndeclaredFlag`).
+ */
+export const REPLACED_FLAGS: Readonly<
+  Record<string, Readonly<Partial<Record<CliFlag, string>>> | undefined>
+> = {
+  'workflow runs': {
+    item: 'archon item get --project <project> --item <key>',
+    'item-of': 'archon item get --run <run-id>',
+  },
 };
 
 /** The flags that select a command mode of its own within command path `path`. */
@@ -299,8 +307,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow list',
   'workflow logs',
   'workflow result',
-  'workflow runs --item',
-  'workflow runs --item-of',
   'workflow status',
   'workflow wait',
   'workflow wake schedule status',
@@ -330,7 +336,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
  * it, as the member. An entry covers every mode of its command.
  */
 export const MEMBER_OPEN_READS: readonly string[] = [
-  'workflow runs',
   'workflow get',
   'workflow status',
   'workflow logs',

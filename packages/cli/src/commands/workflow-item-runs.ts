@@ -75,7 +75,7 @@ function noRunToWaitFor(key: string, runs: readonly TargetRun[]): CommandRefused
 }
 
 /**
- * The read of the item `key` names in the project `workflow runs --item` reads: its starts with
+ * The read of the item `key` names in the project of `findRunsCodebase`: its starts with
  * no run yet, and every one of its runs as the run target reads them (`readTargetItem`). Starts
  * come first, so one admitted between the two reads is in both, never in neither. The read
  * refuses when the item or one of its runs does not read.

@@ -6415,6 +6415,89 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/get': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Read one item whole, by its project and key or by a run on it: its runs, open questions, answers with the option chosen, rulings and links with their ids, and its pull request */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemGetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemGetResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemGetRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key. refused lists the starts for it that were refused before any was accepted.
+         *     - `no_item`: The run is on no item, or no run has this id.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemGetRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/item/list': {
     parameters: {
       query?: never;
@@ -9221,94 +9304,6 @@ export interface paths {
         };
       };
     };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Read an item: its runs, open questions and answers, oldest first */
-    get: {
-      parameters: {
-        query: {
-          project: string;
-          key: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description The item */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemRead'];
-          };
-        };
-        /** @description Bad request, or a project name several projects share (`refusal.candidates`) */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json':
-              | {
-                  error: string;
-                  refusal: {
-                    /** @enum {string} */
-                    code: 'project_ambiguous';
-                    message: string;
-                    candidates: {
-                      id: string;
-                      name: string;
-                    }[];
-                  };
-                }
-              | components['schemas']['Error'];
-          };
-        };
-        /** @description No project matches `project` (`refusal`), or no item under that key in it */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json':
-              | {
-                  error: string;
-                  refusal: {
-                    /** @enum {string} */
-                    code: 'unknown_project';
-                    message: string;
-                  };
-                }
-              | components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -22629,6 +22624,1264 @@ export interface components {
       item: string;
       reason: string;
     };
+    ItemGetResult: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      project: {
+        id: string;
+        name: string;
+      } | null;
+      standing: {
+        runId: string | null;
+        /** @enum {string} */
+        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+        pack: string | null;
+      };
+      runs: {
+        id: string;
+        workflow: string;
+        pack: {
+          key: string;
+          workflow: string;
+        } | null;
+        /** @enum {string} */
+        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+        outcome: string | null;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
+        observes: boolean;
+        cause:
+          | {
+              /** @enum {string} */
+              kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'asks_settled';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_fired';
+              runId: string;
+              node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'timer';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'receipt';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | null;
+        awaitingExecution: {
+          requestId: string;
+          hostId: string;
+          /** @enum {string} */
+          state: 'starting' | 'unowned' | 'unknown';
+          executor: {
+            host: string;
+            pid: number;
+            uid?: number;
+          } | null;
+        } | null;
+        startLimit: string | null;
+        spend: {
+          usd: number | null;
+          inputTokens: number | null;
+          outputTokens: number | null;
+          coverage: {
+            usd: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'run_not_ended'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            inputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'run_not_ended'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            outputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'run_not_ended'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+          };
+        };
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
+          };
+        } | null;
+        capacityWait?: {
+          since: string;
+          slot: {
+            resource: string;
+            limit: number;
+            /** @enum {string} */
+            source: 'install_config' | 'start';
+            holders: {
+              runId: string;
+              workflowName: string | null;
+            }[];
+            waiters: {
+              runId: string;
+              workflowName: string | null;
+              since: string;
+            }[];
+            queued: {
+              requestId: string;
+              hostId: string;
+              workflowName: string | null;
+            }[];
+          };
+          ahead: {
+            runId: string;
+            workflowName: string | null;
+            since: string;
+          } | null;
+          runHolds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | null;
+          }[];
+        } | null;
+        operatorPause: {
+          /** @enum {string} */
+          state: 'requested' | 'paused';
+          requested: {
+            /** Format: date-time */
+            at: string;
+            via: string;
+            by:
+              | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                  declared: string;
+                }
+              | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                  userId: string;
+                }
+              | null;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+        } | null;
+        hasResult: boolean;
+        resultCommit: string | null;
+        changeSize: {
+          base: string;
+          commit: string;
+          files: number;
+          added: number;
+          removed: number;
+        } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+              claimHost?: string;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
+        } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
+        stopRecord?: {
+          limit?: {
+            name: string;
+            starts: number;
+            granted: number;
+            used: number;
+            bindingId: string;
+            workflow: string;
+            receiptId?: string;
+            startId?: string;
+          };
+          refused?: {
+            startId?: string;
+            receiptId: string;
+            bindingId: string;
+            workflow: string;
+            reason: string;
+            refusedAt: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              settingsFile?: string;
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            problem?: string;
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            retryable?: boolean;
+          }[];
+        };
+      }[];
+      queued: {
+        requestId: string;
+        workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
+        resource: string;
+        hostId: string;
+        /** Format: date-time */
+        queuedAt: string;
+        ahead: number;
+        blockedBy: string | null;
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
+          };
+        } | null;
+        waitsForRunLimit: boolean;
+        movesItem: boolean;
+      }[];
+      skipped: {
+        requestId: string;
+        workflow: string | null;
+        resource: string;
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
+          stopRequested?: {
+            /** Format: date-time */
+            at: string;
+            by: string | null;
+            /** @enum {boolean} */
+            inherited?: true;
+          };
+        } | null;
+      }[];
+      withdrawn: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        setId: string | null;
+        until:
+          | {
+              /** @enum {string} */
+              kind: 'item_landed';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'pull_request_merged';
+              pullRequest: string;
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'unreadable';
+              read: {
+                /** @enum {string} */
+                answer: 'not_yet' | 'met' | 'cannot';
+                why: string;
+                /** Format: date-time */
+                at: string;
+              };
+            }
+          | null;
+      }[];
+      held: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
+      preparing: {
+        /** @description The start's id, which its run has too; null for one an older version recorded */
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
+      }[];
+      runLimit: {
+        limit: number;
+        live: number;
+      } | null;
+      startLimits: {
+        name: string;
+        starts: number;
+        resetOn: string | null;
+        since: string | null;
+        granted: number;
+        used: number;
+        left: number;
+        bindings:
+          | {
+              bindingId: string;
+              workflow: string;
+              runEnded: {
+                workflowName: string;
+                outcome: string;
+              } | null;
+            }[]
+          | null;
+      }[];
+      waits: {
+        event: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
+        subject: {
+          /**
+           * @description 'pr' for a pull request, 'issue' for an issue.
+           * @enum {string}
+           */
+          kind: 'pr' | 'issue';
+          /** @description The number of the pull request or issue on the forge. */
+          number: number;
+        } | null;
+        sinceCommit: string | null;
+        workflow: string;
+        runId: string;
+        /** Format: date-time */
+        waitingSince: string;
+        /** Format: date-time */
+        deadline: string;
+        overdue: boolean;
+      }[];
+      questions: components['schemas']['AttentionQueueItem'][];
+      answers: (
+        | {
+            /** @enum {string} */
+            kind: 'attention';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            answer:
+              | {
+                  decisions: string[];
+                  text: string;
+                }
+              | {
+                  decision: string;
+                  text: string;
+                }
+              | {
+                  text: string;
+                }
+              | null;
+            by:
+              | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                  declared: string;
+                }
+              | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                  userId: string;
+                }
+              | null;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'gate';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            decision: string | null;
+            text: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'ruling';
+            id: string;
+            text: string;
+            /** Format: date-time */
+            at: string;
+            via: string;
+            by:
+              | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                  declared: string;
+                }
+              | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                  userId: string;
+                }
+              | null;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+            withdrawn: {
+              /** Format: date-time */
+              at: string;
+              via: string;
+              by:
+                | {
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                    declared: string;
+                  }
+                | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                    userId: string;
+                  }
+                | null;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              byProof: 'token' | 'declared' | null;
+              fromRun: {
+                runId: string;
+                nodePath: string;
+              } | null;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'ask';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            ref: string;
+            question: string;
+            name?: string;
+            answer:
+              | {
+                  decisions: string[];
+                  text: string;
+                }
+              | {
+                  decision: string;
+                  text: string;
+                }
+              | {
+                  text: string;
+                }
+              | null;
+            chosen: {
+              id: string;
+              does: string;
+            } | null;
+            withdrawn: boolean;
+            by:
+              | {
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                  declared: string;
+                }
+              | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                  userId: string;
+                }
+              | null;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'asks_settled';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            answered: number;
+            withdrawn: number;
+          }
+      )[];
+      links: {
+        id: string;
+        /** @enum {string} */
+        kind: 'depends_on' | 'part_of' | 'duplicate_of';
+        /** @enum {string} */
+        direction: 'outgoing' | 'incoming';
+        other: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        ended: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      }[];
+      merged: {
+        change: string;
+        commit: string | null;
+        /** Format: date-time */
+        at: string;
+        /** Format: date-time */
+        recordedAt: string;
+        via: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
+      landing: {
+        branch: string;
+        from:
+          | {
+              /** @enum {string} */
+              kind: 'own';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'part_of';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+      } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
+      ended: {
+        /** @enum {string} */
+        kind: 'ended';
+        id: string;
+        reason: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
+      workOrder: {
+        /** @enum {string} */
+        state: 'open' | 'done' | 'unknown';
+        members: {
+          item: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          /** @enum {string} */
+          state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
+        }[];
+      } | null;
+      dependsOn: {
+        item: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** @enum {string} */
+        state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
+      }[];
+      degraded: (
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_unreadable';
+            runId?: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'ruling_unreadable';
+            rulingId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'merge_unreadable';
+            itemId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'link_unreadable';
+            linkId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'landing_unresolved';
+            message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'end_unreadable';
+            endId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'member_unreadable';
+            member: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            report:
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'merge_unreadable';
+                  itemId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'end_unreadable';
+                  endId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'link_unreadable';
+                  linkId: string;
+                };
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'held_start_unplaced';
+            /** @description The start's id, which its run has too; null for one an older version recorded */
+            startId: string | null;
+            receiptId: string;
+            workflow: string | null;
+            message: string;
+          }
+      )[];
+      spend: {
+        usd: number | null;
+        inputTokens: number | null;
+        outputTokens: number | null;
+        coverage: {
+          usd: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          inputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          outputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'run_not_ended'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+        };
+      };
+    };
+    ItemGetRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemGetRefusal'];
+    };
+    ItemGetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+          refused: components['schemas']['AttentionQueueRefusedStartItem'][];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemGetInput:
+      | {
+          /** @description In place of project and item: the full id of a run on the item */
+          run: string;
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description With project: the item's key */
+          item: string;
+        };
     ItemListResult: {
       states: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
       items: components['schemas']['ItemListEntry'][];
@@ -26184,1218 +27437,6 @@ export interface components {
     OauthGrantRevokeInput: {
       clientId: string;
       userId: string;
-    };
-    ItemRead: {
-      item: {
-        id: string;
-        projectKey: string;
-        key: string;
-        title?: string | null;
-      };
-      project: {
-        id: string;
-        name: string;
-      } | null;
-      standing: {
-        runId: string | null;
-        /** @enum {string} */
-        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
-        pack: string | null;
-      };
-      runs: {
-        id: string;
-        workflow: string;
-        pack: {
-          key: string;
-          workflow: string;
-        } | null;
-        /** @enum {string} */
-        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-        outcome: string | null;
-        /** Format: date-time */
-        startedAt: string;
-        /** Format: date-time */
-        completedAt: string | null;
-        cancelledByNode: {
-          nodeId: string;
-          reason: string;
-        } | null;
-        observes: boolean;
-        cause:
-          | {
-              /** @enum {string} */
-              kind: 'run_ended';
-              runId: string;
-              sourceInstanceId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'run_failed';
-              runId: string;
-              sourceInstanceId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'asks_settled';
-              runId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'run_fired';
-              runId: string;
-              node: string | null;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'restart';
-              runId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'operator_start';
-            }
-          | {
-              /** @enum {string} */
-              kind: 'timer';
-              receiptId: string;
-              sourceInstanceId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'receipt';
-              receiptId: string;
-              sourceInstanceId: string;
-            }
-          | null;
-        awaitingExecution: {
-          requestId: string;
-          hostId: string;
-          /** @enum {string} */
-          state: 'starting' | 'unowned' | 'unknown';
-          executor: {
-            host: string;
-            pid: number;
-            uid?: number;
-          } | null;
-        } | null;
-        startLimit: string | null;
-        spend: {
-          usd: number | null;
-          inputTokens: number | null;
-          outputTokens: number | null;
-          coverage: {
-            usd: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'run_not_ended'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            inputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'run_not_ended'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            outputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'run_not_ended'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-          };
-        };
-        heldBehind: {
-          runId: string;
-          workflow: string;
-          /** @enum {string} */
-          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          /** @enum {string|null} */
-          owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          stopRequested?: {
-            /** Format: date-time */
-            at: string;
-            by: string | null;
-            /** @enum {boolean} */
-            inherited?: true;
-          };
-        } | null;
-        capacityWait?: {
-          since: string;
-          slot: {
-            resource: string;
-            limit: number;
-            /** @enum {string} */
-            source: 'install_config' | 'start';
-            holders: {
-              runId: string;
-              workflowName: string | null;
-            }[];
-            waiters: {
-              runId: string;
-              workflowName: string | null;
-              since: string;
-            }[];
-            queued: {
-              requestId: string;
-              hostId: string;
-              workflowName: string | null;
-            }[];
-          };
-          ahead: {
-            runId: string;
-            workflowName: string | null;
-            since: string;
-          } | null;
-          runHolds: {
-            id: string;
-            target:
-              | {
-                  /** @enum {string} */
-                  scope: 'install';
-                }
-              | {
-                  /** @enum {string} */
-                  scope: 'project';
-                  projectKey: string;
-                  project: {
-                    id: string;
-                    name: string;
-                  } | null;
-                }
-              | {
-                  /** @enum {string} */
-                  scope: 'item';
-                  item: {
-                    id: string;
-                    projectKey: string;
-                    key: string;
-                    title?: string | null;
-                  };
-                  project: {
-                    id: string;
-                    name: string;
-                  } | null;
-                }
-              | {
-                  /** @enum {string} */
-                  scope: 'run';
-                  runId: string;
-                };
-            setBy: string;
-            /** Format: date-time */
-            setAt: string;
-            reason: string | null;
-            setId: string | null;
-            until:
-              | {
-                  /** @enum {string} */
-                  kind: 'item_landed';
-                  item: {
-                    id: string;
-                    projectKey: string;
-                    key: string;
-                    title?: string | null;
-                  };
-                  read: {
-                    /** @enum {string} */
-                    answer: 'not_yet' | 'met' | 'cannot';
-                    why: string;
-                    /** Format: date-time */
-                    at: string;
-                  };
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'pull_request_merged';
-                  pullRequest: string;
-                  read: {
-                    /** @enum {string} */
-                    answer: 'not_yet' | 'met' | 'cannot';
-                    why: string;
-                    /** Format: date-time */
-                    at: string;
-                  };
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'unreadable';
-                  read: {
-                    /** @enum {string} */
-                    answer: 'not_yet' | 'met' | 'cannot';
-                    why: string;
-                    /** Format: date-time */
-                    at: string;
-                  };
-                }
-              | null;
-          }[];
-        } | null;
-        operatorPause: {
-          /** @enum {string} */
-          state: 'requested' | 'paused';
-          requested: {
-            /** Format: date-time */
-            at: string;
-            via: string;
-            by:
-              | {
-                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                  declared: string;
-                }
-              | {
-                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                  userId: string;
-                }
-              | null;
-            /**
-             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-             * @enum {string|null}
-             */
-            byProof: 'token' | 'declared' | null;
-            fromRun: {
-              runId: string;
-              nodePath: string;
-            } | null;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-        } | null;
-        hasResult: boolean;
-        resultCommit: string | null;
-        changeSize: {
-          base: string;
-          commit: string;
-          files: number;
-          added: number;
-          removed: number;
-        } | null;
-        prHead: {
-          pr: {
-            repo: {
-              host: string;
-              path: string;
-              /** @enum {boolean} */
-              hostClaim?: true;
-              claimHost?: string;
-            };
-            number: number;
-          };
-          commit: string;
-          ref: string;
-        } | null;
-        handOffIncomplete?: {
-          file: string;
-          reason: string;
-          fix: string;
-        }[];
-        stopRecord?: {
-          limit?: {
-            name: string;
-            starts: number;
-            granted: number;
-            used: number;
-            bindingId: string;
-            workflow: string;
-            receiptId?: string;
-            startId?: string;
-          };
-          refused?: {
-            startId?: string;
-            receiptId: string;
-            bindingId: string;
-            workflow: string;
-            reason: string;
-            refusedAt: string;
-            fileSetting?: {
-              setting: string;
-              path: string;
-              /** @enum {string} */
-              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-              settingsFile?: string;
-            };
-            checkoutHeld?: {
-              runId: string;
-              /** @enum {string} */
-              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-              itemKey?: string;
-              requestId?: string;
-            };
-            problem?: string;
-            binding?: {
-              file: string;
-              reason: string;
-              fix: string;
-            };
-            route?:
-              | {
-                  /** @enum {string} */
-                  kind: 'redeliver';
-                  deliveryId: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'resend';
-                  messageId: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'readd_label';
-                  label: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'wake';
-                };
-            retryable?: boolean;
-          }[];
-        };
-      }[];
-      queued: {
-        requestId: string;
-        workflow: string | null;
-        /** @enum {string} */
-        role: 'step' | 'observer';
-        resource: string;
-        hostId: string;
-        /** Format: date-time */
-        queuedAt: string;
-        ahead: number;
-        blockedBy: string | null;
-        heldBehind: {
-          runId: string;
-          workflow: string;
-          /** @enum {string} */
-          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          /** @enum {string|null} */
-          owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          stopRequested?: {
-            /** Format: date-time */
-            at: string;
-            by: string | null;
-            /** @enum {boolean} */
-            inherited?: true;
-          };
-        } | null;
-        waitsForRunLimit: boolean;
-        movesItem: boolean;
-      }[];
-      skipped: {
-        requestId: string;
-        workflow: string | null;
-        resource: string;
-        heldBehind: {
-          runId: string;
-          workflow: string;
-          /** @enum {string} */
-          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          /** @enum {string|null} */
-          owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          stopRequested?: {
-            /** Format: date-time */
-            at: string;
-            by: string | null;
-            /** @enum {boolean} */
-            inherited?: true;
-          };
-        } | null;
-      }[];
-      withdrawn: {
-        /** @description The start's id, which its run has too; null for one an older version recorded */
-        startId: string | null;
-        receiptId: string;
-        bindingId: string;
-        workflow: string | null;
-        receivedAt: string;
-      }[];
-      holds: {
-        id: string;
-        target:
-          | {
-              /** @enum {string} */
-              scope: 'install';
-            }
-          | {
-              /** @enum {string} */
-              scope: 'project';
-              projectKey: string;
-              project: {
-                id: string;
-                name: string;
-              } | null;
-            }
-          | {
-              /** @enum {string} */
-              scope: 'item';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              project: {
-                id: string;
-                name: string;
-              } | null;
-            }
-          | {
-              /** @enum {string} */
-              scope: 'run';
-              runId: string;
-            };
-        setBy: string;
-        /** Format: date-time */
-        setAt: string;
-        reason: string | null;
-        setId: string | null;
-        until:
-          | {
-              /** @enum {string} */
-              kind: 'item_landed';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              read: {
-                /** @enum {string} */
-                answer: 'not_yet' | 'met' | 'cannot';
-                why: string;
-                /** Format: date-time */
-                at: string;
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'pull_request_merged';
-              pullRequest: string;
-              read: {
-                /** @enum {string} */
-                answer: 'not_yet' | 'met' | 'cannot';
-                why: string;
-                /** Format: date-time */
-                at: string;
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'unreadable';
-              read: {
-                /** @enum {string} */
-                answer: 'not_yet' | 'met' | 'cannot';
-                why: string;
-                /** Format: date-time */
-                at: string;
-              };
-            }
-          | null;
-      }[];
-      held: {
-        /** @description The start's id, which its run has too; null for one an older version recorded */
-        startId: string | null;
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        receivedAt: string;
-      }[];
-      preparing: {
-        /** @description The start's id, which its run has too; null for one an older version recorded */
-        startId: string | null;
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        ownerId: string;
-        claimedAt: string;
-      }[];
-      runLimit: {
-        limit: number;
-        live: number;
-      } | null;
-      startLimits: {
-        name: string;
-        starts: number;
-        resetOn: string | null;
-        since: string | null;
-        granted: number;
-        used: number;
-        left: number;
-        bindings:
-          | {
-              bindingId: string;
-              workflow: string;
-              runEnded: {
-                workflowName: string;
-                outcome: string;
-              } | null;
-            }[]
-          | null;
-      }[];
-      waits: {
-        event: string;
-        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count. */
-        about:
-          | string
-          | {
-              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
-              branch: string;
-            };
-        subject: {
-          /**
-           * @description 'pr' for a pull request, 'issue' for an issue.
-           * @enum {string}
-           */
-          kind: 'pr' | 'issue';
-          /** @description The number of the pull request or issue on the forge. */
-          number: number;
-        } | null;
-        sinceCommit: string | null;
-        workflow: string;
-        runId: string;
-        /** Format: date-time */
-        waitingSince: string;
-        /** Format: date-time */
-        deadline: string;
-        overdue: boolean;
-      }[];
-      questions: components['schemas']['AttentionQueueItem'][];
-      answers: (
-        | {
-            /** @enum {string} */
-            kind: 'attention';
-            runId: string;
-            node: string | null;
-            occurrence: string | null;
-            at: string;
-            via: string | null;
-            answer:
-              | {
-                  decisions: string[];
-                  text: string;
-                }
-              | {
-                  decision: string;
-                  text: string;
-                }
-              | {
-                  text: string;
-                }
-              | null;
-            by:
-              | {
-                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                  declared: string;
-                }
-              | {
-                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                  userId: string;
-                }
-              | null;
-            /**
-             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-             * @enum {string|null}
-             */
-            byProof: 'token' | 'declared' | null;
-            fromRun: {
-              runId: string;
-              nodePath: string;
-            } | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'gate';
-            runId: string;
-            node: string | null;
-            occurrence: string | null;
-            at: string;
-            via: string | null;
-            decision: string | null;
-            text: string | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'ruling';
-            id: string;
-            text: string;
-            /** Format: date-time */
-            at: string;
-            via: string;
-            by:
-              | {
-                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                  declared: string;
-                }
-              | {
-                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                  userId: string;
-                }
-              | null;
-            /**
-             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-             * @enum {string|null}
-             */
-            byProof: 'token' | 'declared' | null;
-            fromRun: {
-              runId: string;
-              nodePath: string;
-            } | null;
-            withdrawn: {
-              /** Format: date-time */
-              at: string;
-              via: string;
-              by:
-                | {
-                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                    declared: string;
-                  }
-                | {
-                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                    userId: string;
-                  }
-                | null;
-              /**
-               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-               * @enum {string|null}
-               */
-              byProof: 'token' | 'declared' | null;
-              fromRun: {
-                runId: string;
-                nodePath: string;
-              } | null;
-            } | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'ask';
-            runId: string;
-            node: string | null;
-            occurrence: string | null;
-            at: string;
-            via: string | null;
-            ref: string;
-            question: string;
-            name?: string;
-            answer:
-              | {
-                  decisions: string[];
-                  text: string;
-                }
-              | {
-                  decision: string;
-                  text: string;
-                }
-              | {
-                  text: string;
-                }
-              | null;
-            chosen: {
-              id: string;
-              does: string;
-            } | null;
-            withdrawn: boolean;
-            by:
-              | {
-                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                  declared: string;
-                }
-              | {
-                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                  userId: string;
-                }
-              | null;
-            /**
-             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-             * @enum {string|null}
-             */
-            byProof: 'token' | 'declared' | null;
-            fromRun: {
-              runId: string;
-              nodePath: string;
-            } | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'asks_settled';
-            runId: string;
-            node: string | null;
-            occurrence: string | null;
-            at: string;
-            via: string | null;
-            answered: number;
-            withdrawn: number;
-          }
-      )[];
-      links: {
-        id: string;
-        /** @enum {string} */
-        kind: 'depends_on' | 'part_of' | 'duplicate_of';
-        /** @enum {string} */
-        direction: 'outgoing' | 'incoming';
-        other: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        };
-        /** Format: date-time */
-        at: string;
-        via: string;
-        by:
-          | {
-              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-              declared: string;
-            }
-          | {
-              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-              userId: string;
-            }
-          | null;
-        /**
-         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-         * @enum {string|null}
-         */
-        byProof: 'token' | 'declared' | null;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-        ended: {
-          /** Format: date-time */
-          at: string;
-          via: string;
-          by:
-            | {
-                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                declared: string;
-              }
-            | {
-                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                userId: string;
-              }
-            | null;
-          /**
-           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-           * @enum {string|null}
-           */
-          byProof: 'token' | 'declared' | null;
-          fromRun: {
-            runId: string;
-            nodePath: string;
-          } | null;
-        } | null;
-      }[];
-      merged: {
-        change: string;
-        commit: string | null;
-        /** Format: date-time */
-        at: string;
-        /** Format: date-time */
-        recordedAt: string;
-        via: string;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-      } | null;
-      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
-      pullRequest: {
-        url: string;
-        number: number | null;
-        merged: boolean;
-      } | null;
-      landing: {
-        branch: string;
-        from:
-          | {
-              /** @enum {string} */
-              kind: 'own';
-            }
-          | {
-              /** @enum {string} */
-              kind: 'part_of';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-            };
-      } | null;
-      runConfig: {
-        source: {
-          /** @enum {string} */
-          kind: 'cli' | 'http';
-          label: string;
-        };
-        keys: string[];
-        /** Format: date-time */
-        at: string;
-        via: string;
-        by:
-          | {
-              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-              declared: string;
-            }
-          | {
-              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-              userId: string;
-            }
-          | null;
-        /**
-         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-         * @enum {string|null}
-         */
-        byProof: 'token' | 'declared' | null;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-      } | null;
-      priority: {
-        own: boolean;
-        inheritedFrom: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        }[];
-      } | null;
-      ended: {
-        /** @enum {string} */
-        kind: 'ended';
-        id: string;
-        reason: string;
-        /** Format: date-time */
-        at: string;
-        via: string;
-        by:
-          | {
-              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-              declared: string;
-            }
-          | {
-              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-              userId: string;
-            }
-          | null;
-        /**
-         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-         * @enum {string|null}
-         */
-        byProof: 'token' | 'declared' | null;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-      } | null;
-      workOrder: {
-        /** @enum {string} */
-        state: 'open' | 'done' | 'unknown';
-        members: {
-          item: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          /** @enum {string} */
-          state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
-        }[];
-      } | null;
-      dependsOn: {
-        item: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        };
-        /** @enum {string} */
-        state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
-      }[];
-      degraded: (
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'run_unreadable';
-            runId?: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'ruling_unreadable';
-            rulingId: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'merge_unreadable';
-            itemId: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'link_unreadable';
-            linkId: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'landing_unresolved';
-            message: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'run_config_unreadable';
-            itemId: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'end_unreadable';
-            endId: string;
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'member_unreadable';
-            member: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            report:
-              | {
-                  /** @enum {string} */
-                  type: 'degraded';
-                  /** @enum {string} */
-                  reason: 'merge_unreadable';
-                  itemId: string;
-                }
-              | {
-                  /** @enum {string} */
-                  type: 'degraded';
-                  /** @enum {string} */
-                  reason: 'end_unreadable';
-                  endId: string;
-                }
-              | {
-                  /** @enum {string} */
-                  type: 'degraded';
-                  /** @enum {string} */
-                  reason: 'link_unreadable';
-                  linkId: string;
-                };
-          }
-        | {
-            /** @enum {string} */
-            type: 'degraded';
-            /** @enum {string} */
-            reason: 'held_start_unplaced';
-            /** @description The start's id, which its run has too; null for one an older version recorded */
-            startId: string | null;
-            receiptId: string;
-            workflow: string | null;
-            message: string;
-          }
-      )[];
-      spend: {
-        usd: number | null;
-        inputTokens: number | null;
-        outputTokens: number | null;
-        coverage: {
-          usd: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'run_not_ended'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-          inputTokens: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'run_not_ended'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-          outputTokens: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'run_not_ended'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-        };
-      };
     };
     ItemWindow: {
       window: {

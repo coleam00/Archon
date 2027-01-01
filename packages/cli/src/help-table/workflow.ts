@@ -79,32 +79,6 @@ total counts them, next is not null, and the rest, with the same project or --al
       'runListEnded',
       'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
     ),
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs --item <key> [--json]',
-      description: 'Read one item of this project',
-      prints:
-        "the item's runs, questions, answers and merge; with --json, the item as one JSON document",
-      scopedFlags: [
-        { spec: '--item <key>', description: "Read the item's runs, open questions and answers" },
-      ],
-    },
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs --item-of <run-id> [--json]',
-      description: 'Read the item a run belongs to',
-      prints: 'what --item prints',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: "Read the item a run belongs to (its root run's item), as --item reads it",
-        },
-      ],
-    },
     operationEntry(
       'runGet',
       "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
@@ -332,6 +306,10 @@ total counts them, next is not null, and the rest, with the same project or --al
     operationEntry(
       'linkWithdraw',
       'Withdraw a link by its id; the record stays and says who withdrew it and when'
+    ),
+    operationEntry(
+      'itemGet',
+      'Read one item whole, by its project and key or by a run on it: its runs, questions, answers,\nrulings and links with their ids, pull request and merge'
     ),
     operationEntry(
       'itemList',

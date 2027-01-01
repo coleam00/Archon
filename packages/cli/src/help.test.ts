@@ -512,7 +512,6 @@ describe('the refusal of an order for an item in work', () => {
   const ordered = {
     item: { projectKey: 'acme/gadgets', key: 'ticket-1' },
     project: { id: 'cb-1', name: 'gadgets' },
-    cwd: '/work/gadgets',
   };
   const read = (state: Read['standing']['state'], facts: Partial<Read> = {}): OpenItem => ({
     waiting: undefined,
@@ -529,6 +528,7 @@ describe('the refusal of an order for an item in work', () => {
   const run = (status: string) => ({ runs: [{ id: 'r1', status }] }) as Partial<Read>;
   const asked = (question: object) => ({ questions: [question] }) as Partial<Read>;
   const attention = 'archon workflow attention --project cb-1';
+  const get = 'archon item get --project cb-1 --item ticket-1';
   const end = 'archon item end --project cb-1 --item ticket-1 --reason <why> --as <name>';
 
   /** Each state, the commands its refusal prints in order, and whether it can be ended at once. */
@@ -562,7 +562,7 @@ describe('the refusal of an order for an item in work', () => {
       read('waiting', {
         waits: [{ event: 'merged', about: 'abc123', runId: 'r1' }] as Read['waits'],
       }),
-      ['archon workflow runs --item-of r1', 'archon workflow withdraw --ref wait:r1', end],
+      [get, 'archon workflow withdraw --ref wait:r1', end],
       false,
     ],
     ['an open question', read('waiting', asked({ kind: 'ask' })), [attention, end], false],
@@ -579,16 +579,11 @@ describe('the refusal of an order for an item in work', () => {
       false,
     ],
     ['a stopped item', read('stopped', asked({ kind: 'stopped' })), [attention, end], true],
-    [
-      'an item waiting on another',
-      read('waiting'),
-      ['archon workflow runs --item-of r1', end],
-      true,
-    ],
+    ['an item waiting on another', read('waiting'), [get, end], true],
     [
       'an item with no readable run',
       read('resting', { standing: { runId: null, state: 'resting', pack: null } }),
-      ['archon workflow runs --item ticket-1 --cwd /work/gadgets', end],
+      [get, end],
       true,
     ],
     [
@@ -602,7 +597,7 @@ describe('the refusal of an order for an item in work', () => {
           ],
         },
       }),
-      ['archon workflow runs --item-of r1', end.replace('ticket-1', 'ticket-3')],
+      [get, end.replace('ticket-1', 'ticket-3')],
       true,
     ],
   ];

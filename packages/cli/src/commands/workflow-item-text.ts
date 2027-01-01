@@ -1,5 +1,5 @@
 /**
- * The text of an item read (`workflow runs --item`): its runs, its starts waiting to start
+ * The text of an item read (`item get`): its runs, its starts waiting to start
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */

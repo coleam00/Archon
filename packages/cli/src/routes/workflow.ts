@@ -169,16 +169,6 @@ export async function runWorkflowWait(route: WorkflowRoute): Promise<CommandExit
   );
 }
 
-/** `workflow runs --item` and `--item-of`; every other `workflow runs` is an operator operation. */
-export async function runWorkflowRuns(route: WorkflowRoute): Promise<PlainExit> {
-  const { values, json, effectiveCwd } = route;
-  const itemOf = values['item-of'] as string | undefined;
-  return await route.commands.workflowRunsCommand(route.host, effectiveCwd, {
-    json,
-    ...(itemOf === undefined ? { item: values.item as string } : { itemOf }),
-  });
-}
-
 export async function runWorkflowAttention(
   route: WorkflowRoute
 ): Promise<CommandExit<'workflow attention'>> {

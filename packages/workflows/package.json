@@ -95,6 +95,7 @@
     "./run-fields": "./src/run-fields.ts",
     "./item-standing": "./src/item-standing.ts",
     "./item-end-command": "./src/item-end-command.ts",
+    "./item-get-command": "./src/item-get-command.ts",
     "./item-landing": "./src/item-landing.ts",
     "./item-merge-record": "./src/item-merge-record.ts",
     "./item-merge-observe": "./src/item-merge-observe.ts",

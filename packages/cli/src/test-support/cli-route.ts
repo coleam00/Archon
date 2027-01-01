@@ -10,7 +10,6 @@ import {
   runWorkflowAttention,
   runWorkflowGetEvents,
   runWorkflowResult,
-  runWorkflowRuns,
   runWorkflowWait,
   type WorkflowRoute,
 } from '../routes/workflow';
@@ -49,7 +48,8 @@ export const route = {
   ai: runAi,
   // `workflow run` is the runStart operation; dispatch always selects it.
   run: workflowRoute(unservedCommand),
-  runs: workflowRoute(runWorkflowRuns),
+  // `workflow runs` is the runList and runListEnded operations.
+  runs: workflowRoute(unservedCommand),
   get: workflowRoute(runWorkflowGetEvents),
   wait: workflowRoute(runWorkflowWait),
   result: workflowRoute(runWorkflowResult),
@@ -73,7 +73,7 @@ export const route = {
   landing: workflowRoute(unservedCommand),
   // `hold set` and `hold withdraw` are operations only.
   hold: workflowRoute(unservedCommand),
-  // `item end` and `isolation cleanup` are operations only.
+  // `item get`, `item end` and `isolation cleanup` are operations only.
   item: workflowRoute(unservedCommand),
   isolation: workflowRoute(unservedCommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),

@@ -14,6 +14,7 @@ import {
   boundReceipts,
   makeFixture,
   metadata,
+  PROJECT,
   runs,
   settledRuns,
   startBuild,
@@ -120,7 +121,17 @@ nodes:
       },
     ];
     const read = JSON.parse(
-      (await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json'])).stdout
+      (
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      ).stdout
     ) as { questions: { kind: string }[] };
     const attention = JSON.parse(
       (await fixture.cli(route.attention, ['workflow', 'attention', '--json'])).stdout

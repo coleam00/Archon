@@ -531,7 +531,7 @@ describe('workspaces root in the prompt', () => {
 
 test('says which read finds a run, and names it in place of a shell command', () => {
   const tools = buildRoutingRulesWithProject('tools', OPERATOR, 'app');
-  for (const read of ['itemList', 'runList', 'runGet', 'attentionFeed'])
+  for (const read of ['itemList', 'itemGet', 'runList', 'runGet', 'attentionFeed'])
     expect(tools).toContain(`- \`${read}\`: `);
   expect(tools).toContain('look it up with `runList`');
   expect(tools).toContain('Before you resume a run, read it with `runGet`');

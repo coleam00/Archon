@@ -1050,8 +1050,8 @@ describe('flags a command does not read (#7443)', () => {
   it.each([
     [['--failed'], '--failed does not apply to this command. It goes with --since.'],
     [['--throughput'], '`archon workflow get <id> --throughput --json`'],
-    [['--item', 'issue-7', '--all'], '--all does not apply to archon workflow runs --item.'],
-    [['--item-of', 'run', '--open'], '--open does not apply to archon workflow runs --item-of.'],
+    [['--item', 'issue-7'], 'archon item get --project <project> --item <key>'],
+    [['--item-of', 'run'], 'archon item get --run <run-id>'],
     [['--chat-project-id', 'a'], '--chat-project-id does not apply to this command'],
     [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
     [['--since', '7d', '--failed', '--status', 'failed'], '--status does not apply'],
@@ -2024,18 +2024,17 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
-  it('lets the --item-of read past the git gate: it acts on the run, not the directory', async () => {
-    const outside = mkdtempSync(join(tmpdir(), 'archon-item-of-outside-'));
+  it('lets an operation past the git gate: it acts on what its input names, not the directory', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'archon-operation-outside-'));
     try {
-      const args = ['workflow', 'runs', '--item-of', 'no-such-run', '--json', '--cwd', outside];
+      const args = ['item', 'get', '--run', 'no-such-run', '--json', '--cwd', outside];
       const { status, envelope } = await jsonError(args);
       // The command answered for the run; the gate would have refused the directory.
       expect([status, envelope()]).toEqual([
         2,
         {
           ok: false,
-          run: 'no-such-run',
-          refusal: { code: 'no_item', message: expect.stringContaining('is not on an item') },
+          refusal: { code: 'no_item', message: expect.stringContaining('no-such-run') },
         },
       ]);
     } finally {

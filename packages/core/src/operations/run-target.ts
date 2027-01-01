@@ -265,6 +265,11 @@ export function unknownItemRefusal(
   };
 }
 
+/** Where the id of something an item holds (`what`) is read, for a refusal of an unknown one. */
+export const itemReadListsIds = (what: 'rulings' | 'links'): string =>
+  `${operatorDeclarations.itemGet.name} lists an item's ${what} with their ids ` +
+  '(on the CLI: `archon item get --project <project> --item <key> --json`).';
+
 /**
  * The item `key` names in `project` and every run of it, in start order. An unreadable run refuses
  * the whole item: it may be the run the verb applies to, and acting on the readable ones would

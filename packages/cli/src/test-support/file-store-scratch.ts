@@ -20,9 +20,8 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { operatorOperationCommand } from '../commands/operator-operations';
 import { startCommand } from '../commands/start';
 import * as workflowCommands from '../commands/workflow';
-import { runWorkflowRuns, type WorkflowCommandRoute, type WorkflowRoute } from '../routes/workflow';
+import { type WorkflowCommandRoute, type WorkflowRoute } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { modeOf } from '../accepted-flags';
 import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
 import { captureWorkflowCommand } from './command';
@@ -146,18 +145,16 @@ export const routes = {
           route.cwd
         )
       : runResumeOwner(route),
-  // The `runList` operation on this host, or, given `--item` or `--item-of`, the item read.
+  // The `runList` operation on this host.
   runs: (route: HostRoute) =>
-    modeOf(route.positionals, route.values)?.kind === 'operation'
-      ? operatorOperationCommand(
-          route.host,
-          'runList',
-          route.values,
-          route.json,
-          route.forgeTrustedEnv,
-          route.cwd
-        )
-      : runWorkflowRuns(asQuery(route)),
+    operatorOperationCommand(
+      route.host,
+      'runList',
+      route.values,
+      route.json,
+      route.forgeTrustedEnv,
+      route.cwd
+    ),
   get: (route: HostRoute) => runOperation(asQuery(route), operatorCliOperations, 'runGet'),
   abandon: (route: WorkflowCommandRoute) =>
     runOperation(route, operatorCliOperations, 'runAbandon'),

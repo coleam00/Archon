@@ -158,7 +158,6 @@ export const COMMAND_EXITS = {
   'workflow list': { refused: REFUSAL_EXIT },
   'workflow notice': { refused: REFUSAL_EXIT },
   'workflow result': { refused: REFUSAL_EXIT },
-  'workflow runs': { refused: REFUSAL_EXIT },
   'workflow test': { refused: REFUSAL_EXIT },
   'workflow types': { refused: REFUSAL_EXIT },
   'workflow wait': {

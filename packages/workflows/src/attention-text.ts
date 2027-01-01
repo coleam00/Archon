@@ -30,6 +30,7 @@ import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queu
 import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { endItemCommand } from './item-end-command';
+import { getItemCommand } from './item-get-command';
 import { limitCredentialLines } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -406,7 +407,7 @@ function stoppedLines(item: StoppedItem): string[] {
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
-    `read the item: ${command(`runs --item-of ${runId}`)}`
+    `read the item: ${getItemCommand({ run: runId })}`
   );
   if (item.item === undefined) return lines;
   // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
@@ -489,7 +490,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ...foldedStartLines(item),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
-  const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
+  const readItem = `read the item: ${getItemCommand({ run: runId })}`;
   if (outcomeUnknown !== undefined)
     return [
       ...failed,

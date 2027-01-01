@@ -8,6 +8,7 @@
  */
 import { unmetHoldRef } from './attention-item-refs';
 import { itemProject, withPriority, type UnmetHoldQueueItem } from './attention-queue';
+import { getItemCommand } from './item-get-command';
 import { spellWorkflowCommand, CLI_WORKFLOW_SURFACE } from './deps';
 import {
   describeAwaited,
@@ -116,7 +117,7 @@ function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string
       return [
         `end one of the waits the first line names. This one: ${withdrawHoldCommand(hold)}`,
         `another hold: archon hold withdraw ${inProject} --item <key> --set-id <id> (archon hold list shows each set id)`,
-        `a link: archon link withdraw --link <id> (${spell('runs --item <key>')}, run in the project's directory, lists an item's links)`,
+        `a link: archon link withdraw --link <id>; itemGet lists an item's links with their ids (on the CLI: \`${getItemCommand({ item: { projectKey: item.projectKey }, project })}\`)`,
       ];
   }
 }

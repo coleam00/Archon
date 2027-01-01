@@ -269,7 +269,7 @@ function acceptedBy(mode: CommandMode, rows: FlagHelp[]): FlagHelp[] {
 
 /**
  * The command modes of `path` that a flag selects and `rows` describe, whose flag the bare
- * command does not read, so that help shows each as a mode beside it (`workflow runs --item`).
+ * command does not read, so that help shows each as a mode beside it (`workflow get --events`).
  */
 function flagModesShown(
   path: readonly string[],

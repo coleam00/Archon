@@ -38,8 +38,8 @@ archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --in
 Every run that a rule starts from there on stays on that item. Only one run of a workflow works on an item at a time.
 
 ```bash
-archon item list --project my-app       # where each open item stands
-archon workflow runs --item issue-42    # one item: runs, questions, answers, what it waits for
+archon item list --project my-app                    # where each open item stands
+archon item get --project my-app --item issue-42     # one item: runs, questions, answers, what it waits for
 ```
 
 | State | Meaning |

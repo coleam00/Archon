@@ -26,12 +26,13 @@ sidebar:
 
 The server also serves a skill, `archon-attention`, that teaches the order of work and lists the input of every operation. Clients that support skills over MCP load it by themselves.
 
-Five reads find what the agent asks about:
+Six reads find what the agent asks about:
 
 - `attention_list`: what needs someone.
 - `runList`, through `operate_read`: the runs, on an item or not, with the full id that operations such as `runCancel` take.
 - `runGet`, through `operate_read`: one run: why it failed and at which step, how to go on when it cannot be resumed, what it waits for, and what it returned.
 - `itemList`, through `operate_read`: the work in flight on the items of a project.
+- `itemGet`, through `operate_read`: one item whole, by its project and key or by a run on it. It gives the ids that `rulingWithdraw` and `linkWithdraw` take, and the option chosen for each question that was answered.
 - `workflowValidate`, through `operate_read`: what is wrong with a project's workflows, or one by name. Use it after you wrote or changed one.
 
 The order is: list, work each entry (get, claim, answer or release), then wait with the cursor from the list. `attention_wait` lasts 30 seconds at most. When nothing changed, call it again with the cursor it returned; nothing is missed in between. A client that takes events [can be woken instead](#be-woken-by-events).

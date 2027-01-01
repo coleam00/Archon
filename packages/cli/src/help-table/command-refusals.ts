@@ -181,10 +181,6 @@ export const commandRefusals = {
     no_project: { meaning: 'The run --project-of names is in no project.' },
     other_project: { meaning: 'The run is not in the project of the run --project-of names.' },
   },
-  'workflow runs': {
-    unknown_item,
-    no_item: { meaning: 'The --item-of run is on no item, or no run has this id.' },
-  },
   'workflow test': {
     no_fixtures: { meaning: 'There is no fixture to run for this name.' },
   },
