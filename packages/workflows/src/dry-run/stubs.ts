@@ -16,7 +16,7 @@ import {
   type NodeOutput,
   type ResolvedWorkflow,
 } from '../schemas';
-import { fieldCompletes } from '../dag/loop-completion';
+import { checkLoopCompletion } from '../dag/loop-completion';
 import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
@@ -301,24 +301,20 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
   return typeof value === 'string' ? JSON.stringify(value) : value;
 }
 
-function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
+async function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): Promise<boolean> {
   try {
     assertAuthoredStubSatisfiesSchema(node, stub);
   } catch {
     return false;
   }
   if (isLoopNode(node)) {
-    // A scaffold is made without running code, so `until_bash` is assumed to pass.
-    const { until_bash: untilBash, until_field: untilField } = node.loop;
     const output = completedOutput(node, stub);
-    return (
-      untilBash !== undefined ||
-      (untilField !== undefined &&
-        fieldCompletes(
-          untilField,
-          'structuredOutput' in output ? output.structuredOutput : undefined
-        ))
-    );
+    const completion = await checkLoopCompletion<never>(node.loop, {
+      payload: 'structuredOutput' in output ? output.structuredOutput : undefined,
+      // A scaffold is made without running code, so the check is assumed to pass.
+      runUntilBash: () => Promise.resolve(true),
+    });
+    return completion.kind === 'checked' && completion.checks.some(({ completed }) => completed);
   }
   return true;
 }
@@ -384,7 +380,7 @@ function collectsStub(node: DagNode): boolean {
 }
 
 /** Build the complete static stub map for an already-expanded workflow definition. */
-export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStubs {
+export async function createDryRunStubScaffold(workflow: ResolvedWorkflow): Promise<DryRunStubs> {
   const stubs = new Map<string, { candidates: DryRunStubValue[]; consumers: DagNode[] }>();
   const visit = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
@@ -402,19 +398,29 @@ export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStub
     }
   };
   visit(workflow.nodes);
-  return Object.fromEntries(
-    [...stubs].map(([id, entry]) => {
-      const value = entry.candidates.find(candidate =>
-        entry.consumers.every(consumer => stubSatisfiesNode(consumer, candidate))
+  const scaffold: [string, DryRunStubValue][] = [];
+  for (const [id, { candidates, consumers }] of stubs) {
+    const value = await sharedStub(candidates, consumers);
+    if (value === undefined) {
+      throw new Error(
+        `Cannot generate dry-run scaffold: nodes sharing stub key '${id}' require incompatible values`
       );
-      if (value === undefined) {
-        throw new Error(
-          `Cannot generate dry-run scaffold: nodes sharing stub key '${id}' require incompatible values`
-        );
-      }
-      return [id, value];
-    })
-  );
+    }
+    scaffold.push([id, value]);
+  }
+  return Object.fromEntries(scaffold);
+}
+
+/** The first candidate that every node reading the stub accepts. */
+async function sharedStub(
+  candidates: readonly DryRunStubValue[],
+  consumers: readonly DagNode[]
+): Promise<DryRunStubValue | undefined> {
+  for (const candidate of candidates) {
+    const accepted = await Promise.all(consumers.map(node => stubSatisfiesNode(node, candidate)));
+    if (accepted.every(Boolean)) return candidate;
+  }
+  return undefined;
 }
 
 /** Write a scaffold without ever overwriting an existing fixture. */
@@ -422,7 +428,7 @@ export async function writeDryRunStubScaffold(
   workflow: ResolvedWorkflow,
   path: string
 ): Promise<DryRunStubs> {
-  const stubs = createDryRunStubScaffold(workflow);
+  const stubs = await createDryRunStubScaffold(workflow);
   await mkdir(dirname(path), { recursive: true });
   let handle;
   try {

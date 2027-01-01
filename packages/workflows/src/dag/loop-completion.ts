@@ -56,15 +56,6 @@ const EVALUATION_ORDER = [
   ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field !== 'until_field'),
 ];
 
-/** Whether the payload's `until_field` is exactly `true`. */
-export function fieldCompletes(field: string, payload: unknown): boolean {
-  return (
-    payload !== null &&
-    typeof payload === 'object' &&
-    (payload as Record<string, unknown>)[field] === true
-  );
-}
-
 /**
  * Evaluate every declared completion channel for one iteration. A skipped `until_bash`
  * reports not completed. An undeclared channel is not evaluated. `until_field` is
@@ -79,13 +70,18 @@ export async function checkLoopCompletion<F>(
     const declared = control[channel];
     if (declared === undefined) continue;
     switch (channel) {
-      case 'until_field':
+      case 'until_field': {
+        const { payload } = probe;
         checks.push({
           channel,
           field: declared,
-          completed: fieldCompletes(declared, probe.payload),
+          completed:
+            payload !== null &&
+            typeof payload === 'object' &&
+            (payload as Record<string, unknown>)[declared] === true,
         });
         break;
+      }
       case 'until_bash': {
         let completed = false;
         if (!checks.some(check => check.completed)) {
