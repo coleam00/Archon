@@ -66,20 +66,28 @@ export const TEXT_EXTENSIONS: ReadonlySet<string> = new Set([
   '.sql',
 ]);
 
-/** Comma-separated string for the file input's `accept` attribute. */
-export const ACCEPTED_EXTENSIONS = [
-  ...['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf'],
-  ...TEXT_EXTENSIONS,
-].join(',');
+/**
+ * Extensions of the listed binary types. With no type, or `application/octet-stream`, the
+ * server's multipart parser names the type from one of these.
+ */
+const BINARY_EXTENSIONS: readonly string[] = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf'];
 
-/** True if the server will take the file's type. */
+/** Comma-separated string for the file input's `accept` attribute. */
+export const ACCEPTED_EXTENSIONS = [...BINARY_EXTENSIONS, ...TEXT_EXTENSIONS].join(',');
+
+/** True if the server will take the file as it arrives there. */
 export function isAcceptedFileType(file: File): boolean {
   // Strip any `;charset=…` parameter — some sources (and Bun's File) append one.
   const mime = (file.type.split(';')[0] ?? '').trim().toLowerCase();
   if (mime.startsWith('text/') || BINARY_MIME_TYPES.has(mime)) return true;
   if (mime && !mime.startsWith('application/')) return false;
   const dot = file.name.lastIndexOf('.');
-  return dot !== -1 && TEXT_EXTENSIONS.has(file.name.slice(dot).toLowerCase());
+  if (dot === -1) return false;
+  const extension = file.name.slice(dot).toLowerCase();
+  if (TEXT_EXTENSIONS.has(extension)) return true;
+  const untyped = mime === '' || mime === 'application/octet-stream';
+  // A name that is only an extension (`.png`) gets no type from the parser.
+  return untyped && dot > 0 && BINARY_EXTENSIONS.includes(extension);
 }
 
 export function formatBytes(bytes: number): string {

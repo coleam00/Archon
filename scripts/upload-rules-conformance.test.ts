@@ -20,7 +20,9 @@ describe('console and server upload rules', () => {
     expect([...web.TEXT_EXTENSIONS].sort()).toEqual([...server.ALLOWED_UPLOAD_EXTENSIONS].sort());
   });
 
-  test('give every name and MIME type the same answer', () => {
+  // For an untyped or `application/octet-stream` file the server judges the type its
+  // multipart parser guesses from the name, so those are compared after a round trip.
+  test('give every name and MIME type the same answer', async () => {
     const names = [
       ...server.ALLOWED_UPLOAD_EXTENSIONS,
       ...['.png', '.pdf', '.svg', '.heic', '.bmp', '.zip', ''],
@@ -31,14 +33,20 @@ describe('console and server upload rules', () => {
       ...['application/yaml', 'application/octet-stream', 'image/svg+xml', 'image/heic'],
       ...['image/bmp', 'video/mp2t'],
     ];
-    const differing = names.flatMap(name =>
-      types
-        .map(type => new File(['x'], name, { type }))
-        .filter(
-          file => web.isAcceptedFileType(file) !== server.isAllowedUploadType(file.type, file.name)
-        )
-        .map(file => `${file.name} ${file.type}`)
-    );
+    const sent = names.flatMap(name => types.map(type => new File(['x'], name, { type })));
+    const form = new FormData();
+    for (const file of sent) form.append('file', file);
+    const received = (await new Response(form).formData()).getAll('file') as File[];
+    expect(received.length).toBe(sent.length);
+    const differing = sent
+      .filter((file, i) => {
+        const untyped = file.type === '' || file.type === 'application/octet-stream';
+        const arrived = untyped ? (received[i] as File) : file;
+        return (
+          web.isAcceptedFileType(file) !== server.isAllowedUploadType(arrived.type, arrived.name)
+        );
+      })
+      .map(file => `${file.name} ${file.type}`);
     expect(differing).toEqual([]);
   });
 });
