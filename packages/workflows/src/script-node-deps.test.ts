@@ -81,7 +81,7 @@ function createMockStore(): IWorkflowStore {
       async runIds => new Map(runIds.map(runId => [runId, []]))
     ),
     listMetricRecords: mock<IWorkflowStore['listMetricRecords']>(async () => []),
-    listAttentionWaitStarts: mock<IWorkflowStore['listAttentionWaitStarts']>(async () => []),
+    listWaitStarts: mock<IWorkflowStore['listWaitStarts']>(async () => []),
     listWorkflowNoticeRows: mock<IWorkflowStore['listWorkflowNoticeRows']>(async () => []),
     findWorkflowRunsByIdPrefix: mock<IWorkflowStore['findWorkflowRunsByIdPrefix']>(async () => []),
     createWorkflowRun: mock(() =>

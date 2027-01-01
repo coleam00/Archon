@@ -5213,6 +5213,85 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/list-limit-waits': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List the waits for a provider's limit in a window, over or not: the run and its item, when each began and ended, the provider, and whether a quota was used up or a rate limit was hit, with their count and total time */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunListLimitWaitsInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/delete-old': {
     parameters: {
       query?: never;
@@ -21651,6 +21730,94 @@ export interface components {
           /** @description The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed */
           outcome: string;
         };
+    RunListLimitWaitsResult: {
+      /** Format: date-time */
+      since: string;
+      /**
+       * Format: date-time
+       * @description The end of the window: when the list was read
+       */
+      until: string;
+      /** @description The waits that overlap the window, newest first */
+      waits: components['schemas']['LimitWait'][];
+      /** @description How many waits match, also past limit */
+      total: number;
+      /** @description The sum of waitedMs over every match, also past limit. Runs that waited side by side add up, so it can exceed the window */
+      totalWaitedMs: number;
+    };
+    LimitWait: {
+      run: {
+        id: string;
+        workflow: string;
+      };
+      /** @description The run's project; null for a run in no registered one */
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      /** @description The item the run belongs to, its root run's item for a sub-run; null for none */
+      item: {
+        key: string;
+        title: string | null;
+      } | null;
+      /**
+       * Format: date-time
+       * @description When the wait began, also when that is before the window
+       */
+      startedAt: string;
+      /**
+       * Format: date-time
+       * @description When the run went on or ended; null while the wait still lasts
+       */
+      endedAt: string | null;
+      /** @description The part of the wait inside the window; a wait that still lasts counts to until */
+      waitedMs: number;
+      /** @description The provider whose limit it was; null when not recorded, as for every wait from before Archon recorded it */
+      provider: string | null;
+      /**
+       * @description quota_exhausted: a used-up quota. rate_limited: a rate limit that outlasted the retries. Null when not recorded, as provider is
+       * @enum {string|null}
+       */
+      limitClass: 'rate_limited' | 'quota_exhausted' | null;
+    };
+    RunListLimitWaitsRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunListLimitWaitsRefusal'];
+    };
+    RunListLimitWaitsRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunListLimitWaitsInput: {
+      /** @description The window goes from this time to now: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time (default 30 days back). Every wait that overlaps it is listed, and only the part inside it is counted */
+      since?: string;
+      /** @description One project, by id, name or key; without it, the whole install */
+      project?: string;
+      /**
+       * @description The whole install
+       * @enum {boolean}
+       */
+      all?: true;
+      /** @description How many waits to list, newest first (default 20); total and totalWaitedMs cover every match */
+      limit?: number;
+    };
     RunDeleteOldResult:
       | {
           days: number;
