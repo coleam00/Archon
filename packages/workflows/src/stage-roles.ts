@@ -85,6 +85,11 @@ function roleOf(model: WorkflowModelRef | undefined): StageRole | undefined {
     : undefined;
 }
 
+function ownRole(node: Pick<DagNode, 'model'>): StageRole[] {
+  const role = roleOf(node.model);
+  return role === undefined ? [] : [role];
+}
+
 /** `entries` with each distinct one once, in first-seen order. */
 function distinct<Entry>(entries: readonly Entry[]): Entry[] {
   return [...new Map(entries.map(entry => [JSON.stringify(entry), entry])).values()];
@@ -101,11 +106,9 @@ export function stageRoles(nodes: readonly DagNode[]): StageRole[] {
         case 'composed':
           return stageRoles(invocation.body);
         case 'group':
-          return [roleOf(invocation.node.model) ?? []]
-            .flat()
-            .concat(stageRoles(invocation.node.loop_group.nodes));
+          return [...ownRole(invocation.node), ...stageRoles(invocation.node.loop_group.nodes)];
         case 'invokes':
-          return roleOf(invocation.node.model) ?? [];
+          return ownRole(invocation.node);
       }
     })
   );
