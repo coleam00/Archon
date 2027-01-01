@@ -262,6 +262,7 @@ archon landing record --project my-app --item order-7 --branch feat/checkout --f
 - `duplicate_of` only records the fact.
 - No link keeps a start back. To make an item wait until another has landed, set a [hold with `--until-item`](/guides/starts/#hold-an-item-until-something-has-landed), also from a stage.
 - The landing branch is where the item's change goes. New runs on the item and its parts start from it and get it as `$BASE_BRANCH`. `--from` creates it on the remote first. Without it, nothing checks that the branch exists, and a later run is refused when it does not.
+- A run that works in the project's own checkout cannot start from the landing branch, so it is refused, unless its workflow declares `mutates_checkout: false`. Then it runs and `$BASE_BRANCH` is the landing branch, but the files on disk are whatever that checkout has, not that branch.
 
 A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage on the order each time a part ends with the outcome. Archon does not count parts. The stage ends early when the order is not ready.
 

@@ -372,10 +372,18 @@ describe('trigger durable execution', () => {
     expect(JSON.parse(failed.metadata).error).toContain("'feat/missing' is not on remote 'origin'");
     expect(readFileSync(out, 'utf8')).toBe('untouched');
 
-    // An in-place stage cannot be cut from the landing branch, so it is refused too.
+    // An in-place stage cannot be cut from the landing branch. One that declares it does not
+    // mutate the checkout runs, and is told the branch.
     fixture.editConfig(config => {
       config.binding.launch.isolation = { kind: 'in-place' };
     });
+    expect((await fireAndRun('member')).value).toBe(true);
+    expect(readFileSync(out, 'utf8').trim()).toBe('feat/order from-base');
+
+    // One that may mutate it is refused.
+    const declared = readFileSync(fixture.workflowPath, 'utf8');
+    writeFileSync(fixture.workflowPath, declared.replace('mutates_checkout: false\n', ''));
+    writeFileSync(out, 'untouched');
     expect((await fireAndRun('member')).value).toBe(false);
     const inPlace = fixture
       .runs()

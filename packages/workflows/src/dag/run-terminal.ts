@@ -62,6 +62,7 @@ export type RunTerminalContext = Pick<
   | 'returnsCheckout'
   | 'config'
   | 'baseBranch'
+  | 'mutatesCheckout'
   | 'workflowRun'
   | 'artifactsDir'
   | 'logDir'

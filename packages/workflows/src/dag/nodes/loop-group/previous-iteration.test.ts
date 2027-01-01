@@ -306,6 +306,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       bodyNodes: [body, check],
       ctx: {
         ...options,
+        mutatesCheckout: true,
         workflowPack: undefined,
         inputs: makeInputScope(),
         providerLimitDeadline: createProviderLimitDeadlineResolver(),

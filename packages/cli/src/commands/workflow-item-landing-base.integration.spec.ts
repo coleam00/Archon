@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A hand start on an item is cut from the item's landing branch, or that of the item it is
- * part of, unless `--base` names another: real SQLite and real git, every command in process.
+ * part of, unless `--base` names another; a read-only one in place only reads the branch: real SQLite and real git, every command in process.
  *
  * A start that runs cuts a real worktree, which takes seconds and several times longer on
  * Windows, so only one start per source of the base is run, as its `start execute` owner
@@ -108,18 +108,22 @@ function record(flags: Record<string, string>): Promise<CommandOutput> {
 
 const startEnv = () => ({ ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome });
 
-/** `workflow run` of `base-proof` in the project from `cwd`: records the start, runs nothing. */
-function recordStart(flags: string[], cwd = projectRoot): Promise<CommandOutput> {
+/** `workflow run` of `workflow` in the project from `cwd`: records the start, runs nothing. */
+function recordStart(
+  flags: string[],
+  cwd = projectRoot,
+  workflow = 'base-proof'
+): Promise<CommandOutput> {
   return runRoute(startEnv(), cwd, route.run, [
-    ...['workflow', 'run', '--workflow', 'base-proof', '--project', projectId],
+    ...['workflow', 'run', '--workflow', workflow, '--project', projectId],
     ...['--message', 'go', '--no-follow', ...flags],
   ]);
 }
 
 /** Record a start and run it; what the run wrote: its base, and the branch it was cut from. */
-async function cutFrom(flags: string[], cwd = projectRoot): Promise<string> {
+async function cutFrom(flags: string[], cwd = projectRoot, workflow?: string): Promise<string> {
   writeFileSync(out, 'untouched');
-  for (const step of [await recordStart(flags, cwd), ...(await settle(startEnv(), cwd))])
+  for (const step of [await recordStart(flags, cwd, workflow), ...(await settle(startEnv(), cwd))])
     expect(step.exitCode, step.stderr).toBe(0);
   return readFileSync(out, 'utf8').trim();
 }
@@ -142,6 +146,21 @@ beforeAll(async () => {
   writeFileSync(
     join(projectRoot, '.archon', 'workflows', 'base-proof.yaml'),
     `name: base-proof\ndescription: base proof.\nmutates_checkout: false\nnodes:\n  - id: base\n    bash: echo "$BASE_BRANCH $([ -f on-feat ] && echo from-feat || echo from-base)" > '${out}'\n`
+  );
+  writeFileSync(
+    join(projectRoot, '.archon', 'workflows', 'in-place-proof.yaml'),
+    `name: in-place-proof
+description: in-place proof.
+mutates_checkout: false
+worktree: { enabled: false }
+nodes:
+  - id: base
+    runtime: bun
+    script: |
+      import { writeFileSync } from 'node:fs';
+      import { item } from 'archon:script';
+      writeFileSync('${out}', process.env.BASE_BRANCH + ' ' + item()?.landing?.branch);
+`
   );
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
@@ -174,6 +193,12 @@ afterAll(async () => {
 
 test("a hand start on an item is cut from the item's landing branch", async () => {
   expect(await cutFrom(['--item', 'WO-1'])).toBe('feat/order from-feat');
+}, 30_000);
+
+test('a read-only hand start pinned in place runs on an item with a landing branch, and reads the branch', async () => {
+  expect(await cutFrom(['--item', 'WO-1'], projectRoot, 'in-place-proof')).toBe(
+    'feat/order feat/order'
+  );
 }, 30_000);
 
 test('--base names the branch a hand start is cut from, over the landing branch', async () => {

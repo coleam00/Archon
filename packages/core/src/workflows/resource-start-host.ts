@@ -805,7 +805,7 @@ async function prepareAdmittedResourceSubmission(
   );
   onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
   await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
-  const base = await landingLane(host, codebase, run, launch.execution.isolation);
+  const base = await landingLane(host, codebase, run, launch.execution.isolation, frozen.workflow);
   const execution = await executionLane(host, {
     run,
     ...base,
