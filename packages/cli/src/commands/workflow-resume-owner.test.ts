@@ -70,9 +70,7 @@ describe('ownResumedRun', () => {
     const host = createTestWorkflowHost();
     host.records.conversations.getConversationById = async () => null;
     const resume = spyOn(host.engine, 'resume');
-    await expect(resumeOwned(host, { ...run, conversation_id: 'gone' }, answer)).rejects.toThrow(
-      'This CLI cannot resume run'
-    );
+    await expect(resumeOwned(host, { ...run, conversation_id: 'gone' }, answer)).rejects.toThrow();
     expect(answers).toMatchObject([
       {
         ok: false,
@@ -117,6 +115,8 @@ describe('ownResumedRun', () => {
     host.deps.store.deferWorkflowContinuation = defer;
     const provider = host.deps.getAgentProvider;
     const resume = mock<typeof host.engine.resume>(async () => {
+      // The wait stays due, so a second admission would go round for ever.
+      if (resume.mock.calls.length > 1) throw new Error('admitted again without a login');
       host.deps.getAgentProvider = id => ({
         ...provider(id),
         checkCredential: async () => ({ state: 'not_connected', source: 'native' }),

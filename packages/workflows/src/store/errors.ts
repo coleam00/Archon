@@ -232,29 +232,39 @@ const goneCheckoutRestart = (run: GoneCheckoutRun): string | undefined =>
     ? undefined
     : restartRunCommand(run.parent_run_id ?? run.id);
 
+/** What to do with `run` once its checkout is gone ({@link startAgainAdvice}). */
+export const checkoutGoneAdvice = (
+  run: GoneCheckoutRun,
+  options?: { commands?: boolean }
+): string => startAgainAdvice(run, 'If the checkout is gone', options);
+
 /**
- * What to do with `run` once its checkout is gone. A `workflow:` sub-run
- * restarted alone would run outside its parent, and a resumed parent does not move it: it
+ * How to start the work of `run`, which cannot resume, again when `condition` holds ("If ...").
+ * A `workflow:` sub-run restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
  * ended and restarted. A run on a pull request's head is started again by what started it.
  * Without `commands` its end and restart steps name no operation or command, and the parent is
  * named by its id.
  */
-export function checkoutGoneAdvice(run: GoneCheckoutRun, { commands = true } = {}): string {
+export function startAgainAdvice(
+  run: GoneCheckoutRun,
+  condition: string,
+  { commands = true }: { commands?: boolean } = {}
+): string {
   const { id: runId, status, parent_run_id: parentRunId } = run;
   const by = (step: string): string => (commands ? ` with ${step}` : '');
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. ${condition}, end the parent${commands ? '' : ` (run ${parentRunId})`}${by(abandonStep(parentRunId))}, then start it again from its record${by(restartStep(parentRunId))} (if the parent is a sub-run too, do this with the top run)`;
   const restart = restartFrom(run);
   if (restart !== 'record') {
     const again = `start its work again with ${START_AGAIN_WITH[restart]}`;
     return status === 'failed'
-      ? `If the checkout is gone, ${again}`
-      : `If the checkout is gone, end it${by(abandonStep(runId))}, then ${again}`;
+      ? `${condition}, ${again}`
+      : `${condition}, end it${by(abandonStep(runId))}, then ${again}`;
   }
   return status === 'failed'
-    ? `If the checkout is gone, start the run again from its record${by(restartStep(runId))}`
-    : `If the checkout is gone, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
+    ? `${condition}, start the run again from its record${by(restartStep(runId))}`
+    : `${condition}, end it${by(abandonStep(runId))}, then start it again from its record${by(restartStep(runId))}`;
 }
 
 /**

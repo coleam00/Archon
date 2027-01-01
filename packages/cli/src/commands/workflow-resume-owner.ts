@@ -1,4 +1,7 @@
-import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
+import {
+  notContinuableOnCli,
+  resumeStateRefusal,
+} from '@archon/core/operations/run-resume-refusal';
 import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
@@ -38,8 +41,8 @@ export async function ownResumedRun(
   answer: ((outcome: RunContinuation) => void) | undefined
 ): Promise<void> {
   const detachedProcessOwner = await takeDetachedRunOwnership();
-  const first = await attemptResume(host, run.id, checkedResumeCursor(run), detachedProcessOwner);
-  answer?.(continuationOf(run.id, first.admission));
+  const first = await attemptResume(host, run, checkedResumeCursor(run), detachedProcessOwner);
+  answer?.(continuationOf(run, first.admission));
   let pending = await first.finish();
   while (pending !== undefined) {
     const { run: waiting, wait } = pending;
@@ -58,7 +61,7 @@ export async function ownResumedRun(
       wait.cursor,
       new Date(),
       async (_run, cursor) => {
-        made.attempt = await attemptResume(host, waiting.id, cursor, detachedProcessOwner);
+        made.attempt = await attemptResume(host, waiting, cursor, detachedProcessOwner);
         return made.attempt.admission;
       }
     );
@@ -85,10 +88,11 @@ interface ResumeAttempt {
 
 async function attemptResume(
   host: WorkflowHost,
-  runId: string,
+  run: WorkflowRun,
   cursor: ResumeRequestCursor | undefined,
   detachedProcessOwner: boolean
 ): Promise<ResumeAttempt> {
+  const runId = run.id;
   let adapter = new CLIAdapter();
   let conversationId = runId;
   // Before the resume, so the segment's first row is not missed.
@@ -131,7 +135,7 @@ async function attemptResume(
       if (admitted.kind === 'refused')
         throw new Error(admitted.refusal.message, { cause: admitted.error });
       if (admitted.kind === 'unavailable')
-        throw new Error(notContinuableHere(runId, admitted.reason, 'cli').message, {
+        throw new Error(notContinuableOnCli(run, admitted).message, {
           cause: admitted.sourceError,
         });
       const result = await admitted.settled.finally(endProgress);
@@ -148,13 +152,13 @@ async function attemptResume(
   };
 }
 
-function continuationOf(runId: string, admission: ContinuationAdmission): RunContinuation {
+function continuationOf(run: WorkflowRun, admission: ContinuationAdmission): RunContinuation {
   switch (admission.kind) {
     case 'accepted':
       return { ok: true };
     case 'refused':
       return { ok: false, refusal: resumeStateRefusal(admission.refusal) };
     case 'unavailable':
-      return { ok: false, refusal: notContinuableHere(runId, admission.reason, 'cli') };
+      return { ok: false, refusal: notContinuableOnCli(run, admission) };
   }
 }

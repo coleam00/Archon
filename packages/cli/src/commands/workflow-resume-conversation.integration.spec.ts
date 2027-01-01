@@ -251,9 +251,11 @@ async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<Threa
       const conversationId = randomUUID();
       database
         .query(
-          "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, cwd) VALUES (?, 'cli', ?, ?)"
+          `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id, cwd)
+           SELECT ?, 'cli', ?, codebase_id, ? FROM remote_agent_workflow_runs WHERE id = ?`
         )
-        .run(conversationId, `cli-seeded-${conversationId}`, fixture.repo);
+        // In the run's project but another checkout, so a resume that rebinds it shows.
+        .run(conversationId, `cli-seeded-${conversationId}`, fixture.archonHome, run.runId);
       database
         .query('UPDATE remote_agent_workflow_runs SET origin = ?, conversation_id = ? WHERE id = ?')
         .run(JSON.stringify({ conversationId }), conversationId, run.runId);
@@ -327,7 +329,7 @@ describe('resumed runs keep one conversation', () => {
     const resumed = await resumeForeground(fixture, before.runId);
     expect(resumed.status).not.toBe(0);
     expect(resumed.output).toContain(
-      `This CLI cannot resume run ${before.runId}: origin conversation no longer exists.`
+      `Run ${before.runId} cannot resume: origin conversation no longer exists.`
     );
     expect(countConversations(fixture)).toBe(1);
   }, 120_000);

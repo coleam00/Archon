@@ -65,7 +65,12 @@ const MISSING: CredentialStatus = { state: 'not_connected', source: 'native' };
 function harness() {
   // A run with no project reads no host record.
   const records = {} as WorkflowHost['records'];
-  const world: { login: CredentialStatus; recordError?: string; turnFails: boolean } = {
+  const world: {
+    login: CredentialStatus;
+    recordError?: string;
+    turnFails: boolean;
+    duringTurn?: () => Promise<void>;
+  } = {
     login: CONNECTED,
     turnFails: false,
   };
@@ -79,6 +84,7 @@ function harness() {
       checkCredential: async () => world.login,
       listModels: async () => ({ state: 'unsupported' as const }),
       sendQuery: async function* (): AsyncGenerator<MessageChunk> {
+        await world.duringTurn?.();
         if (!world.turnFails) yield { type: 'agent_message_chunk', text: 'done' };
         yield {
           type: 'result',
@@ -238,9 +244,17 @@ test('a process that executes one run guards it from before the claim until the 
   expect(order).toEqual(['guarded', 'released']);
 
   order.length = 0;
+  const turn = { started: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() };
+  h.world.duringTurn = () => {
+    turn.started.resolve();
+    return turn.finish.promise;
+  };
   // With a hook that runs on acceptance, the claim still reaches the guard.
   const admission = await resume(async () => void order.push('accepted'));
   if (admission.kind !== 'accepted') throw new Error(`not accepted: ${admission.kind}`);
+  await turn.started.promise;
+  expect(order).toEqual(['guarded', 'accepted']);
+  turn.finish.resolve();
   await admission.settled;
   expect(order).toEqual(['guarded', 'accepted', 'released']);
   expect(claimed?.()).toBe(executionClaim((await h.read(run.id)).metadata));
