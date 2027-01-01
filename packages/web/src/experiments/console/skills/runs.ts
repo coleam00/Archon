@@ -270,9 +270,6 @@ export type RunArtifacts = Extract<
   { kind: 'listing' }
 >;
 
-/** One file of that list. */
-export type ArtifactFile = RunArtifacts['files'][number];
-
 export async function listRunArtifacts(runId: string): Promise<RunArtifacts> {
   const read = await requestJson('/api/run/artifacts', 'post', { body: { run: runId } });
   if (read.kind !== 'listing') throw new Error('The server answered with a file, not the list');

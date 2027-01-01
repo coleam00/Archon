@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import { normalize, join } from 'path';
 import { isPathInside } from '@archon/paths';
 import { readRunArtifact } from '@archon/paths/run-artifacts';
-import { noRunFilesRefusal } from '@archon/core/operations/run-files-operations';
+import { noRunFilesRefusal } from '@archon/core/operations/run-files-refusal';
 import type { NamedRunFiles, RunFilesReader } from '@archon/core/workflows/run-files-read';
 import { apiError, getLog, jsonError } from './api-route-kit';
 

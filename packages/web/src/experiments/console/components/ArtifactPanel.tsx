@@ -8,7 +8,7 @@ import { K } from '../store/keys';
 import * as skill from '../skills';
 import { errorDetail } from '../lib/http';
 import type { ArtifactContent } from '../primitives/artifact';
-import type { ArtifactFile, RunArtifacts } from '../skills/runs';
+import type { RunArtifacts } from '../skills/runs';
 import { withBasePath } from '@/lib/base-path';
 
 interface ArtifactPanelProps {
@@ -111,7 +111,7 @@ function UnreadableNotice({ paths }: { paths: string[] }): ReactElement | null {
 }
 
 interface SidebarProps {
-  files: ArtifactFile[];
+  files: RunArtifacts['files'];
   selected: string | null;
   onSelect: (path: string) => void;
 }

@@ -76,12 +76,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
     comparison: 'fields',
   },
   {
-    file: 'packages/server/src/routes/api.artifacts.ts',
-    name: 'FileEntry',
-    kind: 'independent',
-    reason: 'Artifact HTTP response with size and modification time, not Pi file-tree entry.',
-  },
-  {
     file: 'packages/web/src/experiments/console/primitives/event.ts',
     name: 'ToolCallEvent',
     kind: 'independent',
