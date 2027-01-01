@@ -14320,7 +14320,7 @@ export interface components {
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /** @enum {string} */
       kind: 'refused_start';
@@ -14353,6 +14353,7 @@ export interface components {
         /** Format: date-time */
         lastReceivedAt: string;
       };
+      cause?: string;
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `startRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
