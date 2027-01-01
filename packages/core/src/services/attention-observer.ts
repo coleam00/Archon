@@ -3,8 +3,9 @@
  * a run whose owner process is gone (`owner_lost`, including a start nobody executes), a
  * sub-run whose process on another host was not seen for a while (`owner_elsewhere`), the
  * install's `no_waker` (work that waits for a waker while none passes), a clock time that passed
- * without a start, and trigger files that do not read. Only a probe finds them. One process per
- * host probes them, at
+ * without a start, trigger files that do not read, and processes an ended run left
+ * (`processes_left`), which a search lists in a file and which end by themselves. Only a probe
+ * finds them. One process per host probes them, at
  * {@link ATTENTION_OBSERVER_CADENCE_MS}, and advances the attention sequence when what it finds
  * changes, so every waiter in every process wakes on the sequence as it does for a write, and
  * none re-reads the list on a timer.
@@ -44,6 +45,7 @@ import {
 } from '../operations/attention-queue';
 import { eventSourceReports } from '../workflows/events-read';
 import { installTriggerHost, type RecordedHostsStore } from '../workflows/trigger-host';
+import { readLeftovers, type LeftoverStore } from './leftover-processes';
 
 /** How often the holder probes: the re-read every waiter made before, so no faster. */
 export const ATTENTION_OBSERVER_CADENCE_MS = 2000;
@@ -60,13 +62,14 @@ function getLog(): ReturnType<typeof createLogger> {
 export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
   Parameters<typeof installNoWakerItems>[0] &
   Parameters<typeof installOverdueClockItems>[0] &
+  LeftoverStore &
   RecordedHostsStore;
 
 /**
  * A digest of what this host observes now: the runs whose owner is proven gone, the sub-runs
  * waited for whose process on another host is quiet, the install's `no_waker` item, the unread
- * trigger files, the clock times that did not start and what its event files need, by the probes the
- * attention list runs. Only the digest is stored.
+ * trigger files, the clock times that did not start, what its event files need and the processes
+ * ended runs left, by the probes the attention list runs. Only the digest is stored.
  */
 export async function observeHostAttention(
   store: ObservedStore,
@@ -76,6 +79,7 @@ export async function observeHostAttention(
   const runs = splitAttentionRead(await owners.runs()).values;
   const lost = await observeLostOwners(owners, runs);
   const elsewhere = await observeElsewhere(owners, runs, now.getTime());
+  const { left, failure } = await readLeftovers(store);
   const observation = {
     // Which runs, never for how long: an age would read as a change on every probe.
     elsewhere: runs.flatMap((run, index) =>
@@ -98,6 +102,17 @@ export async function observeHostAttention(
     // Read without this process's environment, which another holder of the lease may not share.
     // A watcher records what its own environment names, and that is read here.
     events: await eventSourceReports({}),
+    // Which processes, and nothing a repeated search may write differently: not when it ran, nor
+    // `startedAt`, which on Linux comes from the boot time each searching process reads. Sorted,
+    // since neither the process table nor the run query promises an order.
+    leftovers: {
+      processes: left
+        .flatMap(({ run, processes }) =>
+          processes.map(({ pid, start }) => `${run.id} ${String(pid)} ${start}`)
+        )
+        .sort(),
+      failure: failure?.reason ?? null,
+    },
   };
   return createHash('sha256').update(JSON.stringify(observation)).digest('hex');
 }
