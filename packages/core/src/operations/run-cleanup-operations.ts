@@ -30,6 +30,7 @@ import {
   operationOver,
   refusalSet,
 } from './operation';
+import type { NamedRunReads } from '../workflows/start-state';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
@@ -41,7 +42,7 @@ export interface RunCleanupDeps {
       | 'listOldWorkflowRuns'
       | 'pruneStateRevisions'
       | 'countPrunableStateRevisions'
-      | 'getWorkflowRun'
+      | keyof NamedRunReads
       | 'getCodebase'
       | 'listRunFilesRetention'
       | 'retireRunFiles'

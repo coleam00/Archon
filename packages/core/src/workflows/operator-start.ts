@@ -24,6 +24,8 @@ import type { IWorkflowHostStore } from './host-store';
 
 /** What an operator's start records, once its project, caller and continuation are resolved. */
 export interface OperatorStart {
+  /** The id the start and its run get, which the folder of its files is named for. */
+  startId: string;
   hostId: string;
   runAsUserId: string;
   /** The project's checkout: where the start works, and reads its workflows unless `discoveryCwd`. */
@@ -81,6 +83,7 @@ export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
       ...(start.itemKey === undefined ? {} : { itemKey: start.itemKey }),
     },
     outcome: 'matched',
+    startIds: { [OPERATOR_START_BINDING_ID]: start.startId },
     // An older binary reads no hand-off, so the launch names its branch for it.
     bindings: [withCheckoutFrom(binding, start.checkoutFrom)],
   };

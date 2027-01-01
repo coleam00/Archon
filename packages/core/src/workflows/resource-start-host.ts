@@ -70,6 +70,7 @@ import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
+import { tellOfFiles } from './start-files';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
@@ -219,7 +220,14 @@ async function prepareBinding(
     const started = startLaunchFields(intent, source.runId);
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
-    const bindingInputs = resolveBindingInputs(intent, workflow);
+    const { message, inputs: bindingInputs } = await tellOfFiles(
+      host.deps,
+      codebase,
+      source.runId,
+      intent.startOverrides?.files,
+      workflow,
+      { message: started.run.user_message, inputs: resolveBindingInputs(intent, workflow) }
+    );
     const restarted = replay?.aiConfigurationRun.metadata;
     const given = givenInputNames(restarted) ?? Object.keys(bindingInputs);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
@@ -273,6 +281,7 @@ async function prepareBinding(
         origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
         ...started.run,
+        user_message: message,
         metadata: {
           ...bindingRunMetadata(
             workflow,

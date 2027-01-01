@@ -130,6 +130,9 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
       countRunEventsPastRetention: async () => ({ kind: 'events', events: 9 }),
       deleteRunEventsPastRetention: async () => ({ kind: 'events', events: 9, next: null }),
       getCodebase: async () => null,
+      findStart: async () => null,
+      getStartReceipt: async () => null,
+      getResourceStartRequest: async () => null,
       getWorkflowRun: async runId =>
         Array.from({ length: 20 }, (_, n) => id(n + 1)).includes(runId)
           ? ({ id: runId } as never)

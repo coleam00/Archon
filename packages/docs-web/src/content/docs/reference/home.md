@@ -42,7 +42,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `bin`: helpers Archon puts on the `PATH` of runs, and `archon.exe` on Windows
 - `vendor`: agent binaries you placed there, such as `vendor/codex/codex`
 - `plugins`: installed providers, plugins and packs
-- `artifacts`: files uploaded in the console
+- `artifacts`: files uploaded in the console, until the reply ends; a run started from the message keeps its own copies
 - `server.json`: where the running server listens
 - `server-records`: one record per running server
 - `event-watchers`: which process watches for events, and its last pass
