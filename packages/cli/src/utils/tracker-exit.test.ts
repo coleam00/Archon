@@ -130,6 +130,9 @@ mock.module(${JSON.stringify(join(import.meta.dir, '../commands/tracker.ts'))}, 
     const list = cli('workflow', 'list');
     expect(list.status, list.stderr).toBe(0);
     expect(readFileSync(events, 'utf8')).toBe('activate\nrun\nscan\n');
+    const check = cli('trigger', 'check');
+    expect(check.status, check.stderr).toBe(0);
+    expect(readFileSync(events, 'utf8')).toBe('activate\nrun\nscan\n');
   } finally {
     await removeTempTree(root);
   }
