@@ -1,6 +1,8 @@
 import { stat } from 'fs/promises';
 import { sep } from 'path';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '../deps';
+import { findWorkflowLoadError, type WorkflowLoadError } from '../schemas/workflow';
+import type { WorkflowRun } from '../schemas/workflow-run';
 
 /**
  * A capture whose bytes could not be trusted.
@@ -55,6 +57,19 @@ export class CapturedWorkflowLoadError extends Error {
     );
     this.name = 'CapturedWorkflowLoadError';
   }
+}
+
+/** Throws `CapturedWorkflowLoadError` when discovery over the run's capture refused its workflow. */
+export function assertCapturedWorkflowLoads(
+  run: Pick<WorkflowRun, 'id' | 'workflow_name'>,
+  errors: readonly WorkflowLoadError[]
+): void {
+  const loadError = findWorkflowLoadError(errors, run.workflow_name);
+  if (loadError === undefined) return;
+  throw new CapturedWorkflowLoadError(
+    run.id,
+    `Run ${run.id} of '${run.workflow_name}' started from a workflow file that this version of Archon no longer loads: ${loadError.error.trimEnd()}`
+  );
 }
 
 export class WorkflowSourceUnavailableError extends WorkflowSourceIntegrityError {

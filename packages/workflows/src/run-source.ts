@@ -25,7 +25,6 @@ import {
   type RunPackSettings,
 } from './schemas';
 import { isContainerRun } from './schemas/workflow-run';
-import { findWorkflowLoadError } from './schemas/workflow';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import {
@@ -40,10 +39,10 @@ import {
   workflowSourceConfigFrom,
   type FrozenPackSettings,
   type InstalledPacksRoot,
+  assertCapturedWorkflowLoads,
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
   type WorkflowSourceConfig,
-  CapturedWorkflowLoadError,
   type WorkflowSourceManifest,
   type WorkflowSourceRoots,
 } from './workflow-source';
@@ -221,9 +220,8 @@ export async function withCapturedSource<T>(
  *
  * Returns `undefined` only for a run created before captures existed — nothing recorded,
  * so the caller keeps its old live behavior. THROWS when a run recorded a source that
- * cannot be read, verified, or no longer contains its workflow, and with
- * `CapturedWorkflowLoadError` when this version no longer loads it: a run that froze its
- * source must continue with that source or stop.
+ * cannot be read or verified, or whose workflow is missing or no longer loads: a run that
+ * froze its source must continue with that source or stop.
  *
  * The workflow comes back with its parse warnings, and with the full discovery result, so a
  * caller that needs the other entries, load errors or source counts does not run discovery a
@@ -261,13 +259,7 @@ export async function resolveContinuationWorkflow(
         { cause: readErrors }
       );
     }
-    const loadError = findWorkflowLoadError(errors, run.workflow_name);
-    if (loadError !== undefined) {
-      throw new CapturedWorkflowLoadError(
-        run.id,
-        `Run ${run.id} of '${run.workflow_name}' started from a workflow file that this version of Archon no longer loads: ${loadError.error.trimEnd()}`
-      );
-    }
+    assertCapturedWorkflowLoads(run, errors);
     throw new WorkflowSourceIntegrityError(
       `Cannot continue run of '${run.workflow_name}': its captured source at ` +
         `${capture.anchor.root} no longer contains that workflow.`,

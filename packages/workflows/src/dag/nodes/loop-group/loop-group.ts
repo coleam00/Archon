@@ -149,13 +149,7 @@ async function recordGroupResult(
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(execution, lifecycle, {
-      output: {
-        text: result.output,
-        ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
-        ...('declaredOutputPaths' in result
-          ? { declaredOutputPaths: result.declaredOutputPaths }
-          : {}),
-      },
+      output: groupOutput(result),
       costUsd: result.costUsd,
       costPartial: result.costPartial,
       tokens: result.tokens,
@@ -171,6 +165,14 @@ async function recordGroupResult(
       },
     })
   );
+}
+
+function groupOutput(result: LoopGroupBodyResult): NonNullable<NodeExecutionRecord['output']> {
+  return {
+    text: result.output,
+    ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
+    ...('declaredOutputPaths' in result ? { declaredOutputPaths: result.declaredOutputPaths } : {}),
+  };
 }
 
 function runningGroupOutput(

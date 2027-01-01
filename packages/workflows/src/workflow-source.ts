@@ -76,6 +76,7 @@ export {
 } from './workflow-source/installed-packs';
 export {
   assertCapturedFilesPresent,
+  assertCapturedWorkflowLoads,
   CapturedWorkflowLoadError,
   capturedSourceReadGuard,
   isSourceReadFailure,

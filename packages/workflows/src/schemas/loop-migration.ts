@@ -8,8 +8,7 @@ import { LOOP_GROUP_NODE_AI_FIELDS, LOOP_TURN_FIELDS } from './node-ignored-fiel
 type RawNode = Readonly<Record<string, unknown>>;
 
 /** What an old loop ran itself, and its one body node owns now. */
-const TURN_SOURCES = ['prompt', 'command'] as const;
-const NODE_OWNED_SETTINGS = [...TURN_SOURCES, 'until_field'] as const;
+const NODE_OWNED_SETTINGS = ['prompt', 'command', 'until_field'] as const;
 
 /** The node fields that move from an old single-prompt loop to its body node. */
 const MOVED_FIELDS: ReadonlySet<string> = new Set([
@@ -97,15 +96,7 @@ function convertBodyNode(body: unknown): unknown {
 
 function convertSinglePrompt(fields: RawNode, loop: RawNode): RawNode {
   const stepId = fields.id === 'step' ? 'turn' : 'step';
-  const step: Record<string, unknown> = { id: stepId };
-  for (const source of TURN_SOURCES) {
-    const text = loop[source];
-    if (text === undefined) continue;
-    step[source] =
-      source === 'prompt' && typeof text === 'string'
-        ? text.replace(LOOP_PREV_OUTPUT, () => `$LOOP_PREV.${stepId}.output`)
-        : text;
-  }
+  const step: Record<string, unknown> = { id: stepId, ...turnSource(stepId, loop) };
   const kept: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
     if (!MOVED_FIELDS.has(key)) kept[key] = value;
@@ -122,6 +113,18 @@ function convertSinglePrompt(fields: RawNode, loop: RawNode): RawNode {
       ...(untilBash !== undefined ? { until_bash: untilBash } : {}),
       nodes: [step],
     },
+  };
+}
+
+/** The loop's `prompt` or `command`, with its previous output read by the body node's id. */
+function turnSource(stepId: string, { prompt, command }: RawNode): RawNode {
+  const text =
+    typeof prompt === 'string'
+      ? prompt.replace(LOOP_PREV_OUTPUT, () => `$LOOP_PREV.${stepId}.output`)
+      : prompt;
+  return {
+    ...(text !== undefined ? { prompt: text } : {}),
+    ...(command !== undefined ? { command } : {}),
   };
 }
 
