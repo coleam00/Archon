@@ -1,10 +1,6 @@
 import type { AuthoredNode } from './schemas';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
-import {
-  COMPILED_LOOP_COMMAND,
-  readComposedFanOutBody,
-  type LoopWithCompiledCommand,
-} from './compiled-command';
+import { readCompiledLoopCommand, readComposedFanOutBody } from './compiled-command';
 
 /** One node's use of a command file: where it is, the field that names it, and the name. */
 export interface CommandFileUse {
@@ -45,9 +41,7 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
         inFanOutBody,
       });
     } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
-      const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[
-        COMPILED_LOOP_COMMAND
-      ];
+      const compiled = readCompiledLoopCommand(node);
       uses.push({
         nodeId,
         field: 'loop.command',

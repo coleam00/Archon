@@ -4,7 +4,7 @@ import type { JsonValue } from '../output-ref';
 import { validateDagStructure } from '../loader/dag-structure';
 import { sessionInputNames } from '../workflow-inputs';
 import {
-  COMPOSED_NODE,
+  attachComposedMeta,
   readComposedMeta,
   cloneNodeWithEngineMetadata,
   attachForwardedFanOutWith,
@@ -12,7 +12,6 @@ import {
   type ComposedBlockBoundary,
   type ComposedNodeMeta,
   type IncludeCommandContent,
-  type NodeWithComposedMeta,
 } from '../compiled-command';
 import { materializeBlockCommandPrompts } from './command-prompts';
 import { IncludeExpansionError } from './expansion-error';
@@ -56,14 +55,13 @@ function isSamePack(left: PackIdentity, right: PackIdentity): boolean {
  * cumulative: each outer include prepends its own entry without replacing the inner ones.
  */
 function markComposedNode(node: DagNode, patch: ComposedNodeMeta): void {
-  const target = node as DagNode & NodeWithComposedMeta;
-  const existing = target[COMPOSED_NODE];
+  const existing = readComposedMeta(node);
   if (existing === undefined) {
-    target[COMPOSED_NODE] = {
+    attachComposedMeta(node, {
       ...patch,
       includes: [...patch.includes],
       ...(patch.boundaries !== undefined ? { boundaries: cloneBoundaries(patch.boundaries) } : {}),
-    };
+    });
   } else {
     if (patch.blockSessionStart === true) existing.blockSessionStart = true;
     existing.includes = [...patch.includes, ...existing.includes];

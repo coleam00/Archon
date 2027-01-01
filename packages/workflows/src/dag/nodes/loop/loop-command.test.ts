@@ -19,11 +19,7 @@ import {
 import { executeDagWorkflow } from '../../../dag-executor';
 import type { DagNode } from '../../../schemas';
 import { discoverWorkflows } from '../../../workflow-discovery';
-import {
-  COMPILED_LOOP_COMMAND,
-  type CompiledLoopCommand,
-  type LoopWithCompiledCommand,
-} from '../../../compiled-command';
+import { attachCompiledLoopCommand, type CompiledLoopCommand } from '../../../compiled-command';
 
 describe('loop.command (command-file-backed loop nodes)', () => {
   let testDir: string;
@@ -503,13 +499,17 @@ describe('loop.command (command-file-backed loop nodes)', () => {
   });
 
   it('fails before provider invocation when compiled loop metadata is malformed', async () => {
-    const loop: Extract<DagNode, { loop: unknown }>['loop'] & LoopWithCompiledCommand = {
-      command: 'malformed-compiled-command',
-      until_bash: 'true',
-      max_iterations: 1,
-      fresh_context: false,
+    const repeat: DagNode = {
+      id: 'repeat',
+      kind: 'loop',
+      loop: {
+        command: 'malformed-compiled-command',
+        until_bash: 'true',
+        max_iterations: 1,
+        fresh_context: false,
+      },
     };
-    loop[COMPILED_LOOP_COMMAND] = {} as CompiledLoopCommand;
+    attachCompiledLoopCommand(repeat, {} as CompiledLoopCommand);
     const store = createMockStore();
 
     await executeDagWorkflow(
@@ -518,7 +518,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
         cwd: testDir,
         workflow: {
           name: 'malformed-compiled-command-workflow',
-          nodes: [{ id: 'repeat', kind: 'loop', loop }],
+          nodes: [repeat],
         },
         workflowRun: makeWorkflowRun('malformed-compiled-command-run'),
       })
