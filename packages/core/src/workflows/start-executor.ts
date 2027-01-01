@@ -11,9 +11,10 @@ const log = createLogger('start-executor');
 /**
  * The process a host handed an admitted start to (`ResourceStartHost.startAdmitted`). A
  * host returns null when it cannot name that process, or the start already ran to its end
- * in that call, so nothing is recorded. It rejects with a plain error only when it started
+ * in that call, so no process is recorded. It rejects with a plain error only when it started
  * nothing, which is recorded as a failed hand-off; with {@link HandOffUncertainError}
- * when the start may have begun, which records nothing.
+ * when the start may have begun. Both clear the record of an earlier hand-off, which would
+ * otherwise still prove that nothing runs the start.
  */
 export interface StartedExecutor {
   pid: number;
@@ -43,11 +44,14 @@ export async function handOffAdmitted(
   try {
     executor = await host.startAdmitted(requestId);
   } catch (error) {
-    if (!(error instanceof HandOffUncertainError))
-      await record(host.deps.store, requestId, { kind: 'hand_off_failed' });
+    await record(
+      host.deps.store,
+      requestId,
+      error instanceof HandOffUncertainError ? null : { kind: 'hand_off_failed' }
+    );
     throw error;
   }
-  if (executor === null) return;
+  if (executor === null) return record(host.deps.store, requestId, null);
   const uid = process.getuid?.();
   await record(host.deps.store, requestId, {
     kind: 'handed_off',
@@ -65,7 +69,7 @@ export async function handOffAdmitted(
 async function record(
   store: Pick<IWorkflowStore, 'updateWorkflowRunMetadataIfPending'>,
   requestId: string,
-  value: StartExecutorRecord
+  value: StartExecutorRecord | null
 ): Promise<void> {
   try {
     await store.updateWorkflowRunMetadataIfPending(requestId, {

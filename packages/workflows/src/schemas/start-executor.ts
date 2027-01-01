@@ -15,6 +15,9 @@ import { z } from 'zod';
 export const startExecutorStateSchema = z.enum(['starting', 'unowned', 'unknown']);
 export type StartExecutorState = z.infer<typeof startExecutorStateSchema>;
 
+/** Set on a pending run once a drain used the one automatic retry of its `unowned` start. */
+export const UNOWNED_REDISPATCH_METADATA_KEY = 'unowned_redispatched';
+
 /** The process an admitted start was handed to (`START_EXECUTOR_METADATA_KEY`). */
 export const startExecutorProcessSchema = z.object({
   host: z.string(),

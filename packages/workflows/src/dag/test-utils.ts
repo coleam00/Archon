@@ -232,6 +232,9 @@ export function createMockStore(): MockWorkflowStore {
       updateWorkflowRunMetadataIfPending: mock<
         IWorkflowStore['updateWorkflowRunMetadataIfPending']
       >(async () => true),
+      claimUnownedStartForRedispatch: mock<IWorkflowStore['claimUnownedStartForRedispatch']>(
+        async () => true
+      ),
       recordPendingRunConversation: mock<IWorkflowStore['recordPendingRunConversation']>(
         async () => true
       ),

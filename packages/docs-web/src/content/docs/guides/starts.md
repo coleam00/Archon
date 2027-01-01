@@ -42,7 +42,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
-| Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon start execute <start-id> --host <host-id>` |
+| Admitted, but nothing runs it | The process that should run it died | A drain of its host hands it over again once. If it is still not running after that, check that the process is gone, then `archon start execute <start-id> --host <host-id>` |
 | Nothing recorded | No watcher runs, the label was there before the first read, someone not in `labellers` added it, or no rule matched | `archon event list`, then [event sources](/guides/event-sources/) or [triggers](/guides/triggers/) |
 
 Archon never decides that a run or a start is dead because time passed. When it cannot prove that an owner is gone, you decide.

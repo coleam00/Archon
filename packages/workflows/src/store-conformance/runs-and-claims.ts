@@ -110,6 +110,27 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       expect(await store.getWorkflowRun(run.id)).toEqual(before);
     });
 
+    test('atomic unowned retry claim succeeds once on matching proof and rejects stale or concurrent claims', async () => {
+      const proof = { kind: 'hand_off_failed' };
+      const pending = await create(store, { metadata: { start_executor: proof } });
+      const results = await Promise.all([
+        store.claimUnownedStartForRedispatch(pending.id, proof),
+        store.claimUnownedStartForRedispatch(pending.id, proof),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const after = await store.getWorkflowRun(pending.id);
+      expect(after?.metadata.unowned_redispatched).toBe(true);
+      expect(after?.metadata.start_executor).toEqual(proof);
+
+      // A newer proof written before claim must not be cleared by a stale caller.
+      const newerProof = { kind: 'handed_off', host: 'h', pid: 42 };
+      const fresh = await create(store, { metadata: { start_executor: newerProof } });
+      expect(await store.claimUnownedStartForRedispatch(fresh.id, proof)).toBe(false);
+      const afterStale = await store.getWorkflowRun(fresh.id);
+      expect(afterStale?.metadata.start_executor).toEqual(newerProof);
+      expect(afterStale?.metadata.unowned_redispatched).toBeUndefined();
+    });
+
     test("a pending run's conversations are recorded with its origin, and only while pending", async () => {
       // One conversation as both: the conformance targets hold one, and both columns start null.
       const conversations = {

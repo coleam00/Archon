@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '../schemas/pause-cause';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
@@ -223,6 +224,19 @@ export class InMemoryStore {
     const run = this.runs.get(id);
     if (run?.status !== 'pending') return false;
     Object.assign(run.metadata, structuredClone(metadata));
+    return true;
+  };
+
+  claimUnownedStartForRedispatch: IWorkflowStore['claimUnownedStartForRedispatch'] = async (
+    id,
+    expectedStartExecutor
+  ) => {
+    const run = this.runs.get(id);
+    if (run?.status !== 'pending') return false;
+    if (expectedStartExecutor === undefined || expectedStartExecutor === null) return false;
+    if (run.metadata.unowned_redispatched === true) return false;
+    if (!isDeepStrictEqual(run.metadata.start_executor, expectedStartExecutor)) return false;
+    run.metadata.unowned_redispatched = true;
     return true;
   };
 

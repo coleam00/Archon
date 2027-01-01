@@ -1,8 +1,11 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   CANCELLED_REASON_METADATA_KEY,
   initialRunMetadata,
   mutableRunMetadata,
+  START_EXECUTOR_METADATA_KEY,
 } from '../schemas/run-metadata';
+import { UNOWNED_REDISPATCH_METADATA_KEY } from '../schemas/start-executor';
 import { CONTINUATION_REFUSED_METADATA_KEY } from '../schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
 import { failureEventData, prepareWorkflowRunFailure } from '../workflow-run-failure';
@@ -423,6 +426,20 @@ export function createTransactionView(
       mergeMetadataIfStatus(id, 'running', metadata),
     updateWorkflowRunMetadataIfPending: async (id, metadata) =>
       mergeMetadataIfStatus(id, 'pending', metadata),
+    claimUnownedStartForRedispatch: async (id, expectedStartExecutor) => {
+      if (expectedStartExecutor === undefined || expectedStartExecutor === null) return false;
+      const run = runs.get(id);
+      if (run?.status !== 'pending') return false;
+      if (run.metadata[UNOWNED_REDISPATCH_METADATA_KEY] === true) return false;
+      if (!isDeepStrictEqual(run.metadata[START_EXECUTOR_METADATA_KEY], expectedStartExecutor)) {
+        return false;
+      }
+      run.metadata = mergeRunMetadata(
+        run.metadata,
+        mutableRunMetadata({ [UNOWNED_REDISPATCH_METADATA_KEY]: true })
+      );
+      return true;
+    },
     recordPendingRunConversation: async (
       id,
       { conversationId, parentConversationId }

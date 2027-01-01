@@ -23,7 +23,7 @@ export interface QueuedStart {
 }
 
 const queue: QueuedStart[] = [];
-let failNext: Error | undefined;
+const failNext: Error[] = [];
 
 mock.module('../utils/spawn-admitted', () => ({
   spawnAdmitted: async (
@@ -31,11 +31,8 @@ mock.module('../utils/spawn-admitted', () => ({
     requestId: string,
     hostId: string
   ): Promise<{ pid: number }> => {
-    if (failNext) {
-      const error = failNext;
-      failNext = undefined;
-      throw error;
-    }
+    const error = failNext.shift();
+    if (error) throw error;
     queue.push({ requestId, hostId });
     return { pid: process.pid };
   },
@@ -44,7 +41,7 @@ mock.module('../utils/spawn-admitted', () => ({
 // One test's leftover starts must never run in the next.
 afterEach(() => {
   queue.length = 0;
-  failNext = undefined;
+  failNext.length = 0;
 });
 
 /** The starts handed off and not yet run, oldest first. */
@@ -52,9 +49,9 @@ export function queuedStarts(): readonly QueuedStart[] {
   return [...queue];
 }
 
-/** The next hand-off fails to start, as a spawn that throws does: nothing is queued. */
-export function failNextHandOff(error: Error): void {
-  failNext = error;
+/** The next hand-offs, `times` of them, fail to start, as a spawn that throws does. */
+export function failNextHandOff(error: Error, times = 1): void {
+  failNext.push(...Array.from({ length: times }, () => error));
 }
 
 /**

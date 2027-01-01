@@ -9,6 +9,7 @@ import type {
   PendingStartBindingInspection,
   QueuedResourceStartInspection,
 } from '@archon/workflows/resource-start-store';
+import { redispatchUnownedStarts } from './resource-start-unowned';
 import { createRunWorktreeSetupExecutor } from './worktree-setup';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import {
@@ -24,13 +25,11 @@ import {
 import { resolvePrHead } from '@archon/workflows/pr-head-start';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 /**
- * The host side of resource starts: prepare accepted receipt bindings, drain queued
- * requests, and start admitted runs through the engine port.
- *
- * It lives in core, not in a CLI or server, because every host drives the same steps
- * and only differs in how it starts an admitted run: the CLI hands each one to a
- * detached process, the server runs it in-process. Admission, the execution claim
- * fence, and recovery stay behind the supplied store; nothing here declares an owner dead.
+ * The host side of resource starts: prepare accepted receipt bindings, drain queued requests,
+ * and start admitted runs through the engine port. It lives in core because every host drives
+ * the same steps and only differs in how it starts an admitted run: the CLI hands each one to a
+ * detached process, the server runs it in-process. Admission, the execution claim fence, and
+ * recovery stay behind the supplied store; nothing here declares an owner dead.
  */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
@@ -633,7 +632,7 @@ async function drainHostPass(host: ResourceStartHost, holds: PassHolds): Promise
   if ('fault' in holds) throw holds.fault;
 }
 
-/** Admit this host's queued requests while their slots have capacity; failures are collected. */
+/** Retry this host's `unowned` starts once, then admit its queued requests; failures are collected. */
 async function admitQueuedStarts(
   host: ResourceStartHost,
   pass: FollowPass,
@@ -642,6 +641,7 @@ async function admitQueuedStarts(
   const start = (requestId: string, receiptId?: string): Promise<void> =>
     startAdmittedRequest(host, failures, requestId, receiptId);
 
+  await redispatchUnownedStarts(host, failures, start);
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);
   const failed = new Set<string>();
   const returned = await returnChangedQueuedStarts(host, pass.files, listed, failures, failed);
