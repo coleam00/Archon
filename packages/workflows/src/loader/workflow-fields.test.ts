@@ -100,7 +100,7 @@ nodes:
     ['{ other: {}, my.areas: { required: true } }', "Input 'my.areas'", bareBuild],
     ['{ other: {}, __proto__: { required: true } }', "Input '__proto__'", bareBuild],
     ['{ other: {}, b: { required: true, default: x } }', "Input 'b'", bareBuild],
-    ['{ other: {}, areas: }', "Input 'areas' is invalid (✖ must be a mapping", bareBuild],
+    ['{ other: {}, areas: text }', "Input 'areas' is invalid", bareBuild],
     ['[areas]', "'inputs:' must be a mapping", bareBuild],
   ])('refuses inputs: %s, and only an admitted run loads without it', (inputs, named, node) => {
     const yaml = `
@@ -118,6 +118,24 @@ nodes:
     const admitted = parseWorkflow(yaml, 'unusable.yaml', { admittedRun: true });
     expect(admitted.error).toBeNull();
     expect(admitted.workflow?.inputs).toEqual(inputs === '[areas]' ? undefined : { other: {} });
+  });
+
+  it.each([false, true])('reads areas: as areas: {} (admitted run: %s)', admittedRun => {
+    for (const areas of ['areas:', 'areas: {}']) {
+      const { workflow } = parseWorkflow(
+        `
+name: bare
+description: an input without keys
+inputs:
+  ${areas}
+nodes:
+  - ${bareBuild}
+`,
+        'bare.yaml',
+        { admittedRun }
+      );
+      expect(workflow?.inputs).toEqual({ areas: {} });
+    }
   });
 
   it('loads an empty inputs block as no inputs', () => {

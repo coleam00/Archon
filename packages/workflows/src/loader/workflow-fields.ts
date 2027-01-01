@@ -331,7 +331,9 @@ function readInput(
     };
   const sessionConflict = sessionInputContradiction(name, authored);
   if (sessionConflict !== null) return { error: sessionConflict, admittedRunDrops: false };
-  const parsed = workflowInputSpecSchema.safeParse(authored);
+  // A name with nothing after it is an input without keys, as in pack.yaml. Read here and not
+  // in the schema: the API's types are generated from it and would gain a null.
+  const parsed = workflowInputSpecSchema.safeParse(authored ?? {});
   if (!parsed.success)
     return {
       error: `Input '${name}' is invalid (${z.prettifyError(parsed.error)})`,

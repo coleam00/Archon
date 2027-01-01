@@ -179,7 +179,7 @@ export const workflowInputSpecSchema = z.object(
      */
     reset_on: z.string().min(1).optional(),
   },
-  "must be a mapping; write '{}' for an input without keys"
+  "must be a mapping of keys, such as '{ required: true }', or nothing"
 );
 
 export type WorkflowInputSpec = z.infer<typeof workflowInputSpecSchema>;

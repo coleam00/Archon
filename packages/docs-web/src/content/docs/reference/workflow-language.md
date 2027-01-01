@@ -209,7 +209,7 @@ An input takes these keys:
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
-An input Archon cannot honour fails the load: an invalid name, a key with a value that does not fit, or `required: true` with a `default`. So does an `inputs:` that is not a mapping. Write an input without keys as `name: {}`.
+An input Archon cannot honour fails the load: an invalid name, a key with a value that does not fit, or `required: true` with a `default`. So does an `inputs:` that is not a mapping. An input without keys is optional: write it as `name:` or `name: {}`.
 
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts names it does not declare. With `inputs:`, a `$INPUTS.<name>` anywhere in the workflow or its command files that is neither declared nor bound by the node's own `with:` is refused when the workflow loads. A declared input without a value fails the node that reads it. `--input`, `--input-file`, `trigger fire --inputs` and `runStart` take only a name that starts with a letter or `_` and then has letters, digits, `_` and `-`; any other name is refused before the start is recorded. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
