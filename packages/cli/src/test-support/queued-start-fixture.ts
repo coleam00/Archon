@@ -37,6 +37,7 @@ export const QUEUED_START = {
   },
   holds: [],
   runHolds: [],
+  usageLimit: null,
 } satisfies QueuedStart;
 
 /** The receipt binding that made `QUEUED_START`, once a drain sent the start back to preparation. */
@@ -89,5 +90,6 @@ export function queueStart(host: WorkflowHost, request: Partial<QueuedStart['req
   store.findStart = async () => null;
   store.listHeldStarts = async () => [];
   store.listHolds = async () => ({ holds: [], allows: [] });
+  store.listUsageLimitedStarts = async () => [];
   return { host, getWorkflowRun, getResourceStartRequest, listResourceSlots };
 }

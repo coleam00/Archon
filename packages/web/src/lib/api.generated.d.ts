@@ -20573,6 +20573,11 @@ export interface components {
                 }
               | null;
           }[];
+          usageLimit: {
+            provider: string;
+            resetAt: string;
+            runId: string;
+          } | null;
         }
       | {
           /** @enum {string} */

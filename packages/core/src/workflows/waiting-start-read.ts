@@ -17,7 +17,31 @@ import type { UnpreparedStart } from './start-state';
 
 /** The store reads that find a queued start and what it waits for. */
 export type QueuedStartRead =
-  'getResourceStartRequest' | 'listResourceSlots' | 'listHeldStarts' | 'listHolds';
+  | 'getResourceStartRequest'
+  | 'listResourceSlots'
+  | 'listHeldStarts'
+  | 'listHolds'
+  | 'listUsageLimitedStarts';
+
+const startUsageLimitSchema = z.object({
+  provider: z.string(),
+  /** When the limit resets. The first drain after that decides the start again. */
+  resetAt: z.string(),
+  /** The paused run that waits for the same limit. */
+  runId: z.string(),
+});
+export type StartUsageLimit = z.infer<typeof startUsageLimitSchema>;
+
+/** The provider's usage limit that holds a queued start in its next drain, or null. */
+export async function readStartUsageLimit(
+  store: Pick<IWorkflowStore, 'listUsageLimitedStarts'>,
+  requestId: string
+): Promise<StartUsageLimit | null> {
+  const held = (await store.listUsageLimitedStarts()).find(start => start.requestId === requestId);
+  if (held === undefined) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
+}
 
 export interface QueuedStart {
   request: ResourceStartRequestInspection;
@@ -30,9 +54,10 @@ export interface QueuedStart {
    * that run occupied, its slots and checkout, after the run ended.
    */
   runHolds: readonly Hold[];
+  usageLimit: StartUsageLimit | null;
 }
 
-/** The queued start `request` with its resource's slot and its holds, as admission sees them now. */
+/** The queued start `request` with what keeps it, as admission sees it now. */
 export async function readQueuedStart(
   store: Pick<IWorkflowStore, Exclude<QueuedStartRead, 'getResourceStartRequest'>>,
   request: ResourceStartRequestInspection
@@ -41,7 +66,8 @@ export async function readQueuedStart(
   const held = (await store.listHeldStarts()).find(
     start => start.kind === 'queued' && start.requestId === request.id
   );
-  return { request, slot, holds: held?.holds ?? [], runHolds };
+  const usageLimit = await readStartUsageLimit(store, request.id);
+  return { request, slot, holds: held?.holds ?? [], runHolds, usageLimit };
 }
 
 const startFields = {
@@ -76,6 +102,8 @@ export const waitingStartSchema = z
       holds: z.array(holdSchema),
       /** The holds on the runs it waits for: each keeps what its run occupied. */
       runHolds: z.array(holdSchema),
+      /** The provider's usage limit that holds it; null when none does. */
+      usageLimit: startUsageLimitSchema.nullable(),
     }),
     z.object({
       ...startFields,
@@ -114,7 +142,7 @@ export function waitingStartDocument(
       problem,
     };
   }
-  const { request, slot, holds, runHolds } = start;
+  const { request, slot, holds, runHolds, usageLimit } = start;
   const { blocker } = request;
   return {
     kind: 'start',
@@ -128,5 +156,6 @@ export function waitingStartDocument(
     blocker: blocker && { ...blocker, runStatus: request.blockerRunStatus },
     holds: [...holds],
     runHolds: [...runHolds],
+    usageLimit,
   };
 }

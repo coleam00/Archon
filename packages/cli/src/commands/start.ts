@@ -14,6 +14,7 @@ import {
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
 import { type NamedStart, startNamed } from '@archon/core/workflows/start-state';
+import { readStartUsageLimit } from '@archon/core/workflows/waiting-start-read';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type {
@@ -185,7 +186,8 @@ async function inspectedStart(store: Store, named: NamedStart) {
     binding: binding === undefined ? null : inspectedBinding(binding),
     request,
     requestedBy: requestingRun(receipt?.sourceActor ?? null),
-    usageLimit: start.status === 'queued' ? await heldForUsageLimit(store, start.requestId) : null,
+    usageLimit:
+      start.status === 'queued' ? await readStartUsageLimit(store, start.requestId) : null,
     run:
       runId === null
         ? null
@@ -221,17 +223,6 @@ async function inspectedStart(store: Store, named: NamedStart) {
             },
           },
   };
-}
-
-/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
-async function heldForUsageLimit(
-  store: Store,
-  requestId: string
-): Promise<{ provider: string; resetAt: string; runId: string } | null> {
-  const held = (await store.listUsageLimitedStarts()).find(start => start.requestId === requestId);
-  if (!held) return null;
-  const { provider, resumeAt, runId } = held.usageLimit;
-  return { provider, resetAt: resumeAt, runId };
 }
 
 interface StartOptions {

@@ -60,14 +60,19 @@ export const runHoldLines = (runHolds: readonly Hold[]): string[] =>
   runHolds.map(hold => holdLine('A run named above still occupies what it held, under', hold));
 
 export function queuedStartLines(queued: QueuedStart): string[] {
-  const { request, holds, runHolds } = queued;
+  const { request, holds, runHolds, usageLimit } = queued;
   return [
     `Workflow run ${namedId(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
     ...fullSlotLines(queued.slot),
     ...queuedBehindLines(queued),
     ...runHoldLines(runHolds),
     ...holds.map(hold => holdLine('Held by', hold)),
-    `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as a provider's usage limit, can keep it too.`,
+    ...(usageLimit === null
+      ? []
+      : [
+          `Held by the usage limit of ${usageLimit.provider}, which resets ${usageLimit.resetAt}. Run ${usageLimit.runId} waits for it too.`,
+        ]),
+    `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as the run limit, can keep it too.`,
     `Withdraw this start: ${withdrawCommand({ startId: request.id })}`,
   ];
 }

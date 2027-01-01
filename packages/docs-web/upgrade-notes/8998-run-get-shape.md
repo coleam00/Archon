@@ -3,7 +3,7 @@
 **What breaks.** Scripts and workflows that read `archon workflow get <run-id> --json`. It
 printed the stored row of the run. It now prints the document that the new operation `runGet`
 returns over HTTP, MCP and chat. Without `--json` the command prints what it did, with the
-same exit codes.
+same exit codes, and for a queued start also the usage limit that holds it.
 
 **A `jq` filter for an old name gives `null` and does not fail.** A node that read a result
 this way goes on with an empty one.
@@ -68,6 +68,7 @@ Each run has the fields that `workflow runs --json` gives it, under the same nam
 | Before | Now |
 |---|---|
 | A start that waits: `status` `queued` or `pending`, which a run can have too | `kind: "start"`, with the same facts in camel case and `project` in place of `codebase_id`. Still exit 0 |
+| | `usageLimit`, for a queued start: `{ provider, resetAt, runId }` of the provider's usage limit that holds it, with the paused run that waits for the same limit, or null. `archon start inspect` gives the same. Without `--json` the command names it too |
 | A start that ended without a run, or an unknown id | Still the refusal `unknown_run` with exit 2. Its `message` is worded differently |
 
 **Flags of `workflow get`**

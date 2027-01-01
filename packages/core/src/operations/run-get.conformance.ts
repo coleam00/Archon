@@ -13,6 +13,7 @@ import { serializeNodeStateRecord } from '@archon/workflows/node-record-serializ
 import type { RunDocument } from '@archon/workflows/run-document';
 import type { RunSummary } from '@archon/workflows/run-summary';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
@@ -356,11 +357,67 @@ export function runGetConformance(host: ConformanceHost): void {
         slot: { limit: 1, holders: [{ runId: holder }] },
         blocker: { kind: 'run', id: holder, runStatus: 'pending' },
         holds: [],
+        usageLimit: null,
       });
       await host.store.cancelWorkflowRun(holder);
       await host.deps.drainQueuedStarts();
       expect(await get(waiting)).toMatchObject({ kind: 'run', id: waiting, status: 'pending' });
       await host.store.cancelWorkflowRun(waiting);
+    });
+
+    test('a start a usage limit holds names the provider, the reset and the run that waits', async () => {
+      const resetAt = new Date(Date.now() + HOUR).toISOString();
+      const limited = await running();
+      await host.store.persistWorkflowEvent({
+        workflow_run_id: limited,
+        event_type: 'node_failed',
+        step_name: 'build',
+        data: { provider: 'claude' },
+      });
+      await host.store.pauseWorkflowRunForWait(
+        limited,
+        {
+          owner: 'node',
+          nodeId: 'build',
+          kind: 'quota',
+          pauseId: 'pause-1',
+          waitingSince: ago(0),
+          resumeAt: resetAt,
+        },
+        { kind: 'started', stepName: 'build' }
+      );
+      const runId = crypto.randomUUID();
+      await host.store.admitResourceStart({
+        resource: 'get-limited',
+        capacity: 1,
+        hostId: host.hostId,
+        overlap: 'queue',
+        launch: {
+          version: 2,
+          run: {
+            id: runId,
+            workflow_name: 'build',
+            codebase_id: projectId,
+            user_message: '',
+            metadata: { [START_PROVIDERS_METADATA_KEY]: ['claude'] },
+          },
+          execution: {
+            cwd: join(host.home, runId),
+            conversationId: 'conformance',
+            isolation: { kind: 'in-place' },
+          },
+        },
+      });
+      const read = await host.call('runGet', { run: runId });
+      if (!read.ok) throw new Error(read.refusal.message);
+      expect(read.result as WaitingStartDocument).toMatchObject({
+        kind: 'start',
+        id: runId,
+        status: 'queued',
+        usageLimit: { provider: 'claude', resetAt, runId: limited },
+      });
+      expect((await host.call('startWithdraw', { start: runId })).ok).toBe(true);
+      await host.store.cancelWorkflowRun(limited);
     });
 
     test('an id that names no run is refused with the read that lists them, or how its start ended', async () => {
