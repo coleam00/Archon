@@ -36,8 +36,8 @@ export function githubHostOfRemote(
   return configured && new URL(configured.webUrl).hostname === host ? host : undefined;
 }
 
-/** The wait between repeated reads; tests replace it so they do not sleep. */
-export type Sleep = (ms: number) => Promise<unknown>;
+/** The wait between repeated reads, ended by `signal`; tests replace it so they do not sleep. */
+export type Sleep = (ms: number, signal?: AbortSignal) => Promise<unknown>;
 
 export function repositoryPath(path: string): { owner: string; repo: string } | null {
   const parts = path.replace(/^\/+|\/+$/g, '').split('/');
@@ -74,14 +74,24 @@ function githubHost(host: string): GitHubHost {
   return configured.host === requested?.host ? configured : github;
 }
 
-/** The REST and GraphQL roots and encoded `owner/repo` segment for one qualified repository. */
-export function location(repo: RepoRef): { root: string; graphql: string; path: string } {
+/**
+ * The REST and GraphQL roots, encoded `owner/repo` segment and Git address of one qualified
+ * repository.
+ */
+export function location(repo: RepoRef): {
+  root: string;
+  graphql: string;
+  path: string;
+  gitUrl: string;
+} {
   const parsed = githubRepository(repo);
   const github = githubHost(repo.host);
+  const path = `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
   return {
     root: github.apiBaseUrl,
     graphql: github.graphqlUrl,
-    path: `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`,
+    path,
+    gitUrl: `${github.webUrl}/${path}.git`,
   };
 }
 

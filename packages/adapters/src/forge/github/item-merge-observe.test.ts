@@ -46,11 +46,11 @@ function github(pull: { merged: boolean }, requested: string[] = []): typeof fet
           name: 'test',
           full_name: 'archon/test',
           html_url: 'https://github.com/archon/test',
-          owner: { login: 'archon' },
+          owner: { login: 'archon', type: 'Organization' },
         },
       },
       // The base branch was deleted after the merge; the record still names it.
-      base: { ref: 'release/1', sha: 'c'.repeat(40) },
+      base: { ref: 'release/1', sha: 'c'.repeat(40), repo: { full_name: 'archon/test' } },
     });
   }) as typeof fetch;
 }
@@ -157,10 +157,10 @@ test('a pull request merged outside Archon with no recorded change is observed v
         name: 'test',
         full_name: 'archon/test',
         html_url: 'https://github.com/archon/test',
-        owner: { login: 'archon' },
+        owner: { login: 'archon', type: 'Organization' },
       },
     },
-    base: { ref: 'release/1', sha: 'c'.repeat(40) },
+    base: { ref: 'release/1', sha: 'c'.repeat(40), repo: { full_name: 'archon/test' } },
   };
   const fetchImpl = (async (input: string | URL | Request) => {
     const reqUrl = String(input);

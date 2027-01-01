@@ -26,6 +26,7 @@ import {
   sealWorkflowRunConfig,
   workflowRunConfigFromRun,
 } from '../config/run-config';
+import { StartRefusedError } from './start-refused-error';
 
 /** The item a start is on: its project and key, and the item once it has been written. */
 export interface StartItemPlace {
@@ -111,7 +112,8 @@ function namedStartConfig(
   if (configFromRun === undefined) return undefined;
   return async () => {
     const run = await store.getWorkflowRun(configFromRun.runId);
-    if (!run) throw new Error(`Run ${configFromRun.runId} is gone; its config cannot be read.`);
+    if (!run)
+      throw new StartRefusedError(`Run ${configFromRun.runId} is gone; its config cannot be read.`);
     return (
       workflowRunConfigFromRun(run) ?? {
         layer: {},
@@ -147,7 +149,7 @@ export async function startConfiguration(
   if (overrides?.restart) {
     const { runId } = overrides.restart;
     const run = await store.getWorkflowRun(runId);
-    if (!run) throw new Error(`Run ${runId} is gone; nothing to restart from.`);
+    if (!run) throw new StartRefusedError(`Run ${runId} is gone; nothing to restart from.`);
     const replay = { aiConfigurationRun: run, inheritAiConfiguration: true } as const;
     return { runConfig: workflowRunConfigFromRun(run), models: undefined, replay };
   }

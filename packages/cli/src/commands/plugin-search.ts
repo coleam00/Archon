@@ -9,21 +9,13 @@ import {
   type MarketplacePlugin,
 } from '@archon/core/plugins/catalog';
 import type { PluginEnvironment } from '@archon/core/plugins/common';
+import { oneLine } from '@archon/workflows/one-line';
 import { writeJsonLine } from '../utils/stdout';
 
 export interface SearchOptions {
   json?: boolean;
   /** Only plugins of this kind, such as `provider`. */
   kind?: string;
-}
-
-/**
- * A publisher writes the description, and names what a problem quotes, and nobody reviews it. A
- * line break in it could print what reads as another result, marked official, and an escape code
- * could rewrite the terminal, so every run of such characters becomes one space.
- */
-function oneLine(text: string): string {
-  return text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 }
 
 /** A result: what `add` would need and who vouches for it, then the description and any problem. */
@@ -35,7 +27,8 @@ function resultLines(plugin: MarketplacePlugin): string[] {
     ...(compatible ? [] : [`needs Archon ${archon}`]),
     ...(problems.length > 0 ? ["its latest release can't be installed"] : []),
   ];
-  // A problem quotes the publisher's own release and manifest.
+  // A publisher writes the description, and a problem quotes their release and manifest: nobody
+  // reviews either.
   return [
     `${id}  ${kind}  ${notes.join(', ')}`,
     ...[description, ...problems].map(text => `  ${oneLine(text)}`),

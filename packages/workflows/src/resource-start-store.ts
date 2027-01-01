@@ -8,6 +8,8 @@ import type { IStartWithdrawalStore, StartEnded } from './store/start-withdrawal
 export * from './store/start-withdrawal';
 import type { IDrainReportStore } from './store/drain-reports';
 export * from './store/drain-reports';
+import type { IStartsWithoutRunStore } from './store/starts-without-run';
+export type * from './store/starts-without-run';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -23,6 +25,7 @@ import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
 import { readStartProviders } from './schemas/prepared-launch';
 import { usageLimitHolder, type UsageLimits } from './provider-usage-limits';
+import type { PreparationRetry } from './schemas/preparation-retry';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
@@ -586,21 +589,10 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-/** A start that waits after a fault stopped its last preparation. */
-export interface StartNotPrepared {
-  startId: string | null;
-  receiptId: string;
-  bindingId: string;
-  hostId: string;
-  /** Null when the stored intent does not read. */
-  workflow: string | null;
-  reason: string;
-  receivedAt: string;
-}
-
 export interface IResourceStartStore
   extends IHandOffStore,
     IDrainReportStore,
+    IStartsWithoutRunStore,
     IHoldStore,
     IStartWithdrawalStore,
     IStartGrantStore,
@@ -696,12 +688,6 @@ export interface IResourceStartStore
     limit?: number;
     receiptIds?: readonly string[];
   }): Promise<PendingStartBindingInspection[]>;
-  /**
-   * The starts on any host that wait after a fault stopped their last preparation, oldest first,
-   * each with the reason its put-back stored (`resetStartBindingPreparation`). One a hold keeps
-   * now is left out: the hold is then why it waits.
-   */
-  listStartsNotPrepared(): Promise<StartNotPrepared[]>;
   getResourceStartRequest(id: string): Promise<ResourceStartRequestInspection | null>;
   /**
    * The start requests on item `itemId` that were refused (`skipped`), oldest first. A
@@ -742,6 +728,11 @@ export interface IResourceStartStore
   recordHostDrain(input: { hostId: string; failure: { cause: string } | null }): Promise<void>;
   /** Every host whose latest recorded drain failed, in no particular order. */
   listFailedHostDrains(): Promise<FailedHostDrain[]>;
+  /**
+   * Take a pending binding to prepare it. False when another owner has it, it no longer waits, or
+   * the time of its `retry` is still ahead. The claim keeps `retry` and `error`: an attempt in
+   * progress still says what failed before it.
+   */
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;
@@ -783,7 +774,10 @@ export interface IResourceStartStore
   /**
    * Put a binding this owner is preparing back to pending. `problem` is why, when a fault stopped
    * the try: it is stored as the binding's `error` until a later try gets past it. Without it the
-   * binding holds none. False when the owner no longer prepares it.
+   * binding holds none. `retry` is when it may be prepared again after that fault, which the claim
+   * enforces. Without it the next claim may take it at once and its attempts count from none: a
+   * put-back for a hold, for a replaced engine, for a trigger file that could not be followed or by
+   * an operator is not a failed preparation. False when the owner no longer prepares it.
    */
   resetStartBindingPreparation(input: {
     receiptId: string;
@@ -791,6 +785,7 @@ export interface IResourceStartStore
     ownerId: string;
     /** Shown to operators as it is: written through `storedProblem`. */
     problem?: string;
+    retry?: PreparationRetry;
   }): Promise<boolean>;
   /**
    * Replace the intent of a binding this owner is preparing, with the fields stored beside

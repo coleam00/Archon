@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { createEscalationStore } from '../../pause-test-utils';
 import { describe, it, expect, beforeEach, afterEach, mock, setSystemTime } from 'bun:test';
-import { mkdir } from 'fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -13,6 +13,7 @@ import {
   dagOptions,
   makeWorkflowRun,
   persistedEvents,
+  setMockArtifactHome,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { workflowWaitContextSchema, type WorkflowWaitContext } from '../../../schemas';
@@ -702,6 +703,100 @@ describe('executeDagWorkflow -- durable wait node', () => {
       }),
       { kind: 'started', stepName: 'ask' }
     );
+  });
+
+  describe('a question that names files', () => {
+    beforeEach(() => {
+      setMockArtifactHome(testDir);
+    });
+    afterEach(() => {
+      setMockArtifactHome('/nonexistent/home');
+    });
+
+    /** Run a wait that names `path`, which an earlier node gives, in a run with artifacts. */
+    const ask = async (path: string, wait?: WorkflowWaitContext) => {
+      const store = createMockStore();
+      const outputRoot = join(testDir, 'workspaces', 'proj');
+      const artifactsDir = join(outputRoot, 'artifacts', 'runs', 'files-run');
+      await mkdir(artifactsDir, { recursive: true });
+      await writeFile(join(testDir, 'secret.md'), 'secret');
+      await rm(join(artifactsDir, 'link.md'), { force: true });
+      await symlink(join(testDir, 'secret.md'), join(artifactsDir, 'link.md'));
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          artifactsDir,
+          workflow: {
+            name: 'files-test',
+            nodes: [
+              { id: 'plan', kind: 'exec', runtime: 'sh', script: `printf '%s' '${path}'` },
+              {
+                id: 'ask',
+                kind: 'wait',
+                depends_on: ['plan'],
+                wait: {
+                  attention: 'Ok?',
+                  form: 'approval',
+                  artifacts: [
+                    { type: 'archon_artifact', run_id: '$WORKFLOW_ID', path: '$plan.output' },
+                  ],
+                },
+              },
+            ],
+          },
+          ...(wait === undefined
+            ? {}
+            : { priorCompletedNodes: new Map([['unrelated', { output: 'x' }]]) }),
+          workflowRun: makeWorkflowRun('files-run', {
+            output_root: outputRoot,
+            metadata: wait === undefined ? {} : { wait },
+          }),
+        })
+      );
+      return store;
+    };
+
+    it('pauses and says a named file is missing', async () => {
+      const store = await ask('plan.md');
+      expect(store.pauseWorkflowRunForWait.mock.calls[0]?.[1]).toMatchObject({
+        artifacts: [
+          { type: 'archon_artifact', run_id: 'files-run', path: 'plan.md', unavailable: 'missing' },
+        ],
+      });
+    });
+
+    it('fails the node instead of asking when a named file leads outside', async () => {
+      const store = await ask('link.md');
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
+      const failed = persistedEvents(store).find(
+        event => event.event_type === 'node_failed' && event.step_name === 'ask'
+      );
+      expect(String(failed?.data?.error)).toContain("outside this run's artifacts directory");
+    });
+
+    it('asks again when it names another file, and keeps the answer when only its state changed', async () => {
+      const answered = (path: string): WorkflowWaitContext => ({
+        owner: 'node',
+        nodeId: 'ask',
+        kind: 'attention',
+        waitingSince: '2026-08-24T10:00:00.000Z',
+        message: 'Ok?',
+        pauseId: 'ask-1',
+        form: 'approval',
+        artifacts: [{ type: 'archon_artifact', run_id: 'files-run', path }],
+        answer: { decision: 'approve', text: '' },
+        answeredVia: 'cli',
+        answeredAt: '2026-08-24T10:05:00.000Z',
+      });
+      const renamed = await ask('plan-2.md', answered('plan.md'));
+      expect(renamed.pauseWorkflowRunForWait.mock.calls[0]?.[1]).toMatchObject({
+        reaskedFrom: 'ask-1',
+      });
+      const same = await ask('plan.md', answered('plan.md'));
+      expect(same.pauseWorkflowRunForWait).not.toHaveBeenCalled();
+      expect(same.clearWorkflowWaitContext).toHaveBeenCalled();
+    });
   });
 
   // An answer belongs to the question it answered. When a dependency re-executes on

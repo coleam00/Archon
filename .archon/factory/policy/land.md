@@ -4,19 +4,14 @@ A change that our checks approved and the host cleared lands without an ask when
 
 - **Checks.** Every project check at the head commit passed or was skipped by design, and the head is the commit our checks approved, or differs from it only by merges of `dev` that leave the change's own lines unchanged.
 - **It merges.** It merges cleanly with the branch it targets.
-- **Size and reach.** Small enough that one reader can hold the whole change, and it touches one concern. Judge it by what the change does and how many places it reaches, not by a line count. From changes that landed here:
-  - Small: one condition fixed in one Console component, with its tests (PR 6485). One more place a resolver looks, plus the docs pages that name the lookup order (PR 6531). A helper applied at eight call sites with their tests.
-  - Not small: a shim placed on the PATH of four node kinds across three providers (PR 6532, 24 files). A change to how runs are admitted, however few lines.
-- **Protected paths.** It does not change any of these. The first five are the contracts a maintainer decides on; the rest are where a wrong landing costs most.
-  - the database schema, or any stored JSON shape;
-  - a public shape of the workflow language;
-  - the HTTP API (routes or the OpenAPI schemas) or the script API (`archon:script`);
-  - a CLI `--json` output, or a CLI flag's meaning;
-  - the forge or provider contract a plugin implements;
-  - how providers authenticate, or how credentials and environment reach a run;
-  - isolation and worktree ownership, and how processes are stopped;
-  - the rules the factory works by here: its settings (`.archon/packs/`) and its policy (`.archon/factory/`). A run reads a policy file from the change it works on, so a change to one is judged by its own text;
-  - release and CI workflows.
+- **Protected paths.** It does none of these. The first is what a maintainer decides on; the rest are where a wrong landing costs most.
+  - It removes, renames or changes the meaning of something others rely on: a database column or stored JSON shape, the workflow language, the HTTP API, the script API (`archon:script`), a CLI command, flag or `--json` output, or the forge, provider or event source contract a plugin implements. Only adding a field, a column with a default or that may be empty, or a flag is not protected, when everything that worked before works the same. A new command, HTTP route, workflow-language feature, or method or required field in a contract is a new public shape, and a maintainer decides on it.
+  - It deletes user data, or widens what may be deleted.
+  - It changes how providers authenticate, how credentials and environment reach a run, isolation and worktree ownership, or how processes are stopped.
+  - It changes the rules the factory works by here: its settings (`.archon/packs/`) and its policy (`.archon/factory/`). A run reads a policy file from the change it works on, so a change to one is judged by its own text.
+  - It changes release or CI workflows.
+
+  The size of a change is no reason to ask. Say in the summary which public fields, columns or flags a landed change added, so an operator can look at them afterwards.
 - **It can be undone.** Reverting the merge puts things back.
 - **Nothing is open.** Deliver ended with no ask, no disputed finding, and nothing the checks marked as not checked that the item's acceptance depends on.
 

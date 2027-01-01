@@ -184,6 +184,7 @@ const STRING_FIELD_CLASSIFICATIONS = {
     kind: 'literal',
     reason: 'Recommendation confidence is a display enum',
   },
+  'wait.artifacts': { kind: 'template', slots: ['wait.artifacts', 'wait.artifacts.*'] },
   'wait.labels.*': { kind: 'template', slots: ['wait.labels.*'] },
   cancel: { kind: 'template', slots: ['cancel.reason'] },
   include: { kind: 'literal', reason: 'Include target is a workflow resource identifier' },

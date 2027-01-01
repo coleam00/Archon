@@ -33,6 +33,7 @@ function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bin
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
+    retry: binding.retry,
     retryable: refusedBindingRetryable(binding),
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
@@ -58,8 +59,8 @@ function stoppedPreparation(inspected: StartReceiptInspection): UnpreparedStart 
   for (const { bindingId, hostId } of inspected.bindings) {
     const state = startStateOf(inspected, bindingId);
     if (state.status !== 'pending' || state.preparing || hostId === null) continue;
-    if (state.problem !== null)
-      return { receiptId: inspected.id, bindingId, hostId, error: state.problem };
+    const { problem: error, retry } = state;
+    if (error !== null) return { receiptId: inspected.id, bindingId, hostId, error, retry };
   }
   return undefined;
 }
@@ -147,7 +148,7 @@ export const notBegunRefusals = {
   start_not_prepared: {
     kind: 'conflict',
     meaning:
-      'The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.',
+      'The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.',
   },
 } as const satisfies Record<NotBegunRefusal['code'], DeclaredRefusal>;
 

@@ -727,6 +727,7 @@ describe('installCredentialHelper', () => {
             metadata: { git_credential_sha256: hashGitCredentialSecret(run.secret) },
             project: { kind: 'folder', slug: 'services' },
           }),
+          readTurn: async () => null,
           engineCredentialHash: hashGitCredentialSecret('a'.repeat(64)),
         }),
       });

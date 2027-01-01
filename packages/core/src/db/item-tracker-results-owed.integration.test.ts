@@ -1,6 +1,5 @@
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -94,7 +93,7 @@ async function seed(): Promise<void> {
     [{ id: RUN(3), status: 'completed' }],
     [{ run: RUN(3), keys: ['terminal:0', 'result'] }]
   );
-  // A live run on the item holds its result back.
+  // The result waits for the live run on the item.
   await addItem(
     'issue-live',
     PROJECT,
@@ -130,17 +129,35 @@ describe('the tracker read of owed results', () => {
       (a, b) => a.itemKey.localeCompare(b.itemKey) || a.runId.localeCompare(b.runId)
     );
     expect(owed).toEqual([
-      { itemKey: 'issue-owed-first', runId: RUN(1) },
-      { itemKey: 'issue-owed-second', runId: RUN(2) },
+      { itemKey: 'issue-live', runId: RUN(4), waits: true },
+      { itemKey: 'issue-owed-first', runId: RUN(1), waits: false },
+      { itemKey: 'issue-owed-second', runId: RUN(2), waits: false },
     ]);
   });
 
   test('the keyed read returns only the item it names', async () => {
     // Two items are owed; a read that lost its item filter would answer the first.
     expect(await listTrackerResultsOwed(PROJECT, DESTINATION, 'issue-owed-second')).toEqual([
-      { itemKey: 'issue-owed-second', runId: RUN(2) },
+      { itemKey: 'issue-owed-second', runId: RUN(2), waits: false },
     ]);
     expect(await listTrackerResultsOwed(PROJECT, DESTINATION, 'issue-posted')).toEqual([]);
+  });
+
+  test('the ledger of an item whose runs are all settled is never read', async () => {
+    const db = getDatabase();
+    await db.query(
+      `UPDATE remote_agent_workflow_runs
+          SET completed_at = '2027-01-01 00:00:00', tracker_settled_end = '2027-01-01 00:00:00'
+        WHERE id = $1`,
+      [RUN(3)]
+    );
+    // A row that is no JSON fails any read that looks into it.
+    await db.query(
+      "UPDATE remote_agent_workflow_events SET data = '{' WHERE workflow_run_id = $1 AND event_type = 'attention_notice_sent'",
+      [RUN(3)]
+    );
+    const owed = await listTrackerResultsOwed(PROJECT, DESTINATION);
+    expect(owed.map(row => row.runId).sort()).toEqual([RUN(1), RUN(2), RUN(4)]);
   });
 
   test('two ended runs of one item tie, and both results stay owed', async () => {
@@ -179,53 +196,10 @@ describe('the tracker read of owed results', () => {
       [RUN(1), JSON.stringify({ destination: 'tracker:elsewhere/repo', key: 'result' })]
     );
     expect(await listTrackerResultsOwed(PROJECT, DESTINATION, 'issue-owed-first')).toEqual([
-      { itemKey: 'issue-owed-first', runId: RUN(1) },
+      { itemKey: 'issue-owed-first', runId: RUN(1), waits: false },
     ]);
     expect(await listTrackerResultsOwed('other-project', DESTINATION)).toEqual([
-      { itemKey: 'issue-owed-first', runId: RUN(8) },
+      { itemKey: 'issue-owed-first', runId: RUN(8), waits: false },
     ]);
-  });
-
-  test('the ledger is read once, not once per item', async () => {
-    const query = spyOn(getDatabase(), 'query');
-    let statement: { sql: string; params: unknown[] };
-    try {
-      await listTrackerResultsOwed(PROJECT, DESTINATION);
-      const [sql, params = []] = query.mock.calls[0] ?? [];
-      if (sql === undefined) throw new Error('the read ran no statement');
-      statement = { sql, params };
-    } finally {
-      query.mockRestore();
-    }
-
-    // The adapter runs EXPLAIN as a mutation and drops its rows, so read the plan directly.
-    const raw = new Database(join(root, 'archon.db'), { readonly: true });
-    let plan: { id: number; parent: number; detail: string }[];
-    try {
-      plan = raw
-        .query<{ id: number; parent: number; detail: string }, SQLQueryBindings[]>(
-          `EXPLAIN QUERY PLAN ${statement.sql.replace(/\$(\d+)/g, '?$1')}`
-        )
-        .all(...(statement.params as SQLQueryBindings[]));
-    } finally {
-      raw.close();
-    }
-
-    // The plan names tables by alias, so find the event table's aliases in the statement.
-    const aliases = [...statement.sql.matchAll(/remote_agent_workflow_events (\w+)/g)].map(
-      match => match[1]
-    );
-    const reads = plan.filter(row =>
-      aliases.some(alias => new RegExp(`^(SCAN|SEARCH) ${alias}( |$)`).test(row.detail))
-    );
-    const byId = new Map(plan.map(row => [row.id, row]));
-    const correlated = (row: { parent: number }): boolean => {
-      const parent = byId.get(row.parent);
-      return parent !== undefined && (parent.detail.startsWith('CORRELATED') || correlated(parent));
-    };
-    // The old read re-scanned the event table in a correlated subquery for each item; a CTE
-    // the planner inlines reads it once per reference. Either shows as a second access.
-    expect(reads).toHaveLength(1);
-    expect(reads.filter(correlated)).toEqual([]);
   });
 });

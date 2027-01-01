@@ -3,7 +3,17 @@ import { isAbsolute, join } from 'node:path';
 import { getArchonHome } from '@archon/paths/archon-paths';
 import { DETACHED_RUN_OWNER_ENV, detachedChildEnv } from './detached-run-control';
 
+const GITHUB_ENV = {
+  GH_TOKEN: 'handed-on-token',
+  GIT_CONFIG_PARAMETERS: "'credential.helper='",
+  ARCHON_GIT_CREDENTIAL: 'turn-1.secret',
+  GIT_AUTHOR_NAME: 'Chatting Member',
+};
+
 const saved = {
+  ...Object.fromEntries(
+    [...Object.keys(GITHUB_ENV), 'ARCHON_RUN_GITHUB_IDENTITY'].map(key => [key, process.env[key]])
+  ),
   ARCHON_HOME: process.env.ARCHON_HOME,
   ARCHON_INSTALL_HOME: process.env.ARCHON_INSTALL_HOME,
 };
@@ -28,6 +38,16 @@ describe('detachedChildEnv', () => {
     process.env.ARCHON_HOME = '';
     process.env.ARCHON_INSTALL_HOME = join(process.cwd(), 'install-home');
     expect(detachedChildEnv(false).ARCHON_HOME).toBe(join(process.cwd(), 'install-home'));
+  });
+
+  test('drops a GitHub identity handed on with the marker, and keeps the keys without it', () => {
+    Object.assign(process.env, GITHUB_ENV, { ARCHON_RUN_GITHUB_IDENTITY: '1' });
+    const env = detachedChildEnv(true);
+    for (const key of [...Object.keys(GITHUB_ENV), 'ARCHON_RUN_GITHUB_IDENTITY'])
+      expect(key in env, key).toBe(false);
+
+    delete process.env.ARCHON_RUN_GITHUB_IDENTITY;
+    expect(detachedChildEnv(true).GH_TOKEN).toBe('handed-on-token');
   });
 
   test('marks a run owner, and blanks the marker for a child that owns no run', () => {

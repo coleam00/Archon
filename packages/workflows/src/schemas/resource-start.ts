@@ -23,6 +23,7 @@ import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
+import { preparationRetrySchema } from './preparation-retry';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
@@ -517,6 +518,8 @@ export const startBindingInspectionSchema = z.object({
   status: startBindingPreparationStatusSchema,
   ownerId: z.string().nullable(),
   error: z.string().nullable(),
+  /** Set while the start waits for, or is in, another preparation after one that failed (`error`). */
+  retry: preparationRetrySchema.nullable().default(null),
   forgeRefusal: forgeRefusalSchema.nullable().default(null),
   intent: resourceStartBindingIntentSchema.nullable(),
 });
@@ -531,6 +534,11 @@ const sourceReceiptAcceptanceBaseSchema = z
      * engine while resolving its wake.
      */
     route: sourceRefusalRouteSchema.optional(),
+    /**
+     * The id a start and its run get, by binding id, given by a caller that must know it before
+     * the start is recorded. A binding without one gets a new id (`newStartIds`).
+     */
+    startIds: z.record(z.string(), z.uuid()).optional(),
     evaluatedBindings: z
       .array(
         z

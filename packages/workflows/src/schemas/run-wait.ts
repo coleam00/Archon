@@ -16,6 +16,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
+import { questionArtifactSchema } from './artifact-pointer';
 import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
@@ -86,7 +87,7 @@ export const declaredAnswererNameSchema = z
 
 const declaredAnswererFields = {
   declared: declaredAnswererNameSchema.describe(
-    "The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
+    "The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
   ),
 };
 const userAnswererFields = {
@@ -126,7 +127,7 @@ export const storedAttentionAnswererSchema = z.union([
 export const attentionAnswererProofSchema = z
   .enum(['token', 'declared'])
   .describe(
-    "`token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
+    "`token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
   );
 export type AttentionAnswererProof = z.infer<typeof attentionAnswererProofSchema>;
 
@@ -156,7 +157,8 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `artifacts` are the files
+ * it names, as the pause found them. `deadlineAt` is when a
  * question with a deadline expires. It is a key of its own because a binary from before it
  * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
@@ -169,6 +171,7 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  artifacts: z.array(questionArtifactSchema).optional(),
   deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),

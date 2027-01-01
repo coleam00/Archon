@@ -11,8 +11,8 @@
  *   but starts no load (an on-demand listing). A key loads through the loader
  *   of an enabled subscriber still present; one that leaves takes its loader
  *   with it, so a passive reader never keeps a departed loader alive.
- * - `patch` and `set` are for the SSE dispatcher and skill-layer optimistic
- *   updates only.
+ * - `patch` and `set` are for the SSE dispatcher, skill-layer optimistic
+ *   updates and a server reply no read returns again (`lib/answered-runs.ts`).
  * - `reload(key, loader)` is one load through another loader, for a read the
  *   key's own loader cannot ask for (a refresh past a server cache).
  * - After the last unsubscribe, `cache`/`errors` are deliberately retained so

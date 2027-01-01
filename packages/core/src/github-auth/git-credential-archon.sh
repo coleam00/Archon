@@ -20,7 +20,7 @@
 # itself. Sends ARCHON_GIT_CREDENTIAL, which the source checks before it answers (see
 # run-git-credential-binding.ts). On any failure (malformed request, refused host,
 # source unreachable, empty response) the script exits 0 with a one-line stderr
-# diagnostic; a repository outside the run's token reach gets the remedy instead.
+# diagnostic; a repository outside the project's token reach gets the remedy instead.
 # Registered by the chain the engine writes for App-mode git, it is called with
 # `--stop-on-failure` before git's action and then also prints `quit=1`, so git stops there
 # instead of asking a later helper, an askpass program or the terminal, any of which would
@@ -90,12 +90,12 @@ if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
 fi
 url="http://127.0.0.1:$port/git-credential"
 
-# The caller's credential: a run's, or the server's own. Archon answers no other process,
+# The caller's credential: a run's, a chat turn's, or the server's own. Archon answers no other process,
 # so a shell in a managed clone falls through to the next helper.
 credential="${ARCHON_GIT_CREDENTIAL:-}"
 case "$credential" in
   '')
-    fail "no Archon git credential; Archon answers only its runs and its own git"
+    fail "no Archon git credential; Archon answers only its runs, its chat turns and its own git"
     ;;
   *[!a-zA-Z0-9.-]*)
     fail "malformed Archon git credential"
@@ -115,7 +115,7 @@ if [ "$curl_status" -ne 0 ]; then
   fail "curl to $url failed (exit $curl_status)"
 fi
 
-# The one refusal with a remedy: the repository is outside the run's project's token reach.
+# The one refusal with a remedy: the repository is outside the project's token reach.
 # The source names the project's tokenRepositories key; only key characters pass through.
 case "$resp" in
   *'"refused":"outside_reach"'*)

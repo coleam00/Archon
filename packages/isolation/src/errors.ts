@@ -5,6 +5,7 @@ import {
   type GitFailureKind,
   type RemovalWork,
 } from '@archon/git';
+import type { BaseBranchSource } from './providers/worktree/create';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -64,6 +65,7 @@ export type IsolationFailureKind =
   | 'no_space'
   | 'configured_branch_missing'
   | 'no_local_base'
+  | 'remote_ambiguous'
   | 'submodule_failed'
   | 'branch_checked_out'
   | 'branch_exists'
@@ -86,6 +88,22 @@ export class IsolationFailure extends Error {
   }
 }
 
+/**
+ * The configured base does not exist in a repository with no remote. `fact` is the message
+ * without the fix, and `source` the setting that named the base, for a caller that words the
+ * fix itself.
+ */
+export class MissingLocalBaseError extends IsolationFailure {
+  constructor(
+    readonly fact: string,
+    readonly source: BaseBranchSource,
+    fix: string
+  ) {
+    super('configured_branch_missing', `${fact}. ${fix}`);
+    this.name = 'MissingLocalBaseError';
+  }
+}
+
 const FAILURE_MESSAGES = {
   permission_denied:
     '**Error:** Permission denied while creating workspace. Check file system permissions.',
@@ -94,6 +112,7 @@ const FAILURE_MESSAGES = {
   not_repository: '**Error:** Target path is not a valid git repository.',
   configured_branch_missing: undefined,
   no_local_base: undefined,
+  remote_ambiguous: undefined,
   default_branch_missing:
     '**Error:** No base branch could be detected. Set `worktree.baseBranch` in ' +
     '`.archon/config.yaml` or update the registered codebase default branch.',

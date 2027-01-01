@@ -52,6 +52,7 @@ import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { projectFlag } from './schemas/registered-project';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
+import { questionArtifactLines } from './pause-answer';
 import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
 import { refusedMessagesLines, refusedMessagesText } from './refused-messages-text';
@@ -118,8 +119,8 @@ function offerLines(ask: Ask): string[] {
 
 /**
  * An item no run holds, such as an ask a completed run left: answered by its ref. Its
- * question and context are printed whole in every form: no other command reads an ask a
- * finished run left, so a cut here would be an answer given without knowing what was cut.
+ * question and context are printed whole in every form: a cut here would be an answer given
+ * without knowing what was cut.
  */
 function refItemLines(item: Ask): string[] {
   const lines = [item.message.trim()];
@@ -138,8 +139,7 @@ function refItemLines(item: Ask): string[] {
         : `no recommendation: ${oneLine(item.noRecommendation)}`
     );
   lines.push(...offerLines(item));
-  for (const artifact of item.artifacts ?? [])
-    lines.push(`artifact: ${artifact.path} (run ${artifact.run_id})`);
+  lines.push(...questionArtifactLines(item.artifacts ?? []));
   if (item.recommendation !== undefined)
     lines.push(
       `accept the recommendation: ${command(`answer --ref ${item.ref} --recommended [--text <why>]`)}`
@@ -152,10 +152,18 @@ function refItemLines(item: Ask): string[] {
   return lines;
 }
 
-/** What an overdue wait says: what the item waits for, since when, and how it closes. */
+/** Why a wait cannot end at the moment, on one line; none for a wait with no reason. */
+export function cannotEndLines(wait: { event: string; cannotEndReason?: string }): string[] {
+  return wait.cannotEndReason === undefined
+    ? []
+    : [`'${wait.event}' cannot end at the moment: ${oneLine(wait.cannotEndReason)}`];
+}
+
+/** What an overdue wait says: what it is for, since when, why it cannot end, and how it closes. */
 function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wait' }>): string[] {
   return [
     `waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}`,
+    ...item.waits.flatMap(cannotEndLines),
     `left by run ${item.waitingIn.runId} (${item.waitingIn.workflow}), which completed; nothing is held while it waits`,
     `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`withdraw --ref ${item.ref}`)}`,
   ];

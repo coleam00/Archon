@@ -9,7 +9,7 @@ import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { restartFromSchema } from './schemas/restart-from';
 import { startIdSchema } from './schemas/start-id';
-import { artifactPointerSchema } from './schemas/artifact-pointer';
+import { questionArtifactSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
 import {
   attentionFormSchema,
@@ -128,8 +128,8 @@ const askItemSchema = z
     deadline: z.string().datetime().optional(),
     /** An ask's context: what is at stake and why it came up. */
     context: z.string().optional(),
-    /** Artifacts an ask points its answerer to. */
-    artifacts: z.array(artifactPointerSchema).optional(),
+    /** The files the question names for its answerer to read. */
+    artifacts: z.array(questionArtifactSchema).optional(),
     /** Set on an ask a completed run left: the run, which no longer holds anything. */
     askedIn: z.object({ runId: z.string(), workflow: z.string() }).optional(),
     /** Set while an operator holds the item; it lapses at `leaseEnds` with nothing acting. */
@@ -300,7 +300,16 @@ const overdueWaitItemSchema = z
     /** The completed run that left the waits, which holds nothing while the item waits. */
     waitingIn: z.object({ runId: z.string(), workflow: z.string() }),
     /** What the item waits for: any one of them meets the set. */
-    waits: z.array(z.object({ event: z.string(), about: itemWaitAboutSchema })).min(1),
+    waits: z
+      .array(
+        z.object({
+          event: z.string(),
+          about: itemWaitAboutSchema,
+          /** Why this wait cannot end at the moment; absent when no source reported a reason. */
+          cannotEndReason: z.string().optional(),
+        })
+      )
+      .min(1),
     /** The earliest deadline of the set, which has passed. `pausedAt` is when it opened. */
     deadline: z.string().datetime(),
   })

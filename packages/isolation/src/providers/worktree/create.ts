@@ -28,7 +28,11 @@ import type { BranchName, RepoPath } from '@archon/git';
 import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { settingsBase, validateWorktreeConfig, type SettingsBase } from '../../worktree-config';
-import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
+import {
+  IsolationFailure,
+  MissingLocalBaseError,
+  MissingProjectDirectoryError,
+} from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';
 import { assertLinkFilesSupported, linkWorktreeFiles } from '../../worktree-link';
 import type {
@@ -38,11 +42,9 @@ import type {
   WorktreeCreationEnvironment,
   WorktreeSetupExecutor,
 } from '../../types';
-import { isPRIsolationRequest } from '../../types';
 import { findExisting } from './adopt';
 import {
   createFromExistingBranch,
-  createFromPR,
   createNewBranch,
   fetchPrHead,
   generateBranchName,
@@ -51,15 +53,9 @@ import {
 import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import { copyWarning, linkWarning, localWorkWarnings } from './setup-warnings';
-import {
-  CREATION_MARKER,
-  getForkReviewBranch,
-  getLog,
-  pathExists,
-  setupLockReasonFor,
-} from './shared';
+import { CREATION_MARKER, getLog, pathExists, setupLockReasonFor } from './shared';
 
-type BranchCheckout = { kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>;
+type BranchCheckout = Awaited<ReturnType<typeof createNewBranch>>;
 
 type WorktreeCreationResult =
   | {
@@ -120,15 +116,11 @@ export async function createWorktreeEnvironment(
     return creation.environment;
   }
 
-  const checkedOutBranch =
-    isPRIsolationRequest(request) && request.isForkPR
-      ? getForkReviewBranch(request.identifier)
-      : branchName;
   return {
     id: worktreePath,
     provider: 'worktree',
     workingPath: worktreePath,
-    branchName: checkedOutBranch,
+    branchName,
     status: 'active',
     createdAt: new Date(),
     metadata: {
@@ -219,7 +211,7 @@ async function createWorktree(
   // and still holds. Without both, a half-set-up worktree survives with no
   // isolation-environment row tracking it, and the next run on the same branch
   // adopts it as ready (#3448).
-  const existingBranch = request.workflowType === 'task' && request.taskBranch?.kind === 'existing';
+  const existingBranch = request.taskBranch?.kind === 'existing';
   const warnings = await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
     const setupWarnings = await finishWorktreeSetup(
       request,
@@ -268,7 +260,7 @@ async function checkOutBranch(
   setupLockReason: string
 ): Promise<BranchCheckout> {
   const repoPath = request.canonicalRepoPath;
-  if (request.workflowType === 'task' && request.taskBranch?.kind === 'existing') {
+  if (request.taskBranch?.kind === 'existing') {
     // Adoption continues the local branch exactly as the prior run left it.
     // Do not fetch, sync, reset, or create a child branch here.
     await createFromExistingBranch(
@@ -277,39 +269,25 @@ async function checkOutBranch(
       request.taskBranch.branch,
       setupLockReason
     );
-    return { kind: 'checked_out', branchCreated: false };
+    return { branchCreated: false };
   }
 
   const remote = await checkWorktreeStart(repoPath, worktreeConfig, request);
   const preferredBaseBranch = preferredBase(request, worktreeConfig);
 
-  if (isPRIsolationRequest(request)) {
-    if (remote.kind === 'none') {
-      throw new Error(
-        `Cannot check out PR #${request.identifier}: ${repoPath} has no git remote to fetch it from.`
-      );
-    }
-    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request);
-    // For PRs: fetch and checkout the PR branch (actual or synthetic)
-    const pr = await createFromPR(request, worktreePath, setupLockReason, remote.name);
-    return { kind: 'checked_out', branchCreated: pr.branchCreated };
-  }
-
   // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
   // a remote, `checkWorktreeStart` has already refused a head that is not here.
-  const prHead = request.workflowType === 'task' ? request.prHead : undefined;
+  const { prHead, startCommit } = request;
   if (prHead && remote.kind === 'remote')
     await fetchPrHead(repoPath, remote.name, prHead, request.remoteEnv);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
-  const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const baseBranch = startCommit
     ? await ensureStartCommit(repoPath, startCommit, remote, request, preferredBaseBranch?.source)
     : remote.kind === 'remote'
       ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request)
       : remote.baseBranch;
-  // For issues, tasks, threads: create new branch
   const created = await createNewBranch(
     request,
     repoPath,
@@ -329,7 +307,7 @@ async function checkOutBranch(
       })
     );
   }
-  return { kind: 'checked_out', ...created };
+  return created;
 }
 
 /** A task that continues an existing branch adopts the checkout it just materialized. */
@@ -344,7 +322,6 @@ function adoptedExistingBranch(
       worktreePath,
       branchName,
       codebaseId: request.codebaseId,
-      workflowType: request.workflowType,
       identifier: request.identifier,
     },
     'worktree_adopted'
@@ -494,7 +471,7 @@ export function baseBranchFix(
 ): string {
   switch (source) {
     case 'start':
-      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch).";
+      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch). A trigger file names it in binding.launch.isolation.baseOverride.";
     case 'worktree_config':
       return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
     case 'project':
@@ -550,7 +527,8 @@ async function resolveRemote(
 
   const choice = await chooseRemote(repoPath);
   if (choice.kind === 'ambiguous') {
-    throw new Error(
+    throw new IsolationFailure(
+      'remote_ambiguous',
       `Cannot determine git remote for ${repoPath}: no 'origin' remote found and ` +
         `multiple remotes exist (${choice.remotes.join(', ')}). ` +
         'Set worktree.remote in .archon/config.yaml to specify which remote to use.'
@@ -572,9 +550,10 @@ async function resolveRemote(
 async function resolveLocalBase(repoPath: RepoPath, preferred?: PreferredBase): Promise<string> {
   if (preferred) {
     if (!(await commitOf(repoPath, `refs/heads/${preferred.branch}`))) {
-      throw new IsolationFailure(
-        'configured_branch_missing',
-        `Base branch '${preferred.branch}' does not exist in ${repoPath}, which has no git remote. ${baseBranchFix(preferred.source)}`
+      throw new MissingLocalBaseError(
+        `Base branch '${preferred.branch}' does not exist in ${repoPath}, which has no git remote`,
+        preferred.source,
+        baseBranchFix(preferred.source)
       );
     }
     return preferred.branch;
