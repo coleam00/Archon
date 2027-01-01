@@ -58,9 +58,10 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
  * - `queued`: a start is admitted or waits for admission and has not begun.
- * When attention lists no stop for the item:
+ * When attention lists no stop for the item, or nothing but refused starts (`refused_start`), which
+ * are missing steps and do not make a finished item stopped:
  * - `done`: its change merged, or it has parts and every one of them is done.
- * - `resting`, when it has parts: its work goes on in them, the stop list does not list a
+ * - `resting`, when it has parts and no refused start: its work goes on in them, the stop list does not list a
  *   quiet stop on it (`goesOnElsewhere`), and an end its outcome recorded does not finish them.
  * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
  *   outcome its workflow declares finishes the item (`returns.ends`).
@@ -75,8 +76,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`, when an item it depends on is not done: it waits for that item.
  * - `stopped`: the queue holds any other stop for it: a run completed and the engine recorded
  *   the stop, the asks or waits its last step left all closed and nothing followed, or its
- *   last step was cancelled while it was live; or a start no run caused was refused on it and
- *   nothing started since (`refused_start`); or a condition on it waits for good unless someone acts
+ *   last step was cancelled while it was live; or a start was refused on it and still stands
+ *   (`refused_start`); or a condition on it waits for good unless someone acts
  *   (`unmet_hold`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
  *   completed with no stop recorded and left no ask or wait (a run from before stops were
@@ -167,7 +168,9 @@ export function itemStanding(facts: {
     // A queued start of a workflow that observes the item moves it nowhere, as its run would not.
     if (status('pending') || facts.queued.some(startMovesItem) || facts.held.length > 0)
       return 'queued';
-    const finished = stops.length === 0 ? finishedState(facts) : undefined;
+    const finished = stops.every(stop => stop.kind === 'refused_start')
+      ? finishedState(facts, stops.length > 0)
+      : undefined;
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
@@ -279,10 +282,12 @@ function saysOfItem(question: StandingQuestion): SaysOfItem {
 /**
  * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item
  * stands that nothing runs, waits or queues on and for which attention lists no stop, in
- * `itemStandingSchema`'s order; else undefined.
+ * `itemStandingSchema`'s order; else undefined. With `missesStep`, a start refused on it still
+ * stands, so an item whose parts are open does not rest.
  */
 function finishedState(
-  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>
+  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>,
+  missesStep: boolean
 ): 'done' | 'resting' | undefined {
   const { parts } = facts;
   // An item with no parts is not done by them: `every` holds on an empty list.
@@ -290,7 +295,7 @@ function finishedState(
   if (facts.merged || partsDone) return 'done';
   // Its work goes on in its parts. The stop list has already hidden a quiet stop on an item
   // with parts (`goesOnElsewhere`), so with none listed nothing waits on a decision here.
-  if (parts.length > 0) return 'resting';
+  if (parts.length > 0) return missesStep ? undefined : 'resting';
   if (facts.ended === 'outcome') return 'done';
   if (facts.ended === 'operator') return 'resting';
   return undefined;

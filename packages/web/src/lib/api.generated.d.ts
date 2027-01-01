@@ -3476,7 +3476,7 @@ export interface paths {
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the start startId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
-         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stands on its item can be, once. Nothing was written; the message says why.
          */
         409: {
           headers: {
@@ -3530,7 +3530,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that is not the newest thing on a quiet item, which leaves attention */
     post: {
       parameters: {
         query?: never;
@@ -3586,7 +3586,7 @@ export interface paths {
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
-         *     - `stops_item`: The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `stops_item`: The start was refused and is the newest thing on its item, with no later step and nothing open there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          */
@@ -14077,7 +14077,7 @@ export interface components {
       restartOf?: string;
       timer?: boolean;
       standsAlone?: boolean;
-      laterRun?: string;
+      withdrawable?: boolean;
       retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
@@ -14142,7 +14142,7 @@ export interface components {
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run of its workflow on the item closes it, unless an event made it (`standsAlone`), and so does the next start of its rule on the item when a run or a timer (`timer`) made it; other work on the item does not. An end of the item that an operator recorded after it hides it until work opens the item. `startWithdraw` closes it when it is `withdrawable`. `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /** @enum {string} */
       kind: 'refused_start';
@@ -16380,7 +16380,7 @@ export interface components {
           start: string;
           /** @description The refused binding; needed only when start is a receipt that refused several */
           binding?: string;
-          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
+          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stands on its item, once per refusal */
           grant?: boolean;
         }
       | {
@@ -23548,7 +23548,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -24799,7 +24799,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -25307,7 +25307,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -25724,7 +25724,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];

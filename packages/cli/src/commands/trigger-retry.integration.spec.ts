@@ -344,8 +344,8 @@ describe('a linked start refused for a missing link, retried once the link exist
     const limitAgain = receipts(fixture).find(row => row.retries_receipt_id === atLimit?.id);
     expect(limitAgain?.refusal).toContain('start_limit');
 
-    // A later run on the item replaces the refused start, so it is not retried any more.
-    const later = await fixture.run('pinned', '--item', 'order-1');
+    // A later run of its workflow on the item replaces the refused start, so it is not retried.
+    const later = await fixture.run('land', '--item', 'order-1');
     expect(later.exitCode, later.stderr).toBe(0);
     await fixture.settle();
     const afterLater = await retry(fixture, limitAgain?.id ?? '');
@@ -355,7 +355,7 @@ describe('a linked start refused for a missing link, retried once the link exist
     const lands = fixture.rows<{ status: string }>(
       `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`
     );
-    expect(lands).toEqual([{ status: 'completed' }]);
+    expect(lands).toEqual([{ status: 'completed' }, { status: 'completed' }]);
   });
 });
 

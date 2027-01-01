@@ -546,16 +546,16 @@ export function runRestartConformance(host: ConformanceHost): void {
       // restart's cause names no binding: it has none.
       expect(first.message.endsWith(`The cause: ${first.reason}`)).toBe(true);
       expect(first.refusal?.problem).not.toContain('binding');
-      // Attention shows it on the run's own stop, and not again as a refused start.
+      // The run's own stop names it, and attention shows it there.
       expect(await refusalsOnStop(failed.runId)).toEqual([first.receiptId]);
-      expect(await refusedRestartsOf(failed.runId)).toEqual([]);
+      expect(await refusedRestartsOf(failed.runId)).toEqual([first.receiptId]);
       expect(await statusOf(failed.runId)).toBe('failed');
 
-      // Refused again: the stop names the latest refusal only, and nothing is listed beside it.
+      // Refused again: the latest refusal replaced the first one.
       const again = refusedRestart(await call('runRestart', { run: failed.runId }));
       expect(again.receiptId).not.toBe(first.receiptId);
       expect(await refusalsOnStop(failed.runId)).toEqual([again.receiptId]);
-      expect(await refusedRestartsOf(failed.runId)).toEqual([]);
+      expect(await refusedRestartsOf(failed.runId)).toEqual([again.receiptId]);
     });
 
     /** The receipts of the refused starts the stop of `runId` shows in attention. */
@@ -566,9 +566,11 @@ export function runRestartConformance(host: ConformanceHost): void {
           : (readItemStopped(run.metadata)?.refused ?? []).map(entry => entry.receiptId)
       );
 
-    /** The refused restarts of `runId` attention lists on their own. */
+    /** The receipts of the refused restarts of `runId` that still stand. */
     const refusedRestartsOf = async (runId: string) =>
-      (await host.store.listRefusedStarts()).filter(start => start.restartOf === runId);
+      (await host.store.listRefusedStarts()).flatMap(start =>
+        start.restartOf === runId ? [start.receiptId] : []
+      );
 
     test('a caller the run refuses is refused not_permitted', async () => {
       const failed = await failedRun();

@@ -227,14 +227,15 @@ describe('a start refused before launch', () => {
     const [receipt] = fixture.rows<{ start_id: string }>(
       "SELECT start_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
     );
-    // The stage's view says what it did not start; the item waits on its ask first.
+    // The stage's view says what it did not start; attention lists it beside the ask.
     expect(await cli(route.get, ['workflow', 'get', planned?.id ?? ''])).toContain(
       receipt?.start_id ?? 'a start'
     );
     const asked = await attention();
-    expect(asked.map(item => item.kind)).toEqual(['ask']);
+    expect(asked.map(item => item.kind).sort()).toEqual(['ask', 'refused_start']);
 
-    await cli(route.answer, ['workflow', 'answer', '--ref', asked[0]?.ref ?? '', '--recommended']);
+    const open = asked.find(item => item.kind === 'ask');
+    await cli(route.answer, ['workflow', 'answer', '--ref', open?.ref ?? '', '--recommended']);
     expect(await attention()).toEqual([
       expect.objectContaining({
         kind: 'stopped',

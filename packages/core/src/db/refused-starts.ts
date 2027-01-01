@@ -5,16 +5,13 @@
  * alone, except that messages one rule refused for one fault are one entry (`messageEntries`).
  *
  * A refused start later work replaced is not here: `replaced-starts.ts` owns that rule, and the
- * write that recorded the work closed the refusal. Nor is one its causing run's stop shows
- * (`stopShowsRefusal` in `item-stops.ts`). One caused by a run on another item is, naming that run
- * (`causedBy`): its item is not the one that stop is on. So is one that no stop holds or shows any
- * more, such as after a sibling start of the same end moved the item past that run, or once the run
- * was deleted.
+ * write that recorded the work closed the refusal. Whether one shows on a listed stop or as its own
+ * entry is not decided here: attention's reader holds both lists (`foldRefusedStartsOntoStops`).
  *
- * Whether a refused start still stops its item is decided in one place, `refusalStanding`: the
- * write that records a refusal copies the runs on its item (`recordRefusalFacts`), and the
- * refusal stops the item until work it did not see starts there (`laterWorkOn`), or, when an event
- * made the start, until it is retried or withdrawn.
+ * Whether a refused start still stands on its item is decided in one place, `refusalStanding`: the
+ * write that records a refusal copies the runs on its item and the ends it saw
+ * (`recordRefusalFacts`), and the refusal stands, whatever else goes on there, until it is retried,
+ * withdrawn or replaced, or an operator ends the item after it.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -27,7 +24,9 @@ import {
   withoutSourceText,
 } from '@archon/workflows/schemas/binding-refusal';
 import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
-import type { OpenRefusalStanding, RefusalStanding } from '@archon/workflows/schemas/start-grant';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
+import type { RefusalStanding } from '@archon/workflows/schemas/start-grant';
+import type { ItemEnd } from '@archon/workflows/schemas/item-end';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import {
   OPERATOR_START_SOURCE_ACTOR,
@@ -36,23 +35,26 @@ import {
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
+import { standingStep } from './item-failures';
 import { readItemLinks } from './item-links';
 import { copySeenRunsSql, runTree } from './item-runs-seen';
 import { isMessageKept, keptMessageReceipts } from './kept-messages';
-import { liveStepOn, queuedItemStarts, storedStartCause } from './item-step';
-import { causingRunOf, stopShowsRefusal } from './item-stops';
+import { liveStepOn, queuedItemStarts, stepRun, storedStartCause } from './item-step';
+import { causingRunOf } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import {
+  answeredBy,
+  byOlderRule,
   closeRefusalsReplacedByStart,
   hiddenByOlderRule,
   laterStartOf,
-  laterWorkOn,
   OPEN_REFUSAL,
   REFUSAL_COLUMNS,
   REFUSAL_SELECT,
   type RefusedStartRow,
   standsAlone,
+  steppedSince,
   storedRefusal,
 } from './replaced-starts';
 import { startBindingsFrom } from './start-bindings-sql';
@@ -131,11 +133,32 @@ export async function listStoredRefusedStarts(itemKey?: string): Promise<StoredR
     if ((await laterStartOf(query, row)) !== null || (await hiddenByOlderRule(query, row)))
       continue;
     const read = await storedRefusedStart(query, row);
-    if (read === null || (await stopShowsRefusal(query, read.start, read.causing))) continue;
+    if (read === null || (await hidWithMergedStop(query, row, read.causing))) continue;
     const messages = entries.get(row);
     starts.push(messages === undefined ? read.start : messagesStart(read.start, messages));
   }
   return starts;
+}
+
+/**
+ * Whether the older rule hid refused start `row` (`byOlderRule`) with the stop that records it: its
+ * item stands at the run that caused it, or that run failed, and the item's merge hides that stop.
+ * Only the listing asks, so an update does not list years of old ones; nothing stores it.
+ */
+async function hidWithMergedStop(
+  query: TransactionQuery,
+  row: RefusedStartRow,
+  causing: { runId: string; itemKey: string | null } | undefined
+): Promise<boolean> {
+  if (!byOlderRule(row) || causing === undefined || causing.itemKey !== row.item_key) return false;
+  const { rows } = await query(
+    `SELECT 1 FROM remote_agent_workflow_runs r
+       JOIN remote_agent_item_merges m ON m.item_id = r.item_id
+      WHERE r.id = $1 AND ${stepRun('r')}
+        AND (r.status = 'failed' OR ${standingStep('r.item_id')} = CAST(r.id AS TEXT))`,
+    [causing.runId]
+  );
+  return rows.length > 0;
 }
 
 /**
@@ -340,13 +363,14 @@ async function storedRefusedStart(
 }
 
 /**
- * Record, in the transaction that writes the refusal of binding `bindingId` on receipt
- * `receiptId`, the runs on the items with its key and every run below them, and mark the copy
- * made. The refusal may come before its item row exists, or before its project is resolved,
- * so it copies the runs of every item with its key: run ids are unique, so another project's
- * runs never match one on this item. One on no item saw none, and the mark says only that this
- * binary's rules for it apply (`hiddenByOlderRule`). Then close it when a later start of its timer or
- * restarted run was recorded already. A binding row with no refusal records nothing.
+ * Record, in the transaction that writes the refusal of binding `bindingId` on receipt `receiptId`,
+ * the runs on the items with its key, those that observe them included, every run below them, and
+ * the newest end of those items (`item_ends_seen`), and mark the copy made. The refusal may come
+ * before its item row exists, or before its project is resolved, so it copies the runs of every
+ * item with its key: run ids are unique, so another project's runs never match one on this item.
+ * One on no item saw none, and the mark says only that this binary's rules for it apply
+ * (`hiddenByOlderRule`). Then close it when a later start of the same thing was recorded already
+ * (`laterStartOf`). A binding row with no refusal records nothing.
  */
 export async function recordRefusalFacts(
   query: TransactionQuery,
@@ -365,13 +389,17 @@ export async function recordRefusalFacts(
     await query(
       copySeenRunsSql(
         'remote_agent_refused_start_runs',
-        runTree('SELECT id FROM remote_agent_items WHERE key = $3')
+        runTree('SELECT id FROM remote_agent_items WHERE key = $3', { observers: true })
       ),
       [receiptId, bindingId, row.item_key]
     );
   await query(
-    'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = TRUE WHERE receipt_id = $1 AND binding_id = $2',
-    [receiptId, bindingId]
+    `UPDATE remote_agent_start_receipt_bindings
+        SET runs_seen_recorded = TRUE,
+            item_ends_seen = (SELECT COALESCE(MAX(e.seq), 0) FROM remote_agent_item_ends e
+                                JOIN remote_agent_items i ON i.id = e.item_id WHERE i.key = $3)
+      WHERE receipt_id = $1 AND binding_id = $2`,
+    [receiptId, bindingId, row.item_key]
   );
   await closeRefusalsReplacedByStart(query, receiptId);
 }
@@ -397,84 +425,142 @@ export async function refusedOnItem(
 }
 
 /**
- * Whether the refusal of binding `bindingId` on receipt `receiptId` still stops item
- * `itemId`: the one decision every reader of a refused start takes from here. Reads only
- * through `query`, so a caller's transaction can ask it. In order:
+ * Where the refusal of binding `bindingId` on receipt `receiptId` stands on item `itemId`: the one
+ * decision every reader of a refused start takes from here. Reads only through `query`, so a
+ * caller's transaction can ask it. In order:
  * - later work replaced it, which its row records: `replaced`;
- * - work on the item it did not see (`laterWorkOn`), for which no end was stored: `moved_on`;
- * - a live run or a queued start of its own `workflow`, observing ones included, or anything
- *   on the item that is active or waiting, as an end is refused on (`blockerOf`), or an item it
- *   depends on that is open or has a live step (`dependencyHold`): `held`;
- * - an end that holds on the item and reads: `ended`. An unreadable end closes nothing;
- * - otherwise `outstanding`.
+ * - a run that answers it (`answeredBy`), for which no end was stored: `moved_on`;
+ * - a queued start of its own workflow, which is about to stand in for it: `held`. Nothing holds a
+ *   start that stands alone, since nothing replaces it;
+ * - an end an operator recorded after it, while nothing on the item is active or waiting: `ended`.
+ *   An end a workflow's outcome records, or one from before the refusal, decides nothing about the
+ *   missing step;
+ * - otherwise `outstanding`, whatever else goes on there.
  *
- * Work on the item that does not answer the start (`laterWorkOn`) leaves it standing as it was, and
- * the last three name it (`laterRun`).
+ * One an older binary recorded is read by that binary's rule (`standingByOlderRule`).
  */
 export async function refusalStanding(
   query: TransactionQuery,
-  start: { receiptId: string; bindingId: string; itemId: string; workflow: string | null }
+  { receiptId, bindingId, itemId }: { receiptId: string; bindingId: string; itemId: string }
 ): Promise<RefusalStanding> {
-  const { receiptId, bindingId, itemId, workflow } = start;
-  const closed = await query<{ replaced_by: string }>(
-    `SELECT CAST(replaced_by AS TEXT) AS replaced_by FROM remote_agent_start_receipt_bindings
-      WHERE receipt_id = $1 AND binding_id = $2 AND replaced_at IS NOT NULL`,
-    [receiptId, bindingId]
-  );
-  const [end] = closed.rows;
-  if (end !== undefined) return { state: 'replaced', by: end.replaced_by };
-  const later = await laterWorkOn(query, start, itemId);
-  if (later?.answers) return { state: 'moved_on', runId: later.runId };
-  const open = await openStanding(query, itemId, workflow);
-  return later === null ? open : { ...open, laterRun: later.runId };
+  const [row] = (
+    await query<RefusedStartRow>(
+      `${REFUSAL_SELECT} WHERE b.receipt_id = $1 AND b.binding_id = $2`,
+      [receiptId, bindingId]
+    )
+  ).rows;
+  if (row === undefined)
+    throw new Error(`No start of binding '${bindingId}' is recorded on receipt '${receiptId}'`);
+  if (row.replaced_at !== null && row.replaced_by !== null)
+    return { state: 'replaced', by: row.replaced_by };
+  const by = await answeredBy(query, row, itemId);
+  if (by !== null) return { state: 'moved_on', runId: by };
+  if (byOlderRule(row)) return standingByOlderRule(query, row, itemId);
+
+  const queued = standsAlone(row) ? undefined : await queuedOfItsWorkflow(query, row, itemId);
+  if (queued !== undefined) return queued;
+  const blocker = await blockerOf(query, itemId);
+  if (blocker !== null) return { state: 'outstanding', withdrawable: true };
+  const itemEnd = await readableEnd(query, itemId);
+  if (
+    itemEnd !== null &&
+    itemEnd.via !== ENGINE_RECORD_SURFACE &&
+    (await recordedAfter(query, itemEnd.id, Number(row.item_ends_seen)))
+  )
+    return { state: 'ended', endId: itemEnd.id };
+  return {
+    state: 'outstanding',
+    withdrawable: itemEnd !== null || (await wentPast(query, row, itemId)),
+  };
 }
 
-/** The standing on item `itemId` of a refused start of `workflow` that no later work answered. */
-async function openStanding(
+/**
+ * The standing on item `itemId` of a refused start an older binary recorded (`byOlderRule`) that no
+ * later work answered: held by a live run or a queued start of its own workflow, by anything on the
+ * item that is active or waiting (`blockerOf`), or by an item it depends on (`dependencyHold`), and
+ * ended by any end that holds.
+ */
+async function standingByOlderRule(
   query: TransactionQuery,
-  itemId: string,
-  workflow: string | null
-): Promise<OpenRefusalStanding> {
-  if (workflow !== null) {
-    const run = await query<{ id: string; status: string }>(
-      `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
-        WHERE r.item_id = $1 AND r.workflow_name = $2 AND ${liveRunCondition('r')}
-        ORDER BY r.started_at LIMIT 1`,
-      [itemId, workflow]
-    );
-    const live = run.rows[0];
-    if (live !== undefined)
-      return {
-        state: 'held',
-        blocker: { kind: 'same_workflow_run', runId: live.id, status: live.status },
-      };
-    const queued = (await queuedItemStarts(query, itemId)).find(
-      queuedStart => queuedStart.workflow === workflow
-    );
-    if (queued !== undefined)
-      return {
-        state: 'held',
-        blocker: { kind: 'same_workflow_queued', requestId: queued.requestId },
-      };
-  }
+  row: RefusedStartRow,
+  itemId: string
+): Promise<RefusalStanding> {
+  const run = await query<{ id: string; status: string }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
+      WHERE r.item_id = $1 AND r.workflow_name = $2 AND ${liveRunCondition('r')}
+      ORDER BY r.started_at LIMIT 1`,
+    [itemId, heldIntent(row.intent)?.workflow ?? null]
+  );
+  const live = run.rows[0];
+  if (live !== undefined)
+    return {
+      state: 'held',
+      blocker: { kind: 'same_workflow_run', runId: live.id, status: live.status },
+    };
+  const queued = await queuedOfItsWorkflow(query, row, itemId);
+  if (queued !== undefined) return queued;
   const blocker = await blockerOf(query, itemId);
   if (blocker !== null) return { state: 'held', blocker };
   const dependency = await dependencyHold(query, itemId);
   if (dependency !== null)
     return { state: 'held', blocker: { kind: 'depends_on', item: dependency } };
-  const itemEnd = await holdingItemEnd(query, itemId);
-  // An end that does not read closes nothing, as for a run's stop (`readOwnClose`).
-  if (itemEnd !== null && !('type' in itemEnd)) return { state: 'ended', endId: itemEnd.id };
-  return { state: 'outstanding' };
+  const itemEnd = await readableEnd(query, itemId);
+  if (itemEnd !== null) return { state: 'ended', endId: itemEnd.id };
+  return { state: 'outstanding', withdrawable: await wentPast(query, row, itemId) };
 }
+
+/** Refused start `row` as held by a queued start of its workflow on item `itemId`, if there is one. */
+async function queuedOfItsWorkflow(
+  query: TransactionQuery,
+  row: RefusedStartRow,
+  itemId: string
+): Promise<Extract<RefusalStanding, { state: 'held' }> | undefined> {
+  const workflow = heldIntent(row.intent)?.workflow;
+  if (workflow === undefined) return undefined;
+  const queued = (await queuedItemStarts(query, itemId)).find(start => start.workflow === workflow);
+  return (
+    queued && {
+      state: 'held',
+      blocker: { kind: 'same_workflow_queued', requestId: queued.requestId },
+    }
+  );
+}
+
+/** The end that holds on item `itemId`, or null; one that does not read closes nothing (`readOwnClose`). */
+async function readableEnd(query: TransactionQuery, itemId: string): Promise<ItemEnd | null> {
+  const end = await holdingItemEnd(query, itemId);
+  return end === null || 'type' in end ? null : end;
+}
+
+/** Whether end `endId` was recorded after the one numbered `seq`. */
+const recordedAfter = async (
+  query: TransactionQuery,
+  endId: string,
+  seq: number
+): Promise<boolean> =>
+  (await query('SELECT 1 FROM remote_agent_item_ends WHERE id = $1 AND seq > $2', [endId, seq]))
+    .rows.length > 0;
+
+/**
+ * Whether item `itemId` went on past refused start `row`: a step it did not see is there, or the
+ * item merged. Dropping the start then leaves no item still with nothing that shows it.
+ */
+const wentPast = async (
+  query: TransactionQuery,
+  row: RefusedStartRow,
+  itemId: string
+): Promise<boolean> =>
+  (await steppedSince(query, row, itemId)) ||
+  (await query('SELECT 1 FROM remote_agent_item_merges WHERE item_id = $1', [itemId])).rows.length >
+    0;
 
 /**
  * The first item `itemId` depends on that still holds it, or null: the one rule for "an item it
- * depends on holds this item", read by `refusalStanding` and by the stop list for every other
- * stop that is no failure (`listStoppedItemRuns` in `listed-stops.ts`). A dependency holds while
- * it is open (`waitsOn`), and while it has a live step (`liveStepOn`) whatever its state: that
- * run's end can start this item's next step (a linked start), and the merge it records mid-run,
- * as a landing run does, closes the wait before that start exists.
+ * depends on holds this item", read by the stop list for every stop that is no failure
+ * (`listStoppedItemRuns` in `listed-stops.ts`). A dependency holds while it is open (`waitsOn`),
+ * and while it has a live step (`liveStepOn`) whatever its state: that run's end can start this
+ * item's next step (a linked start), and the merge it records mid-run, as a landing run does,
+ * closes the wait before that start exists.
  */
 export async function dependencyHold(
   query: TransactionQuery,

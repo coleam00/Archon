@@ -1,8 +1,8 @@
 /**
- * Conformance for where a refused start that its item's stop does not record shows
- * (`foldRefusedStartsOntoStops` in `operations/attention-queue.ts`), run by the SQLite and
- * PostgreSQL integration tests: on the item's listed stop, whatever its reason, so attention
- * lists the item once, and on its own only while no stop of its item is listed.
+ * Conformance for where a refused start shows in attention (`foldRefusedStartsOntoStops` in
+ * `operations/attention-queue.ts`), run by the SQLite and PostgreSQL integration tests: exactly
+ * once, on the item's listed stop, whatever its reason, and on its own while no stop of its item is
+ * listed, whatever else runs on the item and after the item ended.
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +21,12 @@ import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { StartGrant } from '@archon/workflows/schemas/start-grant';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { itemDeps, type Harness } from './item-asks.conformance';
-import { completeOnItem, failOnItem } from './item-stops.conformance';
+import {
+  completeOnItem,
+  createOnItem,
+  failOnItem,
+  standingAndStops,
+} from './item-stops.conformance';
 import { acceptRestart } from './refused-restart-stops.conformance';
 import { starts } from './start-limits.conformance';
 
@@ -81,6 +86,95 @@ export function describeSqlFoldedRefusedStartConformance(
           recordsStop ? itemStoppedMetadata(null) : undefined
         ),
     };
+  };
+
+  /**
+   * Hand run `cause`'s end on to one trigger file, `bindingId`, whose binding starts the workflow of
+   * that name or cannot; with `retries`, the retry of that refused start.
+   */
+  const handOn = async (
+    { store }: Harness,
+    cause: { source: string; id: string },
+    key: string,
+    bindingId: string,
+    cannotStart: boolean,
+    retries?: string
+  ) => {
+    const receiptId = randomUUID();
+    const refusal = {
+      status: 'rejected' as const,
+      reason: 'the binding cannot start',
+      refused: {
+        workflow: bindingId,
+        reason: 'inputs_unmapped' as const,
+        binding: { file: 'next.json', reason: 'reads an undeclared input', fix: 'declare it' },
+      },
+      intent: {
+        bindingId,
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: bindingId,
+        overlap: 'queue' as const,
+        launch: {
+          cwd: '/c',
+          workflowName: bindingId,
+          inputs: {},
+          isolation: { kind: 'in-place' as const },
+        },
+      },
+    };
+    await store.acceptStartReceipt({
+      receipt: {
+        id: receiptId,
+        sourceInstanceId: bindingId,
+        deliveryId: retries === undefined ? cause.id : `${retries}:${bindingId}`,
+        contentDigest: retries ?? receiptId,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: cause,
+        itemKey: key,
+        ...(retries === undefined ? {} : { retries }),
+      },
+      ...(retries === undefined
+        ? {
+            outcome: 'unmatched' as const,
+            bindings: [],
+            evaluatedBindings: [
+              {
+                bindingId,
+                bindingRevision: null,
+                ...(cannotStart
+                  ? refusal
+                  : { status: 'unmatched' as const, reason: 'started below' }),
+              },
+            ],
+          }
+        : { outcome: 'matched' as const, bindings: [refusal.intent] }),
+    });
+    return receiptId;
+  };
+  /** Every place attention shows the refused start of `receiptId`. */
+  const shown = async (harness: Harness, key: string, receiptId: string) =>
+    (await entriesOn(harness, key)).flatMap(entry => {
+      if (!('kind' in entry)) return [];
+      if (entry.kind === 'refused_start')
+        return entry.start.receiptId === receiptId ? ['self'] : [];
+      if (entry.kind !== 'stopped') return [];
+      return [...(entry.refused ?? []), ...(entry.refusedStarts ?? [])].flatMap(start =>
+        start.receiptId === receiptId ? [`stop of ${entry.stoppedIn.runId}`] : []
+      );
+    });
+  /** A retry of `refused`, as it was caused, is recorded and takes its entry off the list. */
+  const expectRetryClears = async (
+    harness: Harness,
+    cause: { source: string; id: string },
+    key: string,
+    refused: string
+  ) => {
+    const retry = await handOn(harness, cause, key, 'next', false, refused);
+    expect((await harness.store.getStartReceipt(refused))?.bindings[0]?.retriedBy).toBe(retry);
+    expect(await shown(harness, key, refused)).toEqual([]);
   };
 
   test('a fire refused at its limit shows on the item stop, with its grant, not on its own', async () => {
@@ -173,8 +267,13 @@ export function describeSqlFoldedRefusedStartConformance(
         (await entriesOn(harness, 'fr')).filter(
           entry => 'kind' in entry && (entry.kind === 'stopped' || entry.kind === 'refused_start')
         );
-      // The running step holds the item: neither a stop nor the refusal is listed for it.
-      expect(await listed()).toEqual([]);
+      // The item is not stopped while the step runs: only the missing start is listed.
+      expect(await listed()).toEqual([
+        expect.objectContaining({
+          kind: 'refused_start',
+          start: expect.objectContaining({ receiptId: refused.receiptId }),
+        }),
+      ]);
       await round.complete();
       expect(await listed()).toEqual([
         expect.objectContaining({
@@ -184,7 +283,7 @@ export function describeSqlFoldedRefusedStartConformance(
         }),
       ]);
 
-      // A granted retry starts a step on the item, which closes the stop and the refusal.
+      // A granted retry answers the refusal, and its step closes the stop.
       const grant: StartGrant = {
         itemId: (await store.getWorkflowRun(round.runId))?.item_id ?? '',
         limitName: 'check',
@@ -235,70 +334,16 @@ export function describeSqlFoldedRefusedStartConformance(
     }
   });
 
-  test('a start whose binding cannot start shows as every refusal does: on its stop, by itself once a sibling stepped past, not at all while a restart waits', async () => {
+  test('a start whose binding cannot start shows as every refusal does: on its stop, by itself once a sibling stepped past or while a restart waits', async () => {
     const harness = await makeHarness();
     try {
       const { store } = harness;
-      /** Hand run `cause`'s end on to one trigger file, whose binding starts or cannot. */
-      const handOn = async (
-        cause: { source: string; id: string },
-        key: string,
-        bindingId: string,
-        cannotStart: boolean
-      ) => {
-        const receiptId = randomUUID();
-        const refusal = {
-          status: 'rejected' as const,
-          reason: 'the binding cannot start',
-          refused: {
-            workflow: bindingId,
-            reason: 'inputs_unmapped' as const,
-            binding: { file: 'next.json', reason: 'reads an undeclared input', fix: 'declare it' },
-          },
-        };
-        await store.acceptStartReceipt({
-          receipt: {
-            id: receiptId,
-            sourceInstanceId: bindingId,
-            deliveryId: cause.id,
-            contentDigest: receiptId,
-            receivedAt: new Date().toISOString(),
-            occurredAt: null,
-            sourceActor: cause,
-            itemKey: key,
-          },
-          outcome: 'unmatched',
-          bindings: [],
-          evaluatedBindings: [
-            {
-              bindingId,
-              bindingRevision: null,
-              ...(cannotStart
-                ? refusal
-                : { status: 'unmatched' as const, reason: 'started below' }),
-            },
-          ],
-        });
-        return receiptId;
-      };
-      /** Where attention shows the refused start of `receiptId`. */
-      const shown = async (key: string, receiptId: string) =>
-        (await entriesOn(harness, key)).flatMap(entry => {
-          if (!('kind' in entry)) return [];
-          if (entry.kind === 'refused_start')
-            return entry.start.receiptId === receiptId ? ['self'] : [];
-          if (entry.kind !== 'stopped') return [];
-          return [...(entry.refused ?? []), ...(entry.refusedStarts ?? [])].flatMap(start =>
-            start.receiptId === receiptId ? [`stop of ${entry.stoppedIn.runId}`] : []
-          );
-        });
-
       const ended = await completeOnItem(harness, 'plan', 'done', undefined, 'cs');
       const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
-      const refused = await handOn(cause, 'cs', 'next', true);
-      expect(await shown('cs', refused)).toEqual([`stop of ${ended}`]);
+      const refused = await handOn(harness, cause, 'cs', 'next', true);
+      expect(await shown(harness, 'cs', refused)).toEqual([`stop of ${ended}`]);
       // A sibling file of the same end starts a step, which is no answer to the refusal.
-      const siblingReceipt = await handOn(cause, 'cs', 'sibling', false);
+      const siblingReceipt = await handOn(harness, cause, 'cs', 'sibling', false);
       const sibling = await store.createWorkflowRun({
         workflow_name: 'sibling',
         user_message: '',
@@ -310,14 +355,112 @@ export function describeSqlFoldedRefusedStartConformance(
       });
       await store.claimPendingWorkflowRun(sibling.id);
       await store.completeWorkflowRun(sibling.id, { duration_ms: 1 });
-      expect(await shown('cs', refused)).toEqual(['self']);
+      expect(await shown(harness, 'cs', refused)).toEqual(['self']);
 
       const failed = await failOnItem(harness, 'plan', 'cf');
       const afterFailure = { source: RUN_FAILED_SOURCE_ACTOR, id: failed };
-      const refusedToo = await handOn(afterFailure, 'cf', 'next', true);
-      expect(await shown('cf', refusedToo)).toEqual([`stop of ${failed}`]);
+      const refusedToo = await handOn(harness, afterFailure, 'cf', 'next', true);
+      expect(await shown(harness, 'cf', refusedToo)).toEqual([`stop of ${failed}`]);
       await acceptRestart(harness, failed, 'cf');
-      expect(await shown('cf', refusedToo)).toEqual([]);
+      expect(await shown(harness, 'cf', refusedToo)).toEqual(['self']);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('of two starts from one run end, the refused one shows once and is retried while the other runs, after it completed and after the next stage started', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      for (const until of ['running', 'completed', 'next stage'] as const) {
+        const key = `two ${until}`;
+        const ended = await completeOnItem(harness, 'plan', 'done', 'Planned.', key);
+        const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
+        const refused = await handOn(harness, cause, key, 'next', true);
+        expect(await shown(harness, key, refused)).toEqual([`stop of ${ended}`]);
+        const sibling = await store.createWorkflowRun({
+          workflow_name: 'sibling',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          item_key: key,
+          metadata: {
+            [RESOURCE_START_METADATA_KEY]: {
+              receiptId: await handOn(harness, cause, key, 'sibling', false),
+              bindingId: 'sibling',
+            },
+          },
+        });
+        await store.claimPendingWorkflowRun(sibling.id);
+        if (until !== 'running') await store.completeWorkflowRun(sibling.id, { duration_ms: 1 });
+        if (until === 'next stage')
+          await store.claimPendingWorkflowRun(await createOnItem(harness, 'build', key));
+        // The entry is about the missing step: the item is not listed as stopped beside it.
+        expect(await shown(harness, key, refused)).toEqual(['self']);
+        expect((await standingAndStops(harness, ended)).stops).toEqual([]);
+        await expectRetryClears(harness, cause, key, refused);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a start refused on an item that had merged or ended shows and is retried; only an operator ending the item later hides it', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+      const landed = async (key: string, ends: boolean) => {
+        const run = await createOnItem(harness, 'land', key);
+        await store.claimPendingWorkflowRun(run);
+        await store.completeWorkflowRun(
+          run,
+          { duration_ms: 1 },
+          undefined,
+          ends ? { end: { reason: 'landed', node: 'report' } } : undefined
+        );
+        const item = await store.getItem(String((await store.getWorkflowRun(run))?.item_id));
+        if (item === null) throw new Error('Expected the item');
+        return { cause: { source: RUN_ENDED_SOURCE_ACTOR, id: run }, item, run };
+      };
+      const endItem = ({ item }: Awaited<ReturnType<typeof landed>>) =>
+        store.recordItemEnd({ itemId: item.id, key: item.key, reason: 'Done.', ...act });
+
+      const merged = await landed('merged', false);
+      await store.recordItemMerge({
+        projectKey: merged.item.projectKey,
+        key: 'merged',
+        change: 'https://example.test/pull/1',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      const afterMerge = await handOn(harness, merged.cause, 'merged', 'next', true);
+      expect(await shown(harness, 'merged', afterMerge)).toEqual(['self']);
+      expect((await standingAndStops(harness, merged.run)).state).toBe('done');
+      // As an older binary recorded it, the merge that hides its stop hides it too.
+      const seenEnds = (value: number | null) =>
+        harness.db.query(
+          'UPDATE remote_agent_start_receipt_bindings SET item_ends_seen = $1 WHERE receipt_id = $2',
+          [value, afterMerge]
+        );
+      await seenEnds(null);
+      expect(await shown(harness, 'merged', afterMerge)).toEqual([]);
+      await seenEnds(0);
+      await expectRetryClears(harness, merged.cause, 'merged', afterMerge);
+
+      const closed = await landed('closed', false);
+      await endItem(closed);
+      const afterEnd = await handOn(harness, closed.cause, 'closed', 'next', true);
+      expect(await shown(harness, 'closed', afterEnd)).toEqual(['self']);
+      await endItem(closed);
+      expect(await shown(harness, 'closed', afterEnd)).toEqual([]);
+
+      const outcome = await landed('outcome', false);
+      const beforeOutcome = await handOn(harness, outcome.cause, 'outcome', 'next', true);
+      await landed('outcome', true);
+      expect(await shown(harness, 'outcome', beforeOutcome)).toEqual(['self']);
+      await expectRetryClears(harness, outcome.cause, 'outcome', beforeOutcome);
     } finally {
       await harness.close();
     }

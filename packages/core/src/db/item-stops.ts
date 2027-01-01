@@ -85,13 +85,12 @@ import { toIsoTimestamp } from './timestamps';
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
  * whether anything followed is never decided at completion, and a run that observes the
  * item leaves the stop listed. Such a stop is not listed while anything on the item still moves
- * it, whichever run it came from and whatever the stop records, a refused start or a limit
- * included: an open ask, which is
+ * it, whichever run it came from and whatever the stop records (a refused start it records is then
+ * an entry of its own): an open ask, which is
  * in attention and is what needs someone; another step pending, running or paused; an
  * open wait. A refusal recorded beside an open wait stays readable on its run and in the item
  * read. The stop shows once the last of them closes. An item it depends on is not read here:
- * `listed-stops.ts` holds such a stop back by `dependencyHold` (`refused-starts.ts`), the
- * one rule `refusalStanding` reads too.
+ * `listed-stops.ts` holds such a stop back by `dependencyHold` (`refused-starts.ts`).
  *
  * A run that failed with stop reason `outcome_unknown`, listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
@@ -387,17 +386,15 @@ export async function causingRunOf(
 }
 
 /**
- * The stop of run `runId` when it is a stop that shows the refused starts it caused, or
- * undefined when it is not: read by every write of a refusal onto a stop, and by
- * `stopShowsRefusal`, which decides whether a refusal shows there or is listed on its own. Such a
- * run is a step on an item (`stepRun`; a run that observes its
- * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`, so
- * not one whose failure ended), and is not a failure attention lists as a failed run
- * (`runFailureListed`). `stop` is what
- * the run recorded, if anything; `raw` is the stored stop object, which the writers patch so
- * a part this binary cannot read survives. With `lock`, the run's row stays locked until the transaction
- * ends, so a sibling binding's refusal in another transaction adds to this stop rather than
- * replacing it: a limit and the preparation refusals of one run's end are kept together.
+ * The stop of run `runId` when it is a stop that shows the refused starts it caused, or undefined
+ * when it is not: read by every write of a refusal onto a stop. Such a run is a step on an item
+ * (`stepRun`; a run that observes its item is never a stop) that completed, or that ended as a stop
+ * by status (`endedStepStop`, so not one whose failure ended), and is not a failure attention lists
+ * as a failed run (`runFailureListed`). `stop` is what the run recorded, if anything; `raw` is the
+ * stored stop object, which the writers patch so a part this binary cannot read survives. With
+ * `lock`, the run's row stays locked until the transaction ends, so a sibling binding's refusal in
+ * another transaction adds to this stop rather than replacing it: a limit and the preparation
+ * refusals of one run's end are kept together.
  */
 export async function refusalStopRun(
   query: Query,
@@ -421,58 +418,9 @@ export async function refusalStopRun(
 }
 
 /**
- * Whether refused start `start` shows on the stop of `causing`, the run that caused it
- * (`causingRunOf`), rather than in the refused-start listing: the one decision between the two.
- * It does when that run is on the start's own item, its stop records the refusal
- * (`refusalStopRun`), and the item still stands at that run (`steppedPast`).
- */
-export async function stopShowsRefusal(
-  query: Query,
-  start: { receiptId: string; bindingId: string; itemKey: string | null },
-  causing: { runId: string; itemKey: string | null } | undefined
-): Promise<boolean> {
-  if (causing === undefined || causing.itemKey !== start.itemKey) return false;
-  const stop = (await refusalStopRun(query, causing.runId))?.stop;
-  return recordsRefusal(stop, start) && !(await steppedPast(query, causing.runId));
-}
-
-/**
- * Whether `stop` records the refusal of binding `bindingId` on receipt `receiptId`: a refused
- * start of it, or its limit. A limit an older binary recorded names no receipt, only its binding.
- */
-function recordsRefusal(
-  stop: ItemStopped | undefined,
-  { receiptId, bindingId }: { receiptId: string; bindingId: string }
-): boolean {
-  if (stop === undefined) return false;
-  const { limit, refused = [] } = stop;
-  return (
-    refused.some(entry => entry.receiptId === receiptId && entry.bindingId === bindingId) ||
-    (limit !== undefined &&
-      limit.bindingId === bindingId &&
-      (limit.receiptId === undefined || limit.receiptId === receiptId))
-  );
-}
-
-/**
- * Whether the item of step `runId` no longer stands at it (`standingStep`): its stop is then no
- * longer the item's, so it shows nothing it recorded. Never so for a failed run: its stop is
- * listed, with the refusals it records, until its failure ends, whatever started since.
- */
-async function steppedPast(query: Query, runId: string): Promise<boolean> {
-  const result = await query(
-    `SELECT 1 FROM remote_agent_workflow_runs r
-      WHERE r.id = $1 AND r.status <> 'failed'
-        AND COALESCE(${standingStep('r.item_id')}, '') <> CAST(r.id AS TEXT)`,
-    [runId]
-  );
-  return result.rows.length > 0;
-}
-
-/**
  * Record that a refused start stopped its item, inside the refusing transaction, on the stop
  * of the run that caused it (`causingRunOf`) when that stop shows refusals (`refusalStopRun`);
- * any other is listed on its own by `listStoredRefusedStarts`. A start refused at its limit
+ * `listStoredRefusedStarts` lists every refusal either way. A start refused at its limit
  * (`limit`) or before launch (`refused`) is always recorded, so the causing run says what it
  * failed to start; whether the item needs someone is `listStoppedItemRuns`'s to decide.
  */

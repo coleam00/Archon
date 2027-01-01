@@ -222,9 +222,10 @@ export interface SkippedItemStart {
 export type { HeldStart } from './schemas/hold';
 
 /**
- * A binding start refused for a stored reason (`refusal`) that no stop shows. `codebase` is the project
- * recorded with it or its checkout's or, failing both, its causing run's; `item` is its key's
- * there. `laterRun`: a run on the item since, which did not answer a `standsAlone` one.
+ * A binding start refused for a stored reason (`refusal`) that still stands. `codebase` is the
+ * project recorded with it or its checkout's or, failing both, its causing run's; `item` is its
+ * key's there. `withdrawable`: `archon start withdraw` takes it, as its item went on or is done
+ * beside it, or it is on no item.
  */
 export interface RefusedStart {
   startId: string | null;
@@ -243,7 +244,7 @@ export interface RefusedStart {
   /** A timer made it, so its rule's next start replaces it; an event did, so only its retry answers it. */
   timer: boolean;
   standsAlone: boolean;
-  laterRun: string | null;
+  withdrawable: boolean;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;
@@ -624,9 +625,8 @@ export interface IResourceStartStore
    */
   listPreparingStarts(itemKey?: string): Promise<PreparingStart[]>;
   /**
-   * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
-   * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
-   * while that stop is listed, unless the binding itself cannot start. A store
+   * The refused starts (`RefusedStart`) that still stand on their item, as the SQL store's
+   * `refusalStanding` decides, those a stop records included. A store
    * without items has none. One on no item is listed as `listStoredRefusedStarts` decides. With
    * `itemKey`, those naming it, in any project.
    */

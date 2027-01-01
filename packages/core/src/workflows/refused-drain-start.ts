@@ -47,7 +47,8 @@ export function refusedStartOf(
     restartOf: cause.kind === 'restart' ? cause.runId : null,
     timer: cause.kind === 'timer',
     standsAlone: refusalStandsAlone({ cause, firedSource: receipt.firedSource, intent, refusal }),
-    laterRun: null,
+    // Where it stands on its item takes that read too.
+    withdrawable: false,
     retryable: refusedStartRetryable(intent, refusal),
   });
 }

@@ -263,11 +263,10 @@ async function itemIn(
 }
 
 /**
- * The refused starts listed on their own item that still stop it, each placed in its project
- * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
- * listed, not one later work replaced, one that work on the item holds, or one an end holds
- * over. One whose item does not resolve has no standing and is listed, as is one that names no
- * item, which `listStoredRefusedStarts` alone decides. With `itemKey`, those naming it.
+ * The refused starts that still stand, each placed in its project and on its item when those
+ * resolve. `refusalStanding` decides: only an `outstanding` one is listed. One whose item does not
+ * resolve has no standing and is listed, as is one that names no item, which
+ * `listStoredRefusedStarts` alone decides. With `itemKey`, those naming it.
  */
 async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
@@ -279,12 +278,12 @@ async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
       item === null
         ? null
         : await refusedStartsDb.refusalStanding(processDatabase.query, {
-            ...start,
+            receiptId: start.receiptId,
+            bindingId: start.bindingId,
             itemId: item.id,
           });
     if (standing !== null && standing.state !== 'outstanding') continue;
-    const laterRun = standing?.laterRun ?? null;
-    starts.push({ ...start, laterRun, codebase, item });
+    starts.push({ ...start, withdrawable: standing?.withdrawable ?? true, codebase, item });
   }
   return starts;
 }
@@ -302,7 +301,8 @@ async function refusedStartStanding(
   const { item } = await placeRefusedStart(stored, projectOf);
   if (item === null) return null;
   const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
-    ...stored,
+    receiptId,
+    bindingId,
     itemId: item.id,
   });
   return { item: { id: item.id, projectKey: item.projectKey, key: item.key }, standing };

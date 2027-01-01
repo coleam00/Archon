@@ -489,9 +489,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('on item issue-1');
   expect(provider).toContain('archon ai default <provider>');
   expect(provider).toContain('archon start inspect r-1');
-  // It says how it clears: a step on the item, or its binding firing again.
+  // It says how it clears: a run of its workflow on the item, or its binding firing again.
   expect(provider).toContain(
-    'this start clears when a step starts on item issue-1, or when binding build fires again and starts it'
+    'this start clears when a run of build starts on item issue-1, or when binding build fires again and starts it'
   );
   expect(provider).toContain(
     'archon workflow run --workflow build --project <project> --item issue-1'
