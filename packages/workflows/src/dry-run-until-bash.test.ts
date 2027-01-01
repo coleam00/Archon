@@ -620,9 +620,8 @@ ${ending}`,
         });
         expect(result.outcome).toBe(complete ? 'completed' : 'failed');
         const entry = result.trace.at(-1);
-        expect(entry?.reason).toContain(
-          "max iterations (2) without a passing 'until_bash' check (until_bash last exited 127)"
-        );
+        expect(entry?.reason).toContain("max iterations (2) without a passing 'until_bash' check");
+        expect(entry?.reason).toEndWith('(until_bash last exited 127)');
         expect(entry?.lastCheck?.exitCode).toBe(127);
         for (const shown of [entry?.lastCheck?.diagnostic, formatDryRunTrace(result)]) {
           expect(shown).toContain(`Node 'work' ${kind}.until_bash failed [exit 127]`);

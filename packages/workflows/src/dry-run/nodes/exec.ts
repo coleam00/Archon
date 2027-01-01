@@ -1,39 +1,50 @@
-import { scriptInvocation } from '../../script-invocation';
-import { bashInvocation } from '../../bash-invocation';
-import { mkdir, readFile } from 'node:fs/promises';
-import { resolveBashPath } from '@archon/git';
-import { certifyExecOutput, execNodeLabel } from '../../dag/nodes/exec/exec-output';
-import {
-  discoverScriptsForCwd,
-  resolveNamedScript,
-  type NamedScriptResolution,
-} from '../../script-discovery';
-import {
-  formatHostSpawnFailure,
-  formatSubprocessFailure,
-  isInlineScript,
-} from '../../executor-shared';
-import {
-  hostSpawnFailure,
-  isSubprocessTimeout,
-  runSubprocess,
-  subprocessCredentialValues,
-  type RawSubprocessRejection,
-} from '../../subprocess';
-import { assertWorkflowSourceIntegrity } from '../../workflow-source';
+import { mkdir } from 'node:fs/promises';
+import { checkoutSnapshotExcludes } from '../../dag/checkout-guard';
+import { inputEnvVars, type NodeInputEnvironment } from '../../dag/references';
+import { settleExecNode } from '../../dag/nodes/exec/exec';
+import { attemptExec, type ExecEnd, type ExecSite } from '../../dag/nodes/exec/exec-attempt';
+import { captureExecSource } from '../../dag/nodes/exec/script-source';
+import { skipReasonForCause } from '../../dag/trigger-rule';
+import { readComposedMeta } from '../../compiled-command';
+import { deliverNodeEnvironment } from '../../env-delivery';
 import {
   buildExecNodeEnvironment,
   hostCliEnvironment,
   SCRIPT_NODE_ENVIRONMENT,
 } from '../../exec-environment';
-import { deliverNodeEnvironment } from '../../env-delivery';
 import type { ExecInputSource } from '../../exec-input-validation';
-import type { NodeInputEnvironment } from '../../dag/references';
-import { currentNodeScratchDir } from '../../workflow-variables';
-import type { NodeExecutionMetadata } from '../../schemas/node-execution';
-import type { ExecNode } from '../../schemas';
-import { DRY_RUN_ID, type DryRunContext } from '../context';
 import type { InvocationListings } from '../../invocation-listings';
+import { nodeTypeName } from '../../node-type-name';
+import { isAbsentInputForward, substituteTemplate, type JsonValue } from '../../output-ref';
+import type { ExecNode, NodeOutput } from '../../schemas';
+import type { NodeExecutionMetadata } from '../../schemas/node-execution';
+import { resolveNamedScript } from '../../script-discovery';
+import { runSubprocess, subprocessCredentialValues } from '../../subprocess';
+import { bindTypedOutputs } from '../../typed-output-bindings';
+import { currentNodeScratchDir } from '../../workflow-variables';
+import {
+  DRY_RUN_ID,
+  bindingShellContext,
+  executesCode,
+  firstOperationalFailure,
+  recordFailed,
+  recordSkipped,
+  resolveText,
+  simulatedNodePath,
+  type DryRunContext,
+} from '../context';
+import { simulatedExecution, type SimulatedExecution } from '../execution';
+import {
+  withheldListingsReason,
+  withheldListingToken,
+  writeDryRunInvocationListings,
+} from '../invocation-listings';
+import {
+  assertAuthoredBindings,
+  assertAuthoredOutput,
+  authoredOutputReferences,
+} from '../output-provenance';
+import type { DryRunTraceEntry } from '../schemas';
 
 /**
  * The env a dry-run code execution runs with. Its engine-built part goes through the run's
@@ -110,115 +121,228 @@ export async function prepareCodeExecution(
   };
 }
 
-export async function executeCodeNode(
-  node: ExecNode,
-  code: string,
-  ctx: DryRunContext,
-  /** The executor's own `INPUTS_<UPPER_SNAKE>` bag: run, composed and node-local inputs. */
-  inputs: NodeInputEnvironment,
-  listings: InvocationListings,
-  execution?: NodeExecutionMetadata
-): Promise<ReturnType<typeof certifyExecOutput> | { error: string } | { timeoutSkipped: true }> {
-  try {
-    const { command, args, input, source } = await resolveCodeInvocation(node, code, ctx);
-    const { env } = await prepareCodeExecution(
-      ctx,
-      inputs,
-      { nodeId: node.id, source },
-      { ...listings, loopPrevOutput: '' },
-      execution
-    );
-    let result: Awaited<ReturnType<typeof runSubprocess>>;
-    try {
-      result = await runSubprocess({ kind: 'host' }, command, args, {
-        input,
-        cwd: ctx.execWorkspace,
-        timeout: node.timeout,
-        endTreeOnTimeout: true,
-        env,
+/** Where a dry run's step runs: on the host, with nothing of it retained. */
+function dryRunExecSite(node: ExecNode, ctx: DryRunContext): ExecSite {
+  const execContext = { kind: 'host' } as const;
+  return {
+    cwd: ctx.execWorkspace,
+    execContext,
+    workflowSourceRoots: ctx.sourceRoots,
+    artifactsDir: ctx.artifactsDir,
+    stepName: simulatedNodePath(node.id, ctx),
+    run: { id: DRY_RUN_ID, output_root: ctx.outputRoot },
+    spawn: (command, args, options) =>
+      runSubprocess(execContext, command, args, {
+        ...options,
         protectedEnvKeys: ctx.protectedEnvKeys,
         protectedCredentialValues: ctx.protectedCredentialValues,
         retention: { standalone: true },
-      });
-    } catch (error) {
-      const err = error as RawSubprocessRejection;
-      if (node.on_timeout === 'skip' && isSubprocessTimeout(err)) return { timeoutSkipped: true };
-      return { error: codeNodeFailure(node, command, ctx.execWorkspace, err) };
-    }
-    // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
-    return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
-  } catch (error) {
-    return { error: (error as Error).message };
+      }),
+  };
+}
+
+/** An attempt's end as the step's `retry:` and checkout guard read it. */
+function endedOutput(end: ExecEnd): NodeOutput {
+  switch (end.status) {
+    case 'completed':
+      return { state: 'completed', ...end.certified };
+    case 'skipped':
+      return { state: 'skipped', output: '', cause: end.cause };
+    case 'failed':
+      return {
+        state: 'failed',
+        output: '',
+        error: end.error,
+        failureKind: end.failureKind,
+        ...('retryable' in end ? { retryable: end.retryable } : {}),
+      };
   }
 }
 
-function codeNodeFailure(
+/**
+ * Run a step's own code, settled by the run's {@link settleExecNode}. Only the surroundings are
+ * the dry run's: its scratch state, its trace, and no wait between attempts.
+ */
+export async function executeStep(
   node: ExecNode,
-  command: string,
-  cwd: string,
-  err: RawSubprocessRejection
-): string {
-  const label = execNodeLabel(node);
-  if (isSubprocessTimeout(err)) return `${label} timed out after ${String(node.timeout)}ms`;
-  if (err.treeSurvived) return `${label} failed: ${err.message}`;
-  const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
-  const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
-  if (spawnMessage !== undefined) return spawnMessage;
-  return formatSubprocessFailure(err, label, command).userMessage;
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration: number | undefined,
+  execution: SimulatedExecution
+): Promise<void> {
+  const site = dryRunExecSite(node, ctx);
+  let attempts = 0;
+  let resolvedText: string | undefined;
+  const attempt = async (): Promise<NodeOutput> => {
+    attempts += 1;
+    if (attempts > 1)
+      execution.record = await simulatedExecution(node, ctx, execution.record?.invocation);
+    // Written per attempt, so the step's text and its environment name the same files.
+    const listings = await writeDryRunInvocationListings(ctx, node.id);
+    const { text, inputs } = await resolveStep(node, outputs, ctx, listings);
+    resolvedText = text;
+    const source = await captureExecSource(site, node, text);
+    const end = await attemptExec(site, node, source, async body => {
+      const target = { nodeId: node.id, source: body };
+      const delivered = { ...listings, loopPrevOutput: '' };
+      return (await prepareCodeExecution(ctx, inputs, target, delivered, execution.record)).env;
+    });
+    return endedOutput(end);
+  };
+  const fail = (error: string): void => {
+    recordFailed(node, outputs, ctx, error, resolvedText, iteration, shownAttempts(node, attempts));
+  };
+
+  let result: NodeOutput;
+  try {
+    result = await settleExecNode(node, {
+      guard: { cwd: ctx.execWorkspace },
+      excludes: checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir),
+      attempt,
+      // No code starts once the simulation is known to have failed.
+      beforeRetry: () =>
+        Promise.resolve(firstOperationalFailure(ctx.trace) === undefined ? undefined : 'failed'),
+      violated: ({ error }) =>
+        Promise.resolve({ state: 'failed', output: '', error, failureKind: 'output_contract' }),
+    });
+  } catch (error) {
+    // Thrown past `retry:`, as in a run: an input the step may not read, or an unreadable source.
+    fail((error as Error).message);
+    return;
+  }
+  switch (result.state) {
+    case 'completed':
+      recordExecuted(node, result, ctx, outputs, {
+        ...(resolvedText !== undefined ? { resolvedText } : {}),
+        ...(iteration ? { iteration } : {}),
+        ...shownAttempts(node, attempts),
+      });
+      return;
+    case 'skipped':
+      recordSkipped(node, outputs, ctx, skipReasonForCause(result.cause), result.cause, iteration);
+      return;
+    case 'failed': {
+      // The code may have failed on an empty listing it read through its environment, as
+      // `outcomes()` does, and only the dry run knows why that is empty.
+      const withheld = withheldListingsReason(ctx, node.id);
+      fail(withheld === undefined ? result.error : `${result.error}\n${withheld}`);
+      return;
+    }
+    default:
+      throw new Error(`Step '${node.id}' ended its attempts as '${result.state}'`);
+  }
 }
 
-/** A script node's named script, resolved as the run resolves it; undefined for inline code. */
-async function resolveDryRunScript(
+/** How often a step with a `retry:` ran; one without it runs once, which needs no saying. */
+function shownAttempts(node: ExecNode, attempts: number): Pick<DryRunTraceEntry, 'attempts'> {
+  return node.retry !== undefined && attempts > 0 ? { attempts } : {};
+}
+
+function recordExecuted(
   node: ExecNode,
-  code: string,
-  ctx: DryRunContext
-): Promise<NamedScriptResolution | undefined> {
-  if (node.runtime === 'sh' || isInlineScript(code)) return undefined;
-  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  // Discover only the selected name, as the executor does, so an unrelated duplicate
-  // cannot fail a node the real run would accept.
-  const scripts = await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots, new Set([code]));
-  return resolveNamedScript(scripts, code, node);
+  {
+    output,
+    structuredOutput,
+    declaredOutputPaths,
+  }: Extract<NodeOutput, { state: 'completed' | 'running' }>,
+  ctx: DryRunContext,
+  outputs: Map<string, NodeOutput>,
+  shown: Pick<DryRunTraceEntry, 'resolvedText' | 'iteration' | 'attempts'>
+): void {
+  outputs.set(node.id, {
+    state: 'completed',
+    output,
+    ...(structuredOutput !== undefined ? { structuredOutput } : {}),
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
+  });
+  // The value a real run records for the node. Not `??`: a structured `null` is a value. It is
+  // JSON because certification parsed it from stdout.
+  const value = structuredOutput !== undefined ? (structuredOutput as JsonValue) : output;
+  ctx.computed.set(node.id, value);
+  ctx.trace.push({
+    nodeId: node.id,
+    nodeType: nodeTypeName(node),
+    state: 'completed',
+    reason: 'executed locally',
+    output,
+    ...shown,
+  });
 }
 
 /**
  * The run's refusal of a named script whose file disagrees with the node's `runtime:`,
- * checked without launching anything so a stubbed node is refused as the run would be.
+ * checked without launching anything so a stubbed node is refused as the run would be. A
+ * script that is missing is no refusal here: the stub stands in for it.
  */
 export async function scriptRuntimeMismatch(
   node: ExecNode,
-  code: string,
+  text: string,
   ctx: DryRunContext
 ): Promise<string | undefined> {
-  const resolved = await resolveDryRunScript(node, code, ctx);
-  return resolved?.ok === false && resolved.reason === 'runtime_mismatch'
-    ? resolved.message
-    : undefined;
+  const { namedScripts } = await captureExecSource(dryRunExecSite(node, ctx), node, text);
+  if (namedScripts === undefined) return undefined;
+  if (namedScripts instanceof Error) throw namedScripts;
+  const resolved = resolveNamedScript(namedScripts, text, node);
+  return !resolved.ok && resolved.reason === 'runtime_mismatch' ? resolved.message : undefined;
 }
 
-/** The command to run, and the authored body env delivery scans, as in the run. */
-async function resolveCodeInvocation(
+/**
+ * A step's text and input environment. Input values (#2637) resolve for a stubbed step too,
+ * exactly as the executor resolves them before execution, so a value a real run would fail on
+ * (unknown producer, skipped without if_skipped) fails the simulated node with the executor's
+ * own error.
+ */
+export async function resolveStep(
   node: ExecNode,
-  code: string,
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  /** Set when the dry run executes this step. */
+  listings?: InvocationListings
+): Promise<{ text: string; inputs: NodeInputEnvironment }> {
+  const nodeWith = await boundWith(node, ctx);
+  if (listings !== undefined) assertExecutableInputs(node, nodeWith, outputs, ctx);
+  // The executor's whole input environment: the node's own bindings and its block's inputs.
+  const inputs = inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs));
+  const surface = node.runtime === 'sh' ? 'shell' : 'script';
+  const executed = listings && { listings };
+  const text = resolveText(node.script, ctx, outputs, surface, '', ctx.inputs, executed);
+  return { text, inputs };
+}
+
+function assertExecutableInputs(
+  node: ExecNode,
+  nodeWith: ExecNode['with'],
+  outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
-): Promise<{ command: string; args: string[]; input?: string; source: ExecInputSource }> {
-  if (node.runtime === 'sh') {
-    const source = { text: node.script, label: 'bash', runtime: node.runtime };
-    return { command: resolveBashPath(), ...bashInvocation(code), source };
-  }
-  const resolved = await resolveDryRunScript(node, code, ctx);
-  if (resolved === undefined) {
-    const source = { text: node.script, label: 'script', runtime: node.runtime };
-    return {
-      ...scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir),
-      source,
-    };
-  }
-  if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
-  if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
-  const { path, runtime } = resolved.script;
-  return {
-    ...scriptInvocation(runtime, { kind: 'file', path }, node.deps, ctx.artifactsDir),
-    source: { text: await readFile(path, 'utf8'), label: path, runtime },
-  };
+): void {
+  const references = authoredOutputReferences(outputs, ctx.loopBodyScopes, ctx.generatedOutputs);
+  substituteTemplate(node.script, [...references.current, withheldListingToken(ctx, node.id)]);
+  assertAuthoredBindings(Object.values(nodeWith ?? {}), outputs, references);
+  const composed = readComposedMeta(node);
+  assertAuthoredBindings(
+    Object.entries(composed?.inputs ?? {})
+      .filter(
+        ([name, value]) =>
+          !Object.hasOwn(nodeWith ?? {}, name) &&
+          !isAbsentInputForward(name, value, ctx.inputs, composed?.forwarded ?? [])
+      )
+      .map(([, value]) => value),
+    outputs,
+    references
+  );
+}
+
+/**
+ * A script node's `with:` map with its typed-outputs bindings resolved by the executor's
+ * own `bindTypedOutputs`, against the outputs the simulation has produced so far.
+ */
+function boundWith(node: ExecNode, ctx: DryRunContext): Promise<ExecNode['with']> {
+  return bindTypedOutputs(node.id, node.with, async outputType =>
+    ctx.typedOutputs
+      .filter(({ recorded }) => recorded.outputType === outputType)
+      .map(({ recorded, output }) => {
+        if (executesCode(node, ctx)) assertAuthoredOutput(output, ctx.generatedOutputs);
+        return recorded;
+      })
+  );
 }

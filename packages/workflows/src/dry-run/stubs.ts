@@ -16,7 +16,7 @@ import {
   type NodeOutput,
   type ResolvedWorkflow,
 } from '../schemas';
-import { loopIterationCompletes } from './loop-completion';
+import { fieldCompletes } from '../dag/loop-completion';
 import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
@@ -308,7 +308,17 @@ function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
     return false;
   }
   if (isLoopNode(node)) {
-    return loopIterationCompletes(node.loop, completedOutput(node, stub)).kind !== 'incomplete';
+    // A scaffold is made without running code, so `until_bash` is assumed to pass.
+    const { until_bash: untilBash, until_field: untilField } = node.loop;
+    const output = completedOutput(node, stub);
+    return (
+      untilBash !== undefined ||
+      (untilField !== undefined &&
+        fieldCompletes(
+          untilField,
+          'structuredOutput' in output ? output.structuredOutput : undefined
+        ))
+    );
   }
   return true;
 }

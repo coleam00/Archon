@@ -17,7 +17,7 @@ import { runSubprocessUntilRunStops } from './run-control';
 export type UntilBashOutcome =
   | { kind: 'completed' }
   /** The check exited with a number other than 0; `rejection` holds that exit and its output. */
-  | { kind: 'not_completed'; rejection: RawSubprocessRejection }
+  | { kind: 'not_completed'; rejection: RawSubprocessRejection & { code: number } }
   | { kind: 'cancelled'; message: string };
 
 /**
@@ -54,11 +54,12 @@ export async function settleUntilBash(
           'Bash is installed elsewhere.'
       );
     }
-    if (typeof err.code !== 'number') {
+    const { code } = err;
+    if (typeof code !== 'number') {
       getLog().error(logContext, `${logPrefix}.until_bash_unexpected_error`);
       throw checkFailure(err, label, execContext.kind === 'host' ? bashPath : undefined);
     }
-    return { kind: 'not_completed', rejection: err };
+    return { kind: 'not_completed', rejection: Object.assign(err, { code }) };
   }
 }
 

@@ -6,28 +6,17 @@ import {
   skipReasonForCause,
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
-import { observeCheckout } from '../checkout-observation';
-import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
-import type { NodeExecutionMetadata } from '../schemas/node-execution';
-import {
-  canSuspend,
-  isAgentNode,
-  isExecNode,
-  isLoopNode,
-  type DagNode,
-  type GraphPlan,
-  type NodeOutput,
-} from '../schemas';
+import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
 import {
   DRY_RUN_ID,
   firstOperationalFailure,
-  executesCode,
   recordFailed,
   recordSkipped,
   recordsStructuredOutput,
   simulatedNodePath,
   type DryRunContext,
 } from './context';
+import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
 import { simulateLoop } from './nodes/loop';
@@ -110,8 +99,8 @@ function simulateNodeKind(
   node: DagNode,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number,
-  execution?: NodeExecutionMetadata
+  iteration: number | undefined,
+  execution: SimulatedExecution
 ): Promise<void> | void {
   switch (node.kind) {
     case 'loop':
@@ -135,8 +124,8 @@ async function simulateNode(
   node: DagNode,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number,
-  execution?: NodeExecutionMetadata
+  iteration: number | undefined,
+  execution: SimulatedExecution
 ): Promise<void> {
   if (!isReached(node, outputs, ctx, iteration)) return;
   if (node.kind === 'wait') {
@@ -239,7 +228,7 @@ async function simulateLayerNode(
   ctx: DryRunContext,
   iteration?: number
 ): Promise<void> {
-  const execution = await simulatedExecution(node, ctx);
+  const execution: SimulatedExecution = { record: await simulatedExecution(node, ctx) };
   await simulateNode(node, outputs, ctx, iteration, execution);
   let result = outputs.get(node.id);
   try {
@@ -253,8 +242,8 @@ async function simulateLayerNode(
     else recordNodeOutcome(node, result, ctx);
   }
   if (result?.state === 'failed') ctx.interactionAdmission?.failed(node.id);
-  if (execution !== undefined && result !== undefined && result.state !== 'skipped') {
-    const observed = { ...result, execution };
+  if (execution.record !== undefined && result !== undefined && result.state !== 'skipped') {
+    const observed = { ...result, execution: execution.record };
     if (ctx.generatedOutputs.has(result)) ctx.generatedOutputs.add(observed);
     outputs.set(node.id, observed);
   }
@@ -296,33 +285,4 @@ function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext
       ? { output: result.structuredOutput }
       : {}),
   });
-}
-
-/**
- * The execution record a real run would give this node, when anything in the simulation
- * reads it: a node another binds with `$<node>.execution.checkoutStart`, or an exec node
- * that actually executes and receives `ARCHON_NODE_EXECUTION`. The checkout it observes
- * is the one executed code runs in. Stubbed nodes change nothing, so their start is the
- * checkout as the simulation reaches them.
- */
-async function simulatedExecution(
-  node: DagNode,
-  ctx: DryRunContext
-): Promise<NodeExecutionMetadata | undefined> {
-  if (!executesCode(node, ctx) && !ctx.checkoutProducers.has(node.id)) return undefined;
-  if (!isExecNode(node) && !isAgentNode(node) && !isLoopNode(node)) return undefined;
-  const checkoutStart = await observeCheckout(
-    ctx.execWorkspace,
-    { kind: 'host' },
-    { runId: DRY_RUN_ID, artifactsDir: ctx.artifactsDir }
-  );
-  return executionMetadata(
-    startNodeExecution({
-      runId: DRY_RUN_ID,
-      path: simulatedNodePath(node.id, ctx),
-      node,
-      invocation: { ...newNodeInvocation(), checkoutStart },
-      checkoutStart,
-    })
-  );
 }

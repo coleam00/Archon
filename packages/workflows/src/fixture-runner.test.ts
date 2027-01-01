@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { readBundleIndex } from './defaults/bundle-inventory';
 
@@ -482,7 +482,7 @@ describe('runFixtures', () => {
       execute.mockRestore();
       if (workspace && existsSync(workspace))
         await execFileAsync('git', ['worktree', 'remove', '--force', workspace], { cwd });
-      if (artifacts) await removeTempTree(dirname(artifacts));
+      if (artifacts) await removeTempTree(join(artifacts, '..', '..', '..'));
     }
   });
 
@@ -644,7 +644,7 @@ describe('runFixtures', () => {
         'name: test-wf\ndescription: test\nnodes:\n' +
         '  - id: review\n    timeout: 50\n    loop:\n' +
         '      prompt: review\n      max_iterations: 1\n' +
-        '      until_bash: "trap \'exit 0\' TERM; while :; do :; done"\n',
+        '      until_bash: "while :; do :; done"\n',
       body: [
         'fixture:',
         '  expect: failed',
@@ -698,7 +698,7 @@ describe('runFixtures', () => {
           '          loop:',
           '            prompt: review',
           '            max_iterations: 1',
-          '            until_bash: "trap \'exit 0\' TERM; while :; do :; done"',
+          '            until_bash: "while :; do :; done"',
         ]),
         '  - id: stop',
         '    cancel: stop',
@@ -2153,6 +2153,35 @@ nodes:
     await commitEmptyCheckout(cwd);
     const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
     expect(report.results[0]).toMatchObject({ pass: true });
+  });
+
+  it('retries a step and holds a guarded one to the checkout, as a run does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: `name: test-wf
+description: same rules as a run
+nodes:
+  - id: flaky
+    bash: 'test -f "$STATE_DIR/seen" || { touch "$STATE_DIR/seen"; exit 1; }'
+    retry: { max_attempts: 1, on_error: all }
+  - id: guarded
+    bash: touch stray.txt
+    mutates_checkout: false
+    depends_on: [flaky]
+`,
+      body: 'fixture:\n  expect: failed\n  fail-node: guarded\n  reached: [flaky]\nexec-code: true\n',
+    });
+    writeTempProject({
+      cwd,
+      fixtureName: 'mismatch',
+      workflowYaml: readFileSync(join(cwd, '.archon/workflows/pack/test-wf.yaml'), 'utf8'),
+      body: 'fixture:\n  expect: completed\nexec-code: true\n',
+    });
+    await commitEmptyCheckout(cwd);
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results.map(({ pass }) => pass)).toEqual([true, false]);
+    const rendered = formatFixtureReport(report);
+    expect(rendered).toContain('guarded: The checkout changed while node `guarded` ran');
+    expect(rendered).toContain('COMPLETED flaky (bash) [2 attempts] — executed locally');
   });
 
   it('gives clean and pre-dirtied callers the same verdict (#2851)', async () => {
