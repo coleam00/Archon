@@ -145,12 +145,13 @@ export async function startWrittenStarts(
  * is logged with the receipts rather than thrown over that report. It is logged at info: the
  * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
  * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
+ * It returns once no preparation is to be tried again (`followRetries`), which can take minutes.
  */
 export function startedHere(
   host: WorkflowHost,
   operation: 'start_retry' | 'trigger_retry_hand_off' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
-  return async written => {
+  const start = async (written: readonly SourceReceiptAcceptance[]): Promise<void> => {
     const { failures } = await startWrittenStarts(host, written);
     if (failures.length === 0) return;
     // Loaded only when a start failed, so one that did not pays nothing.
@@ -177,6 +178,13 @@ export function startedHere(
           `${startSubject(start)} is recorded, but whether it began is not known. Do not start it again. See where it stands: ${inspectStartCommand(start)}.`
       );
     throw new Error(`${recorded.join(' ')} The cause: ${drainFailureReasons(unrecorded)}`);
+  };
+  return async written => {
+    if (written.length === 0) return;
+    await start(written);
+    const { followRetries } = await import('./preparation-retries');
+    const receiptIds = written.map(({ receipt }) => receipt.id);
+    await followRetries(host.deps.store, receiptIds, () => start(written));
   };
 }
 

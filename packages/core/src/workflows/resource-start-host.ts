@@ -67,6 +67,7 @@ import type {
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { type PreparationRetry, retryAhead } from '@archon/workflows/schemas/preparation-retry';
 import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
@@ -85,7 +86,6 @@ import {
   drainFault,
   ResourceStartDrainError,
   type ResourceStartDrainFailure,
-  UnrecordedFaultError,
 } from './resource-start-drain-error';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import {
@@ -103,7 +103,10 @@ import {
   leaveForInstalledEngine,
   leftByThisProcess,
   putBackFault,
+  type RetryingPreparation,
 } from './unprepared-start';
+import { settleFailedPreparation } from './failed-preparation';
+import { StartRefusedError } from './start-refused-error';
 import { rebuildStart, startFile } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
@@ -127,12 +130,7 @@ import {
   captureBindingDefinitions,
   definitionsStartCommit,
 } from './binding-definitions';
-import {
-  forgeRefusalOf,
-  preparationRefusal,
-  preparationStageFailure,
-  type PreparationStage,
-} from './preparation-refusal';
+import { type PreparationStage } from './preparation-refusal';
 
 const log = createLogger('resource-start-host');
 
@@ -149,7 +147,9 @@ export async function findOrRegisterCodebase(
       )
     : null;
   if (!registered) {
-    throw new Error(`Cannot prepare a resource start from '${cwd}': register the project first.`);
+    throw new StartRefusedError(
+      `Cannot prepare a resource start from '${cwd}': register the project first.`
+    );
   }
   return registered;
 }
@@ -189,7 +189,8 @@ function bindingRunMetadata(
   };
 }
 
-type PreparationResult = ResourceStartDisposition | HeldPreparation | RefusedPreparation;
+type PreparationResult =
+  ResourceStartDisposition | HeldPreparation | RefusedPreparation | RetryingPreparation;
 
 /** Where a binding's start works, and the checkout it was given when it was given one. */
 interface BindingLane {
@@ -324,12 +325,12 @@ async function prepareClaimedBinding(
   start: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
-  const { intent, source } = start;
+  const { intent } = start;
   let stage: PreparationStage = 'run_as_user';
   let codebase: Codebase | undefined;
   try {
     const refusal = await bindingRefusal(intent, knownUserIn(host.records.users));
-    if (refusal !== null) throw new Error(refusalText(refusal));
+    if (refusal !== null) throw new StartRefusedError(refusalText(refusal));
     stage = 'run_configuration';
     const itemKey = await bindingItemKey(host, intent, identity.receiptId);
     const project = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
@@ -340,31 +341,11 @@ async function prepareClaimedBinding(
     const on = { itemKey, item: place?.item ?? null };
     return await prepareBinding(host, start, identity, codebase, on, configuration);
   } catch (error) {
-    if (engineChangedSinceLoad())
-      return await leaveForInstalledEngine(host.deps.store, identity, error);
-    // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
-    // Configuration and provider errors can contain secret values, so the refusal stores the
-    // error's text only with them masked (`preparationRefusal`). The original cause reaches
-    // the caller.
-    try {
-      await host.deps.store.failStartBindingPreparation({
-        ...identity,
-        error: preparationStageFailure(stage),
-        ...(codebase === undefined ? {} : { codebaseId: codebase.id }),
-        ...preparationRefusal(error, stage),
-        ...forgeRefusalOf(error, intent),
-        ...(error instanceof BindingStartsNothingError && source !== undefined
-          ? { binding: { ...source, reason: redactCredentialText(error.problem) } }
-          : {}),
-      });
-    } catch (statusError) {
-      throw new UnrecordedFaultError(
-        `Preparation ${preparationStageFailure(stage)}; recording the rejection also failed.`,
-        error,
-        statusError
-      );
-    }
-    throw error;
+    return await settleFailedPreparation(host.deps.store, start, identity, {
+      error,
+      stage,
+      codebaseId: codebase?.id,
+    });
   }
 }
 
@@ -385,8 +366,8 @@ function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string |
  * Prepare every pending binding of this host, or of `receiptIds` only, and start each one
  * admitted now. Each read lists from the oldest binding, one page further than the last,
  * until a read is not cut by its limit; a binding is tried once per call, so one that
- * stays pending (a retryable failure, another process's claim) cannot stall the pass.
- * Failures are collected, not thrown; a failed binding is not retried here.
+ * stays pending (a hold, a retry that is not due, another process's claim) cannot stall the pass.
+ * Failures are collected, not thrown.
  */
 async function preparePendingBindings(
   host: ResourceStartHost,
@@ -428,7 +409,8 @@ async function preparePendingBinding(
   binding: PendingStartBindingInspection
 ): Promise<void> {
   if ('document' in binding) return void failures.push(binding);
-  if (!binding.intent || leftByThisProcess(binding)) return;
+  if (!binding.intent || leftByThisProcess(binding) || retryAhead(binding.retry, new Date()))
+    return;
   const { receiptId, bindingId } = binding;
   const start = { ...binding, intent: binding.intent };
   const identity = { receiptId, bindingId, ownerId: randomUUID() };
@@ -477,6 +459,8 @@ interface FollowedStart {
   intent: ResourceStartBindingIntent;
   /** The id the start was recorded with, read after the claim; null when it has none yet. */
   startId: string | null;
+  /** Read after the claim too: another process may have used an attempt since it was listed. */
+  retry: PreparationRetry | null;
   source?: BindingSource;
 }
 
@@ -513,11 +497,11 @@ async function followFile(
   const { bindingRevision, intent } = binding;
   const receipt = await host.deps.store.getStartReceipt(binding.receiptId);
   const start = receipt ? { receipt, bindingRevision, intent } : undefined;
-  const startId =
-    receipt?.bindings.find(({ bindingId }) => bindingId === binding.bindingId)?.startId ?? null;
+  const claimed = receipt?.bindings.find(({ bindingId }) => bindingId === binding.bindingId);
   const followed = (built: ResourceStartBindingIntent, source?: BindingSource): FollowedStart => ({
     intent: built,
-    startId,
+    startId: claimed?.startId ?? null,
+    retry: claimed?.retry ?? null,
     ...(source === undefined ? {} : { source }),
   });
   const fired = start?.receipt.firedSource ?? undefined;

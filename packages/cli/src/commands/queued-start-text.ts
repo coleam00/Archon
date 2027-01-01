@@ -14,6 +14,7 @@ import type { UnpreparedStart } from '@archon/core/workflows/start-state';
 import type { QueuedStart, WaitingStartRead } from '@archon/core/workflows/waiting-start-read';
 import { fullSlotRuns } from '@archon/workflows/capacity-wait';
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import {
   inspectStartCommand,
@@ -74,14 +75,15 @@ export function queuedStartLines(queued: QueuedStart): string[] {
 }
 
 function unpreparedStartLines({ startId, workflow, hostId, start }: UnpreparedStart): string[] {
-  const { receiptId, bindingId, preparing, problem } = start;
+  const { receiptId, bindingId, preparing, problem, retry } = start;
+  const drain = `a drain of ${hostId === null ? 'its host' : `host ${hostId}`}`;
   const name = { startId, receiptId, bindingId };
   return [
     `${startSubject(name)} (${workflow ?? 'an unreadable workflow'}) waits to be prepared and has not started.`,
     ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
     preparing
       ? 'A process is preparing it now.'
-      : `A drain of ${hostId === null ? 'its host' : `host ${hostId}`} prepares it once no hold keeps it.`,
+      : `It is ${retry === null ? 'prepared' : `${preparationRetryText(retry)},`} by ${drain}, once no hold keeps it.`,
     `Read where it stands: ${inspectStartCommand(name)}`,
     `Withdraw this start: ${withdrawCommand(name)}`,
   ];

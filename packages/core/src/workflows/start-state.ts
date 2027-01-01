@@ -17,6 +17,7 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
@@ -40,12 +41,14 @@ export interface RefusedStart {
 export type StartState =
   /**
    * A drain of its host still has to prepare it; `preparing` when a process does so now.
-   * `problem` is the fault that stopped its last try, null when none did.
+   * `problem` is the fault that stopped its last try, null when none did. `retry` is set when that
+   * try is repeated by itself: no drain prepares the start before its time.
    */
   | ({
       status: 'pending';
       preparing: boolean;
       problem: string | null;
+      retry: PreparationRetry | null;
     } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
@@ -105,6 +108,7 @@ export function startStateOf(
       bindingId,
       preparing: status === 'preparing',
       problem: binding.error,
+      retry: binding.retry,
     };
   if (binding.replaced) return { status: 'replaced', by: binding.replaced.by };
   if (binding.withdrawn) return { status: 'withdrawn' };

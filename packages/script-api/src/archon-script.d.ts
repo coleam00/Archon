@@ -3183,6 +3183,11 @@ declare module 'archon:script' {
       readonly hostId: string | null;
       readonly workflow: string | null;
       readonly receivedAt: string;
+      readonly problem: string | null;
+      readonly retry: {
+        readonly attempts: number;
+        readonly at: string;
+      } | null;
     }>;
     readonly preparing: ReadonlyArray<{
       readonly startId: string | null;
@@ -5071,6 +5076,11 @@ declare module 'archon:script' {
         readonly hostId: string | null;
         readonly workflow: string | null;
         readonly receivedAt: string;
+        readonly problem: string | null;
+        readonly retry: {
+          readonly attempts: number;
+          readonly at: string;
+        } | null;
       }>;
       readonly preparing: ReadonlyArray<{
         readonly startId: string | null;

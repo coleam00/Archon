@@ -550,7 +550,8 @@ async function resolveRemote(
 
   const choice = await chooseRemote(repoPath);
   if (choice.kind === 'ambiguous') {
-    throw new Error(
+    throw new IsolationFailure(
+      'remote_ambiguous',
       `Cannot determine git remote for ${repoPath}: no 'origin' remote found and ` +
         `multiple remotes exist (${choice.remotes.join(', ')}). ` +
         'Set worktree.remote in .archon/config.yaml to specify which remote to use.'

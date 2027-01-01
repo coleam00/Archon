@@ -47,17 +47,15 @@ import { executeStart } from './start';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
 import { scheduleTimer } from './trigger-schedule';
-import {
-  answerFire,
-  awaitOthersPreparation,
-  drainReceipt,
-  PREPARATION_WAIT,
-  type PreparationWait,
-  receiptHolds,
-} from './trigger-receipt';
+import { answerFire, awaitOthersPreparation, drainReceipt, receiptHolds } from './trigger-receipt';
 
 import { wholeNumber } from '../utils/command-flags';
 import { drainHosts } from '../utils/install-hosts';
+import {
+  followRetries,
+  PREPARATION_WAIT,
+  type PreparationWait,
+} from '../utils/preparation-retries';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
@@ -262,8 +260,12 @@ async function triggerFire(
     startOverrides: recorded => fireStartOverrides(options, layer, recorded),
     caller: firing ? { kind: 'run', ...firing.node } : byTimer ? { kind: 'timer' } : null,
   });
-  await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
-  await awaitOthersPreparation(host, receipt.receiptId, wait);
+  const prepare = async (): Promise<void> => {
+    await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
+    await awaitOthersPreparation(host, receipt.receiptId, wait);
+  };
+  await prepare();
+  await followRetries(host.deps.store, [receipt.receiptId], prepare);
   await answerFire(host, receipt.receiptId);
 }
 

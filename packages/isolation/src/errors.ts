@@ -64,6 +64,7 @@ export type IsolationFailureKind =
   | 'no_space'
   | 'configured_branch_missing'
   | 'no_local_base'
+  | 'remote_ambiguous'
   | 'submodule_failed'
   | 'branch_checked_out'
   | 'branch_exists'
@@ -94,6 +95,7 @@ const FAILURE_MESSAGES = {
   not_repository: '**Error:** Target path is not a valid git repository.',
   configured_branch_missing: undefined,
   no_local_base: undefined,
+  remote_ambiguous: undefined,
   default_branch_missing:
     '**Error:** No base branch could be detected. Set `worktree.baseBranch` in ' +
     '`.archon/config.yaml` or update the registered codebase default branch.',

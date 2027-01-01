@@ -14,6 +14,7 @@ function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'st
     hostId: 'install',
     workflow: 'stage-b',
     error: null,
+    retry: null,
     retryable: false,
     refusal: null,
     disposition: null,

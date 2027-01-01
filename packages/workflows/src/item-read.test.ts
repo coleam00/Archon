@@ -806,6 +806,8 @@ describe('reading an item', () => {
       hostId: null,
       workflow: 'deliver',
       receivedAt: '2026-11-01T09:00:00.000Z',
+      problem: null,
+      retry: null,
     };
     const unplaced: ItemReadSource = {
       ...source,

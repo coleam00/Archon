@@ -36,6 +36,8 @@ function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
     cwd: null,
     itemKey: null,
     receivedAt: NOW,
+    problem: null,
+    retry: null,
     holds,
   };
 }

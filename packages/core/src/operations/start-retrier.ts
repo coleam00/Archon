@@ -6,6 +6,7 @@
  */
 import { createLogger } from '@archon/paths';
 import { drainCommand } from '@archon/workflows/trigger-commands';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import { z } from 'zod';
 import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
 import {
@@ -35,12 +36,14 @@ export interface StartRetrierDeps extends HostWakingDeps {
  * - `running_process`: a wake watch or another server that runs now and drains the start's host.
  * - `nothing`: nothing that runs drains its host.
  * - `unknown`: the records do not say, as for a wake job, whose schedule is not known here.
- * `wakeWith` lists the commands that start a waker, when one would try it.
+ * `wakeWith` lists the commands that start a waker, when one would try it. `notBefore` is the
+ * earliest time of the next try, by anyone: `command` before it does nothing for this start.
  */
 export const startRetrierSchema = z.object({
   by: z.enum(['this_server', 'installed_version', 'running_process', 'nothing', 'unknown']),
   command: z.string(),
   wakeWith: z.array(z.string()).min(1).optional(),
+  notBefore: z.string().optional(),
 });
 export type StartRetrier = z.infer<typeof startRetrierSchema>;
 
@@ -50,9 +53,19 @@ export interface UnpreparedStart {
   bindingId: string;
   hostId: string;
   error: string;
+  retry: PreparationRetry | null;
 }
 
 export async function startRetrier(
+  deps: StartRetrierDeps,
+  store: RecordedHostsStore,
+  start: UnpreparedStart
+): Promise<StartRetrier> {
+  const retrier = await hostRetrier(deps, store, start);
+  return start.retry === null ? retrier : { ...retrier, notBefore: start.retry.at };
+}
+
+async function hostRetrier(
   deps: StartRetrierDeps,
   store: RecordedHostsStore,
   start: UnpreparedStart
@@ -90,7 +103,7 @@ async function watcherDrains(store: RecordedHostsStore, hostId: string): Promise
 }
 
 /** Who tries again, as a sentence of the refusal. */
-export function startRetrierText({ by, command, wakeWith }: StartRetrier): string {
+export function startRetrierText({ by, command, wakeWith, notBefore }: StartRetrier): string {
   const who = {
     this_server: 'This server tries it again on its next pass',
     installed_version:
@@ -100,5 +113,7 @@ export function startRetrierText({ by, command, wakeWith }: StartRetrier): strin
     unknown: 'Whether anything tries it again is not known',
   }[by];
   const waker = wakeWith === undefined ? '' : `, or start a waker: ${wakeWith.join(', or ')}`;
+  if (notBefore !== undefined)
+    return `${who}, not before ${notBefore}. To try it yourself, from then on: ${command}${waker}.`;
   return `${who}. Try it now: ${command}${waker}.`;
 }

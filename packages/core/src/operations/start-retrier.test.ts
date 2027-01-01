@@ -37,7 +37,7 @@ const retrier = (hostId: string, serves: readonly string[] = [], error = 'a faul
   startRetrier(
     { hostWaking: 'wakes_none', drainsHost: id => serves.includes(id) },
     { listQueuedStartsOffHosts: async () => [] },
-    { receiptId: 'receipt', bindingId: 'binding', hostId, error }
+    { receiptId: 'receipt', bindingId: 'binding', hostId, error, retry: null }
   );
 
 /** A watcher of `kind` that this process, which runs, stands for. */

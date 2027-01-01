@@ -271,7 +271,7 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | The start | The fire | What starts the work |
 |---|---|---|
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
-| Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
+| Did not begin, because a fault stopped its preparation | Is [prepared again](/guides/starts/#a-start-whose-preparation-failed), then fails with the fault | The `archon trigger drain` it prints; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
 | Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. When the run's record [refuses a restart](/guides/stop-and-resume/#the-run-failed), what it names instead |
 | Its run was cancelled | Fails, and names the run | `archon workflow restart`, or what it names instead when the run's record refuses one |

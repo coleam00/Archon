@@ -32,6 +32,7 @@ import {
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 import { worktreeSettingFiles } from './run-pack-settings';
+import { StartRefusedError } from './start-refused-error';
 
 /** The discovery entry a start runs, or why it starts nothing. */
 export type StartedWorkflow = WorkflowWithSource | { refused: string };
@@ -225,7 +226,7 @@ export function resolveBindingInputs(
     name => !Object.hasOwn(settings, name)
   );
   if (workflow.inputs === undefined && eventInputNames.length > 0) {
-    throw new Error(
+    throw new StartRefusedError(
       `Workflow '${workflow.name}' declares no inputs; a trigger cannot pass event-mapped ` +
         `input${eventInputNames.length === 1 ? '' : 's'} ` +
         quotedList(eventInputNames.sort()) +

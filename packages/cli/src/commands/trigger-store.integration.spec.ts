@@ -50,7 +50,8 @@ import {
 } from '../test-support/trigger-store-fixture';
 import { startCommand } from './start';
 import { drainHost, triggerCommand } from './trigger';
-import { awaitOthersPreparation, drainReceipt, PREPARATION_WAIT } from './trigger-receipt';
+import { PREPARATION_WAIT } from '../utils/preparation-retries';
+import { awaitOthersPreparation, drainReceipt } from './trigger-receipt';
 import { followStartedRun } from './workflow-run-follow';
 import { answerStart } from '@archon/core/operations/start-read-back';
 import { keptMessageRetry } from '@archon/core/workflows/kept-message-retry';

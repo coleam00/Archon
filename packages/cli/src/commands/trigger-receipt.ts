@@ -20,6 +20,10 @@ import {
   refusedBindingRetryable,
   retryOrRouteLine,
 } from '@archon/workflows/schemas/binding-refusal';
+import {
+  type PreparationRetry,
+  preparationRetryText,
+} from '@archon/workflows/schemas/preparation-retry';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
 import {
   cancelledByNodeLabel,
@@ -37,6 +41,7 @@ import {
   type StartName,
 } from '@archon/workflows/start-commands';
 import { drainCommand } from '@archon/workflows/trigger-commands';
+import type { PreparationWait } from '../utils/preparation-retries';
 import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -61,15 +66,6 @@ export function receiptHolds(
   }
   return [...holds.values()];
 }
-
-/**
- * How long `fire` waits for another process preparing its binding. Bounded because a
- * stopped owner looks the same as a slow one; past it the fire changes nothing and names
- * the owner.
- */
-export const PREPARATION_WAIT: PreparationWait = { intervalMs: 250, timeoutMs: 60_000 };
-
-export type PreparationWait = { intervalMs: number; timeoutMs: number };
 
 /**
  * Another process's drain can claim the binding this fire just accepted, so the fire's own
@@ -192,7 +188,7 @@ async function answerOf(
       return {
         failure: [
           `${name} is recorded, but it did not begin. Do not start it again.`,
-          `try it now: ${drainCommand(binding?.hostId ?? '<host>')}`,
+          drainLine(state.retry, drainCommand(binding?.hostId ?? '<host>')),
           cause(state.problem),
         ],
       };
@@ -248,6 +244,12 @@ async function answerOf(
       };
   }
 }
+
+/** What begins a start that was not prepared, and from when on. */
+const drainLine = (retry: PreparationRetry | null, command: string): string =>
+  retry === null
+    ? `try it now: ${command}`
+    : `it is ${preparationRetryText(retry)}; to try it yourself, from then on: ${command}`;
 
 const cause = (why: string | null): string => `The cause: ${why ?? 'no reason was recorded'}`;
 

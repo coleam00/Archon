@@ -30,6 +30,11 @@ export interface SourcePackFolder {
   readonly entrypoints: Readonly<Record<string, string>>;
 }
 
+/** A source's pack manifest that was read and does not parse or is not a valid one. */
+export class InvalidSourcePackError extends Error {
+  override name = 'InvalidSourcePackError';
+}
+
 /**
  * A pack folder that also holds `.archon/workflows/<name>/` as a pack, as discovery reads
  * it: two copies of one pack.
@@ -81,13 +86,16 @@ export async function sourcePackFolder(
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    throw new Error(`Cannot read ${file}: ${(error as Error).message}`, { cause: error });
+    throw new InvalidSourcePackError(`Cannot read ${file}: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
   // A provider or forge plugin checkout is not a pack; its source reads as before.
   if (typeof raw !== 'object' || raw === null || !('kind' in raw) || raw.kind !== 'workflow-pack')
     return null;
   const parsed = workflowPackManifestSchema.safeParse(raw);
-  if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
+  if (!parsed.success)
+    throw new InvalidSourcePackError(`Invalid ${file}: ${describeIssues(parsed.error)}`);
   const { name, owner, entrypoints } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
