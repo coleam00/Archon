@@ -50,7 +50,6 @@ import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { ENGINE_RECORD_SURFACE } from './schemas/record-surface';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
-import { readHoldingItemEnd } from './item-end';
 import { readRunItemId } from './item-of-run';
 import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
@@ -376,7 +375,6 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
       | 'listPreparingStarts'
-      | 'listItemStarts'
       | 'getRunLimit'
     >;
   /** Observes an awaiting start's executor; without it, the start reads `unknown`. */
@@ -545,9 +543,7 @@ async function readPlacementFacts(source: ItemReadSource, item: WorkflowItem) {
   const waits = await source.store.listOpenItemWaits(found.item.id);
   const merge = await source.store.getItemMerge(found.item.id);
   const linkReads = await source.store.listItemLinks(found.item.id);
-  // The one rule for whether an end holds. It lists the item's starts only when an end is
-  // recorded, so the batch read stays free of per-item start listing for items never ended.
-  const end = await readHoldingItemEnd(source.store, found.item.id);
+  const end = await source.store.getHoldingItemEnd(found.item.id);
   return { waiting, found, waits, merge, linkReads, end };
 }
 
@@ -570,7 +566,7 @@ async function readLanding(source: ItemReadSource, item: WorkflowItem) {
   }
 }
 
-type EndRead = Awaited<ReturnType<typeof readHoldingItemEnd>>;
+type EndRead = Awaited<ReturnType<ItemReadSource['store']['getHoldingItemEnd']>>;
 
 /**
  * The facts on the item itself: rulings, links, merge, landing, priority, end, work
