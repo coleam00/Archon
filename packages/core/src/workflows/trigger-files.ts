@@ -176,17 +176,22 @@ async function readTriggerFiles(directory: string): Promise<TriggerFileRead[] | 
 }
 
 async function readTriggerFile(file: string): Promise<TriggerFileRead | undefined> {
+  let text: string | undefined;
+  try {
+    text = await readListedFile(file);
+  } catch (error) {
+    return unreadableFile(file, error);
+  }
+  return text === undefined ? undefined : readTriggerText(file, text);
+}
+
+/** `text` as the file `file` of the directory reads. */
+function readTriggerText(file: string, text: string): TriggerFileRead {
   let value: unknown;
   try {
-    const text = await readListedFile(file);
-    if (text === undefined) return undefined;
     value = JSON.parse(text) as unknown;
   } catch (error) {
-    const unreadable = new TriggerFileError(
-      `Trigger file ${file} is not readable JSON: ${(error as Error).message}`,
-      { cause: error }
-    );
-    return unreadFile(file, undefined, 'unknown', unreadable, undefined);
+    return unreadableFile(file, error);
   }
   const form = formOf(value);
   const parsed = triggerConfigSchema.safeParse(value);
@@ -199,6 +204,14 @@ async function readTriggerFile(file: string): Promise<TriggerFileRead | undefine
   } catch (error) {
     return unreadFile(file, parsed.data, form, error as TriggerFileError, value);
   }
+}
+
+function unreadableFile(file: string, error: unknown): TriggerFileRead {
+  const unreadable = new TriggerFileError(
+    `Trigger file ${file} is not readable JSON: ${(error as Error).message}`,
+    { cause: error }
+  );
+  return unreadFile(file, undefined, 'unknown', unreadable, undefined);
 }
 
 /** A file that names `on` and `clock` or `attention` does not read, and is reported once, as one with `on`. */
@@ -425,6 +438,8 @@ async function changedAt(file: string): Promise<Date | undefined> {
   }
 }
 
+type SourceKey = 'on' | 'clock or attention';
+
 /**
  * `read` with each binding that shares its `sourceInstanceId` with another as an unread file,
  * naming the other. The files of one form (`key`) make a receipt's delivery id from the run or
@@ -432,7 +447,7 @@ async function changedAt(file: string): Promise<Date | undefined> {
  * source would take each other's starts. Which one was meant cannot be known.
  */
 function withOwnSources<B extends OnBindingFile>(
-  key: 'on' | 'clock or attention',
+  key: SourceKey,
   read: readonly (B | UnreadTriggerFile)[],
   loose: (binding: B) => Pick<UnreadTriggerFile['loose'], 'on'>
 ): { bindings: B[]; unread: UnreadTriggerFile[] } {
@@ -466,6 +481,45 @@ function withOwnSources<B extends OnBindingFile>(
       });
   }
   return result;
+}
+
+/**
+ * Throws the `TriggerFileError` the readers of the triggers directory would report if `text`
+ * were registered there as `name`, naming `source`, the file the caller holds. Reads only, so
+ * `trigger add` asks before it places anything.
+ */
+export async function assertReadsAsRegistered(
+  source: string,
+  name: string,
+  text: string
+): Promise<void> {
+  const read = readTriggerText(source, text);
+  if ('unread' in read) throw read.error;
+  const key = sourceKey(read.config);
+  if (key === undefined) return;
+  const own = (
+    { sourceInstanceId, binding, pack }: TriggerConfig,
+    file: string
+  ): OnBindingFile => ({
+    file,
+    sourceInstanceId,
+    binding,
+    pack,
+  });
+  const others = ((await readTriggerFiles(getTriggersPath())) ?? []).flatMap(other =>
+    !('unread' in other) && basename(other.file) !== name && sourceKey(other.config) === key
+      ? [own(other.config, other.file)]
+      : []
+  );
+  const { unread } = withOwnSources(key, [own(read.config, source), ...others], () => ({}));
+  const shared = unread.find(({ file }) => file === source);
+  if (shared) throw new TriggerFileError(shared.reason);
+}
+
+/** Which files must not share a `sourceInstanceId` with this one (`withOwnSources`). */
+function sourceKey({ on, clock, attention }: TriggerConfig): SourceKey | undefined {
+  if (on) return 'on';
+  return (clock ?? attention) ? 'clock or attention' : undefined;
 }
 
 /** The `on` of a binding as its file spells it: what its revision covers and `trigger check` prints. */

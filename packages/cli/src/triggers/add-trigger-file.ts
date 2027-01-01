@@ -3,6 +3,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
+  assertReadsAsRegistered,
   getTriggersPath,
   isTriggerFileName,
   readTriggerJson,
@@ -37,7 +38,8 @@ export interface TriggerFileChange {
  * old file or the whole new one, never part of one, and overlapping adds of one name never
  * share a staged copy. A file that already holds the text is left as it is, because a clock rule
  * counts from its file's last change: a container that adds its files at every start would
- * otherwise drop the time it missed while it was down. The file's contents are left to the loader and `archon trigger check`.
+ * otherwise drop the time it missed while it was down. The contents are the caller's to check
+ * (`addTriggerFile`).
  */
 export async function changeTriggerFiles(
   store: RecordedHostsStore,
@@ -68,10 +70,17 @@ async function holds(target: string, text: string): Promise<boolean> {
   }
 }
 
-/** Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went. */
+/**
+ * Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went.
+ * A file that would not read once there (`assertReadsAsRegistered`) is refused and nothing
+ * changes. Whether a file that reads can start is `archon trigger check`'s to say.
+ */
 export async function addTriggerFile(store: RecordedHostsStore, file: string): Promise<string> {
   const name = basename(file);
-  await changeTriggerFiles(store, { place: [{ name, text: await readFile(file, 'utf8') }] });
+  const text = await readFile(file, 'utf8');
+  // A name the engine never reads is `changeTriggerFiles`' to refuse, whatever the file holds.
+  if (isTriggerFileName(name)) await assertReadsAsRegistered(file, name, text);
+  await changeTriggerFiles(store, { place: [{ name, text }] });
   return join(getTriggersPath(), name);
 }
 
