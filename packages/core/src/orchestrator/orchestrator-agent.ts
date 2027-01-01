@@ -25,6 +25,11 @@ import { workingDirectoryRefusal } from '../utils/conversation-directory';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
+import { userRunAs } from '../operations/run-start-operation';
+import {
+  type ResolveTurnGithubAccess,
+  withTurnGithubAccess,
+} from '../github-auth/turn-github-access';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
@@ -236,7 +241,14 @@ export async function handleMessage(
     // Reuse the config already loaded during workflow discovery (avoids a second disk read).
     // Fall back to loadConfig only when no codebase is scoped (discoveredConfig is undefined).
     const config = discoveredConfig ?? (await loadConfig());
-    const turn = await withTurnCredential(context, async turnCredential => {
+    const github = {
+      codebaseId: conversation.codebase_id,
+      userId: () => userRunAs(context.operatorDeps.runStart, actor),
+    };
+    const answer = async (
+      turnCredential: string | undefined,
+      githubAccess: ResolveTurnGithubAccess
+    ): Promise<ChatTurn> => {
       const request = await prepareChatTurnRequest({
         platform,
         conversationId,
@@ -250,6 +262,7 @@ export async function handleMessage(
         cwd,
         abortSignal: context.abortSignal,
         turnCredential,
+        githubAccess,
         // The sender's own standing, credential or not: the operation tools run as the sender
         // on every install. The prompt builder decides which operations it applies to.
         mayAdmin: await adminMay(context.actor, context.operatorDeps.userOf),
@@ -280,7 +293,12 @@ export async function handleMessage(
         },
         providerKey
       );
-    });
+    };
+    const turn = await withTurnCredential(context, turnCredential =>
+      withTurnGithubAccess(context.operatorDeps.turnGithub, github, githubAccess =>
+        answer(turnCredential, githubAccess)
+      )
+    );
 
     await reportSourceWork(platform, conversationId, conversation, discoveredCodebase);
 

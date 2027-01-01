@@ -156,7 +156,8 @@ export const HOME_ENTRIES = {
     reason: 'installed plugins and packs, added again with archon plugin add',
   },
   artifacts: {
-    holds: 'files uploaded in the console',
+    holds:
+      'files uploaded in the console, until the reply ends; a run started from the message keeps its own copies',
     backup: 'skip',
     reason: 'web UI uploads, ephemeral',
   },

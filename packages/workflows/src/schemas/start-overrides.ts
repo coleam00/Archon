@@ -27,7 +27,10 @@ export const startContinuationSchema = z.object({
  * - `continuation`: the run this start is recorded as continuing;
  * - `conversation`: the correlation id the run's conversation takes, which an operator names;
  * - `container`: whether a folder project's run works in a container, over the workflow's and
- *   the config's `container.enabled`. A binary that predates it drops it and decides as before.
+ *   the config's `container.enabled`. A binary that predates it drops it and decides as before;
+ * - `files`: the files sent with the message that made the start, by their names in the artifacts
+ *   folder of start `startId`. A retry carries the key unchanged, so its `startId` is the refused
+ *   start's. A binary that predates it drops it and does not tell the run of them.
  * Never a resolved profile, which belongs to the install at preparation time.
  *
  * A run keeps them beside its stored intent rather than inside it, because the intent is what
@@ -48,6 +51,9 @@ export const startOverridesSchema = z.object({
   continuation: startContinuationSchema.optional(),
   conversation: z.string().min(1).optional(),
   container: z.boolean().optional(),
+  files: z
+    .object({ startId: z.string().min(1), names: z.array(z.string().min(1)).min(1) })
+    .optional(),
 });
 export type StartOverrides = z.infer<typeof startOverridesSchema>;
 

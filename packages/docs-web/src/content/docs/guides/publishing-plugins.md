@@ -52,7 +52,7 @@ archon project add --path . --name hello-pack
 archon workflow try --workflow hello --project hello-pack --source .
 ```
 
-`--workflow-source .` checks this pack alone. It also warns about manifest keys Archon does not know, which is how you find a typo.
+`--workflow-source .` checks this pack alone. Like a run, it leaves out workflows and scripts Git ignores, and it reports an ignored workflow as an error. It also warns about manifest keys Archon does not know, which is how you find a typo.
 
 Then install it from the folder, to see it as others will get it, under its installed name:
 
