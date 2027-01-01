@@ -88,13 +88,14 @@ Four reads answer different questions, the first three through `operate_read`:
 
 A question often rests on a file its run wrote, such as a plan or a report, or on what the run
 did. Read it before you answer, through `operate_read`. Both reads take the full id of the run as
-`run`: the `run.id` of the item.
+`run`: the `run.id` of the item, or `askedIn.runId` on an ask that a completed run left.
 
-- `runArtifacts` lists the files the run wrote, and with a `path` from that list reads one. A
-  pointer such as `{"type":"archon_artifact","run_id":"...","path":"plan.md"}` gives both: its
-  `run_id` is `run`, and its `path` is `path`. A full path in a question is on the install's
-  machine, where you cannot open it. Leave out the folder that the list gives as `artifactsDir`:
-  the rest is the `path`.
+- `runArtifacts` lists the files the run wrote, and with a `path` from that list reads one. The
+  files a question names are in the item's `artifacts`. Each entry gives both inputs: its
+  `run_id` is `run`, and its `path` is `path`. One with `unavailable` had nothing to read when
+  the run paused. A full path in the text of a question is on the install's machine, where you
+  cannot open it. Leave out the folder that the list gives as `artifactsDir`: the rest is the
+  `path`.
 - `runLog` reads the run's log, one JSON document per line: what its agents said and what its
   commands printed.
 
@@ -103,9 +104,9 @@ the following part. `size` is the whole file in bytes, so to read the end of a l
 usually what you want, pass an `offset` a little below it; the first line is then cut.
 `encoding: "binary"` means the file is not text (it holds a NUL byte): you get its size and no
 content, so tell whoever you work for that a person has to open it. In text, a `�` stands for
-bytes that are not UTF-8, as at the end of a log cut inside a character. A list names at most 200 files, and `omitted` counts
-the rest. The refusal `files_absent` means that the files are not there, never that the run
-wrote nothing.
+bytes that are not UTF-8, as at the end of a log cut inside a character. A list names at most
+200 files, and `omitted` counts the rest. The refusal `files_absent` means that the files are
+not there, never that the run wrote nothing.
 
 ## Naming a project
 

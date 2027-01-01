@@ -3,7 +3,7 @@
  * `pause-answer`: attention waits at the top level, in a sub-run and in a fan-out child,
  * of each form an operator answers, each with the
  * answers it accepts written out by hand, and the check that a rendered text prints exactly
- * those answers by the pause's ref and no other answer form.
+ * those answers by the pause's ref and no other answer form, and the files the question names.
  */
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -49,6 +49,8 @@ export interface PausedRunFixture {
   run: WorkflowRun;
   ref: string;
   answers: readonly string[];
+  /** The paths of the files its question names; none when absent. */
+  files?: readonly string[];
 }
 
 const TOP = '1a2b3c4d-0000-4000-8000-00000000000a';
@@ -127,11 +129,13 @@ export const PAUSED_RUN_FIXTURES: readonly PausedRunFixture[] = [
           ],
           other: true,
           recommendation: { option: 'dev', why: 'Work lands on dev.' },
+          artifacts: [{ type: 'archon_artifact', run_id: WAIT, path: 'plan.md' }],
         },
       },
     }),
     ref: `${WAIT}:p-wait`,
     answers: ['--recommended', 'main', 'dev', 'other'],
+    files: ['plan.md'],
   },
 ];
 
@@ -154,13 +158,14 @@ export function printedAnswers(text: string): { ref: string; answer: string }[] 
 /**
  * What is wrong with `text` as the answer text for `fixture`'s pause: a printed command
  * that names any ref but the pause's (a bare run id included), an accepted answer it does
- * not print, an answer it prints that the pause does not accept, and any other answer
+ * not print, an answer it prints that the pause does not accept, a file the question names
+ * that it does not, and any other answer
  * form (a legacy verb, an answer by run id, an `--occurrence` pin). Empty when it prints
  * exactly the pause's answers by its ref.
  */
 export function pauseAnswerProblems(
   text: string,
-  fixture: Pick<PausedRunFixture, 'run' | 'ref' | 'answers'>
+  fixture: Pick<PausedRunFixture, 'run' | 'ref' | 'answers' | 'files'>
 ): string[] {
   const printed = printedAnswers(text);
   const problems = printed
@@ -172,6 +177,8 @@ export function pauseAnswerProblems(
   for (const answer of answers)
     if (!fixture.answers.includes(answer))
       problems.push(`prints ${answer}, which it does not accept`);
+  for (const file of fixture.files ?? [])
+    if (!text.includes(file)) problems.push(`does not name the file ${file}`);
   const shortId = fixture.run.id.slice(0, 8);
   const forbidden: [RegExp, string][] = [
     [/workflow (approve|reject|respond)\b/u, 'a legacy answer verb'],
