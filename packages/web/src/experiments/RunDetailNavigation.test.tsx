@@ -58,6 +58,7 @@ beforeEach(() => {
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
     knownPaths,
+    subRuns: [],
   });
   set(K.artifacts('run-1'), { files: [], unreadable: [] });
   globalThis.fetch = Object.assign(
@@ -129,6 +130,7 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
     events: detailFixture.events.map(toRunEvent),
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
     knownPaths,
+    subRuns: [],
   });
   set(K.project('project-1'), {
     id: 'project-1',
@@ -442,6 +444,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'all', state: 'completed' }],
     knownPaths,
+    subRuns: [],
   });
   localStorage.setItem(viewKey, 'graph');
   await open(base);

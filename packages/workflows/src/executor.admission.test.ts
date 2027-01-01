@@ -33,6 +33,7 @@ import {
   StartHeldError,
   RunLimitError,
 } from './store/errors';
+import { currentRunScope } from './workflow-variables';
 import { TerminalStatusWriteError } from './terminal-status-write';
 import { WorkflowStatusReadError } from './workflow-status-read';
 import { keepAwake } from './utils/keep-awake';
@@ -707,6 +708,14 @@ describe('run row stamps', () => {
 
 describe('run checkout baseline (#3305)', () => {
   const commit = 'a'.repeat(40);
+  /** A baseline the store holds, at another commit than the sampler reads. */
+  const stored: CheckoutObservation = {
+    kind: 'git',
+    sampledAt: new Date().toISOString(),
+    commit: 'c'.repeat(40),
+    tree: 'd'.repeat(40),
+    worktree: { status: 'clean' },
+  };
   let repo: string;
   let sampler: ReturnType<typeof spyOn<typeof checkout, 'sampleCheckout'>>;
 
@@ -770,9 +779,30 @@ describe('run checkout baseline (#3305)', () => {
     );
   });
 
-  it('a resume never records a baseline of its own', async () => {
+  it("gives nodes the persisted baseline's commit, not the sampled one", async () => {
+    const store = makeStore({ recordWorkflowRunCheckoutBaseline: mock(async () => stored) });
+    let startCommit: string | null | undefined;
+    mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+      startCommit = currentRunScope()?.startCommit;
+      return undefined;
+    });
+    await startWorkflow({ store, cwd: repo });
+    expect(startCommit).toBe('c'.repeat(40));
+  });
+
+  it('a resume never records a baseline of its own and keeps the stored start commit', async () => {
     const store = makeStore();
-    await startWorkflow({ store, cwd: repo, options: resumeOf(makeRun()) });
+    let startCommit: string | null | undefined;
+    mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+      startCommit = currentRunScope()?.startCommit;
+      return undefined;
+    });
+    await startWorkflow({
+      store,
+      cwd: repo,
+      options: resumeOf(makeRun({ checkout_baseline: stored })),
+    });
+    expect(startCommit).toBe('c'.repeat(40));
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
     expect(store.recordWorkflowRunCheckoutBaseline).not.toHaveBeenCalled();
   });

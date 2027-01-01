@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { shortRunId } from '../lib/format';
 import { continuePath, rerunPath } from '../lib/rerun';
 import { openStartName, whoseRestart } from '../lib/run-repair';
 import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
@@ -23,7 +22,7 @@ interface RunActionBarProps {
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
  *   running   → Pause, until a pause is requested · Cancel; neither once it is stopping.
- *               A sub-run gets a link to its parent run instead of Pause
+ *               A sub-run says instead that only the root run can be paused
  *   paused    → Cancel, whatever it waits for, until it is asked to stop; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
@@ -92,8 +91,8 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 }
 
 /**
- * Pause, or where to find it: the server refuses every pause of a sub-run. The link goes to the
- * parent, which the console knows; a parent that is a sub-run itself says the same on its page.
+ * Pause, or why there is none: the server refuses every pause of a sub-run. The page's header links
+ * the parent run.
  */
 function PauseAction({
   run,
@@ -107,16 +106,7 @@ function PauseAction({
   if (run.status !== 'running' || run.stopping === true) return null;
   if (run.parentRunId)
     return (
-      <span className="text-console-12 text-text-tertiary">
-        Only the root run can be paused.{' '}
-        <Link
-          to={runDetailPath({ id: run.parentRunId, projectId: run.projectId })}
-          title={run.parentRunId}
-          className="underline hover:text-text-primary"
-        >
-          Open parent run {shortRunId(run.parentRunId)}
-        </Link>
-      </span>
+      <span className="text-console-12 text-text-tertiary">Only the root run can be paused.</span>
     );
   return run.operatorPause?.state === 'requested' ? null : (
     <PauseButton busy={busy} onClick={onPause} />

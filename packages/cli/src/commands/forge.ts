@@ -454,7 +454,7 @@ async function recordRunFacts(
   if (context.attempt.limitWaitInterrupted)
     await announceLimitWaitEnded(audit.operation, runId, context);
   if (response.ok && response.result.op === 'pr.create') {
-    await recordRunChangeFact(runId, response.result.value.pr.url, context, record);
+    await recordRunChangeFact(runId, response.result.value.pr, context, record);
     return record;
   }
   const merge = runMergeFacts(response);
@@ -489,19 +489,19 @@ async function recordRunFacts(
 /** The pull request a run's `pr.create` opened, recorded as its item's change. */
 async function recordRunChangeFact(
   runId: string,
-  url: string,
+  pr: Parameters<typeof recordRunChange>[1],
   context: ForgeCommandContext,
   record: RunRecord
 ): Promise<void> {
   try {
     const recordChange =
       context.dependencies.recordChange ?? (await import('./forge-merge-record')).recordRunChange;
-    await recordChange(runId, url, context.env);
+    await recordChange(runId, { url: pr.url, number: pr.number }, context.env);
   } catch (error) {
     record.failed = true;
     const reason = error instanceof Error ? error.message : String(error);
     record.stderr.push(
-      `Forge operation ${context.operationId} opened ${url} but it could not be recorded as the item's change: ${reason}`
+      `Forge operation ${context.operationId} opened ${pr.url} but it could not be recorded as the item's change: ${reason}`
     );
   }
 }

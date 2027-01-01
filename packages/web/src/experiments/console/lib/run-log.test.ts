@@ -110,6 +110,7 @@ function build(
 ): ReturnType<typeof buildRunLog> {
   return buildRunLog({
     messages: [],
+    subRuns: [],
     providerEvents: new Map(),
     knownPaths: [],
     selectedNodeId: null,
@@ -545,6 +546,23 @@ describe('buildRunLog', () => {
     ]);
     const orphan = log.entries[1];
     expect(orphan?.kind === 'section' ? orphan.node : 'not a section').toBeNull();
+  });
+
+  test('a sub-run shows at the step that started it, and one of no shown step is not lost', () => {
+    const subRun = (id: string, nodeId: string | null) =>
+      ({ id, workflow: 'part', status: 'completed', nodeId, index: null }) as const;
+    const nodes = [node('skip', 0, 'skipped'), node('parts', 1, 'completed', 1000)];
+    const subRuns = [subRun('a', 'parts'), subRun('b', 'gone'), subRun('c', null)];
+    const log = build(nodes, { subRuns });
+    // Both steps are quick: only the sub-run keeps the second one out of a fold.
+    expect(
+      log.entries.map(e => (e.kind === 'section' ? [e.stepName, e.subRuns.map(s => s.id)] : e.kind))
+    ).toEqual([
+      ['skip', []],
+      ['parts', ['a']],
+    ]);
+    expect(log.otherSubRuns?.map(s => s.id)).toEqual(['b', 'c']);
+    expect(build(nodes, { subRuns, selectedNodeId: 'parts' }).otherSubRuns).toEqual([]);
   });
 
   describe('folds', () => {

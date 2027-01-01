@@ -395,11 +395,11 @@ const stoppedItemSchema = z
     cancelled: z.literal(true).optional(),
     /**
      * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with a
-     * known outcome or a restart of it was refused, and it starts from its record (`restartFrom`).
+     * known outcome or a restart of it was refused, and it starts from its record (`startAgainOf`).
      */
     restartable: z.literal(true).optional(),
-    /** As on `run_failed`. A sub-run's stop reads `record` too: `restartable` offers a restart. */
-    restart: restartFromSchema,
+    /** As on `run_failed`. Absent for a sub-run too, which is listed when its outcome is unknown. */
+    restart: restartFromSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -426,8 +426,8 @@ const runFailedItemSchema = z
         lastFailedAt: z.string(),
       })
       .optional(),
-    /** Where the run is started again; `restartFrom` says what each value means. */
-    restart: restartFromSchema,
+    /** Where the run is started again (`startAgainOf`); absent when its source record is unreadable. */
+    restart: restartFromSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',

@@ -98,7 +98,7 @@ test('a run whose files retention removed is refused, naming retention, before i
 
 test('a gone checkout is refused as gone even when this host cannot read the run source', async () => {
   const unreadable = { ...pausedRun, files_retired_at: new Date(0) };
-  const gone = new ResumeCheckoutReleasedError(pausedRun, true);
+  const gone = new ResumeCheckoutReleasedError(pausedRun, undefined, true);
   const { host } = headlessHost(unreadable, gone);
   expect(await resumeRunContinuation(host, pausedRun.id, headlessContext)).toMatchObject({
     kind: 'refused',

@@ -14,6 +14,7 @@ import {
   type ListedProject,
 } from './run-fields';
 import type { ListedRunRow } from './run-list';
+import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
 import { runStopRequest, runStopRequestSchema } from './schemas/run-stop-request';
 import { startOriginWithText, startOriginWithTextSchema } from './schemas/start-origin-text';
@@ -28,7 +29,12 @@ export const runSummarySchema = runFieldsSchema
     project: listedProjectSchema.nullable(),
     /** The item the run is on, `project` its project's key; a sub-run is on none of its own. */
     item: z
-      .object({ project: z.string(), key: z.string(), title: z.string().nullable() })
+      .object({
+        project: z.string(),
+        key: z.string(),
+        title: z.string().nullable(),
+        pullRequest: itemPullRequestSchema,
+      })
       .nullable(),
     /** The run this one is a sub-run of. */
     parentRunId: z.string().nullable(),
@@ -63,7 +69,12 @@ export function runSummary(
     item:
       run.item_key === null || run.item_project_key === null
         ? null
-        : { project: run.item_project_key, key: run.item_key, title: run.item_title },
+        : {
+            project: run.item_project_key,
+            key: run.item_key,
+            title: run.item_title,
+            pullRequest: run.item_pull_request,
+          },
     parentRunId: run.parent_run_id,
     lastActivityAt: run.last_activity_at?.toISOString() ?? null,
     activeNodes: run.active_nodes,

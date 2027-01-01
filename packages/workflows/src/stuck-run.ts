@@ -18,6 +18,7 @@ import {
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
 import { isContainerRun } from './schemas/run-metadata';
+import type { RunRecord } from './schemas/restart-from';
 import type { RunMove } from './schemas/run-move';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { CHECKOUT_MAY_BE_ELSEWHERE, checkoutGoneAdvice } from './store/errors';
@@ -65,15 +66,27 @@ function unreadableMoves(
   }
 }
 
-/** The answer for `run`, which `attention` reports unreadable. */
+/** The moves open on `run`, which is unreadable for `reason`. */
+export function unreadableRunMoves(
+  run: WorkflowRun,
+  reason: RunAttentionUnreadableReason
+): RunMove[] {
+  const checkoutGone = readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone';
+  return unreadableMoves(reason, checkoutGone).map(action => runMove(run, action));
+}
+
+/**
+ * The answer for `run`, which `attention` reports unreadable. `parent` as `startAgainAdvice`
+ * takes it.
+ */
 export function unreadableAnswer(
   run: WorkflowRun,
-  attention: Extract<RunAttention, { kind: 'unreadable' }>
+  attention: Extract<RunAttention, { kind: 'unreadable' }>,
+  parent: RunRecord | undefined
 ): WayOut {
-  const checkoutGone = readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone';
   return {
-    cause: unreadableCause(run, attention),
-    moves: unreadableMoves(attention.reason, checkoutGone).map(action => runMove(run, action)),
+    cause: unreadableCause(run, attention, parent),
+    moves: unreadableRunMoves(run, attention.reason),
   };
 }
 
@@ -102,19 +115,20 @@ export function ownerLostAnswer(
 
 function unreadableCause(
   run: WorkflowRun,
-  { reason, detail }: Extract<RunAttention, { kind: 'unreadable' }>
+  { reason, detail }: Extract<RunAttention, { kind: 'unreadable' }>,
+  parent: RunRecord | undefined
 ): string {
   if (isRemovedPauseReason(reason)) return removedPauseText(detail);
   switch (reason) {
     // The details of these name commands.
     case 'continuation_given_up':
-      return givenUpCause(run) ?? detail;
+      return givenUpCause(run, parent) ?? detail;
     case 'requirement_unmet':
       return connectForResumeText(run.user_id);
     case 'source_home_unknown':
       return 'its workflow files were not found on the host that last tried to continue it, and it does not record which machine has them. Resume it on the machine that started it, or abandon it if the files are gone';
     case 'checkout_missing':
-      return `its working directory (${run.working_path ?? 'not recorded'}) was not found on the host that last tried to continue it. ${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run, { commands: false })}`;
+      return `its working directory (${run.working_path ?? 'not recorded'}) was not found on the host that last tried to continue it. ${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run, parent, { commands: false }).text}`;
     default:
       return detail;
   }

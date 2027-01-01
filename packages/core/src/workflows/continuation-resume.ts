@@ -221,7 +221,7 @@ export async function resumeRunContinuation(
   if (project.kind !== 'ready') return project;
   const cwd = run.working_path;
   // Before the workflow or a provider is looked up in it, which would report another cause.
-  const missing = missingResumeCheckout(run);
+  const missing = await missingResumeCheckout(host.deps.store, run);
   if (missing) return { kind: 'refused', refusal: resumeRefusalOf(missing), error: missing };
   const source = await resolveRunWorkflow(
     host.deps,

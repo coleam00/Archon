@@ -20,6 +20,7 @@ import type {
   SystemEvent,
   TextEvent,
 } from '../primitives/event';
+import type { SubRun } from '../skills/runs';
 import type { ProviderEvent, ProviderEventRecord, RunProviderEvents } from './provider-events';
 import { ensureUtc } from './format';
 import { stripWorktreeCd, type KnownPath } from './run-paths';
@@ -281,6 +282,8 @@ export interface LogSection {
   toolCallCount: number;
   /** A call of this node starts with `cd <worktree> && `. */
   inWorktree: boolean;
+  /** The runs this step started. */
+  subRuns: SubRun[];
   at: number;
 }
 
@@ -307,6 +310,11 @@ export interface RunLog {
   /** Agent text the log draws: turns with text and message cards, before any filter. */
   messageCount: number;
   toolCallCount: number;
+  /**
+   * The sub-runs no section shows, so none is left out; empty while one node is selected. Null
+   * when the run's sub-runs could not be read.
+   */
+  otherSubRuns: SubRun[] | null;
 }
 
 export interface RunLogInput {
@@ -314,6 +322,8 @@ export interface RunLogInput {
   events: RunEvent[];
   /** The engine's node states (`run.nodes`); the only source of node status. */
   nodes: readonly RunNodeState[];
+  /** Every run this one started directly; null when they could not be read. */
+  subRuns: readonly SubRun[] | null;
   providerEvents: RunProviderEvents;
   knownPaths: readonly KnownPath[];
   /** null shows every node; otherwise one node's section and what falls in its window. */
@@ -324,12 +334,12 @@ export interface RunLogInput {
   waitingNodeId: string | null;
 }
 
-/** A node that did no work worth a section of its own: skipped, or done in under 5 s. */
+/** A node with nothing worth a section of its own: no sub-runs, and skipped or done in under 5 s. */
 export const TRIVIAL_NODE_MS = 5000;
 
 function isTrivial(section: LogSection): boolean {
   const node = section.node;
-  if (node === null) return false;
+  if (node === null || section.subRuns.length > 0) return false;
   if (node.status === 'skipped') return true;
   return (
     node.status === 'completed' && node.durationMs !== null && node.durationMs < TRIVIAL_NODE_MS
@@ -389,6 +399,7 @@ function section(
     turns,
     toolCallCount,
     inWorktree,
+    subRuns: input.subRuns?.filter(subRun => subRun.nodeId === stepName) ?? [],
     at,
   };
 }
@@ -678,6 +689,16 @@ function foldTrivial(entries: LogEntry[]): LogEntry[] {
   return out;
 }
 
+function otherSubRuns(
+  { subRuns, selectedNodeId }: RunLogInput,
+  sections: readonly LogSection[]
+): SubRun[] | null {
+  if (subRuns === null) return null;
+  if (selectedNodeId !== null) return [];
+  const steps = new Set(sections.map(({ stepName }) => stepName));
+  return subRuns.filter(({ nodeId }) => nodeId === null || !steps.has(nodeId));
+}
+
 export function buildRunLog(input: RunLogInput): RunLog {
   const nodeRuns = foldNodeRuns(input.events, input.nodes);
   const tools = runToolCalls(input.messages, input.providerEvents);
@@ -716,6 +737,7 @@ export function buildRunLog(input: RunLogInput): RunLog {
     entries: input.selectedNodeId === null ? foldTrivial(visible) : visible,
     messageCount,
     toolCallCount: tools.count,
+    otherSubRuns: otherSubRuns(input, sections),
   };
 }
 

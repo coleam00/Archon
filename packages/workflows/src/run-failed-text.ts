@@ -4,12 +4,19 @@
  * says the same ways (`failedRunWayOnLines`).
  */
 import { hostname } from 'node:os';
+import { shellWord } from '@archon/paths/shell-word';
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
-import type { RestartFrom } from './schemas/restart-from';
+import { projectFlag } from './schemas/registered-project';
+import {
+  restartValueOf,
+  type RestartFrom,
+  type RunRecord,
+  type StartAgain,
+} from './schemas/restart-from';
 import type { OpenRestart, RunRepair } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
@@ -75,20 +82,79 @@ const raiseEach = (
     )
     .join(' and ');
 
+/** What starts a top-level run again when its record does not (`startAgainOf`). */
+export type NotFromRecord = Exclude<StartAgain['from'], 'record' | 'parent'>;
+
 const ON_HEAD = "it ran on a pull request's head, which a restart from its record cannot read";
 
+/** Why a restart from a run's record is refused. */
+const WHY_NOT_FROM_RECORD: Record<NotFromRecord, string> = {
+  binding: ON_HEAD,
+  operator: ON_HEAD,
+  superseding_run:
+    'its recorded workflow source cannot be read, so a restart from its record is refused',
+};
+
 /**
- * What starts a run again that `restartFrom` does not start from its record, to follow "with". The
+ * What starts a run again that `startAgainOf` does not start from its record, to follow "with". The
  * record of an operator's start does not say whether a comment or a direct call made it.
  */
-export const START_AGAIN_WITH: Record<Exclude<RestartFrom, 'record'>, string> = {
+export const START_AGAIN_WITH: Record<NotFromRecord, string> = {
   binding: 'a new event its binding matches',
   operator:
     'a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest)',
+  superseding_run: 'a new run of its workflow that supersedes it',
 };
 
-const startAgainOnHead = (restart: Exclude<RestartFrom, 'record'>, run = 'it'): string =>
-  `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${ON_HEAD}`;
+/** Starts a run of `workflow` that supersedes run `runId`; `inProject` is a `projectFlag`. */
+export const supersedeCommand = (runId: string, workflow: string, inProject: string): string =>
+  command(`run --workflow ${shellWord(workflow)} ${inProject} --supersedes ${runId}`);
+
+const supersedeRunCommand = (run: RunRecord): string =>
+  supersedeCommand(
+    run.id,
+    run.workflow_name,
+    projectFlag({ project: { codebaseId: run.codebase_id } })
+  );
+
+/**
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
+ * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
+ * names operations and labels their CLI forms.
+ */
+const supersedeLeavesMessage = (runId: string): string =>
+  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
+
+/** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
+export const supersedingStart = (run: RunRecord): string =>
+  `${START_AGAIN_WITH.superseding_run}, by runStart with supersedes (on the CLI: \`${supersedeRunCommand(run)}\`); ${supersedeLeavesMessage(run.id)}`;
+
+/**
+ * What starts the work of a run that cannot resume again, as a clause. With `run`, a superseding
+ * start names its operation and command.
+ */
+export const startWorkAgainWith = (from: NotFromRecord, run?: RunRecord): string =>
+  from === 'superseding_run'
+    ? `start its work again (${WHY_NOT_FROM_RECORD[from]}) with ${run === undefined ? START_AGAIN_WITH[from] : supersedingStart(run)}`
+    : `start its work again with ${START_AGAIN_WITH[from]}`;
+
+/**
+ * Where a failed or cancelled top-level run is started again: `restartValueOf`, or the command of
+ * the run that supersedes it when its source record does not read.
+ */
+export type RestartWay = RestartFrom | { supersede: string };
+
+export const restartWayOf = (run: RunRecord): RestartWay =>
+  restartValueOf(run) ?? { supersede: supersedeRunCommand(run) };
+
+/** Starts a run again; `closes` follows a start that closes the run's entry, when it has one. */
+function startAgainText(runId: string, restart: RestartWay, run = 'it', closes = ''): string {
+  if (restart === 'record')
+    return `start ${run} again from its record, ${RESTART_REPEATS}${closes}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+  if (typeof restart === 'object')
+    return `supersede ${run} with a new run of its workflow (${WHY_NOT_FROM_RECORD.superseding_run}), ${RESTART_REPEATS}${closes}; ${supersedeLeavesMessage(runId)}: ${restart.supersede}`;
+  return `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${WHY_NOT_FROM_RECORD[restart]}`;
+}
 
 /** Whether a failed run can be resumed, and its children's used-up limits (`readFailedResume`). */
 export type FailedResume = Pick<
@@ -163,8 +229,7 @@ const waysToClear = (ways: readonly string[]): string[] =>
 export function failedRunAdvice(
   runId: string,
   resume: FailedResume,
-  /** Where it is started again (`restartFrom`). */
-  restart: RestartFrom,
+  restart: RestartWay,
   others: readonly string[],
   {
     run = 'it',
@@ -173,18 +238,18 @@ export function failedRunAdvice(
     /** What the advice calls the run: an entry that stands for several names the newest. */
     run?: string;
     /**
-     * The run is on no item, so a new run that is not a restart from its record is other work and
-     * does not close this entry.
+     * The run is on no item, so a new run that neither restarts nor supersedes it is other work
+     * and does not close this entry.
      */
     separate?: boolean;
   } = {}
 ): string[] {
+  const unlinked =
+    separate && (restart === 'binding' || restart === 'operator') ? restart : undefined;
   const again =
-    restart === 'record'
-      ? `start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : separate
-        ? undefined
-        : startAgainOnHead(restart, run);
+    unlinked === undefined
+      ? startAgainText(runId, restart, run, ', and closes this once it completes')
+      : undefined;
   const ways = [
     ...resumeWays(runId, resume, run),
     ...(again === undefined ? [] : [`${raiseFirst(resume)}${again}`]),
@@ -193,11 +258,11 @@ export function failedRunAdvice(
   return [
     ...limitsAndRefusal(resume),
     ...waysToClear(ways),
-    ...(separate && restart !== 'record'
-      ? [
-          `${ON_HEAD}; ${raiseFirst(resume)}${START_AGAIN_WITH[restart]} does its work again and leaves this listed`,
-        ]
-      : []),
+    ...(unlinked === undefined
+      ? []
+      : [
+          `${WHY_NOT_FROM_RECORD[unlinked]}; ${raiseFirst(resume)}${START_AGAIN_WITH[unlinked]} does its work again and leaves this listed`,
+        ]),
   ];
 }
 
@@ -228,8 +293,8 @@ export type FailedRunWay =
   | { way: 'closed' }
   /** Run `runId` did its work again and failed too, so what is left is that run's. */
   | { way: 'carried_on'; runId: string }
-  /** `separate` as `failedRunAdvice` takes it. */
-  | { way: 'start_again'; restart: RestartFrom; separate: boolean };
+  /** `restart` and `separate` as `failedRunAdvice` takes them. */
+  | { way: 'start_again'; restart: RestartWay; separate: boolean };
 
 /** Whether a failed run can be resumed, and how its work goes on. */
 export interface FailedRunWayOn {
@@ -311,11 +376,9 @@ export function failedRunWayOnLines(
   }
 }
 
-/** What starts a cancelled run again: no resume takes one. */
-export const restartCancelledText = (runId: string, restart: RestartFrom): string =>
-  restart === 'record'
-    ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-    : startAgainOnHead(restart);
+/** What starts cancelled top-level run `run` again: no resume takes one. */
+export const restartCancelledText = (run: RunRecord): string =>
+  startAgainText(run.id, restartWayOf(run));
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
@@ -342,7 +405,7 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
     ...failedRunAdvice(
       runId,
       failed,
-      restart,
+      restart ?? { supersede: supersedeCommand(runId, workflow, projectFlag(item)) },
       [
         several
           ? abandonFailedText(runId, run, `all ${String(timer.count)} failures`)

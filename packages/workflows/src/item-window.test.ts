@@ -170,6 +170,7 @@ function source(world: World = {}): ItemWindowSource {
         mergedIds.includes(itemId)
           ? { type: 'degraded', reason: 'merge_unreadable', itemId }
           : null,
+      listItemPullRequests: async () => new Map(),
       getItemLanding: async () => null,
       getItemRunConfig: async () => null,
       getItemPriority: async () => null,

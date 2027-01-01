@@ -56,19 +56,16 @@ describe('an unreadable run', () => {
     const reason = key as keyof typeof REASONS;
     const detail = want.detail ?? 'detail';
     const attention = { kind: 'unreadable', runId: 'r1', reason, detail } as const;
-    const answer = unreadableAnswer(row(want.metadata), attention);
+    const answer = unreadableAnswer(row(want.metadata), attention, undefined);
     expect(shown(answer)).toEqual(want.moves);
     expect(answer.cause).toEqual(want.cause ?? 'detail');
     expect(answer.cause).not.toContain('archon workflow');
   });
 
   test('in a container is resumed on its machine whatever stopped it', () => {
-    const answer = unreadableAnswer(row(CONTAINER), {
-      kind: 'unreadable',
-      runId: 'r1',
-      reason: 'paused_without_wait',
-      detail: 'detail',
-    });
+    const reason = 'paused_without_wait';
+    const attention = { kind: 'unreadable', runId: 'r1', reason, detail: 'detail' } as const;
+    const answer = unreadableAnswer(row(CONTAINER), attention, undefined);
     expect(shown(answer)).toEqual([RESUME_ON_ITS_MACHINE, ABANDON]);
   });
 });

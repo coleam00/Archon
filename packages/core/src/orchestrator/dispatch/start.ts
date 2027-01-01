@@ -35,7 +35,8 @@ type RunStart = (typeof operatorOperations)['runStart'];
 /**
  * Start a run for a conversation through the operator table's `runStart`: the one way a chat
  * message starts one, called by the assistant's `runStart` tool. It fills in the
- * conversation and its pull request, moves the conversation to the run's project, and tells the
+ * conversation and its pull request, moves the conversation to the run's project (but leaves one
+ * without a project as it is where runs get a worker conversation of their own), and tells the
  * conversation what it must know even when the reply that asked fails: what the workflow
  * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
  * caller's to report; a refusal is posted here only for a start that is recorded and may still
@@ -95,12 +96,22 @@ export async function startInConversation(
       const { codebaseId } = target.project;
       const definition = await definitionOf(codebaseId, input.workflow);
       if (definition !== undefined) await sendRunStartNotices(chat, definition);
-      // Before the start is recorded: the drain binds the run's checkout only while the
-      // conversation is on this project (`bindConversationCheckout`). A conversation on another
-      // project drops that project's checkout.
       const before = await operatorDeps.runStart.conversations.getConversationById(conversation.id);
-      await chatWriters.selectConversationProject(conversation.id, codebaseId, 'keep-same-project');
-      if (before?.codebase_id !== codebaseId) left = before;
+      // A run with a worker conversation never uses this one's checkout, so a conversation
+      // without a project has no reason to take the run's.
+      const staysWithoutProject =
+        before?.codebase_id === null && chat.platform.prepareBackgroundConversation !== undefined;
+      if (!staysWithoutProject) {
+        // Before the start is recorded: the drain binds the run's checkout only while the
+        // conversation is on this project (`bindConversationCheckout`). A conversation on another
+        // project drops that project's checkout.
+        await chatWriters.selectConversationProject(
+          conversation.id,
+          codebaseId,
+          'keep-same-project'
+        );
+        if (before?.codebase_id !== codebaseId) left = before;
+      }
       return { ...filled, project: codebaseId };
     }
   ).catch(async (error: unknown) => {

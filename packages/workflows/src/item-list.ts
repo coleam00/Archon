@@ -16,6 +16,7 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { eventWaitRef } from './run-queue-items';
 import { attentionDegradedSchema } from './schemas/attention-degraded';
 import { holdSchema } from './schemas/hold';
+import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { operatorPause } from './schemas/operator-pause';
 import { runStopRequest } from './schemas/run-stop-request';
@@ -84,6 +85,7 @@ export const itemListEntrySchema = z
      * `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run.
      */
     run: runFieldsSchema.nullable(),
+    pullRequest: itemPullRequestSchema,
     waitsOn: z.array(itemWaitsOnSchema),
     /** Its runs that could not be read, so its standing is without them. */
     degraded: z.array(attentionDegradedSchema),
@@ -208,12 +210,16 @@ export async function readItemList(
     source.store.listProjectItems({ projectKey, ...page })
   );
   const { kept, totals } = await placeItems(source, candidates, { states }, install);
+  const pullRequests = await source.store.listItemPullRequests(
+    kept.map(place => place.facts.item.id)
+  );
   return {
     states: [...states],
     items: kept.map(place => ({
       item: place.facts.item,
       standing: place.standing,
       run: place.run === undefined ? null : runFields(place.run),
+      pullRequest: pullRequests.get(place.facts.item.id) ?? null,
       waitsOn: itemWaitsOn(place, install.runLimit?.waiting ?? []),
       degraded: place.facts.degraded,
     })),

@@ -238,7 +238,10 @@ test('a sub-run whose worktree was removed offers no resume, and says how to sta
     },
   } as unknown as WorkflowRun;
   const source = {
-    store: { getWorkflowRunForAttention: async () => null },
+    store: {
+      getWorkflowRunForAttention: async () => null,
+      getWorkflowRun: async () => ({ parent_run_id: null, metadata: {} }),
+    },
     branchOf: async () => null,
   } as unknown as AttentionQueueSource;
   const [item] = await attentionQueueItemsForRun(source, removed);

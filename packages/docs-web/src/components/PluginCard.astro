@@ -1,10 +1,11 @@
 ---
 import { installsLabel, kindLabel } from '../data/plugin-labels';
+import { refusedToday } from '../data/plugin-release';
 import type { ListedPlugin } from '../data/plugins';
 interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
 const { manifest } = plugin;
-const installable = plugin.published.problems.length === 0;
+const installable = refusedToday(plugin.published).length === 0;
 ---
 <article
   class="card"

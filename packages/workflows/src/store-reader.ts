@@ -53,6 +53,7 @@ export type WorkflowStoreReadMethod =
   | 'listHolds'
   | 'listItemAsks'
   | 'listItemLinks'
+  | 'listItemPullRequests'
   | 'listItemRulings'
   | 'listItemStarts'
   | 'listItemsInWindow'

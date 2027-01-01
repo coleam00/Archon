@@ -231,6 +231,10 @@ export function storedStatuses(shown: RunStatus): WorkflowRun['status'][] {
 /** The statuses of a run that has not ended. */
 export const ACTIVE_STATUSES: readonly RunStatus[] = ['running', 'paused'];
 
+/** Whether a run the server stores as `stored` has ended. */
+export const hasEnded = (stored: WorkflowRun['status']): boolean =>
+  !ACTIVE_STATUSES.includes(SHOWN_STATUS[stored]);
+
 /** Whether the feed draws the run with its actions; an ended one is a plain row. */
 export const isActive = (run: Pick<Run, 'status'>): boolean => ACTIVE_STATUSES.includes(run.status);
 
@@ -562,8 +566,8 @@ export interface StoppedEntry extends EntryFacts {
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
    * The stop offers restarting its run (`restartable` on the item): it failed with a known
-   * outcome, or a restart of it was refused, and it did not run on a pull request's head. Its
-   * text names `archon workflow restart` then.
+   * outcome, or a restart of it was refused, and its record allows a restart. Its text names
+   * `archon workflow restart` then.
    */
   restartable: boolean;
   /**
@@ -585,6 +589,7 @@ export interface RunFailedEntry extends EntryFacts {
   failedIn: RunFailedItem['failedIn'];
   /** Whether the run can be resumed (`failed.resumeRefusal` is null on the item). */
   resumable: boolean;
+  /** Absent for a run nothing starts again from its record or its trigger. */
   restart: RunFailedItem['restart'];
   /** The timer whose failures these are, with how many are open; absent for any other run. */
   timer: RunFailedItem['timer'];
