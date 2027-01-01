@@ -54,7 +54,7 @@ export interface RunSelection {
   readonly workflowEntry: WorkflowWithSource | undefined;
 }
 
-/** A resumed run admitted to execute. */
+/** A resumed container run admitted to execute. */
 export interface OwnedRunAdmission extends RunSelection {
   readonly continuationRun: WorkflowRun;
   /** `unresolved` only for a run whose row already records the user it runs as. */
@@ -97,11 +97,8 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
  * from defaults instead re-discovered a different DAG on any repo with a non-default
  * `commands.folder`, confidently rather than degraded, because a defined-but-default
  * config also suppresses discovery's live-config fallback.
- * Continuation goes through the shared entry point, like chat and web, so a change to the
- * shared path reaches CLI resume too.
  *
- * Every resume form (`resume --run <id>`, a continuation host's wake, parent auto-resume) arrives
- * with the run it continues already in hand; nothing here selects one.
+ * A resume arrives with the run it continues already in hand; nothing here selects one.
  */
 async function locateContinuation(request: OwnedRunRequest): Promise<{
   continuationRun: WorkflowRun | undefined;
@@ -183,7 +180,7 @@ function workflowNotFoundError(
   });
 }
 
-/** Admit a resumed run to execute: it needs the run it continues. */
+/** Admit a resumed container run to execute: it needs the run it continues. */
 export async function admitRunExecution(
   request: OwnedRunRequest,
   selection: RunSelection
@@ -204,7 +201,7 @@ export async function admitRunExecution(
 }
 
 /**
- * Prepare the resumed run's AI configuration from the checkout it executes in, restoring
+ * Prepare the resumed container run's AI configuration from the checkout it executes in, restoring
  * what its row recorded, then check its stored credentials. Its native ones are checked inside
  * its container once that is back (`provisionWorkspace`).
  */

@@ -4263,7 +4263,7 @@ export interface paths {
          *     - `ai_not_ready`: The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `requirement_unmet`: The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.
-         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. Resume it on the host that runs it.
+         *     - `not_continuable_here`: This surface cannot continue the run; reason says why. The run is unchanged. When the server answers this, resume it on the host that runs it.
          *     - `some_refused`: With all, at least one run was refused. What was done to the other runs stands; refused gives each refused run with its own refusal.
          */
         409: {

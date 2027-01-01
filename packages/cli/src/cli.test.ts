@@ -974,6 +974,10 @@ describe('flags a command does not read (#7443)', () => {
     expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
       '--chat-project-id does not apply to a ref:'
     );
+    // What keeps a chat limited to one project from resuming another project's run.
+    expect(rejectFlags(['workflow', 'resume'], { run: 'x', 'chat-project-id': 'p' })).toStartWith(
+      '--chat-project-id does not apply to a run target:'
+    );
   });
 
   it('refuses an unknown command as unknown before its flags', () => {

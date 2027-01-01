@@ -3,11 +3,13 @@ import {
   mockDiscoverWorkflowsWithConfig,
 } from '../test-support/workflow-command-harness';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { tmpdir } from 'node:os';
 import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
 import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
-import { WorkflowResourceBusyError } from '@archon/workflows/store';
+import { deadlineWaitCursor, WorkflowResourceBusyError } from '@archon/workflows/store';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { resumeOwned } from '../test-support/resume-owned';
+import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 /** What the launcher of a resume hears, and how the process that owns the run ends. */
 describe('ownResumedRun', () => {
@@ -19,7 +21,7 @@ describe('ownResumedRun', () => {
   beforeEach(() => {
     answers.length = 0;
     output = spyOn(console, 'log').mockImplementation(() => {});
-    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
       workflows: [makeTestWorkflowWithSource({ name: 'plan' })],
       errors: [],
     });
@@ -90,5 +92,50 @@ describe('ownResumedRun', () => {
     });
     await expect(resumeOwned(host, run, answer)).rejects.toThrow('database is locked');
     expect(answers).toEqual([]);
+  });
+
+  test('a login lost while the process waited is recorded on the run, as a wake pass records it', async () => {
+    const host = createTestWorkflowHost();
+    const wait = {
+      owner: 'node' as const,
+      kind: 'time' as const,
+      nodeId: 'delay',
+      pauseId: 'pause-1',
+      waitingSince: new Date(0).toISOString(),
+      resumeAt: new Date(1).toISOString(),
+    };
+    const waiting = makeContinuationRun({
+      ...run,
+      status: 'paused',
+      working_path: tmpdir(),
+      conversation_id: null,
+      codebase_id: null,
+      metadata: { wait },
+    });
+    host.deps.store.getWorkflowRun = async () => waiting;
+    const defer = mock<typeof host.deps.store.deferWorkflowContinuation>(async () => undefined);
+    host.deps.store.deferWorkflowContinuation = defer;
+    const provider = host.deps.getAgentProvider;
+    const resume = mock<typeof host.engine.resume>(async () => {
+      host.deps.getAgentProvider = id => ({
+        ...provider(id),
+        checkCredential: async () => ({ state: 'not_connected', source: 'native' }),
+      });
+      const waitCursor = deadlineWaitCursor(wait);
+      return {
+        runId: run.id,
+        settled: Promise.resolve({
+          success: true,
+          paused: true,
+          workflowRunId: run.id,
+          waitCursor,
+        }),
+      };
+    });
+    host.engine.resume = resume;
+    await expect(resumeOwned(host, run, answer)).rejects.toThrow('login cannot be used');
+    expect(answers).toEqual([{ ok: true }]);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(defer.mock.calls[0]?.[3]).toMatchObject({ reason: 'ai_not_ready' });
   });
 });

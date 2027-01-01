@@ -26,7 +26,7 @@ export function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * The options of a run this process executes or traces: a resumed run (`continueResumedRun`,
+ * The options of a run this process executes or traces: a resumed container run (`executeResumedRun`,
  * and the continuation of its own durable wait), or a dry run. A start is not one: `workflow
  * run` records it through `runStart`, and the host's executor runs it.
  */
@@ -82,7 +82,7 @@ export function destinationCorrelationId(destination: RunDestination): string {
 }
 
 /**
- * Where a resumed run reports: the conversation its row records, or headless under its own
+ * Where a resumed container run reports: the conversation its row records, or headless under its own
  * id. Losing a recorded conversation refuses the resume rather than dropping its history.
  */
 export async function resolveRunDestination(
@@ -141,7 +141,7 @@ export async function resolveRunTranscriptPath(
 export const NAME_ITEM_HINT = 'Pass --item <key> to name the item of this run.';
 
 /**
- * A resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
+ * A container run's resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
  * the CLI adds only its own next step to the refusal. When it adds nothing, the thrown error
  * is returned as is, so its type still classifies it; otherwise it is the new error's cause.
  */

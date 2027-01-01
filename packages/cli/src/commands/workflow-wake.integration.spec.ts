@@ -31,6 +31,7 @@ import {
   withCheckoutRemoval,
 } from '@archon/core/db/isolation-environments';
 import { getDatabase } from '@archon/core/db/connection';
+import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
@@ -144,9 +145,14 @@ function makeDue(f: Fixture): void {
 
 /**
  * `first` is the body of the paused first node; `second` an optional node between it and finish;
- * `head` optional workflow-level lines.
+ * `head` optional workflow-level lines; `beforeStart` runs on the install before the run starts.
  */
-async function seed(first: string, second = '', head = ''): Promise<Fixture> {
+async function seed(
+  first: string,
+  second = '',
+  head = '',
+  beforeStart: () => Promise<void> = async () => undefined
+): Promise<Fixture> {
   // Canonical, so the CLI's project lookup from the project directory finds the codebase.
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-cold-wake-')));
   roots.push(root);
@@ -163,6 +169,7 @@ async function seed(first: string, second = '', head = ''): Promise<Fixture> {
   );
   const fixture = { root, project, home };
   await command(fixture, async () => {
+    await beforeStart();
     const codebase = await createCodebase({ name: 'cold', default_cwd: project, kind: 'folder' });
     const user = await findOrCreateUserByPlatformIdentity('cli', 'cold-operator');
     const conversation = await getOrCreateConversation(
@@ -760,6 +767,81 @@ const perUserEnv = {
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
   }).privateKey,
 };
+
+describe('a run whose login cannot be used', () => {
+  /** The stored login as written, or one that cannot be read, which a check calls unusable. */
+  const storedLogin = (f: Fixture): string =>
+    readArchonDb(
+      f.home,
+      db =>
+        db
+          .query<{ key: string }, []>(
+            'SELECT api_key_encrypted AS key FROM remote_agent_credentials'
+          )
+          .get()?.key ?? ''
+    );
+  const storeLogin = (f: Fixture, key: string): void => {
+    writeArchonDb(f.home, db =>
+      db.run('UPDATE remote_agent_credentials SET api_key_encrypted = ?', [key])
+    );
+  };
+  const runs = (f: Fixture): unknown[] =>
+    readArchonDb(f.home, db => db.query('SELECT * FROM remote_agent_workflow_runs').all());
+  /** A due run with an AI node it never reaches: the login is checked for the whole workflow. */
+  async function dueRun(): Promise<Fixture> {
+    const f = await seed(
+      '    wait:\n      duration_ms: 1000',
+      '  - id: second\n    depends_on: [first]\n    when: "$first.output == \'never\'"\n    prompt: hi\n',
+      '',
+      async () => {
+        await saveCredential({ vendor: 'anthropic', name: 'work', kind: 'api_key', apiKey: 'key' });
+        await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: 'op' });
+      }
+    );
+    makeDue(f);
+    return f;
+  }
+  const spawnCli = (f: Fixture, ...args: string[]) =>
+    spawnSync(process.execPath, [cli, 'workflow', ...args, '--json'], {
+      encoding: 'utf8',
+      cwd: f.project,
+      env: { ...process.env, ...HOST_ENV, ARCHON_HOME: f.home },
+    });
+
+  test('is left as it is by a resume and by a wake pass, shown with the reason, and goes on once it works', async () => {
+    const f = await dueRun();
+    const before = runs(f);
+    const login = storedLogin(f);
+    storeLogin(f, 'unreadable');
+
+    const resumed = spawnCli(f, 'resume', '--run', row(f).id);
+    expect(resumed.status, resumed.stderr).toBe(2);
+    const { ok, refusal } = JSON.parse(resumed.stdout) as {
+      ok: boolean;
+      refusal: { code: string; final: boolean; message: string };
+    };
+    expect(ok).toBe(false);
+    expect(refusal).toMatchObject({ code: 'ai_not_ready', final: false });
+    expect(refusal.message).toContain("vendor 'anthropic'");
+    expect(runs(f)).toEqual(before);
+
+    const reason = refusal.message;
+    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'ai_not_ready', message: reason }]);
+    expect(row(f).status).toBe('paused');
+    expect(events(f, 'workflow_unpaused')).toBe(0);
+    const attention = (): { items: unknown[] } =>
+      JSON.parse(spawnCli(f, 'attention', '--all').stdout) as { items: unknown[] };
+    expect(attention().items).toMatchObject([
+      { kind: 'unreadable', reason: 'ai_not_ready', cause: reason },
+    ]);
+
+    storeLogin(f, login);
+    pastRetry(f);
+    expect((await wake(f)).doc.accepted).toBe(1);
+    expect(row(f).status).toBe('completed');
+    expect(attention().items).toEqual([]);
+  }, 60_000);
+});
 
 describe('a run whose workflow requires a GitHub connection', () => {
   /** A due run of `cold-operator` (A). */

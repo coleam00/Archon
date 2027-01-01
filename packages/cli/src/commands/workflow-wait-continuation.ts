@@ -129,7 +129,7 @@ export interface WaitResumeAttempt {
   options: WorkflowRunOptions;
 }
 
-/** Mirror `continueResumedRun`'s continuation options for a run this process owns. */
+/** Mirror `continueResumedRun`'s continuation options for a container run this process owns. */
 export async function buildWaitResumeAttempt(
   host: WorkflowHost,
   run: WorkflowRun,

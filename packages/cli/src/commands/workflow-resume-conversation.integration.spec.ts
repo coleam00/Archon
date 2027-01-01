@@ -148,10 +148,12 @@ interface ThreadState {
   runStatus: string;
   runConversationId: string;
   conversationIds: string[];
-  /** `Dispatching workflow` messages inside the run's own thread. */
-  dispatchMessages: number;
-  /** The same messages in ANY thread — what tells a slow child from a misdirected one. */
-  dispatchMessagesAnywhere: number;
+  /** The project and checkout the run's own thread is bound to. */
+  binding: unknown;
+  /** Who wrote each message inside the run's own thread, in order. */
+  messageRoles: string[];
+  /** Messages in ANY thread — what tells a slow child from a misdirected one. */
+  messagesAnywhere: number;
 }
 
 /**
@@ -176,19 +178,21 @@ function readThreadState(fixture: Fixture): ThreadState {
         )
         .all()
         .map(row => row.id);
-      const countDispatches = database.query<{ total: number }, [string]>(
-        "SELECT COUNT(*) AS total FROM remote_agent_messages WHERE conversation_id = ? AND content LIKE 'Dispatching workflow%'"
+      const roles = database.query<{ role: string }, [string]>(
+        'SELECT role FROM remote_agent_messages WHERE conversation_id = ? ORDER BY created_at'
       );
       return {
         runId: run.id,
         runStatus: run.status,
         runConversationId: run.conversation_id,
         conversationIds,
-        dispatchMessages: countDispatches.get(run.conversation_id)?.total ?? 0,
-        dispatchMessagesAnywhere: conversationIds.reduce(
-          (total, id) => total + (countDispatches.get(id)?.total ?? 0),
-          0
-        ),
+        binding: database
+          .query(
+            'SELECT codebase_id, cwd, isolation_env_id FROM remote_agent_conversations WHERE id = ?'
+          )
+          .get(run.conversation_id),
+        messageRoles: roles.all(run.conversation_id).map(({ role }) => role),
+        messagesAnywhere: conversationIds.reduce((total, id) => total + roles.all(id).length, 0),
       };
     })();
   });
@@ -255,38 +259,33 @@ async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<Threa
         .run(JSON.stringify({ conversationId }), conversationId, run.runId);
       database
         .query(
-          "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Dispatching workflow: resume-thread')"
+          "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'The first segment')"
         )
         .run(conversationId);
     });
   }
   const before = readThreadState(fixture);
   expect(before.conversationIds).toEqual(chatOrigin ? [before.runConversationId] : []);
-  expect(before.dispatchMessages).toBe(chatOrigin ? 1 : 0);
+  expect(before.messageRoles).toEqual(chatOrigin ? ['assistant'] : []);
   return before;
 }
 
 /**
- * Block until a detached child has announced its resumed segment.
- *
- * That announcement is the last thing the thread decision can affect: the child opens
- * its conversation and then dispatches into it, so once a second `Dispatching workflow`
- * message exists anywhere, the conversation rows are already final and the assertions
- * below are reading a settled picture rather than racing the run to its end.
+ * Block until a detached child has written its resumed segment's first message.
  *
  * The wait counts messages in ANY thread on purpose. A child that opened a second
- * conversation still announces, so this returns and lets the assertions name the split;
+ * conversation still writes there, so this returns and lets the assertions name the split;
  * waiting on the run's own thread would turn the defect into a timeout, which reads as
  * a flaky test rather than as a wrong thread.
  */
-async function waitForDetachedDispatch(fixture: Fixture): Promise<ThreadState> {
+async function waitForResumedMessage(fixture: Fixture): Promise<ThreadState> {
   const deadline = Date.now() + 60_000;
   let lastError: unknown;
   for (;;) {
     let state: ThreadState | undefined;
     try {
       state = readThreadState(fixture);
-      if (state.dispatchMessagesAnywhere >= 2) return state;
+      if (state.messagesAnywhere >= 2) return state;
     } catch (error) {
       // The child owns the database while it runs. `readArchonDb` waits out a held
       // lock, but this loop is already a retry, so a read that still gives up is a
@@ -296,8 +295,8 @@ async function waitForDetachedDispatch(fixture: Fixture): Promise<ThreadState> {
     if (Date.now() > deadline) {
       throw new Error(
         state
-          ? `the detached child never announced its resume: run status ${state.runStatus}, ` +
-              `${String(state.dispatchMessagesAnywhere)} dispatch message(s) across ` +
+          ? `the detached child wrote no message: run status ${state.runStatus}, ` +
+              `${String(state.messagesAnywhere)} message(s) across ` +
               `${String(state.conversationIds.length)} conversation(s)`
           : `the fixture database stayed unreadable: ${String(lastError)}`
       );
@@ -307,18 +306,16 @@ async function waitForDetachedDispatch(fixture: Fixture): Promise<ThreadState> {
 }
 
 /**
- * Assert the resume stayed in the run's thread.
- *
- * `dispatchMessages` is the resumed segment itself: the continuation announces
- * `Dispatching workflow` to whichever conversation it opened, so a second one inside
- * the run's own thread is the positive evidence that the output landed there rather
- * than merely that no extra row appeared.
+ * Assert the resume stayed in the run's thread: the resumed segment's messages landed there, and
+ * the resume itself wrote nothing to it, neither a user message nor another checkout.
  */
 function expectResumedInPlace(after: ThreadState, before: ThreadState): void {
   expect(after.runId).toBe(before.runId);
   expect(after.runConversationId).toBe(before.runConversationId);
   expect(after.conversationIds).toEqual(before.conversationIds);
-  expect(after.dispatchMessages).toBe(2);
+  expect(after.binding).toEqual(before.binding);
+  expect(after.messageRoles.length).toBeGreaterThan(1);
+  expect(after.messageRoles.every(role => role === 'assistant')).toBe(true);
 }
 
 describe('resumed runs keep one conversation', () => {
@@ -330,7 +327,7 @@ describe('resumed runs keep one conversation', () => {
     const resumed = await resumeForeground(fixture, before.runId);
     expect(resumed.status).not.toBe(0);
     expect(resumed.output).toContain(
-      `Conversation '${before.runConversationId}' for workflow run '${before.runId}' no longer exists.`
+      `This CLI cannot resume run ${before.runId}: origin conversation no longer exists.`
     );
     expect(countConversations(fixture)).toBe(1);
   }, 120_000);
@@ -391,7 +388,7 @@ describe('resumed runs keep one conversation', () => {
       runs: [{ runId: before.runId, workflowName: WORKFLOW_NAME }],
     });
 
-    expectResumedInPlace(await waitForDetachedDispatch(fixture), before);
+    expectResumedInPlace(await waitForResumedMessage(fixture), before);
   }, 120_000);
 });
 
