@@ -8,6 +8,7 @@ import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
 import { RunPageActions } from '../components/RunPageActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
+import { AnsweredRunNotice } from '../components/AnsweredRunNotice';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
 import { StepSubRuns } from '../components/StepSubRuns';
 import { SubRunsBlock } from '../components/SubRunsBlock';
@@ -636,6 +637,7 @@ export function RunDetailPage(): ReactElement {
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
+        {stuck === undefined ? <AnsweredRunNotice run={run} className="mx-7.5 mb-3" /> : null}
         <RunPageActions key={run.id} run={run} stuck={stuck} />
       </section>
     </StreamContextProvider>

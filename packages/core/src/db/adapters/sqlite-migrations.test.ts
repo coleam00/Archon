@@ -699,6 +699,17 @@ describe('item run index', () => {
       .sort((left, right) => left.seqno - right.seqno)
       .map(row => String(row.name));
 
+  test('the indexes of the background passes hold no settled run', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    expect(indexPredicate(path, 'idx_workflow_runs_tracker_unsettled')).toBe(
+      'item_id IS NOT NULL AND (tracker_settled_end IS NULL OR tracker_settled_end IS NOT completed_at)'
+    );
+    expect(indexPredicate(path, 'idx_workflow_runs_push_unsettled')).toBe(
+      '(push_settled_end IS NULL OR push_settled_end IS NOT completed_at)'
+    );
+  });
+
   /**
    * The stopped-item read asks, for each candidate run, whether a later run of the same item is
    * still owed. With only `(item_id)` indexed it visited every run of that item and parsed each

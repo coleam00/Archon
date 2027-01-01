@@ -55,6 +55,7 @@ import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { registeredGitHubAppAuth } from '@archon/core/github-auth/process-app';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
@@ -78,7 +79,7 @@ import {
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
-import type { QueuedStartRead } from '@archon/core/workflows/waiting-start-read';
+import type { WaitingStartStoreRead } from '@archon/core/workflows/waiting-start-read';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { attentionProject, runsProject, scopedToCwd } from './cwd-project-scope';
 import { runListHost } from './run-list-text';
@@ -106,7 +107,7 @@ import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
-import { getArchonVersion } from '../utils/archon-version';
+import { readArchonVersion } from '@archon/git/archon-build';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
@@ -119,7 +120,8 @@ export type OperationTextStore = Pick<
   | 'listQueuedStartsOffHosts'
   | 'getProjectByKey'
   | 'listEventsForRuns'
-  | QueuedStartRead
+  | 'getResourceStartRequest'
+  | WaitingStartStoreRead
 >;
 
 /**
@@ -525,12 +527,13 @@ function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedS
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
+  return { install: homeBackupInstall(readArchonVersion()), userOf: getUserById };
 }
 
 /**
  * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
- * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
+ * A clone authenticates with the GitHub App where this process brought it up, as `archon chat`
+ * does, and with the ambient Git credentials otherwise.
  */
 async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
   const files = (await loadStoreSelection()) === 'files';
@@ -539,6 +542,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
     moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
+    githubAppAuth: registeredGitHubAppAuth() ?? undefined,
   };
 }
 
@@ -566,6 +570,7 @@ export async function cliOperatorDeps(
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
+    turnGithub: host.deps,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     workflowCheck: {

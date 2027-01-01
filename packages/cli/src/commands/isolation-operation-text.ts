@@ -45,7 +45,7 @@ function listedProjectLines(project: EnvironmentList['projects'][number]): strin
 
 function containerRunText(c: EnvironmentList['containers'][number]): string {
   if (c.runStatus === 'lookup-failed') return 'run lookup failed';
-  return c.runId ? `run ${c.runId.slice(0, 8)} (${String(c.runStatus)})` : 'no run (orphan)';
+  return c.runId ? `run ${c.runId} (${String(c.runStatus)})` : 'no run (orphan)';
 }
 
 // A paused run's container shows here (awaiting answer/resume) and is never auto-pruned.

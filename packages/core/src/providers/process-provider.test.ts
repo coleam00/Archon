@@ -439,9 +439,29 @@ test('container request env does not replace the plugin host environment', async
       path: process.env.PATH,
       home: process.env.ARCHON_HOME,
       installHome: process.env.ARCHON_INSTALL_HOME,
+      gitCredential: '',
     });
   } finally {
     delete process.env.PROCESS_HOST_CANARY;
+  }
+});
+
+test("the host's own git credential reaches no provider process, and a request's does", async () => {
+  const saved = process.env.ARCHON_GIT_CREDENTIAL;
+  process.env.ARCHON_GIT_CREDENTIAL = 'engine.host-secret';
+  const seen = async (env: Record<string, string>): Promise<unknown> => {
+    const [result] = await collect(
+      provider('plugin-env').sendQuery('turn', tmpdir(), undefined, { env })
+    );
+    if (result?.type !== 'result') throw new Error('missing result');
+    return (JSON.parse(result.text ?? '{}') as Record<string, unknown>).gitCredential;
+  };
+  try {
+    expect(await seen({})).toBe('');
+    expect(await seen({ ARCHON_GIT_CREDENTIAL: 'turn-1.secret' })).toBe('turn-1.secret');
+  } finally {
+    if (saved === undefined) delete process.env.ARCHON_GIT_CREDENTIAL;
+    else process.env.ARCHON_GIT_CREDENTIAL = saved;
   }
 });
 

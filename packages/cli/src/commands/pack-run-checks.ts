@@ -53,8 +53,9 @@ export async function assertRunChecks(
     checks.map(({ check }) => check),
     deps
   );
+  // Without the fix: for a pack's file it is the apply that this refuses.
   const problems = checks.flatMap(({ id, check }, index) =>
-    found[index].problems.map(problem => `  ${bindingProblem(id, check, problem)}`)
+    found[index].map(({ problem }) => `  ${bindingProblem(id, check, problem)}`)
   );
   if (problems.length > 0)
     throw new Error(['Bindings have problems:', ...problems, 'Nothing was written.'].join('\n'));

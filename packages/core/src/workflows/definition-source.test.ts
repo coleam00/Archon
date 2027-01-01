@@ -19,13 +19,14 @@ import { dirname, join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
 import { BaseChangedRefusedError, definitionsStartCommit } from './binding-definitions';
+import { discoverBindingWorkflows } from './checked-binding-workflows';
 import {
   DefinitionSourceError,
-  discoverBindingWorkflows,
   withOneDefinitionsRead,
   withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
+import { getTriggersPath } from './trigger-files';
 import type { FrozenPackSettings } from '@archon/workflows/workflow-source';
 
 const track = trackTempRoots();
@@ -750,12 +751,22 @@ describe("a run's definitions", () => {
     file: 'stage.json',
     binding: { runAsUserId: 'operator', launch },
   });
+  /** `binding` as a file `trigger add` registered. */
+  const registered = <T>(id: string, launch: T) => ({
+    ...binding(launch),
+    file: join(getTriggersPath(), `${id}.json`),
+  });
+  const refusedOf = async (read: ReturnType<typeof discoverBindingWorkflows>) => {
+    const found = await read;
+    if (!('refused' in found)) throw new Error('not refused');
+    return found.refused;
+  };
   const stage = (name: string, pin = '') =>
     `name: ${name}\ndescription: stage\n${pin}nodes:\n  - id: one\n    bash: echo ${name}\n`;
   const names = async (
     read: Awaited<ReturnType<typeof discoverBindingWorkflows>>
   ): Promise<string[]> => {
-    if ('refused' in read) throw new Error(read.refused.problems.join());
+    if ('refused' in read) throw new Error(read.refused.problem);
     return read.discovered.workflows.map(entry => entry.workflow.name);
   };
 
@@ -831,12 +842,12 @@ describe("a run's definitions", () => {
 
     const read = await discoverBindingWorkflows(binding(launch), checkDeps(checkout, 'dev'));
 
-    if ('refused' in read) throw new Error(read.refused.problems.join());
+    if ('refused' in read) throw new Error(read.refused.problem);
     const found = read.discovered.workflows.find(entry => entry.workflow.name === 'inplace');
     expect(found?.workflow.description).toBe('checkout');
   });
 
-  test('a check of a binding with an explicit source refuses settings its start cannot compose, unless it runs in place', async () => {
+  test('a check refuses settings its start cannot compose, from the base or beside an explicit source, unless it runs in place', async () => {
     const { checkout, upstream } = project();
     const source = join(dirname(checkout), 'source');
     write(source, '.archon/workflows/land.yaml', stage('land'));
@@ -851,18 +862,96 @@ describe("a run's definitions", () => {
     land(upstream, { '.archon/packs/kit.yaml': 'settings: {tone: theirs}\n' });
     write(checkout, '.archon/packs/kit.yaml', 'settings: {tone: mine}\n');
 
-    expect(await check('land')).toEqual({
-      refused: {
-        problems: [expect.stringContaining('.archon/packs/kit.yaml: uncommitted in')],
-      },
+    const fromBase = registered('stage', {
+      cwd: checkout,
+      workflowName: 'build',
+      isolation: { kind: 'default' as const },
     });
+    for (const read of [
+      check('land'),
+      discoverBindingWorkflows(fromBase, checkDeps(checkout, 'dev')),
+    ]) {
+      const conflict = await refusedOf(read);
+      expect(conflict.problem).toContain('.archon/packs/kit.yaml: uncommitted in');
+      expect(conflict.fix).toContain('bring the checkout up to date');
+      // Settings come from the base whatever the source, so naming a source is no way out.
+      expect(conflict.fix).not.toMatch(/--source|discoveryCwd|trigger remove/);
+    }
     expect(await names(await check('pinned'))).toContain('pinned');
     expect(await names(await check('land', 'in-place'))).toContain('land');
 
     git(checkout, 'remote', 'set-url', 'origin', join(dirname(checkout), 'gone.git'));
-    expect(await check('land')).toMatchObject({
-      refused: { problems: [expect.stringContaining('Cannot read')], fix: expect.any(String) },
-    });
+    expect((await refusedOf(check('land'))).problem).toContain('Cannot read');
+  });
+
+  test.each<[string, (at: ReturnType<typeof project>) => void, object, string | null, string]>([
+    ['its base missing on the remote', () => {}, { baseOverride: 'nope' }, 'dev', 'baseOverride'],
+    [
+      'its base missing with no remote',
+      ({ checkout }) => git(checkout, 'remote', 'remove', 'origin'),
+      { baseOverride: 'nope' },
+      'dev',
+      'baseOverride',
+    ],
+    ["the project's base missing", () => {}, {}, 'nope', 'archon project set'],
+    [
+      'a workflow file changed on both sides',
+      ({ checkout, upstream }) => {
+        land(upstream, { '.archon/workflows/build.yaml': stage('build') });
+        write(checkout, '.archon/workflows/build.yaml', stage('build', 'tags: [mine]\n'));
+      },
+      {},
+      'dev',
+      'bring the checkout up to date',
+    ],
+    [
+      'an invalid config on the base',
+      ({ upstream }) => land(upstream, { '.archon/config.yaml': 'env: []\n' }),
+      {},
+      'dev',
+      'the copy on origin/dev',
+    ],
+    [
+      'an invalid uncommitted config',
+      ({ checkout }) => write(checkout, '.archon/config.yaml', 'env: [\n'),
+      {},
+      'dev',
+      'correct ',
+    ],
+  ])(
+    'a binding refused for %s is fixed there, not removed',
+    async (_, breakIt, base, defaultBranch, names) => {
+      const at = project();
+      breakIt(at);
+      const file = registered('stage', {
+        cwd: at.checkout,
+        workflowName: 'build',
+        isolation: { kind: 'worktree' as const, ...base },
+      });
+
+      const { problem, fix } = await refusedOf(
+        discoverBindingWorkflows(file, checkDeps(at.checkout, defaultBranch))
+      );
+
+      expect(fix).toContain(names);
+      expect(fix).not.toContain('trigger remove');
+      expect(problem).toEndWith(fix);
+    }
+  );
+
+  test('two bindings that share one failed read of a missing base are each told to correct their own file', async () => {
+    const { checkout } = project();
+    const deps = withOneDefinitionsRead(checkDeps(checkout, 'dev'));
+    const launch = {
+      cwd: checkout,
+      workflowName: 'build',
+      isolation: { kind: 'worktree' as const, baseOverride: 'nope' },
+    };
+    for (const id of ['one', 'two']) {
+      const file = registered(id, launch);
+      const { fix } = await refusedOf(discoverBindingWorkflows(file, deps));
+      expect(fix).toContain(`a copy of ${file.file} `);
+    }
   });
 
   test('compose a local file that replaces a tracked directory', async () => {
@@ -929,7 +1018,7 @@ describe("a queued start's worktree base", () => {
       workflow_name: 'build',
       codebase_id: null,
       parent_run_id: null,
-      metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
+      metadata: { workflow_source: preparedWorkflowSourceRecord(source, {}) },
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 

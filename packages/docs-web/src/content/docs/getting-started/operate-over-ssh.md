@@ -28,7 +28,7 @@ The issue's project needs a registered rule [that takes orders](/guides/items-an
 ## Keep a watch open
 
 ```bash
-ssh -o ServerAliveInterval=15 <machine> archon workflow attention --watch --all --json
+ssh -o ServerAliveInterval=15 <machine> archon workflow attention --watch --all
 ```
 
 [Stream the queue](/getting-started/operate/#stream-the-queue) explains its lines. The SSH option ends the command within about a minute when the connection is dead. Without it, a dead connection looks like a quiet queue. When the command ends, start it again: it first prints what is open now.
@@ -39,7 +39,7 @@ ssh -o ServerAliveInterval=15 <machine> archon workflow attention --watch --all 
 ssh <machine> archon workflow attention --ref <ref>
 ```
 
-The watch gives the ref as `item.ref`. The answer commands printed here are for a shell on that machine. Over SSH, answer as below.
+The ref is the second part of a line of the watch. The answer commands printed here are for a shell on that machine. Over SSH, answer as below.
 
 ## Answer it
 

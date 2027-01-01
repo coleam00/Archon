@@ -222,6 +222,7 @@ A rule with `wake` starts the next stage when that happens:
 - On a busy branch, add `since_commit`, the full id of the red commit: green at it or a newer one then counts.
 - Several waits are alternatives: the first one met closes the others.
 - Past `within_minutes` nothing starts. Attention shows `overdue_wait`, and the event can still arrive.
+- When a wait cannot end, such as when the required checks cannot be read, attention and `archon workflow runs --item` show the reason until a read succeeds.
 - Someone has to read GitHub: the [source must poll](/guides/event-sources/#which-events-need-a-webhook).
 
 ## Read what earlier stages returned

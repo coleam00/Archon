@@ -19,8 +19,8 @@ export type WaitingTarget = Extract<RunTarget, { kind: 'queued' | 'pending' }>;
 export type MissingTarget = Extract<RunTarget, { kind: 'missing' }>;
 
 /**
- * The full id of `runId`, which may be the short one `workflow runs` prints for a run in `cwd`'s
- * project. A short id that names no one run is refused as `command`'s.
+ * The full id of `runId`, which may be a short one: the start of the id of a run in `cwd`'s project.
+ * A short id that names no one run is refused as `command`'s.
  */
 export async function fullRunId(
   host: CliReaders,

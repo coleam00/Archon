@@ -766,7 +766,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
 });
 
 describe('executeDagWorkflow -- completed run worktree release', () => {
-  const proof = { envId: 'env-release', creationId: 'creation-release' };
+  const proof = { envId: 'env-release', creationId: '00000000-0000-4000-8000-000000000001' };
   let testDir: string;
 
   beforeEach(async () => {
@@ -785,7 +785,8 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     disposition: WorktreeDisposition | null,
     release: () => Promise<void> = async () => {},
     readRun: (id: string) => Promise<WorkflowRun | null> = async id =>
-      makeWorkflowRun(id, { working_path: '/wt', metadata: { owned_worktree: proof } })
+      makeWorkflowRun(id, { working_path: '/wt', metadata: { owned_worktree: proof } }),
+    releaseChild?: () => Promise<void>
   ): Promise<{
     order: string[];
     store: MockWorkflowStore;
@@ -812,9 +813,25 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     });
     // The in-memory run predates the proof a pre-created run's row receives later.
     mockDeps.store.getWorkflowRun.mockImplementation(readRun);
+    if (releaseChild) {
+      mockDeps.store.findChildRuns.mockResolvedValue([
+        makeWorkflowRun('child', { status: 'completed', metadata: { owned_worktree: proof } }),
+      ]);
+    }
     const deps: MockWorkflowDeps<MockWorkflowStore> = {
       ...mockDeps,
       completedRunWorktree: {
+        assessChildren: async (_parent, children) => {
+          order.push('assess children');
+          return children.map(() => ({
+            path: '/wt-child',
+            disposition: { disposition: 'release' },
+            release: async () => {
+              order.push('release child');
+              await releaseChild?.();
+            },
+          }));
+        },
         assess: async run => {
           order.push('assess');
           seen.push(run);
@@ -909,6 +926,22 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain('Kept worktree /wt');
     expect(notices[0]).toContain('no longer releasable: uncommitted_changes');
+  });
+
+  it("releases a child's worktree after the write and before its own, and a failure stops neither", async () => {
+    const { order, store, warnings } = await complete(
+      { disposition: 'release' },
+      undefined,
+      undefined,
+      async () => {
+        throw new Error('child is in use');
+      }
+    );
+
+    expect(order).toEqual(['assess', 'assess children', 'complete', 'release child', 'release']);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('/wt-child');
   });
 
   it('completes the run without a disposition when the run cannot be re-read', async () => {

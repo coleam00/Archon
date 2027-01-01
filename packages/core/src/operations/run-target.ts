@@ -353,7 +353,7 @@ async function selectTargetRuns(
 export const unknownRunMessage = (id: string): string =>
   `No run has id '${id}'. Give the run's full id, not a prefix: ` +
   `${operatorDeclarations.runList.name} lists each run with it ` +
-  '(on the CLI: `archon workflow runs --json`).';
+  '(on the CLI: `archon workflow runs`).';
 
 /** The refusal of a read by an id that names no run, with how a start that had the id ended. */
 export const unknownRunRefusalSchema = z.object({
