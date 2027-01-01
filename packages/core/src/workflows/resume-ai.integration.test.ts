@@ -15,7 +15,7 @@ import { executionClaim } from '@archon/workflows/store';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { closeDatabase, resetDatabase } from '../db/connection';
 import { listWorkflowEvents } from '../db/workflow-events';
-import type { OwnedRunHooks } from '../services/run-live-owner';
+import type { OwnedRunHooks } from '../services/owned-run-hooks';
 import { resumeWorkflowContinuation } from './continuation-host';
 import { wakeDueWorkflowContinuations } from './continuation-resume';
 import { HeadlessPlatform } from './headless-platform';

@@ -16,7 +16,8 @@ import {
   type ResumeRefusedState,
 } from '@archon/workflows/store';
 import { operatorDeclarations } from '../operations/operator-declarations';
-import { startRunLiveOwner, type OwnedRunHooks } from '../services/run-live-owner';
+import type { OwnedRunHooks } from '../services/owned-run-hooks';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import {
   alreadyContinuing,
   resumeRefusalOf,
