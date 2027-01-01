@@ -200,7 +200,13 @@ async function createWorktree(
   const existingBranch = request.workflowType === 'task' && request.taskBranch?.kind === 'existing';
   const warnings = await rollBackOnFailure(repoPath, worktreePath, setupLockReason, async () => {
     const setupWarnings = await finishWorktreeSetup(
-      { ...request, repoPath, copyFrom: repoPath, worktreePath },
+      {
+        codebaseId: request.codebaseId,
+        remoteEnv: request.remoteEnv,
+        repoPath,
+        copyFrom: repoPath,
+        worktreePath,
+      },
       worktreeConfig,
       setupExecutor
     );

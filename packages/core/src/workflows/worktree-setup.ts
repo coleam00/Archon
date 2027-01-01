@@ -291,12 +291,16 @@ export function createCheckoutCopySetup(
     if (!codebase) throw new Error(`the run's project ${run.codebase_id} is gone`);
     if (codebase.kind === 'folder') return [];
     const { runProjectConfigRoot } = await import('@archon/workflows/workflow-source');
-    // Setup never holds the run's git credential, which the run's own steps do.
+    const { remoteReadIdentity } = await import('./remote-read');
+    // Submodules are read as the run's user, as in the run's own worktree.
+    const remote = await remoteReadIdentity(deps, codebase, run.user_id ?? undefined);
+    // `postCreate` never holds the run's git credential, which the run's own steps do.
     const { [GIT_CREDENTIAL_ENV_KEY]: _credential, ...envVars } = environment.envVars ?? {};
     ensureIsolationConfigured();
     return setUpWorktreeCopy(
       {
         codebaseId: codebase.id,
+        remoteEnv: remote.env,
         repoPath: toRepoPath(codebase.default_cwd),
         configRoot: runProjectConfigRoot(run.metadata, codebase.default_cwd),
         copyFrom: checkout,

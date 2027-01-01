@@ -27,7 +27,9 @@ import { copyWarning, linkWarning } from './setup-warnings';
 import { getLog } from './shared';
 
 /** The worktree a setup runs in, and where what Git does not have comes from. */
-export interface WorktreeSetupTarget extends Pick<IsolationRequest, 'codebaseId' | 'remoteEnv'> {
+export interface WorktreeSetupTarget extends Pick<IsolationRequest, 'codebaseId'> {
+  /** The request's `remoteEnv`, for submodules. Required, so that no caller leaves it out unseen. */
+  remoteEnv: IsolationRequest['remoteEnv'];
   /** The registered checkout: what `linkFiles` lead to. */
   repoPath: RepoPath;
   /** The checkout `copyFiles` are copied from. */

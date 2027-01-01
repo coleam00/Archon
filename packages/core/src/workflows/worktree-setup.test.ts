@@ -119,6 +119,65 @@ test("a copy of a run's checkout gets the project's setup, with the run's files 
   expect((await readFile(join(copy, 'credential'), 'utf8')).trim()).toBe('');
 });
 
+test.each([
+  ['the token of a connected user', 'connected', 'password=user-token'],
+  ['no login for a user without a connection', 'unconnected', ''],
+])('submodules in a copy are fetched with %s', async (_name, userId, expected) => {
+  const git = (cwd: string, ...args: string[]) => execFileAsync('git', args, { cwd });
+  const [hostConfig, library, project, copy] = ['gitconfig', 'library', 'project', 'copy'].map(
+    name => join(root, name)
+  );
+  // The host's own login, which must not answer.
+  await writeFile(
+    hostConfig,
+    `[user]
+  name = t
+  email = t@t
+[protocol "file"]
+  allow = always
+[credential "https://github.com"]
+  helper = "!printf 'username=operator\\npassword=host-login\\n' #"
+`
+  );
+  const before = { ...process.env };
+  process.env.GIT_CONFIG_GLOBAL = hostConfig;
+  process.env.GIT_TERMINAL_PROMPT = '0';
+  try {
+    for (const dir of [library, project]) {
+      await mkdir(dir);
+      await git(dir, 'init', '-q');
+      await git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
+    }
+    await git(project, 'submodule', '--quiet', 'add', library, 'library');
+    await git(project, 'commit', '-qm', 'library');
+    await git(project, 'worktree', 'add', '-q', '--detach', copy);
+    // Git runs this in the submodule in place of its checkout, with the fetch's environment.
+    await git(
+      copy,
+      'config',
+      'submodule.library.update',
+      `!printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill > '${root}/login'; true`
+    );
+    const codebase = { id: 'project', kind: 'repo', name: 'p', default_cwd: project };
+    await createCheckoutCopySetup({
+      store: { ...deps.store, getCodebase: async () => codebase as never },
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: async id => (id === 'connected' ? 'user-token' : undefined),
+    })({
+      run: { ...run, user_id: userId, codebase_id: 'project', metadata: {} } as never,
+      environment: {},
+      checkout: project,
+      copy,
+    });
+  } finally {
+    for (const key of ['GIT_CONFIG_GLOBAL', 'GIT_TERMINAL_PROMPT'])
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+  }
+  const login = await readFile(join(root, 'login'), 'utf8');
+  expect(login.split('\n').find(line => line.startsWith('password=')) ?? '').toBe(expected);
+});
+
 test('host bash and setup receive the same managed environment without loading a copied .env', async () => {
   await writeFile(join(root, '.env'), 'TARGET_ONLY=ambient-target-secret\n');
   const envVars = { FILE_VALUE: 'file', PROJECT_VALUE: 'managed', PRECEDENCE: 'project' };
