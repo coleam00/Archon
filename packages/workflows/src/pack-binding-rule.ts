@@ -141,8 +141,16 @@ export async function packBindingRefusals(
     if (error instanceof PackSettingsError) return undefined;
     throw error;
   }
+  // `unloaded` stays empty: whether a listed workflow loaded is discovery's to report.
   const unprovided =
-    entrypoints === undefined ? [] : unprovidedBindingRefusals(packKey, bindings, entrypoints);
+    entrypoints === undefined
+      ? []
+      : Object.entries(bindings).flatMap(([id, binding]) =>
+          bindingNameProblems(packKey, id, bindingWorkflowNames(binding), {
+            names: entrypoints,
+            unloaded: [],
+          })
+        );
   return {
     key: packKey,
     refusals: [
@@ -182,24 +190,6 @@ function selfStartRefusals(
   });
 }
 
-/** The refusal of each workflow `bindings` name that `names`, what the pack lets them bind, lacks. */
-function unprovidedBindingRefusals(
-  packKey: string,
-  bindings: Readonly<Record<string, PackBinding>>,
-  names: readonly string[]
-): string[] {
-  return Object.entries(bindings).flatMap(([id, binding]) =>
-    bindingWorkflowNames(binding)
-      .filter(declared => packWorkflowName(names, declared) === undefined)
-      .map(declared => packBindingWorkflowMissing(packKey, id, declared))
-  );
-}
-
-/** The refusal of a binding that names a workflow its pack does not let it bind. */
-function packBindingWorkflowMissing(packKey: string, id: string, declared: string): string {
-  return `Binding '${id}' names workflow '${declared}', which pack '${packKey}' does not provide.`;
-}
-
 /**
  * Why binding `id` cannot name each workflow of `declared` that is not in `names`, one message
  * per workflow. Those the pack does not provide come first: another name is the only fix.
@@ -217,7 +207,10 @@ export function bindingNameProblems(
   return [
     ...missing
       .filter(name => !isListed(name))
-      .map(name => packBindingWorkflowMissing(packKey, id, name)),
+      .map(
+        name =>
+          `Binding '${id}' names workflow '${name}', which pack '${packKey}' does not provide.`
+      ),
     ...missing
       .filter(isListed)
       .map(

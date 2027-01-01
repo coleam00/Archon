@@ -922,9 +922,10 @@ describe("a pack's bindings checked statically", () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
     await mkdir(join(dir, '.pack'));
     // `plan` is listed though no workflow file exists: loading it is not this rule's business.
+    // `triage` is named in two fields, and refused once.
     await writeFile(
       join(dir, '.pack', 'pack.yaml'),
-      'bindings:\n  plan-after-triage:\n    workflow: plan\n    resource: plan\n    overlap: queue\n    run_ended: { workflow: triage, outcome: done }\n'
+      'bindings:\n  plan-after-triage:\n    workflow: plan\n    resource: plan\n    overlap: queue\n    limit: { starts: 2, reset_on: triage }\n    run_ended: { workflow: triage, outcome: done }\n'
     );
     // Without a manifest a directory is a pack only when discovery loaded stages from it, and
     // its bindings may name any workflow: `triage` is no stage, and is not refused.
