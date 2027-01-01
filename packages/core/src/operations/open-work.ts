@@ -1,18 +1,19 @@
 /**
  * The open runs: failed runs nobody took over, on no item that was ended. `runList` with `open`
- * and the server's open-work inbox both take them from here. `readHoldingItemEnd` owns the end
- * rule; a run on no item stays open by the store's status and adopter rules.
+ * and the server's open-work inbox both take them from here. The store's `getHoldingItemEnd`
+ * owns the end rule; a run on no item stays open by the store's status and adopter rules.
  */
 import { tellOperator } from '@archon/paths/operator-warning';
-import { readHoldingItemEnd, type ItemEndStore } from '@archon/workflows/item-end';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import type { OpenRunCandidate, RunPosition } from '@archon/workflows/run-list';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 
-export type OpenRunStore = ItemEndStore &
-  Pick<IWorkflowStore, 'listOpenRunCandidates' | 'getWorkflowRunForAttention'>;
+export type OpenRunStore = Pick<
+  IWorkflowStore,
+  'getHoldingItemEnd' | 'listOpenRunCandidates' | 'getWorkflowRunForAttention'
+>;
 
 let log: ReturnType<typeof createLogger> | undefined;
 
@@ -31,7 +32,7 @@ export async function* openRuns(
   const itemEnded = (itemId: string): Promise<boolean> => {
     let read = ends.get(itemId);
     if (read === undefined) {
-      read = readHoldingItemEnd(store, itemId).then(end => end !== null && !('type' in end));
+      read = store.getHoldingItemEnd(itemId).then(end => end !== null && !('type' in end));
       ends.set(itemId, read);
     }
     return read;

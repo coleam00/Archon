@@ -185,8 +185,8 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
 /**
  * Every start on item `itemId` that has no run yet (`ItemStart`): its queued requests, and
  * its unprepared bindings, those naming its key in its project, matched as
- * `listHeldItemStarts` matches them. The one reader of an item's starts for the end rule,
- * `item end`, the stop rule, and the starts a ruling does not reach (`unreachedBy`).
+ * `listHeldItemStarts` matches them. The one reader of an item's starts for the stop rule and
+ * the starts a ruling does not reach (`unreachedBy`).
  *
  * Unprepared bindings are read before queued requests: a start moves forward from
  * unprepared to queued to run, each move in one transaction, so a start that moves forward

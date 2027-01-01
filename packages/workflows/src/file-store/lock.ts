@@ -1,6 +1,7 @@
 import { tellOperator } from '@archon/paths/operator-warning';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
+import { linkSync, unlinkSync } from 'node:fs';
 import {
   link,
   mkdir,
@@ -23,11 +24,11 @@ import {
   type ProcessOwner,
 } from '@archon/paths/process-owner';
 import { createLogger } from '@archon/paths/logger';
-import { retryWindowsHandles } from '@archon/paths/windows-handles';
+import { retryWindowsHandles, retryWindowsHandlesSync } from '@archon/paths/windows-handles';
 
 const log = createLogger('file-store');
 const queues = new Map<string, Promise<void>>();
-/** Tail of the callers still resolving their queue key; see `withFileStoreLock`. */
+/** Tail of the callers still resolving their queue key; see `inQueue`. */
 let joining: Promise<unknown> = Promise.resolve();
 /** `lock` and `lock.break` paths this module linked but then failed to remove. */
 const stranded = new Set<string>();
@@ -193,6 +194,17 @@ async function remove(path: string): Promise<void> {
   });
 }
 
+/** The synchronous {@link remove}, for a lock released in the turn that took it. */
+function removeSync(path: string): void {
+  retryWindowsHandlesSync('unlink', path, () => {
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT')) throw error;
+    }
+  });
+}
+
 /** Removes a scratch file. Its failure must never replace the caller's outcome. */
 async function discard(path: string): Promise<boolean> {
   try {
@@ -275,7 +287,52 @@ async function tryLink(source: string, target: string): Promise<boolean> {
   return value;
 }
 
+/** How the work under a lock ended, and how the lock's release did. */
+interface LockedOutcome<T> {
+  readonly operation: PromiseSettledResult<T>;
+  readonly release: PromiseSettledResult<void>;
+}
+
+function settleSync<T>(run: () => T): PromiseSettledResult<T> {
+  try {
+    return { status: 'fulfilled', value: run() };
+  } catch (reason) {
+    return { status: 'rejected', reason };
+  }
+}
+
 /**
+ * Takes the lock, runs `operation` and releases the lock in one synchronous turn, or returns
+ * null when the lock is held. Nothing may await between the link and the release: other work
+ * in this process would then run, for as long as it likes, while the lock is held. Failures
+ * are returned, not thrown, so the Windows retry only ever repeats the link.
+ */
+async function tryRunLocked<T>(
+  candidate: string,
+  path: string,
+  operation: () => T
+): Promise<LockedOutcome<T> | null> {
+  const { value } = await retryWindowsHandles('link', path, async () => {
+    try {
+      linkSync(candidate, path);
+    } catch (error) {
+      if (hasCode(error, 'EEXIST')) return null;
+      throw error;
+    }
+    return {
+      operation: settleSync(operation),
+      release: settleSync(() => {
+        removeSync(path);
+      }),
+    };
+  });
+  return value;
+}
+
+/**
+ * Waits for the lock: calls `take` until it returns something other than null, which means
+ * it took the lock.
+ *
  * A `lock` or `lock.break` this module failed to remove still names this
  * process, so waiting on it would block the process on itself. Such a path is
  * reclaimed only when it is in `stranded` and still names this process. A path
@@ -284,11 +341,12 @@ async function tryLink(source: string, target: string): Promise<boolean> {
  * `@archon/paths/process-owner` each loading once per process, as the queue
  * and the owner record are both per copy.
  */
-async function acquire(
+async function acquire<T>(
   root: string,
   timeoutMs: number,
-  clock: Clock
-): Promise<() => Promise<void>> {
+  clock: Clock,
+  take: (candidate: string, path: string) => Promise<T | null>
+): Promise<T> {
   const attempt: LockAttempt = {
     path: join(root, 'lock'),
     breaker: join(root, 'lock.break'),
@@ -300,7 +358,11 @@ async function acquire(
   try {
     await writeOwner(candidate);
     for (;;) {
-      if (await tryLink(candidate, path)) return claimLock(path);
+      const taken = await take(candidate, path);
+      if (taken !== null) {
+        stranded.delete(path);
+        return taken;
+      }
       // One clock read decides the deadline for the whole pass, so the error names the
       // holder that blocked this pass.
       const expired = clock.now() >= deadline;
@@ -330,19 +392,6 @@ interface LockAttempt {
   readonly breaker: string;
   /** This attempt's owner record, linked to `path` to take the lock and to `breaker` to break it. */
   readonly candidate: string;
-}
-
-/** Records the lock as held; the returned release marks it stranded when removal fails. */
-function claimLock(path: string): () => Promise<void> {
-  stranded.delete(path);
-  return async () => {
-    try {
-      await remove(path);
-    } catch (error) {
-      stranded.add(path);
-      throw error;
-    }
-  };
 }
 
 /** Removes `path` when this process stranded it and it still names this process. */
@@ -445,12 +494,11 @@ async function sweepScratch(root: string): Promise<void> {
   }
 }
 
-export async function withFileStoreLock<T>(
-  root: string,
-  operation: () => Promise<T>,
-  timeoutMs = 10_000,
-  clock: Clock = systemClock
-): Promise<T> {
+/**
+ * Runs `run` after every earlier in-process caller on the same store, passing the store's
+ * real path. Dead scratch files are swept first, before the lock is taken.
+ */
+async function inQueue<T>(root: string, run: (key: string) => Promise<T>): Promise<T> {
   let finish!: () => void;
   const pending = new Promise<void>(resolve => (finish = resolve));
   // Concurrent realpath calls settle in any order, so callers resolve their key one at a
@@ -465,35 +513,75 @@ export async function withFileStoreLock<T>(
   const { key, previous } = await joined;
   await previous;
   try {
-    const release = await acquire(key, timeoutMs, clock);
-    const lockedRoots = new Set(heldLocks.getStore());
-    lockedRoots.add(root);
-    lockedRoots.add(key);
-    let result: T;
-    try {
-      result = await heldLocks.run(lockedRoots, async () => {
-        await sweepScratch(key);
-        return operation();
-      });
-    } catch (error) {
-      try {
-        await release();
-      } catch (releaseError) {
-        log.warn({ path: join(key, 'lock'), err: releaseError }, 'file_store.release_failed');
-        tellOperator(
-          `The file store's lock could not be released: ${(releaseError as Error).message}`
-        );
-      }
-      throw error;
-    }
-    try {
-      await release();
-    } catch (error) {
-      throw new FileStoreLockReleaseError(join(key, 'lock'), result, error);
-    }
-    return result;
+    await sweepScratch(key);
+    return await run(key);
   } finally {
     finish();
     if (queues.get(key) === pending) queues.delete(key);
   }
+}
+
+/**
+ * The operation's result or error. A lock that could not be released is recorded as stranded;
+ * it is thrown only when the operation succeeded, so it never replaces the operation's error.
+ */
+function concludeLocked<T>(key: string, { operation, release }: LockedOutcome<T>): T {
+  const path = join(key, 'lock');
+  if (release.status === 'rejected') stranded.add(path);
+  if (operation.status === 'rejected') {
+    if (release.status === 'rejected') {
+      log.warn({ path, err: release.reason }, 'file_store.release_failed');
+      tellOperator(
+        `The file store's lock could not be released: ${(release.reason as Error).message}`
+      );
+    }
+    throw operation.reason;
+  }
+  if (release.status === 'rejected') {
+    throw new FileStoreLockReleaseError(path, operation.value, release.reason);
+  }
+  return operation.value;
+}
+
+/**
+ * Runs `operation` holding the store's lock, for work that must await. Every await lets other
+ * work in this process run while the lock stays held, so short work that needs no await
+ * belongs in {@link withFileStoreLockSync}.
+ */
+export async function withFileStoreLock<T>(
+  root: string,
+  operation: () => Promise<T>,
+  timeoutMs = 10_000,
+  clock: Clock = systemClock
+): Promise<T> {
+  return inQueue(root, async key => {
+    const path = await acquire(key, timeoutMs, clock, async (candidate, lock) =>
+      (await tryLink(candidate, lock)) ? lock : null
+    );
+    const lockedRoots = new Set(heldLocks.getStore()).add(root).add(key);
+    const [ran] = await Promise.allSettled([heldLocks.run(lockedRoots, async () => operation())]);
+    const [release] = await Promise.allSettled([remove(path)]);
+    return concludeLocked(key, { operation: ran, release });
+  });
+}
+
+/**
+ * {@link withFileStoreLock} for short, fixed work: it waits asynchronously, then takes the
+ * lock, runs `operation` and releases the lock in one synchronous turn. Nothing else in this
+ * process, such as a long database read, can keep the lock held. Both forms exclude each other.
+ */
+export async function withFileStoreLockSync<T>(
+  root: string,
+  operation: () => T extends PromiseLike<unknown> ? never : T,
+  timeoutMs = 10_000,
+  clock: Clock = systemClock
+): Promise<T> {
+  return inQueue(root, async key =>
+    concludeLocked(
+      key,
+      await acquire(key, timeoutMs, clock, (candidate, path) =>
+        tryRunLocked<T>(candidate, path, operation)
+      )
+    )
+  );
 }
