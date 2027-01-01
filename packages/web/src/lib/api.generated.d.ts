@@ -20442,6 +20442,8 @@ export interface components {
               requestId: string;
               hostId: string;
               workflowName: string | null;
+              /** @enum {string} */
+              rank: 'priority' | 'underway' | 'new';
             }[];
           };
           ahead: {
@@ -20938,6 +20940,8 @@ export interface components {
               requestId: string;
               hostId: string;
               workflowName: string | null;
+              /** @enum {string} */
+              rank: 'priority' | 'underway' | 'new';
             }[];
           } | null;
           blocker: {
@@ -23590,6 +23594,8 @@ export interface components {
           requestId: string;
           hostId: string;
           workflowName: string | null;
+          /** @enum {string} */
+          rank: 'priority' | 'underway' | 'new';
         }[];
       }[];
       attempts: (
@@ -23760,6 +23766,8 @@ export interface components {
           requestId: string;
           hostId: string;
           workflowName: string | null;
+          /** @enum {string} */
+          rank: 'priority' | 'underway' | 'new';
         }[];
       } | null;
       undrainedHosts: string[];
@@ -26578,6 +26586,8 @@ export interface components {
               requestId: string;
               hostId: string;
               workflowName: string | null;
+              /** @enum {string} */
+              rank: 'priority' | 'underway' | 'new';
             }[];
           };
           ahead: {
@@ -27709,6 +27719,8 @@ export interface components {
               requestId: string;
               hostId: string;
               workflowName: string | null;
+              /** @enum {string} */
+              rank: 'priority' | 'underway' | 'new';
             }[];
           };
           ahead: {

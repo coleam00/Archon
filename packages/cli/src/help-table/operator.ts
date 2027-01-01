@@ -390,7 +390,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one), then each provider attempt holding\nconcurrency.providers capacity, with its id and owner"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue in the order it is admitted (--resource <name> for one), then each provider\nattempt holding concurrency.providers capacity, with its id and owner"
     ),
     operationEntry(
       'capacitySet',

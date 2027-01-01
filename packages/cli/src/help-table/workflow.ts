@@ -390,7 +390,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain; a held\nslot is never taken'
     ),
     operationEntry(
       'itemPriorityWithdraw',

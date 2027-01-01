@@ -52,6 +52,7 @@ import {
 } from '../resource-start-store';
 import type { ResourceCapacitySource } from '../schemas/resource-slot';
 import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
+import { queueRankNumber } from '../schemas/resource-slot';
 import { liveUsageLimits, NO_STORED_CREDENTIALS } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
@@ -59,6 +60,12 @@ import { createTransactionView } from './transaction-view';
 import { RUN_HOLDS_KIND, readRunHolds } from './run-holds';
 
 const log = createLogger('file-store.admission');
+
+/**
+ * What every start here is: on no item, since the file store carries none
+ * (`FileStoreUnsupportedError('items')`), and so new in the queue.
+ */
+const NO_ITEM = { itemId: null, rank: queueRankNumber('new') };
 
 export async function documentPaths(root: string, kind: string): Promise<string[]> {
   let names: string[];
@@ -387,8 +394,7 @@ export function createAdmissionTransaction(
     for (const id of ids) {
       try {
         const start = queuedRequestSchema(id, pathFor('slots', resource)).parse(await request(id));
-        // The file store carries no items (`FileStoreUnsupportedError('items')`).
-        queue.push({ ...start, itemId: null });
+        queue.push({ ...start, ...NO_ITEM });
       } catch (error) {
         if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
         const queueError = new Error(`Queued resource request '${id}' is invalid`, {
@@ -462,8 +468,6 @@ export function createAdmissionTransaction(
       foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
       unknownForeignCheckoutHolder,
       heldItems: new Map(),
-      // This store holds no items, so no start has priority.
-      priorityItems: new Set(),
       usageLimits: await liveUsageLimits(
         runs,
         Date.now(),
@@ -522,7 +526,7 @@ export function createAdmissionTransaction(
         slot: await occupancy(intent.resource, launch),
         launch,
         hostId: intent.hostId,
-        itemId: null,
+        ...NO_ITEM,
       },
     });
     const blocker = storedBlocker(held);
@@ -573,7 +577,7 @@ export function createAdmissionTransaction(
         },
         launch,
         hostId: DIRECT_START_HOST_ID,
-        itemId: null,
+        ...NO_ITEM,
       },
     });
     // Only preparation records a start's providers, so a hand start is never held for one.

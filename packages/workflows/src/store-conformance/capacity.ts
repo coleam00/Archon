@@ -40,6 +40,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       requestId: intent.launch.run.id,
       hostId: intent.hostId,
       workflowName: intent.launch.run.workflow_name,
+      rank: 'new' as const,
     });
     // Holders taken in one second tie on SQL's acquisition time, so their order is compared
     // apart from the rest of the read.

@@ -14,10 +14,17 @@ const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
   start: 'from its starts (what they declare, or the default)',
 };
 
+/** Why a queued start goes ahead of others; the last rank goes ahead of none. */
+const RANK_TEXT: Record<ResourceSlotInspection['queued'][number]['rank'], string> = {
+  priority: ', goes ahead: its item has priority',
+  underway: ', goes ahead: its item has already run on this resource',
+  new: '',
+};
+
 /**
  * One resource: how many runs hold it of its limit, how many paused runs wait for it and how many
- * starts are queued, then each waiting run in the order they go. A waiting run keeps new starts
- * out while it holds nothing, so it is named.
+ * starts are queued, then each waiting run and each queued start in the order they go. A waiting
+ * run keeps new starts out while it holds nothing, so it is named.
  */
 function slotLines({ resource, limit, source, ...slot }: ResourceSlotInspection): string[] {
   const { holders, waiters, queued } = slot;
@@ -28,6 +35,10 @@ function slotLines({ resource, limit, source, ...slot }: ResourceSlotInspection)
     ...waiters.map(
       ({ runId, workflowName, since }) =>
         `  run ${namedId(runId, workflowName)} waits to continue, first refused ${since}`
+    ),
+    ...queued.map(
+      ({ requestId, workflowName, hostId, rank }) =>
+        `  start ${namedId(requestId, workflowName)} is queued on host ${hostId}${RANK_TEXT[rank]}`
     ),
   ];
 }

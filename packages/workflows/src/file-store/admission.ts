@@ -174,6 +174,8 @@ export function createFileAdmissionStore(
         requestId: id,
         hostId: request.hostId,
         workflowName: request.launch.run.workflow_name,
+        // This store holds no items, so every start is new.
+        rank: 'new',
       });
     }
     return {
