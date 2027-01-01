@@ -213,6 +213,7 @@ function instanceRunContext(
     workflowProvider: ctx.workflowProvider,
     workflowModel: ctx.workflowModel,
     workflowLevelOptions: ctx.workflowLevelOptions,
+    mutatesCheckout: ctx.mutatesCheckout,
     workflowPack: ctx.workflowPack,
     aiProfile: ctx.aiProfile,
     workflowPreset: ctx.workflowPreset,

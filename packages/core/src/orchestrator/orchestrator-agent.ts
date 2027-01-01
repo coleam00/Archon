@@ -15,7 +15,6 @@ import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } f
 import type { SendQueryOptions } from '@archon/providers/types';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import { mintTurnCredential, revokeTurnCredential } from '../db/operator-tokens';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
@@ -337,11 +336,13 @@ async function withTurnCredential<T>(
 ): Promise<T> {
   if (actor.kind === 'operator' || !operatorDeps.nodeSessions.distinctUsers())
     return await turn(undefined);
-  const { id, token } = await mintTurnCredential(actor.kind === 'user' ? actor.userId : null);
+  const { id, token } = await chatWriters.mintTurnCredential(
+    actor.kind === 'user' ? actor.userId : null
+  );
   try {
     return await turn(token);
   } finally {
-    await revokeTurnCredential(id).catch((err: unknown) => {
+    await chatWriters.revokeTurnCredential(id).catch((err: unknown) => {
       getLog().warn(
         { err: toError(err), credentialId: id },
         'orchestrator.turn_credential_revoke_failed'

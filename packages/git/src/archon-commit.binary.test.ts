@@ -1,13 +1,13 @@
 // @archon-test-isolated
 import { expect, mock, test } from 'bun:test';
-import * as paths from '@archon/paths';
+import * as bundled from '@archon/paths/bundled-build';
 
 // A compiled binary embeds its commit at build time; scripts/build-binaries.sh embeds
 // 'unknown' when the build could not read one. Each case loads the reader afresh under its
 // own embedded value.
 async function readerEmbedding(commit: string): Promise<typeof import('./archon-commit')> {
-  mock.module('@archon/paths', () => ({
-    ...paths,
+  mock.module('@archon/paths/bundled-build', () => ({
+    ...bundled,
     BUNDLED_IS_BINARY: true,
     BUNDLED_GIT_COMMIT: commit,
   }));

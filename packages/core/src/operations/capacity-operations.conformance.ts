@@ -159,6 +159,7 @@ export function capacityConformance(host: ConformanceHost): void {
           previous: null,
           drainedHosts: [host.hostId],
           refusedStarts: [],
+          retryingStarts: [],
           failures: [],
           slot: {
             resource: 'raised',
@@ -196,6 +197,7 @@ export function capacityConformance(host: ConformanceHost): void {
           previous: 2,
           drainedHosts: [host.hostId],
           refusedStarts: [],
+          retryingStarts: [],
           failures: [],
           slot: {
             resource: 'lowered',
