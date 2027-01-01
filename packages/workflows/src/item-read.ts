@@ -471,9 +471,9 @@ export async function readItem(
   projectKey: string,
   key: string
 ): Promise<ItemRead | null> {
-  const resolved = await readItemRuns(source.store, projectKey, key);
-  if (resolved === null) return null;
-  const placed = await placeItem(source, resolved.item, await readOneItemFacts(source, resolved));
+  const found = await readItemRuns(source.store, projectKey, key);
+  if (found === null) return null;
+  const placed = await placeItem(source, found.item, await readOneItemFacts(source));
   if (placed === null) return null;
   const read = await placed.read();
   const usage = await readItemUsage(
@@ -513,17 +513,10 @@ type InstallFacts = Awaited<ReturnType<typeof installFacts>>;
 export const readInstallFacts = (source: ItemReadSource): Promise<InstallFacts> =>
   installFacts(source, () => openInInstall(source));
 
-/** The facts one item is placed by; `resolved` is its runs, when the caller read them. */
-const readOneItemFacts = (
-  source: ItemReadSource,
-  resolved?: NonNullable<Awaited<ReturnType<typeof readItemRuns>>>
-): Promise<InstallFacts> =>
+/** The facts one item is placed by. */
+const readOneItemFacts = (source: ItemReadSource): Promise<InstallFacts> =>
   installFacts(source, () =>
-    openPerItem(source, async item =>
-      resolved?.item.id === item.id
-        ? resolved
-        : readItemRuns(source.store, item.projectKey, item.key)
-    )
+    openPerItem(source, item => readItemRuns(source.store, item.projectKey, item.key))
   );
 
 /**

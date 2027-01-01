@@ -5,12 +5,15 @@
  * the item placed from the whole queue, as the item list and window place it. And what the read
  * costs does not grow with the other items of the install.
  */
-import { expect, setSystemTime, test } from 'bun:test';
+import { expect, setSystemTime, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { IsolationEnvironmentRow } from '@archon/isolation/types';
+import { currentProcessOwner } from '@archon/paths/process-owner';
+import { processTableSupported, readOwnProcesses } from '@archon/paths/process-table';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import {
@@ -31,26 +34,32 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { operatorAttentionQueue } from '../operations/attention-queue';
+import { leftoverProcessesPath } from '../services/leftover-processes';
+import { minutesPastEight, placeClockFile } from '../workflows/clock-rules.test-fixture';
+import { getEventsPath } from '../workflows/event-files';
 import type { IDatabase } from './adapters/types';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
 import { checks, completeWithWaits, HEAD } from './item-waits.conformance';
 import { starts } from './start-limits.conformance';
 
-/** What the store cannot say of a run's process: the runs whose owner the test calls gone. */
-interface Owners {
+/** What the host observes beside the store, as the test says it. */
+interface Observed {
+  /** The runs whose owner is gone. */
   lost: Set<string>;
   /** Sub-runs whose process is quiet on another host, each with the run that waits for it. */
   elsewhere: Map<string, string>;
+  /** The environments still recorded active. */
+  environments: IsolationEnvironmentRow[];
 }
 
-/** The queue every operator surface reads, its owners observed as `owners` says. */
-function queueOf(harness: Harness, { lost, elsewhere }: Owners): ItemReadSource {
+/** The queue every operator surface reads, over what the test says the host observes. */
+function queueOf(harness: Harness, { lost, elsewhere, environments }: Observed): ItemReadSource {
   const source = operatorAttentionQueue(
     harness.store,
     {
       findLatestByCodebaseAndWorkingPath: async () => null,
-      listActive: async () => [],
+      listActive: async () => environments,
     },
     'wakes_none'
   );
@@ -94,10 +103,10 @@ async function everyItem({ db }: { db: IDatabase }): Promise<WorkflowItem[]> {
  * Each item read for itself, after checking it against the item placed from the whole queue.
  * Keyed by project and key.
  */
-async function readEachBothWays(harness: Harness, source: ItemReadSource) {
+async function readEachBothWays(harness: Harness, source: ItemReadSource, now = new Date()) {
   const reads = new Map<string, ItemRead>();
   // A condition says when it was read, so both reads share one time.
-  setSystemTime(new Date());
+  setSystemTime(now);
   try {
     const install = await readInstallFacts(source);
     for (const item of await everyItem(harness)) {
@@ -154,9 +163,8 @@ function runsOn(harness: Harness) {
     await store.claimPendingWorkflowRun(id);
     return id;
   };
-  const pausedToAsk = async (key: string, parent?: string): Promise<string> => {
-    const id = await running(key, parent);
-    await store.pauseWorkflowRunForWait(
+  const pauseToAsk = (id: string): Promise<void> =>
+    store.pauseWorkflowRunForWait(
       id,
       {
         owner: 'node',
@@ -170,6 +178,9 @@ function runsOn(harness: Harness) {
       },
       { kind: 'started', stepName: 'decide' }
     );
+  const pausedToAsk = async (key: string, parent?: string): Promise<string> => {
+    const id = await running(key, parent);
+    await pauseToAsk(id);
     return id;
   };
   const pausedAtLimit = async (key: string): Promise<void> => {
@@ -186,7 +197,8 @@ function runsOn(harness: Harness) {
       kind: 'quota',
       pauseId: 'limit',
       waitingSince: new Date().toISOString(),
-      resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+      // Past the time the clock rule below is read at.
+      resumeAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     } as const;
     await store.pauseWorkflowRunForWait(id, limit, { kind: 'started', stepName: 'implement' });
     await store.releasePausedRunSlot(id, deadlineWaitCursor(limit));
@@ -205,7 +217,7 @@ function runsOn(harness: Harness) {
       id,
     ]);
   };
-  return { running, pausedToAsk, pausedAtLimit, overdueWait, unreadable };
+  return { running, pauseToAsk, pausedToAsk, pausedAtLimit, overdueWait, unreadable };
 }
 
 /** Starts on items in a checkout of the conformance project, for the kinds a start leaves. */
@@ -240,10 +252,20 @@ function startsOn(harness: Harness, cwd: string) {
       [receiptId, JSON.stringify({ host: hostname(), pid: gone.pid, instance: 'x' })]
     );
   };
-  const held = async (key: string, at = cwd): Promise<void> => {
-    await store.resetStartBindingPreparation(await claimed(key, { cwd: at }, null));
+  const held = async (key: string) => {
+    const identity = await claimed(key, { cwd }, null);
+    await store.resetStartBindingPreparation(identity);
+    return identity;
   };
-  return { refused, queued, preparationLost, held };
+  /** Prepare held start `identity` and begin its run; returns the run. */
+  const begin = async (identity: Awaited<ReturnType<typeof held>>): Promise<string> => {
+    await store.claimStartBindingPreparation(identity);
+    const result = await store.completeStartBindingPreparation({ ...identity, launch: launch() });
+    if (result?.status !== 'admitted') throw new Error(`Expected admitted, got ${result?.status}`);
+    await store.claimPendingWorkflowRun(result.runId);
+    return result.runId;
+  };
+  return { refused, queued, preparationLost, held, begin };
 }
 
 export function describeSqlItemAttentionScopeConformance(
@@ -264,9 +286,9 @@ export function describeSqlItemAttentionScopeConformance(
       cwd,
       CONFORMANCE_CODEBASE_ID,
     ]);
-    const owners: Owners = { lost: new Set(), elsewhere: new Map() };
-    const source = queueOf(harness, owners);
-    return { harness, root, owners, source, ...runsOn(harness), ...startsOn(harness, cwd) };
+    const observed: Observed = { lost: new Set(), elsewhere: new Map(), environments: [] };
+    const source = queueOf(harness, observed);
+    return { harness, root, observed, source, ...runsOn(harness), ...startsOn(harness, cwd) };
   };
   type SetUp = Awaited<ReturnType<typeof setUp>>;
 
@@ -286,9 +308,18 @@ export function describeSqlItemAttentionScopeConformance(
     return item.projectKey;
   };
 
+  /** Write `text` as file `name` of the scratch home's directory `directory`. */
+  const placeFile = async (directory: string, name: string, text: string): Promise<void> => {
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, name), text);
+  };
+  const triggersOfHome = (): string => join(process.env.ARCHON_HOME ?? '', 'triggers');
+
+  type Seed = (setup: SetUp, key: string) => Promise<unknown>;
   /**
-   * How each kind comes to be on the item its key names, in the order they are seeded, or that it
-   * names none. A new kind fails the type-check until it is placed here.
+   * How each kind comes to be, in the order they are seeded: on the item its key names, or, under
+   * `namesNoItem`, as an entry that carries no item, though what it is about can be that item's. A
+   * new kind fails the type-check until it is placed here.
    */
   const KINDS = {
     ask: ({ harness }, key) => completeWithAsks(harness, [ask('Keep the flag?')], { item: key }),
@@ -306,10 +337,10 @@ export function describeSqlItemAttentionScopeConformance(
       harness.db.query("UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1", [
         await running(key),
       ]),
-    owner_lost: async ({ owners, running }, key) => owners.lost.add(await running(key)),
-    owner_elsewhere: async ({ owners, running }, key) => {
+    owner_lost: async ({ observed, running }, key) => observed.lost.add(await running(key)),
+    owner_elsewhere: async ({ observed, running }, key) => {
       const parent = await running(key);
-      owners.elsewhere.set(await running(key, parent), parent);
+      observed.elsewhere.set(await running(key, parent), parent);
     },
     stopping: async ({ harness, running }, key) =>
       harness.store.requestRunStop(await running(key), {
@@ -347,49 +378,115 @@ export function describeSqlItemAttentionScopeConformance(
       const itemId = (await store.getWorkflowRun(awaited))?.item_id ?? '';
       await store.recordItemEnd({ itemId, key: 'awaited', reason: 'Not needed.', ...act });
     },
-    drain_failed: 'names_no_item',
-    no_waker: 'names_no_item',
-    unread_trigger_files: 'names_no_item',
-    overdue_clock: 'names_no_item',
-    event_sources: 'names_no_item',
-    container_leaked: 'names_no_item',
-    processes_left: 'names_no_item',
-  } satisfies Record<
-    AttentionQueueItem['kind'],
-    ((setup: SetUp, key: string) => Promise<unknown>) | 'names_no_item'
-  >;
+    // A start of the item waits on a host that fails its drains.
+    drain_failed: {
+      namesNoItem: async ({ harness, held }, key) => {
+        const { receiptId } = await held(key);
+        await harness.db.query(
+          "UPDATE remote_agent_start_receipt_bindings SET host_id = 'failing' WHERE receipt_id = $1",
+          [receiptId]
+        );
+        await harness.store.recordHostDrain({
+          hostId: 'failing',
+          failure: { cause: 'the disk is full' },
+        });
+      },
+    },
+    unread_trigger_files: {
+      namesNoItem: () => placeFile(triggersOfHome(), 'broken.json', '{"on":'),
+    },
+    // Read at a later time than its file's, so its last time passed without a start.
+    overdue_clock: {
+      namesNoItem: () =>
+        placeClockFile(process.env.ARCHON_HOME ?? '', { runAsUserId: randomUUID() }),
+    },
+    // No waker ever passed in the scratch home, and the clock rule above waits for one.
+    no_waker: { namesNoItem: async () => undefined },
+    event_sources: {
+      namesNoItem: () => placeFile(join(getEventsPath(), 'sources'), 'broken.json', '{'),
+    },
+    container_leaked: {
+      namesNoItem: async ({ harness, observed }, key) => {
+        const runId = await completeOnItem(harness, 'review', 'done', undefined, key);
+        observed.environments.push({
+          id: randomUUID(),
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          workflow_type: 'task',
+          workflow_id: runId,
+          provider: 'container',
+          working_path: '/conformance/leaked',
+          branch_name: 'leaked',
+          status: 'active',
+          created_at: new Date(),
+          created_by_platform: null,
+          created_by_user_id: null,
+          metadata: {
+            runId,
+            containerName: 'archon-leaked',
+            teardownFailure: { error: 'the daemon is gone', at: '2026-12-01T00:00:00.000Z' },
+          },
+        });
+      },
+    },
+    // Listed for an ended run of the item, with a process sure to be running: this one.
+    processes_left: {
+      namesNoItem: async ({ harness }, key) => {
+        if (!processTableSupported) return;
+        const runId = await completeOnItem(harness, 'review', 'done', undefined, key);
+        const own = readOwnProcesses().find(({ pid }) => pid === process.pid);
+        if (own === undefined) throw new Error('this process is not in the process table');
+        const { pid, start, startedAt } = own;
+        await writeFile(
+          leftoverProcessesPath(),
+          JSON.stringify({
+            host: currentProcessOwner.host,
+            searchedAt: startedAt,
+            processes: [{ runId, pid, start, startedAt, command: 'watch', cwd: null }],
+          })
+        );
+      },
+    },
+  } satisfies Record<AttentionQueueItem['kind'], Seed | { namesNoItem: Seed }>;
 
   test('one item read for itself equals the item placed from the whole queue, for every kind of entry', async () => {
     const setup = await setUp();
     const { harness, source } = setup;
     try {
-      // A paused run on a usage limit holds the queued starts of its provider.
-      const seeded: string[] = [];
+      const onItems: string[] = [];
+      const onNone: string[] = [];
       for (const [kind, seed] of Object.entries(KINDS)) {
-        if (seed === 'names_no_item') continue;
-        await seed(setup, kind);
-        seeded.push(kind);
+        await ('namesNoItem' in seed ? seed.namesNoItem : seed)(setup, kind);
+        ('namesNoItem' in seed ? onNone : onItems).push(kind);
       }
-      // A host that fails its drains, which the unreadable start on it carries, one that does not
-      // have such a start, and a trigger file that does not read: entries that name no item.
-      for (const hostId of ['host', 'other'])
-        await harness.store.recordHostDrain({ hostId, failure: { cause: 'the disk is full' } });
-      const triggers = join(process.env.ARCHON_HOME ?? '', 'triggers');
-      await mkdir(triggers, { recursive: true });
-      await writeFile(join(triggers, 'broken.json'), '{"on":');
+      // The failed drain of this host is carried by the unreadable start on it.
+      await harness.store.recordHostDrain({
+        hostId: 'host',
+        failure: { cause: 'the disk is full' },
+      });
 
+      // After the clock rule's time has passed for an hour.
+      const now = minutesPastEight(2, 60);
+      setSystemTime(now);
       const whole = (await listAttentionQueue(source)).flatMap(entry =>
         'kind' in entry ? [entry] : []
       );
-      expect(whole.map(entry => entry.kind)).toContain('unread_trigger_files');
+      // A store other machines reach never proves that no waker runs, and only some systems have
+      // a process table to read.
+      const impossible = [
+        ...(harness.db.dialect === 'postgres' ? ['no_waker'] : []),
+        ...(processTableSupported ? [] : ['processes_left']),
+      ];
+      expect([...new Set<string>(whole.map(entry => entry.kind))].sort()).toEqual(
+        [...onItems, ...onNone].filter(kind => !impossible.includes(kind)).sort()
+      );
       expect(
-        whole.filter(entry => KINDS[entry.kind] === 'names_no_item' && entry.item !== undefined)
+        whole.filter(entry => onNone.includes(entry.kind) && entry.item !== undefined)
       ).toEqual([]);
 
-      const reads = await readEachBothWays(harness, source);
+      const reads = await readEachBothWays(harness, source, now);
       const projectKey = await projectOf(setup);
       // Both reads saw each kind on its own item, so none was equal because both missed it.
-      for (const kind of seeded)
+      for (const kind of onItems)
         expect({
           item: kind,
           kinds: reads.get(`${projectKey} ${kind}`)?.questions.map(question => question.kind),
@@ -401,13 +498,14 @@ export function describeSqlItemAttentionScopeConformance(
         })
       );
     } finally {
+      setSystemTime();
       await harness.close();
     }
   });
 
   test('one item read for itself keeps what its sub-runs, links, parts and starts put on it', async () => {
     const setup = await setUp();
-    const { harness, root, owners, source } = setup;
+    const { harness, root, observed, source } = setup;
     const { store, db } = harness;
     try {
       await setup.pausedToAsk('sub-run', await setup.running('sub-run'));
@@ -431,12 +529,23 @@ export function describeSqlItemAttentionScopeConformance(
       const link = linkIn(setup, projectKey);
       await completeWithAsks(harness, [ask('Split it?')], { item: 'member-asks' });
       await setup.overdueWait('member-waits');
-      owners.lost.add(await setup.running('member-lost'));
+      observed.lost.add(await setup.running('member-lost'));
       for (const member of ['member-asks', 'member-waits', 'member-lost'])
         await link(member, 'inner-order', 'part_of');
       await link('inner-order', 'order', 'part_of');
       await link('waits-on-order', 'order', 'depends_on');
       await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'waits-on-order');
+      // Only its question keeps this member open, and so the order it is part of.
+      await completeWithAsks(harness, [ask('Is that all?')], { item: 'asks-last' });
+      const ended = await completeOnItem(harness, 'review', 'done', undefined, 'ended-part');
+      await link('ended-part', 'asks-last', 'part_of');
+      await store.recordItemEnd({
+        itemId: (await store.getWorkflowRun(ended))?.item_id ?? '',
+        key: 'ended-part',
+        reason: 'Not needed.',
+        ...act,
+      });
+      await link('asks-last', 'almost-done', 'part_of');
       // A cycle of links, each item with something open.
       for (const [from, to] of [
         ['cycle-a', 'cycle-b'],
@@ -537,6 +646,7 @@ export function describeSqlItemAttentionScopeConformance(
       ]);
       expect(kindsOn('failed-only')).toEqual(['stopped']);
       expect(kindsOn('member-lost')).toEqual(['owner_lost']);
+      expect(read('almost-done').standing.state).toBe('resting');
       expect(kindsOn('cycle-a')).toEqual(['ask']);
       expect(kindsOn('shared-key')).toContain('ask');
       const otherProject = (await store.getItem(elsewhere.item_id ?? ''))?.projectKey;
@@ -544,6 +654,28 @@ export function describeSqlItemAttentionScopeConformance(
       expect(read('held').held).toHaveLength(1);
       expect(read('held-unplaced').degraded).toMatchObject([{ reason: 'held_start_unplaced' }]);
     } finally {
+      await harness.close();
+    }
+  });
+
+  test('a held start that begins and asks while one item is read shows its question', async () => {
+    const setup = await setUp();
+    const { harness, source } = setup;
+    const { store } = harness;
+    await completeOnItem(harness, 'review', 'done', undefined, 'moves-on');
+    const projectKey = await projectOf(setup);
+    const identity = await setup.held('moves-on');
+    const listHeld = store.listAllHeldItemStarts;
+    const reads = spyOn(store, 'listAllHeldItemStarts').mockImplementationOnce(async key => {
+      await setup.pauseToAsk(await setup.begin(identity));
+      return listHeld(key);
+    });
+    try {
+      const read = await readItem(source, projectKey, 'moves-on');
+      expect(read?.runs.map(run => run.status)).toEqual(['completed', 'paused']);
+      expect(read?.questions.map(question => question.kind)).toEqual(['ask']);
+    } finally {
+      reads.mockRestore();
       await harness.close();
     }
   });

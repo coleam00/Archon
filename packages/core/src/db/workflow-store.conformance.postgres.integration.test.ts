@@ -273,14 +273,16 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       );
       for (const table of ['start_receipts', 'start_receipt_bindings', 'workflow_runs'])
         await harness.db.query(`ANALYZE remote_agent_${table}`);
-      for (const { sql, params, indexes } of itemScopedReads()) {
+      for (const { sql, params, seeks } of itemScopedReads()) {
         const plan = await harness.db.withTransaction(async query => {
           // The asks and waits tables are empty, and an empty table is cheapest to scan.
           await query('SET LOCAL enable_seqscan = off');
           const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
           return explained.rows.map(row => row['QUERY PLAN']).join('\n');
         });
-        for (const index of indexes) expect(plan).toContain(index);
+        // Sought by its column: a partial index that leads with another is still chosen, and walked.
+        for (const [index, column] of Object.entries(seeks))
+          expect(plan).toMatch(new RegExp(`${index}\\b.*\\n\\s*Index Cond: \\(+${column} = `));
         expect(plan).not.toMatch(/Index Cond: .*status/);
         expect(plan).not.toMatch(
           /Seq Scan on remote_agent_(workflow_runs|start_receipts|start_receipt_bindings|item_asks|item_waits)\b/

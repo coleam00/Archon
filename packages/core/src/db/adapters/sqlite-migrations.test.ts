@@ -987,18 +987,19 @@ describe("one item's read of the attention queue", () => {
       if (database === 'upgraded') {
         const raw = new Database(path);
         try {
-          for (const index of new Set(itemScopedReads().flatMap(({ indexes }) => indexes)))
+          for (const index of new Set(itemScopedReads().flatMap(({ seeks }) => Object.keys(seeks))))
             raw.run(`DROP INDEX ${index}`);
         } finally {
           raw.close();
         }
         await new SqliteAdapter(path).close();
       }
-      for (const { sql, indexes } of itemScopedReads()) {
+      for (const { sql, seeks } of itemScopedReads()) {
         const plan = (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
           .map(row => row.detail)
           .join('\n');
-        for (const index of indexes) expect(plan).toContain(`USING INDEX ${index} (`);
+        for (const [index, column] of Object.entries(seeks))
+          expect(plan).toContain(`USING INDEX ${index} (${column}=?`);
         // Nothing of the install is walked: no status index, and no table read whole.
         expect(plan).not.toMatch(/\((preparation_)?status=\?/);
         expect(plan).not.toMatch(/^SCAN (?!k\b|scoped\b)/m);
