@@ -20,7 +20,6 @@ import { runWaits, runWaitsSchema } from './run-waits';
 import { checkoutObservationSchema } from './schemas/checkout-observation';
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
-import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   checkoutHandoffSchema,
   readAsksCheckout,
@@ -30,6 +29,7 @@ import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { RunOwnerObservation } from './schemas/workflow-run-listing';
+import { subRunSchema, type SubRun } from './sub-runs';
 import { runThroughputSchema, type RunThroughput } from './throughput';
 import { readWorkflowNotices, workflowNoticeDataSchema } from './workflow-notice';
 
@@ -48,7 +48,7 @@ const unreadFieldSchema = z.enum([
   'attentionItems',
   'requestedBy',
   'links.continuedBy',
-  'links.unfinishedSubRuns',
+  'links.subRuns',
   'checkout.branch',
   'waits.capacity',
 ]);
@@ -94,17 +94,12 @@ export const runDocumentSchema = runSummarySchema
       continues: z.string().nullable(),
       /** Every run that took this one over, in any project, newest first. */
       continuedBy: z.array(z.string()).nullable(),
-      /** The sub-runs still to end, each followed by those it waits for itself. */
-      unfinishedSubRuns: z
-        .array(
-          z.object({
-            id: z.string(),
-            workflow: z.string(),
-            status: workflowRunStatusSchema,
-            parentRunId: z.string(),
-          })
-        )
-        .nullable(),
+      subRuns: z
+        .array(subRunSchema)
+        .nullable()
+        .describe(
+          'Every run this one started directly, finished or not, oldest first. What a sub-run started itself is in its own document'
+        ),
     }),
     checkout: z.object({
       path: z.string().nullable(),
@@ -147,7 +142,7 @@ export interface RunRead {
   attentionItems: readonly RunAttentionQueueItem[] | undefined;
   capacityWait: CapacityWait | null | undefined;
   continuedBy: readonly WorkflowRun[] | undefined;
-  subRuns: readonly { run: WorkflowRun; parentRunId: string }[] | undefined;
+  subRuns: readonly SubRun[] | undefined;
   checkout: { path: string | null; exists: boolean; branch: string | null | undefined };
   throughput?: RunThroughput;
 }
@@ -160,7 +155,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     attentionItems: read.attentionItems,
     requestedBy: read.requestedBy,
     'links.continuedBy': read.continuedBy,
-    'links.unfinishedSubRuns': read.subRuns,
+    'links.subRuns': read.subRuns,
     'checkout.branch': checkout.branch,
     'waits.capacity': read.capacityWait,
   };
@@ -185,13 +180,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     links: {
       continues: run.adopted_from_run_id,
       continuedBy: read.continuedBy?.map(({ id }) => id) ?? null,
-      unfinishedSubRuns:
-        read.subRuns?.map(({ run: { id, workflow_name, status }, parentRunId }) => ({
-          id,
-          workflow: workflow_name,
-          status,
-          parentRunId,
-        })) ?? null,
+      subRuns: read.subRuns === undefined ? null : [...read.subRuns],
     },
     checkout: {
       path: checkout.path,

@@ -8,7 +8,7 @@ import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
-import { readContinuingRuns, readNeedsOf } from '@archon/core/workflows/run-facts';
+import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
 import {
@@ -36,6 +36,7 @@ import {
   buildRunNodeStates,
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
+import type { SubRun } from '@archon/workflows/sub-runs';
 import type { RouteStores } from '../services/route-stores';
 import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
@@ -242,6 +243,19 @@ async function readAttentionItems(
   return items;
 }
 
+/** The runs `run` started; null when they do not read, which does not cost the run its page. */
+async function readSubRunsOrNull(
+  store: RouteStores['store'],
+  run: WorkflowRun
+): Promise<SubRun[] | null> {
+  try {
+    return await readSubRuns(store, run);
+  } catch (error) {
+    getLog().warn({ err: error, runId: run.id }, 'workflow_run_sub_runs_unread');
+    return null;
+  }
+}
+
 export function registerWorkflowRunReadRoutes(
   app: OpenAPIHono,
   { store, records }: Pick<RouteStores, 'store' | 'records'>
@@ -380,6 +394,7 @@ export function registerWorkflowRunReadRoutes(
                   })),
                 },
           adopted_by: adoptedBy,
+          sub_runs: await readSubRunsOrNull(store, run),
           open_restart: (await readOpenRestarts(store, [run.id])).get(run.id),
           usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own. It is the
