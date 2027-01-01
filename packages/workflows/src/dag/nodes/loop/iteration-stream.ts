@@ -94,7 +94,11 @@ export async function runIterationAttempts(
         store: ctx.deps.store,
         stepName: run.stepName,
         iteration: i,
-        checkout,
+        agent: {
+          provider: run.workflowProvider,
+          model: state.execution.binding.model?.requested,
+          checkout,
+        },
       })
     );
   } catch (error) {

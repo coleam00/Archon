@@ -8,7 +8,9 @@ import {
   effectiveRetryMaxRetries,
   getRetryDelayMs,
 } from '../executor-shared';
+import { maskFailureText } from '../failure-text';
 import { safeSendMessage } from '../platform-messages';
+import { shortError } from '../short-error';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import {
   admitRunBudgetAttempt,
@@ -162,8 +164,15 @@ interface RetryTarget {
   stepName: string;
   /** The `loop:` iteration whose attempts these are. */
   iteration?: number;
-  /** The checkout an agent's attempts work in; absent for a bash or script node, which keeps its files. */
-  checkout?: AttemptCheckout;
+  /** What an agent's attempts run on; absent for a bash or script node, which has no provider and keeps its files. */
+  agent?: RetriedAgent;
+}
+
+interface RetriedAgent {
+  provider: string;
+  /** Absent when Archon set none and the provider chooses. */
+  model: string | undefined;
+  checkout: AttemptCheckout;
 }
 
 /** A failed attempt that gets another one. */
@@ -272,17 +281,17 @@ export function runRetryBoundary(target: RetryTarget): BeforeRetry {
   };
 }
 
+/**
+ * Why an agent's attempt failed, for a chat that can be public. Masked here because a `loop:`
+ * iteration's error arrives unmasked, and before it is shortened, so a cut never leaves part
+ * of a secret.
+ */
+function retryReason(error: string, retryClass: RetryClass): string {
+  return shortError(maskFailureText(error)) || `${retryClass} (no error text)`;
+}
+
 async function scheduleRetry(
-  {
-    node,
-    platform,
-    conversationId,
-    workflowRun,
-    store,
-    stepName,
-    iteration,
-    checkout,
-  }: RetryTarget,
+  { node, platform, conversationId, workflowRun, store, stepName, iteration, agent }: RetryTarget,
   { retryClass, retry, effectiveMaxRetries, delayMs, error, missedFormat }: RetriedFailure
 ): Promise<void> {
   getLog().warn(
@@ -300,7 +309,7 @@ async function scheduleRetry(
 
   // Before the message and the event, so that they name what happened to the attempt's work,
   // and before the wait, which an operator may end.
-  const recovery = await checkout?.recover({ missedFormat });
+  const recovery = await agent?.checkout.recover({ missedFormat });
   const summary = recovery && recoverySummary(recovery);
   const errorKind =
     retryClass === 'overloaded'
@@ -311,10 +320,17 @@ async function scheduleRetry(
           ? 'error'
           : 'transient error';
   const subject = `\`${node.id}\`${iteration !== undefined ? ` iteration ${String(iteration)}` : ''}`;
+  let ranOn = '';
+  let reason = '';
+  if (agent !== undefined) {
+    const model = agent.model === undefined ? 'with its default model' : `/ \`${agent.model}\``;
+    ranOn = ` on \`${agent.provider}\` ${model}`;
+    reason = `\n\nReason: ${retryReason(error, retryClass)}`;
+  }
   await safeSendMessage(
     platform,
     conversationId,
-    `⚠️ Node ${subject} failed with ${errorKind} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...${summary === undefined ? '' : ` ${summary}`}`,
+    `⚠️ Node ${subject} failed with ${errorKind}${ranOn} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...${summary === undefined ? '' : ` ${summary}`}${reason}`,
     { workflowId: workflowRun.id, nodeName: node.id }
   );
 
