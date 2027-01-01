@@ -407,7 +407,7 @@ async function guardChildAncestry(
 // child run row exists: a contract violation must never leave an orphan worktree
 // or a doomed child row behind.
 function resolveChildInputs(
-  { nodeId, inputs, input, childIndex, resumeChild }: RunChildWorkflowArgs,
+  { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
 ): ChildPhase<Record<string, JsonValue> | undefined> {
   try {
@@ -417,8 +417,7 @@ function resolveChildInputs(
       `Node '${nodeId}'`,
       `sub-run workflow '${childWorkflow.name}'`,
       // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-      { text: input, implied: childIndex !== undefined },
-      resumeChild !== undefined
+      { text: input, implied: childIndex !== undefined }
     );
     return proceed(Object.keys(resolved).length > 0 ? resolved : undefined);
   } catch (err) {

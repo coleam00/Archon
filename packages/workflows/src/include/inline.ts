@@ -185,7 +185,7 @@ function inlineInclude(
     );
   }
   const fromOwnPack = isSamePack(includerPack, child.pack);
-  const passed = includeInputs(includeNode, child, fromOwnPack, admittedRun);
+  const passed = includeInputs(includeNode, child, fromOwnPack);
   let scope = inlineScope(includeNode, child, commandContents, includeId, includes, passed, []);
   let namespaced = child.nodes.map(cn => inlineChildNode(scope, cn));
 
@@ -254,11 +254,10 @@ function inlineInclude(
 function includeInputs(
   includeNode: IncludeDirective,
   child: ResolvedWorkflow,
-  fromOwnPack: boolean,
-  admittedRun: boolean | undefined
+  fromOwnPack: boolean
 ): Record<string, JsonValue> {
   if (!fromOwnPack || child.inputs === undefined || includeNode.with === undefined) {
-    return resolveIncludeInputs(includeNode, child, admittedRun);
+    return resolveIncludeInputs(includeNode, child);
   }
   const declared = child.inputs;
   const settings = child.pack?.settings ?? {};
@@ -267,10 +266,7 @@ function includeInputs(
   const entries = Object.entries(includeNode.with);
   const settingPasses = Object.fromEntries(entries.filter(([name]) => isUndeclaredSetting(name)));
   const rest = Object.fromEntries(entries.filter(([name]) => !isUndeclaredSetting(name)));
-  return {
-    ...resolveIncludeInputs({ ...includeNode, with: rest }, child, admittedRun),
-    ...settingPasses,
-  };
+  return { ...resolveIncludeInputs({ ...includeNode, with: rest }, child), ...settingPasses };
 }
 
 /** The block's pack settings it reads that its includer does not pass. */

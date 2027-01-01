@@ -65,11 +65,6 @@ export interface ParseContext {
    * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name) is not
    * applied, and the run meets it at the node instead. An input declaration that cannot be
    * honoured is dropped with a warning.
-   *
-   * Older versions also dropped an input declared with nothing after its name. It is declared
-   * now, so what its name newly conflicts with is not refused either: another input or pack
-   * setting with the same env key, and an `INPUTS_*` read or a `with:` name the workflow does
-   * not declare.
    */
   admittedRun?: boolean;
 }
@@ -439,7 +434,7 @@ function workflowContractError(
 ): string | null {
   // A pack setting is delivered as an input, so it shares the inputs' env-key space. The
   // same name in both is the workflow overriding the pack's value, not a collision.
-  if (workflow.pack?.settings !== undefined && context.admittedRun !== true) {
+  if (workflow.pack?.settings !== undefined) {
     const collision = inputEnvKeyCollision(declaredInputNames(workflow));
     if (collision !== null) return `${collision} (workflow inputs and pack settings)`;
   }

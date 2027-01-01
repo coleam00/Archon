@@ -268,8 +268,7 @@ export function parseInputs(
   if ('error' in authored) return authored;
   const valid = validInputSpecs(authored.inputs, filename, packSettings.admittedRun);
   if (typeof valid === 'string') return { error: valid };
-  const collision =
-    packSettings.admittedRun === true ? null : inputEnvKeyCollision(Object.keys(valid));
+  const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
 }
@@ -409,9 +408,8 @@ function filledInputContradiction(name: string, spec: WorkflowInputSpec): string
  * INPUTS_<UPPER_SNAKE> env key would silently clobber each other for
  * bash/script sub-run nodes (Task 17). Catch it where all names are visible: a
  * workflow's own inputs, and those inputs together with its pack's settings. A
- * colliding pair is a hard load error, not a warn-and-drop, except in a run already
- * admitted (`ParseContext.admittedRun`). The same name listed twice is one input, not a
- * collision.
+ * colliding pair is a hard load error, not a warn-and-drop. The same name listed
+ * twice is one input, not a collision.
  */
 export function inputEnvKeyCollision(names: Iterable<string>): string | null {
   const envKeyOwners = new Map<string, string>();

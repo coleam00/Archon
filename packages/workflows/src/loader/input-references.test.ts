@@ -103,39 +103,6 @@ describe('a name the workflow does not declare', () => {
   });
 });
 
-// Older versions dropped an input declared with nothing after its name, so a run may have been
-// admitted with what that declaration now conflicts with.
-describe('beside an input declared with nothing after its name', () => {
-  const block = {
-    name: 'block',
-    description: 'b',
-    inputs: { areas: null },
-    nodes: [{ id: 'b', prompt: 'Do $INPUTS.other' }],
-  };
-  const conflicts: [string, Node, Parameters<typeof load>[1]][] = [
-    ['an input with the same env key', { bash: 'true' }, { inputs: { 'a-b': {}, a_b: null } }],
-    ['an undeclared INPUTS_* read', { bash: 'echo "$INPUTS_OTHER"' }, { inputs: { areas: null } }],
-    [
-      'an undeclared with: name',
-      { include: 'block', with: { other: 'v' } },
-      { files: { 'workflows/block.yaml': JSON.stringify(block) } },
-    ],
-  ];
-  test.each(conflicts)('%s is refused, except in a run already admitted', async (...row) => {
-    const [, node, options] = row;
-    const fresh = await load([{ id: 'n', ...node }], options);
-    expect(fresh.workflow).toBeUndefined();
-
-    const admitted = await load([{ id: 'n', ...node }], { ...options, admittedRun: true });
-    expect(admitted.errors).toEqual([]);
-    expect(admitted.workflow).toBeDefined();
-    if ('include' in node)
-      expect(admitted.workflow?.nodes).toEqual([
-        expect.objectContaining({ source: { kind: 'inline', prompt: 'Do v' } }),
-      ]);
-  });
-});
-
 describe('a name that loads', () => {
   const accepted: [string, Node, Parameters<typeof load>[1]][] = [
     ['any name without inputs:', { prompt: 'Do $INPUTS.nope' }, { inputs: null }],
