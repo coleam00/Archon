@@ -2,7 +2,7 @@ import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
 } from '@archon/workflows/schemas/continuation-give-up';
-import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
+import { continuationRefusal, needsOperator } from '@archon/workflows/schemas/continuation-refusal';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -471,10 +471,7 @@ async function deferRefused(
   const delay = outcome.kind === 'waiting_for_capacity' ? 0 : CONTINUATION_RETRY_MS;
   try {
     const retryAt = new Date(now.getTime() + delay).toISOString();
-    const refused =
-      outcome.kind === 'requirement_unmet' || outcome.kind === 'checkout_unlinked'
-        ? continuationRefusal(run.metadata, outcome)
-        : undefined;
+    const refused = needsOperator(outcome) ? continuationRefusal(run.metadata, outcome) : undefined;
     await store.deferWorkflowContinuation(runId, retryAt, cursor, refused);
   } catch (error) {
     log.error({ err: error, runId }, 'workflow_continuation_defer_failed');
@@ -500,12 +497,7 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
-  if (
-    run.status === 'failed' &&
-    admission.kind === 'refused' &&
-    (admission.refusal.kind === 'requirement_unmet' ||
-      admission.refusal.kind === 'checkout_unlinked')
-  )
+  if (run.status === 'failed' && admission.kind === 'refused' && needsOperator(admission.refusal))
     return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
   if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;

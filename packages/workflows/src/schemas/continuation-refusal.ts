@@ -20,6 +20,16 @@ export const CONTINUATION_REFUSED_METADATA_KEY = 'continuation_refused';
 export const continuationRefusalReasonSchema = z.enum(['requirement_unmet', 'checkout_unlinked']);
 export type ContinuationRefusalReason = z.infer<typeof continuationRefusalReasonSchema>;
 
+export const isContinuationRefusalReason = (
+  reason: string | undefined
+): reason is ContinuationRefusalReason => continuationRefusalReasonSchema.safeParse(reason).success;
+
+/** Whether a resume's refusal, or a wake pass's outcome, is one only an operator can clear. */
+export const needsOperator = <Outcome extends { kind: string }>(
+  outcome: Outcome
+): outcome is Extract<Outcome, { kind: ContinuationRefusalReason }> =>
+  isContinuationRefusalReason(outcome.kind);
+
 const continuationRefusalSchema = z.object({
   reason: continuationRefusalReasonSchema,
   /** The refusal as it was worded to whoever resumed. */
