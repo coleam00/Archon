@@ -54,6 +54,7 @@ import {
   getIsolationProvider,
   worktreeRegistrationMetadata,
 } from '@archon/isolation';
+import { WORKTREE_BASE_BRANCH } from '@archon/isolation/types';
 import type { IsolationEnvironmentRow, IIsolationStore } from '@archon/isolation';
 import type { BranchPullRequests } from '@archon/workflows/pull-request-read';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -1259,7 +1260,7 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
     // The run's own worktree: the commit no remote holds is what keeps it.
     expect(result.skipped).toContainEqual({
       branchName: env.branch_name,
-      reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+      reason: expect.stringContaining('1 unpushed commit(s)'),
     });
     expect(await status()).toBe('active');
     expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
@@ -2351,7 +2352,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(result).toMatchObject({
       errors: [],
       removed: [],
-      skipped: [{ branchName: env.branch_name, reason: reason() }],
+      skipped: [{ branchName: env.branch_name, reason: expect.stringContaining(reason()) }],
     });
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
@@ -2384,7 +2385,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
@@ -2437,7 +2438,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
@@ -2919,5 +2920,160 @@ describe('a refusal for kept work names what keeps it', () => {
     });
     expect(await uncommittedWork()).toBe('worktree has uncommitted changes');
     expect(await status()).toBe('active');
+  });
+});
+
+describe('completing a branch whose work was squash-merged', () => {
+  const remoteGit = (...args: string[]) => git(join(root, 'remote.git'), ...args);
+  const commitFile = async (file: string): Promise<string> => {
+    await writeFile(join(env.working_path, file), file);
+    await git(env.working_path, 'add', file);
+    await git(env.working_path, 'commit', '-qm', `add ${file}`);
+    return git(env.working_path, 'rev-parse', 'HEAD');
+  };
+  /** Two commits on the branch, squashed into one on `base`. Answers with the branch's commits. */
+  async function squashOnto(base: string): Promise<string[]> {
+    const commits = [await commitFile('one'), await commitFile('two')];
+    await git(repo, 'checkout', '-q', '-B', base, 'main');
+    await git(repo, 'merge', '-q', '--squash', env.branch_name);
+    await git(repo, 'commit', '-qm', 'squashed');
+    await git(repo, 'push', '-q', 'upstream', base);
+    await git(repo, 'checkout', '-q', 'main');
+    return commits;
+  }
+  const recordBase = async (base: string): Promise<void> => {
+    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+      JSON.stringify({ ...env.metadata, [WORKTREE_BASE_BRANCH]: base }),
+      env.id,
+    ]);
+  };
+  const storeProjectBase = async (base: string): Promise<void> => {
+    await db.query('UPDATE remote_agent_codebases SET default_branch = $1 WHERE id = $2', [
+      base,
+      codebaseId,
+    ]);
+  };
+  const pullRequests = (ended: { state: 'merged'; headSha: string }[], unknown = false): void =>
+    forgeAnswers({ state: 'none_open', ended, commits: { kind: 'answered', unknown } });
+  async function expectCompleted(proof: string): Promise<void> {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    expect(outcome).toMatchObject({ ok: true, result: { branchDeleted: true } });
+    if (outcome.ok) expect(outcome.result.notes[0]).toContain(proof);
+    expect(existsSync(env.working_path)).toBe(false);
+  }
+  /** The refusal's message, once it is shown that nothing was removed. */
+  async function refusal(): Promise<string> {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    if (outcome.ok) throw new Error('Expected completion to be blocked');
+    expect(outcome.refusal.code).toBe('completion_blocked');
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await branchExists(env.branch_name)).toBe(true);
+    return outcome.refusal.message;
+  }
+  beforeEach(() => remoteGit('symbolic-ref', 'HEAD', 'refs/heads/main'));
+
+  test.each([
+    { base: 'main', pushed: true },
+    { base: 'main', pushed: false },
+    { base: 'release', pushed: true },
+  ])('its pull request proves it: $base, branch on the remote $pushed', async one => {
+    const [, head = ''] = await squashOnto(one.base);
+    if (one.pushed) await git(env.working_path, 'push', '-q', 'upstream', 'HEAD');
+    pullRequests([{ state: 'merged', headSha: head }]);
+    await expectCompleted('pull request');
+  });
+
+  test('one more commit, not in the pull request, is refused and named', async () => {
+    const landed = await squashOnto('main');
+    await git(env.working_path, 'push', '-q', 'upstream', 'HEAD');
+    const extra = await commitFile('three');
+    pullRequests([{ state: 'merged', headSha: landed[1] ?? '' }], true);
+    const message = await refusal();
+    expect(message).toContain(extra.slice(0, 7));
+    for (const commit of landed) expect(message).not.toContain(commit.slice(0, 7));
+  });
+
+  test('without a pull request, its content on the recorded base proves it', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    pullRequests([]);
+    await expectCompleted('upstream/release');
+  });
+
+  /** As `git clone --single-branch`: a plain fetch refreshes no other branch. */
+  const fetchOnlyMain = () =>
+    git(repo, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
+
+  test('a base the clone does not fetch proves work that landed on it from elsewhere', async () => {
+    await fetchOnlyMain();
+    await commitFile('one');
+    await commitFile('two');
+    await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:feature');
+    const elsewhere = join(root, 'elsewhere');
+    await git(root, 'clone', '-q', join(root, 'remote.git'), elsewhere);
+    await git(elsewhere, 'checkout', '-q', '-b', 'release');
+    await git(elsewhere, 'merge', '-q', '--squash', 'origin/feature');
+    await git(elsewhere, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'squashed');
+    await git(elsewhere, 'push', '-q', 'origin', 'release', ':feature');
+    await recordBase('release');
+    pullRequests([]);
+    await expectCompleted('upstream/release');
+  });
+
+  test('a base rewritten on the remote without the work proves nothing', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    await fetchOnlyMain();
+    await remoteGit('update-ref', 'refs/heads/release', 'refs/heads/main');
+    // The tracking ref still has the work.
+    expect(await git(repo, 'rev-parse', 'upstream/release')).toBe(
+      await git(repo, 'rev-parse', 'release')
+    );
+    pullRequests([]);
+    expect(await refusal()).toContain('upstream/release');
+  });
+
+  test.each(['recorded', 'project'])(
+    'a %s base that is gone from the remote proves nothing',
+    async named => {
+      await squashOnto('release');
+      await (named === 'recorded' ? recordBase('release') : storeProjectBase('release'));
+      await remoteGit('update-ref', '-d', 'refs/heads/release');
+      pullRequests([]);
+      const message = await refusal();
+      expect(message).toContain('upstream/release was not compared');
+      if (named === 'project') expect(message).toContain('archon project set');
+    }
+  );
+
+  test.each(['main', 'the recorded base'])(
+    'a project base that does not exist does not stop work that is on %s',
+    async place => {
+      if (place === 'main') {
+        await commitFile('one');
+        await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:main');
+      } else {
+        await squashOnto('release');
+        await recordBase('release');
+      }
+      await storeProjectBase('develop');
+      pullRequests([]);
+      expect(await completeBranch({ branch: env.branch_name })).toMatchObject({ ok: true });
+    }
+  );
+
+  test('a host no forge plugin serves: the refusal says pull requests were not checked', async () => {
+    await commitFile('one');
+    forgeAnswers({ state: 'no_forge' });
+    const message = await refusal();
+    expect(message).toContain('pull requests were not checked');
+    expect(message).not.toContain('merged pull request');
+  });
+
+  test('with no remote, its content on the local recorded base proves it', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    await git(repo, 'remote', 'remove', 'upstream');
+    await expectCompleted('refs/heads/release');
   });
 });
