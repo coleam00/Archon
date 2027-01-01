@@ -49,7 +49,7 @@ import {
 } from '@archon/workflows/validator';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
-import { readCheckedVersion } from '../definition-source';
+import { readCheckedVersion } from '../checkout-definitions';
 import { displayDeclarationIssues, withDisplayIssues } from './display';
 import { includeIssues } from './include';
 import { bindingInputIssues, loosePackFileResults, packBindingResults } from './pack-bindings';
