@@ -18,9 +18,9 @@ export interface SearchOptions {
 }
 
 /**
- * A publisher writes the description, and names what a problem quotes, and nobody reviews it. A line break in it could print
- * what reads as another result, marked official, and an escape code could rewrite the
- * terminal, so every run of such characters becomes one space.
+ * A publisher writes the description, and names what a problem quotes, and nobody reviews it. A
+ * line break in it could print what reads as another result, marked official, and an escape code
+ * could rewrite the terminal, so every run of such characters becomes one space.
  */
 function oneLine(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
@@ -33,7 +33,7 @@ function resultLines(plugin: MarketplacePlugin): string[] {
     official ? 'official' : 'unvetted',
     ...(archived ? ['archived'] : []),
     ...(compatible ? [] : [`needs Archon ${archon}`]),
-    ...(problems.length > 0 ? ["can't be installed"] : []),
+    ...(problems.length > 0 ? ["its latest release can't be installed"] : []),
   ];
   // A problem quotes the publisher's own release and manifest.
   return [

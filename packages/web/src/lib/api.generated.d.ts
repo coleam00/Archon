@@ -30732,7 +30732,7 @@ export interface components {
         official: boolean;
         archived: boolean;
         archon: string | null;
-        /** @description Why no Archon can install it, as of `generatedAt` */
+        /** @description Why `archon plugin add` without a tag fails on every Archon, as of `generatedAt`; empty when nothing found here stops it. Another release, named by its tag, may still install. */
         problems?: string[];
         pushedAt: string;
         compatible: boolean;

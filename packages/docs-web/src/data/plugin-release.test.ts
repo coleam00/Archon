@@ -65,9 +65,10 @@ test.each([
     'does not read',
   ],
 ])('%s is a reason it cannot be installed', async (_case, latest, options, reason) => {
-  const { problems, platforms } = await state(latest, options);
-  expect(platforms).toEqual([]);
-  expect(problems.join()).toContain(reason);
+  const published = await state(latest, options);
+  expect(published.platforms).toEqual([]);
+  expect(published.problems.join()).toContain(reason);
+  expect(refusedToday(published)).toEqual(published.problems);
 });
 
 test('the Archon range that counts is the one at the release tag', async () => {

@@ -11,8 +11,8 @@ import {
 
 export interface PublishedState {
   /**
-   * Why every Archon refuses the install; empty when nothing found here does. A workflow pack's
-   * files are not checked, so a pack has none.
+   * Why every Archon refuses an install that names no tag; empty when nothing found here does.
+   * Another release may still install. A workflow pack's files are not checked, so a pack has none.
    */
   problems: string[];
   /** Why the latest Archon release refuses it, when its range does. Another release may not. */

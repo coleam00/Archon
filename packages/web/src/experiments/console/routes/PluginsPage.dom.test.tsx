@@ -203,14 +203,16 @@ test('the marketplace offers an install only where it fits', async () => {
     [
       listed('acme/here'),
       listed('acme/bad'),
-      listed('acme/fits'),
+      listed('acme/fits', { problems: [] }),
       listed('acme/newer', { compatible: false, archon: '>=9.0.0' }),
       listed('acme/stuck', { problems: ['acme/stuck has no release'] }),
     ]
   );
   expect(offers(root)).toEqual(['Update acme/bad', 'Install acme/fits']);
   expect(root.textContent).toContain('Needs Archon >=9.0.0');
-  expect(root.textContent).toContain("Can't be installed: acme/stuck has no release");
+  expect(root.textContent).toContain(
+    "Its latest release can't be installed: acme/stuck has no release"
+  );
   expect(root.textContent).toContain('Read the source');
   expect(root.textContent).toContain('Repair acme/bad');
 });
