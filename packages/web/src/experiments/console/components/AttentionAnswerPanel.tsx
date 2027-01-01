@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
 import * as skill from '../skills';
+import { keepAnsweredRun } from '../lib/answered-runs';
 import { runChanged } from '../lib/changes';
 import type { ItemAsk, Run } from '../primitives/run';
 import { ArtifactViewer } from './ArtifactViewer';
@@ -41,7 +42,8 @@ export function AttentionAnswerPanel({
   attention: Attention;
 }): ReactElement {
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
-    await skill.answerAttentionItem(attention.ref, choose, text);
+    const reply = await skill.answerAttentionItem(attention.ref, choose, text);
+    if (reply.answered === 'run') keepAnsweredRun(run, attention.occurrence, reply.continuation);
     runChanged(run.id);
   };
   // Keyed: a draft, choice or error belongs to one question and must not show on the next.
