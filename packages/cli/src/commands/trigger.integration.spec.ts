@@ -272,6 +272,7 @@ describe('trigger durable execution', () => {
       holds: [],
       startedRuns: [{ runId: follow.id, hostId: fixture.hostId }],
       refusedStarts: [],
+      retryingStarts: [],
     });
     expect(runs().map(run => run.status)).toEqual(['completed', 'completed']);
     expect(runs().map(run => run.id)).toContain(follow.id);

@@ -1039,6 +1039,31 @@ test('trigger drain names each start it refused with the command that starts it 
   }
 });
 
+test('trigger drain names a start it put back to be prepared again, and fails no host for it', async () => {
+  const fixture = await fireFixture();
+  const { store } = fixture.host.deps;
+  const lookup = spyOn(fixture.host.records.codebases, 'findCodebaseByDefaultCwd');
+  try {
+    const waiting = await acceptRefusedStart(fixture, 'flaky');
+    lookup.mockRejectedValueOnce(new Error('connection reset'));
+    const drained = await drainFixtureHost(fixture.host);
+    const put = (await store.getStartReceipt(waiting.receiptId))?.bindings[0];
+    expect(put).toMatchObject({ status: 'pending', retry: { attempts: 1 } });
+    expect(drained.value).toBe(1);
+    expect(drained.stderr).toContain('connection reset');
+    expect(drained.stderr).toContain(put?.retry?.at ?? 'no time');
+    expect(lastDocument(drained.stdout)).toMatchObject({
+      drained: true,
+      refusedStarts: [],
+      retryingStarts: [{ ...waiting, problem: 'connection reset', retry: put?.retry }],
+    });
+    expect(await store.listFailedHostDrains()).toEqual([]);
+  } finally {
+    lookup.mockRestore();
+    fixture.restore();
+  }
+});
+
 test('trigger drain reports a refused start apart from a failure a later drain can clear', async () => {
   const fixture = await fireFixture(true);
   try {

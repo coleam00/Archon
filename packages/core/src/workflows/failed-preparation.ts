@@ -29,6 +29,7 @@ import {
 
 /** The start as it was prepared: `source` is the file that made it, when that is known. */
 interface PreparedStart {
+  startId: string | null;
   intent: ResourceStartBindingIntent;
   retry: PreparationRetry | null;
   source?: BindingSource;
@@ -41,7 +42,7 @@ interface PreparedStart {
  */
 export async function settleFailedPreparation(
   store: Pick<IResourceStartStore, 'failStartBindingPreparation' | 'resetStartBindingPreparation'>,
-  { intent, retry: previous, source }: PreparedStart,
+  { startId, intent, retry: previous, source }: PreparedStart,
   identity: BindingIdentity,
   { error, stage, codebaseId }: { error: unknown; stage: PreparationStage; codebaseId?: string }
 ): Promise<RetryingPreparation> {
@@ -49,7 +50,8 @@ export async function settleFailedPreparation(
   const retry = mayPassOnRetry(error, stage)
     ? nextPreparationRetry(previous, new Date())
     : undefined;
-  if (retry !== undefined) return await putBackForRetry(store, identity, error, retry);
+  if (retry !== undefined)
+    return await putBackForRetry(store, identity, { startId, intent }, error, retry);
   // Configuration and provider errors can contain secret values, so the refusal stores the
   // error's text only with them masked (`preparationRefusal`). The original cause reaches
   // the caller.

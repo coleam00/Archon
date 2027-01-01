@@ -325,14 +325,16 @@ const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
 
 /**
  * What a set did, in words: the number it saved, each start its drain refused and what starts it
- * again, each drain that failed and how to retry it, and the set's `undrainedHosts`, whose
- * queued starts wait for that host's own drain.
+ * again, each it put back to be prepared again, each drain that failed and how to retry it, and
+ * the set's `undrainedHosts`, whose queued starts wait for that host's own drain.
  */
 export function capacitySetLines(result: CapacitySetResult): string[] {
   const lines = [
     `Saved: ${result.resource} runs ${String(result.limit)} at once${result.previous === null ? '' : ` (was ${String(result.previous)})`}.`,
   ];
   for (const start of result.refusedStarts) lines.push(`Refused: ${start.lines.join('; ')}`);
+  for (const start of result.retryingStarts)
+    lines.push(`Not started yet: ${start.lines.join('. ')}`);
   // The error comes last: it may end in its own period.
   for (const failure of result.failures) {
     if (failure.notRun) {

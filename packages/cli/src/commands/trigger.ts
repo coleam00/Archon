@@ -270,10 +270,12 @@ async function triggerFire(
 }
 
 /**
- * Drains one host and prints one JSON document: each run it started, each start it refused, and
- * the cause of its failure when a later drain can still clear one. Either of the last two makes
- * it exit 1. Starting work is all this command does, and no later drain prepares or names a
- * refused start, so it is reported here with what starts it again.
+ * Drains one host and prints one JSON document: each run it started, each start it refused,
+ * each start whose preparation failed and is tried again later, and the cause of its failure when
+ * a later drain can still clear one. Any of the last three makes it exit 1: starting work is all
+ * this command does, and that work did not start. No later drain prepares or names a refused
+ * start, so it is reported here with what starts it again. One that is tried again is no failure
+ * of the host (`drained` stays true), since attention lists every waiting start of a failed host.
  */
 async function triggerDrain(
   host: WorkflowHost,
@@ -288,8 +290,9 @@ async function triggerDrain(
       `Holds are set (${describeHolds(holds)}); the drain starts only what no hold keeps. See archon hold list.\n`
     );
   const drained = await drainHosts(host, [options.host], dispatch);
-  const { refusedStarts, failures } = queuedStartDrainOf(drained);
-  for (const { lines } of refusedStarts)
+  const { refusedStarts, retryingStarts, failures } = queuedStartDrainOf(drained);
+  const unstarted = [...refusedStarts, ...retryingStarts];
+  for (const { lines } of unstarted)
     process.stderr.write(`Draining host ${options.host}: ${lines.join('\n  ')}\n`);
   // One host fails at most once. Worded as the cause the drain records for attention.
   const [failure] = failures;
@@ -302,9 +305,10 @@ async function triggerDrain(
     holds,
     startedRuns: drained.startedRuns,
     refusedStarts,
+    retryingStarts,
     ...(error === undefined ? {} : { error }),
   });
-  if (error !== undefined || refusedStarts.length > 0) return 1;
+  if (error !== undefined || unstarted.length > 0) return 1;
 }
 
 async function scheduleTrigger(

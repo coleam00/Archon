@@ -23591,6 +23591,19 @@ export interface components {
         retryable: boolean;
         lines: string[];
       }[];
+      retryingStarts: {
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string;
+        workflow: string;
+        problem: string;
+        retry: {
+          attempts: number;
+          at: string;
+        };
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         /** @enum {boolean} */
@@ -24847,6 +24860,19 @@ export interface components {
         retryable: boolean;
         lines: string[];
       }[];
+      retryingStarts: {
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string;
+        workflow: string;
+        problem: string;
+        retry: {
+          attempts: number;
+          at: string;
+        };
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         /** @enum {boolean} */
@@ -25360,6 +25386,19 @@ export interface components {
             retryable: boolean;
             lines: string[];
           }[];
+          retryingStarts: {
+            startId: string | null;
+            receiptId: string;
+            bindingId: string;
+            hostId: string;
+            workflow: string;
+            problem: string;
+            retry: {
+              attempts: number;
+              at: string;
+            };
+            lines: string[];
+          }[];
           failures: {
             hostId?: string;
             /** @enum {boolean} */
@@ -25780,6 +25819,19 @@ export interface components {
             standsAlone?: boolean;
             laterRun?: string;
             retryable: boolean;
+            lines: string[];
+          }[];
+          retryingStarts: {
+            startId: string | null;
+            receiptId: string;
+            bindingId: string;
+            hostId: string;
+            workflow: string;
+            problem: string;
+            retry: {
+              attempts: number;
+              at: string;
+            };
             lines: string[];
           }[];
           failures: {

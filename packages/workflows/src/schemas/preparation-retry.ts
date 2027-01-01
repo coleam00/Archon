@@ -13,6 +13,18 @@ export const preparationRetrySchema = z.object({
 });
 export type PreparationRetry = z.infer<typeof preparationRetrySchema>;
 
+/** A start a drain put back to be prepared again: `problem` is why its last preparation failed. */
+export const retryingStartSchema = z.object({
+  startId: z.string().nullable(),
+  receiptId: z.string(),
+  bindingId: z.string(),
+  hostId: z.string(),
+  workflow: z.string(),
+  problem: z.string(),
+  retry: preparationRetrySchema,
+});
+export type RetryingStart = z.infer<typeof retryingStartSchema>;
+
 /** The pause after each failed preparation. One more failure than there are pauses refuses the start. */
 const PAUSES_MS = [15_000, 60_000, 180_000] as const;
 

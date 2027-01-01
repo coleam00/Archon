@@ -356,6 +356,8 @@ export interface ResourceStartHost extends WorkflowHost {
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
   /** Told of each start this pass finds refused, once: no later pass prepares it again. */
   startRefused?: (start: RefusedStartFields) => void;
+  /** Told of each start this pass put back to be prepared again later, which fails no pass. */
+  startRetrying?: (start: RetryingPreparation['start']) => void;
 }
 
 function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string | undefined {
@@ -423,11 +425,23 @@ async function preparePendingBinding(
     const refused = await reportRefusedStart(host, identity);
     return void failures.push({ receiptId, error, ...(refused ? { refused } : {}) });
   }
-  if (disposition?.status === 'admitted')
-    await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
-  // Refused by its trigger file or at a start limit, which is reported and fails no pass.
-  else if (disposition === undefined || disposition.status === 'refused')
-    await reportRefusedStart(host, identity);
+  switch (disposition?.status) {
+    case 'admitted':
+      return await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
+    // Refused by its trigger file or at a start limit, which is reported and fails no pass.
+    case undefined:
+    case 'refused':
+      return void (await reportRefusedStart(host, identity));
+    case 'retrying':
+      return host.startRetrying?.(disposition.start);
+    // Waits for a slot or a hold, or its binding skips it: nothing to report.
+    case 'queued':
+    case 'held':
+    case 'skipped':
+      return;
+    default:
+      disposition satisfies never;
+  }
 }
 
 /**

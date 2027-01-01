@@ -12,7 +12,8 @@ import type {
   IResourceStartStore,
   StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
-import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
+import type { PreparationRetry, RetryingStart } from '@archon/workflows/schemas/preparation-retry';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { storedFault } from './host-drain-record';
 import { preparationFailureText } from './preparation-refusal';
 import { UnrecordedFaultError } from './resource-start-drain-error';
@@ -52,10 +53,10 @@ async function putBackUnprepared(
   }
 }
 
-/** A start put back to be prepared again by itself, at `retry.at`. */
+/** A start put back to be prepared again by itself, at `start.retry.at`. */
 export interface RetryingPreparation {
   status: 'retrying';
-  retry: PreparationRetry;
+  start: RetryingStart;
 }
 
 /**
@@ -67,16 +68,20 @@ export interface RetryingPreparation {
 export async function putBackForRetry(
   store: PutBackStore,
   identity: BindingIdentity,
+  { startId, intent }: { startId: string | null; intent: ResourceStartBindingIntent },
   error: unknown,
   retry: PreparationRetry
 ): Promise<RetryingPreparation> {
   if (!(await putBackUnprepared(store, identity, error, retry))) throw error;
   const { receiptId, bindingId } = identity;
-  log.info(
-    { receiptId, bindingId, ...retry, reason: storedFault(error) },
-    'resource_start.preparation_retry'
-  );
-  return { status: 'retrying', retry };
+  const problem = storedFault(error);
+  log.info({ receiptId, bindingId, ...retry, reason: problem }, 'resource_start.preparation_retry');
+  const { hostId, launch } = intent;
+  const workflow = launch.workflowName;
+  return {
+    status: 'retrying',
+    start: { startId, receiptId, bindingId, hostId, workflow, problem, retry },
+  };
 }
 
 /**
