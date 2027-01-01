@@ -94,13 +94,15 @@ export function createWebhookAddress(
 
   /** The source a request names on the one path there is, or undefined for any other request. */
   const sourceNamed = (request: Request): string | undefined => {
-    const [root, prefix, sentKey, source, ...rest] = new URL(request.url).pathname.split('/');
-    if (request.method !== 'POST' || root !== '' || prefix !== 'webhooks') return undefined;
-    if (!sentKey || !source || rest.length > 0) return undefined;
-    if (!timingSafeEqual(digest(sentKey), expected)) return undefined;
     try {
+      const [root, prefix, sentKey, source, ...rest] = new URL(request.url).pathname.split('/');
+      if (request.method !== 'POST' || root !== '' || prefix !== 'webhooks') return undefined;
+      if (!sentKey || !source || rest.length > 0) return undefined;
+      if (!timingSafeEqual(digest(sentKey), expected)) return undefined;
       return decodeURIComponent(source);
     } catch {
+      // A `Host` or a source that no URL can hold. Thrown on, Bun would answer by itself, read
+      // the body to its end and print the address with the key.
       return undefined;
     }
   };

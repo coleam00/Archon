@@ -100,6 +100,13 @@ test('a request without the key is refused before its body arrives', async () =>
   expect(await raw(url, stalled('/webhooks/sources/github')).answer).toStartWith('HTTP/1.1 404');
 });
 
+test('a host no URL can hold gets the same refusal, before its body arrives', async () => {
+  const { url } = listen();
+  const answer = await raw(url, stalled(PATH).replace('host: a', 'host: [')).answer;
+  expect(answer).toStartWith('HTTP/1.1 404');
+  expect(answer).toEndWith('Not found');
+});
+
 test('a body that stalls is refused once its time is up', async () => {
   const { url, rung } = listen({ timeoutMs: 100 });
   const answer = await raw(url, stalled(PATH)).answer;
