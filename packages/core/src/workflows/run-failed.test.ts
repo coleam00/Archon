@@ -88,4 +88,5 @@ test.each([
   });
 
   expect(receipts.map(({ receipt }) => receipt.sourceInstanceId).sort()).toEqual(started);
+  expect(receipts.every(({ outcome }) => outcome === 'matched')).toBe(true);
 });

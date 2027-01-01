@@ -246,6 +246,7 @@ describe('asks-settled starts', () => {
     const { build } = await prepareWith(packRules());
     const receipts = build?.(SETTLED, run, NO_ITEM_ROWS) ?? [];
     expect(receipts.map(({ receipt }) => receipt.sourceInstanceId).sort()).toEqual(started);
+    expect(receipts.every(({ outcome }) => outcome === 'matched')).toBe(true);
   });
 
   test('a binding that launches in another project starts nothing', async () => {
