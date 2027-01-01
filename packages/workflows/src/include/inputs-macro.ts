@@ -246,18 +246,21 @@ function substituteResume(
  * Only active when the block declares `inputs:` — an undeclared block keeps Phase-1
  * behaviour byte-for-byte (the caller's `with:` passes through verbatim). When declared:
  * applies each input's `default` for an omitted name, errors on an unsupplied `required`
- * input, and errors on a caller `with:` key the block doesn't declare.
+ * input, and errors on a caller `with:` key the block doesn't declare, unless the run is
+ * already admitted (`ParseContext.admittedRun`).
  */
 export function resolveIncludeInputs(
   includeNode: IncludeDirective,
-  child: Pick<WorkflowDefinition, 'name' | 'inputs'>
+  child: Pick<WorkflowDefinition, 'name' | 'inputs'>,
+  admittedRun: boolean | undefined
 ): Record<string, JsonValue> {
   try {
     return resolveDeclaredInputs(
       includeNode.with ?? {},
       child.inputs,
       `Node '${includeNode.id}'`,
-      `included block '${child.name}'`
+      `included block '${child.name}'`,
+      admittedRun
     );
   } catch (err) {
     // Re-typed so the per-workflow expansion loop treats a contract violation as the

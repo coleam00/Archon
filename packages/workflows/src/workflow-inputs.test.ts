@@ -209,6 +209,20 @@ describe('an input the message fills (`from: message`)', () => {
     expect(missingInputsText({ name: 'fix', inputs }, ['base'], ordinary)).toBe('Also needs base.');
   });
 
+  test('an undeclared name is refused at a fresh child start and passed to a resumed child', () => {
+    const resolve = (resumed: boolean) =>
+      resolveCallerInputs(
+        { other: 'v' },
+        { name: 'fix', inputs: { areas: {} } },
+        "Node 'n'",
+        "sub-run workflow 'fix'",
+        given(''),
+        resumed
+      );
+    expect(() => resolve(false)).toThrow("does not declare input 'other'");
+    expect(resolve(true)).toEqual({ other: 'v' });
+  });
+
   test('a child start is refused with the same text, prefixed by its node', () => {
     const child = { name: 'fix', inputs: required };
     const start = () =>

@@ -190,13 +190,16 @@ export function requiresCallerValue(spec: WorkflowInputSpec): boolean {
  * @param declared - the callee's `inputs:` block (undefined ⇒ Phase-1 passthrough).
  * @param context - message prefix identifying the call site, e.g. `Node 'review'`.
  * @param calleeLabel - how the callee is named in errors, e.g. `included block 'blk'`.
+ * @param admittedRun - the caller continues a run already admitted (`ParseContext.admittedRun`):
+ *   an undeclared key is passed through instead of refused.
  * @throws WorkflowInputContractError on an undeclared key or a missing required input.
  */
 export function resolveDeclaredInputs(
   given: Record<string, JsonValue>,
   declared: DeclaredInputs,
   context: string,
-  calleeLabel: string
+  calleeLabel: string,
+  admittedRun = false
 ): Record<string, JsonValue> {
   if (declared === undefined) return given;
   // No message here: a run's caller filled it in already, and an include has none.
@@ -205,14 +208,14 @@ export function resolveDeclaredInputs(
   // Reject caller keys the callee does not declare. Checked before defaults so a typo
   // ('stlye' for 'style') fails loudly instead of silently taking the default.
   const undeclared = Object.keys(supplied).filter(k => !Object.hasOwn(declared, k));
-  if (undeclared.length > 0) {
+  if (undeclared.length > 0 && !admittedRun) {
     throw new WorkflowInputContractError(
       `${context}: ${calleeLabel} does not declare input${undeclared.length === 1 ? '' : 's'} ${quoteNames(undeclared)}. Declared inputs: ${Object.keys(declared).sort().join(', ') || '(none)'}.`,
       { undeclared }
     );
   }
 
-  const resolved: Record<string, JsonValue> = {};
+  const resolved = Object.fromEntries(undeclared.map(name => [name, supplied[name]]));
   const missingRequired: string[] = [];
   for (const [name, spec] of Object.entries(declared)) {
     if (Object.hasOwn(supplied, name)) {
@@ -244,6 +247,7 @@ export function resolveDeclaredInputs(
  * `inputs:`, so the passthrough of an undeclared child cannot smuggle one in either.
  *
  * `message` is the child's own message: the node's `input:`, or its fan-out item.
+ * `admittedRun` is {@link resolveDeclaredInputs}'s: true when the child is resumed.
  *
  * @throws WorkflowInputContractError on a pack-setting name, then as
  *   {@link suppliedWithMessage} and {@link resolveDeclaredInputs}.
@@ -253,7 +257,8 @@ export function resolveCallerInputs(
   callee: Pick<WorkflowDefinition, 'name' | 'inputs' | 'pack'>,
   context: string,
   calleeLabel: string,
-  message: StartMessage | undefined
+  message: StartMessage | undefined,
+  admittedRun = false
 ): Record<string, JsonValue> {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
   const settings = callee.pack?.settings ?? {};
@@ -268,7 +273,7 @@ export function resolveCallerInputs(
   }
   const filled = suppliedWithMessage(supplied, callee.inputs, message, context);
   try {
-    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel, admittedRun);
   } catch (error) {
     if (!(error instanceof WorkflowInputContractError) || error.missingRequired.length === 0)
       throw error;

@@ -49,7 +49,10 @@ export interface EnvironmentRead {
 export interface ExecInputCheckContext {
   /** Env names the exec env-read checker treats as supplied. */
   readonly configuredEnvNames?: ReadonlySet<string>;
-  /** See `ParseContext.admittedRun`: the node refuses its own `$INPUTS.<name>` instead. */
+  /**
+   * See `ParseContext.admittedRun`: the node refuses its own `$INPUTS.<name>` instead, and an
+   * undeclared `INPUTS_*` read is not refused.
+   */
   readonly admittedRun?: boolean;
 }
 
@@ -128,12 +131,12 @@ function sessionInputEnvironment(inputs: DeclaredInputs): ReadonlyMap<string, st
 }
 
 function validateTargetEnvironmentReads(
-  workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
   target: ExecInputValidationTarget,
   source: ExecInputSource,
   declaredInputs: readonly string[],
   sessionEnv: ReadonlyMap<string, string>,
-  configuredEnvNames: ReadonlySet<string>
+  configuredEnvNames: ReadonlySet<string>,
+  acceptsAnyInput: boolean
 ): ExecInputValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -152,7 +155,7 @@ function validateTargetEnvironmentReads(
     // `loader/input-references.ts` holds a reference to its exact name.
     if (read.via === 'reference' || availableEnv.has(read.name)) continue;
     const isInputsRead = read.name.startsWith(INPUT_ENV_PREFIX);
-    if (isInputsRead && workflow.inputs === undefined) continue;
+    if (isInputsRead && acceptsAnyInput) continue;
     if (configuredEnvNames.has(read.name)) continue;
     const diagnostic = describeUnavailableEnvironmentRead(
       target,
@@ -189,12 +192,12 @@ export function validateExecInputTargets(
 
     if (admittedRun !== true) errors.push(...refusedInputReferences(target.node.id, source));
     const result = validateTargetEnvironmentReads(
-      workflow,
       target,
       source,
       declaredInputs,
       sessionEnv,
-      configuredEnvNames
+      configuredEnvNames,
+      workflow.inputs === undefined || admittedRun === true
     );
     errors.push(...result.errors);
     warnings.push(...result.warnings);
