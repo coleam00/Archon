@@ -41,6 +41,8 @@ const store = {
   failWorkflowRun: mockFailWorkflowRun,
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
+const { ResumeAiNotReadyError } = await import('@archon/core/workflows/resume-ai');
+const { WorkflowCredentialPreflightError } = await import('@archon/workflows/run-preflight');
 
 async function scanDueWorkflowContinuations(
   now: Date,
@@ -416,6 +418,39 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     });
     expect(mockFailWorkflowRun).not.toHaveBeenCalled();
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [
+      'a missing login drops',
+      new WorkflowCredentialPreflightError(
+        { provider: 'claude', vendor: 'anthropic' },
+        'not connected'
+      ),
+      true,
+    ],
+    ['a busy database keeps', new Error('database is locked'), false],
+  ])('%s the scheduled resume of a failed run', async (_case, cause, dropped) => {
+    const failed = run('ai-quota', 'failed', {
+      scheduled_resume: {
+        reason: 'quota',
+        resumeAt: '2026-08-24T11:00:00.000Z',
+        deadlineAt: '2026-08-25T11:00:00.000Z',
+        attempt: 1,
+        maxAttempts: 2,
+        error: 'usage limit reached',
+      },
+    });
+    mockListDueWorkflowContinuations.mockResolvedValue([failed]);
+    mockUpdateWorkflowRun.mockClear();
+    const error = new ResumeAiNotReadyError(failed, cause);
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: { kind: 'ai_not_ready', message: error.message },
+      error,
+    }));
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledTimes(dropped ? 1 : 0);
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(dropped ? 0 : 1);
   });
 
   test('a failed run whose user lacks a required connection loses its scheduled resume', async () => {

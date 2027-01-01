@@ -7,7 +7,7 @@ import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { dryRunResultSchema, formatDryRunTrace } from '@archon/workflows/dry-run';
 import { captureWorkflowCommand } from '../test-support/command';
-import { workflowDryRunCommand } from './workflow-run-owned';
+import { workflowDryRunCommand } from './workflow-dry-run';
 
 const track = trackTempRoots();
 

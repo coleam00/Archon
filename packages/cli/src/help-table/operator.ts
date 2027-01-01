@@ -210,7 +210,8 @@ const triggerCommands: HelpEntry[] = [
     command: 'trigger',
     subcommand: 'add',
     spec: 'trigger add <file> [--json]',
-    description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
+    description:
+      'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy; a file that\ndoes not read is not placed, and the command fails',
     prints: `${ONE_DOCUMENT} { added: <path> }, with clock: { next, timeZone } for a clock rule and attention: { minIntervalSeconds } for an attention rule${ON_FAILURE}`,
     deletes: 'a trigger file of the same name already there, which it replaces',
   },

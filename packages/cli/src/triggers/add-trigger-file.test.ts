@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,13 +77,13 @@ const recorded = async () =>
 
 describe('addTriggerFile', () => {
   it('places the file under its own name, replacing an earlier one, and leaves no temp file', async () => {
-    const file = await source('build-after-plan.json', '{"version":1}');
+    const file = await source('build-after-plan.json', trigger('host', 'first'));
     await addTriggerFile(store, file);
-    await writeFile(file, '{"version":2}');
+    await writeFile(file, trigger('host', 'second'));
     const placed = await addTriggerFile(store, file);
 
     expect(placed).toBe(join(triggers, 'build-after-plan.json'));
-    expect(await readFile(placed, 'utf8')).toBe('{"version":2}');
+    expect(await readFile(placed, 'utf8')).toBe(trigger('host', 'second'));
     expect(await readdir(triggers)).toEqual(['build-after-plan.json']);
   });
 
@@ -110,6 +111,109 @@ describe('addTriggerFile', () => {
     await placedByHand('stage.json', trigger('old'));
     await addTriggerFile(store, await source('stage.json', trigger('new')));
     expect((await recorded()).fileHostIds).toEqual(['old', 'new']);
+  });
+});
+
+/** `trigger()` with the keys that say what starts it. */
+const rule = (start: Record<string, unknown>, sourceInstanceId = 'fire', bindingId?: string) =>
+  JSON.stringify({ ...JSON.parse(trigger('host', bindingId)), sourceInstanceId, ...start });
+
+const clockAt = (at: string) => ({ clock: { at: [at], days: 'daily', timeZone: 'UTC' } });
+const runEnded = (workflowName: unknown) => ({
+  on: { runEnded: { workflowName, outcome: 'done' } },
+});
+
+describe('addTriggerFile and a file that does not read', () => {
+  it.each([
+    ['a clock time', rule(clockAt('25:99')), 'clock.at.0'],
+    [
+      'an attention interval',
+      rule({ attention: { minIntervalSeconds: 'soon' } }),
+      'attention.minIntervalSeconds',
+    ],
+    ['an on rule', rule(runEnded(5)), 'on.runEnded.workflowName'],
+    ['text that is not JSON', '{"a":', 'is not readable JSON'],
+  ])('refuses %s, naming the file it was given, and places nothing', async (_, text, problem) => {
+    const file = await source('bad.json', text);
+    const error = await addTriggerFile(store, file).then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    );
+    expect(error?.message).toContain(`Trigger file ${file} `);
+    expect(error?.message).toContain(problem);
+    expect(error?.message).not.toContain('trigger remove');
+    expect(existsSync(join(root, 'home'))).toBe(false);
+  });
+
+  it('keeps the working rule of the same name', async () => {
+    const file = await source('report.json', rule(clockAt('09:00')));
+    const placed = await addTriggerFile(store, file);
+    await writeFile(file, rule(clockAt('25:99')));
+
+    await expect(addTriggerFile(store, file)).rejects.toThrow('clock.at.0');
+    expect(await readFile(placed, 'utf8')).toBe(rule(clockAt('09:00')));
+    expect(await readdir(triggers)).toEqual(['report.json']);
+  });
+
+  it.each([
+    ['a fire-only binding', rule({})],
+    ['a clock rule', rule(clockAt('09:00'))],
+    ['an attention rule', rule({ attention: { minIntervalSeconds: 3600 } })],
+    ['an on rule', rule(runEnded('proof'))],
+    ['a schedule', rule({ schedule: { intervalSeconds: 60, runAtLoad: false } })],
+  ])('places %s that reads, whether or not it can start yet', async (_, text) => {
+    const placed = await addTriggerFile(store, await source('good.json', text));
+    expect(await readFile(placed, 'utf8')).toBe(text);
+  });
+
+  it.each([
+    ['on', runEnded('proof')],
+    ['clock or attention', clockAt('09:00')],
+  ])('refuses a sourceInstanceId another %s file has', async (_, start) => {
+    const text = rule(start, 'shared');
+    await addTriggerFile(store, await source('first.json', text));
+    const second = await source('second.json', text);
+
+    await expect(addTriggerFile(store, second)).rejects.toThrow(
+      `Trigger file ${second} shares sourceInstanceId 'shared'`
+    );
+    expect(await readdir(triggers)).toEqual(['first.json']);
+  });
+
+  it('refuses an attention file with the sourceInstanceId of a clock file', async () => {
+    await addTriggerFile(
+      store,
+      await source('clock.json', rule(clockAt('09:00'), 'shared', 'by-clock'))
+    );
+    const second = await source(
+      'attention.json',
+      rule({ attention: { minIntervalSeconds: 3600 } }, 'shared', 'by-attention')
+    );
+
+    await expect(addTriggerFile(store, second)).rejects.toThrow(
+      `Trigger file ${second} shares sourceInstanceId 'shared'`
+    );
+    expect(await readdir(triggers)).toEqual(['clock.json']);
+  });
+
+  // One file on a volume that ignores case, two on one that does not.
+  it('takes a name in another case as the file system does', async () => {
+    const placed = await addTriggerFile(
+      store,
+      await source('report.json', rule(clockAt('09:00'), 'shared'))
+    );
+    const oneFile = existsSync(join(triggers, 'REPORT.json'));
+    await mkdir(join(root, 'edited'));
+    const edited = join(root, 'edited', 'REPORT.json');
+    await writeFile(edited, rule(clockAt('10:00'), 'shared'));
+
+    if (oneFile) {
+      await addTriggerFile(store, edited);
+      expect(await readFile(placed, 'utf8')).toBe(rule(clockAt('10:00'), 'shared'));
+    } else {
+      await expect(addTriggerFile(store, edited)).rejects.toThrow('shares sourceInstanceId');
+    }
+    expect(await readdir(triggers)).toHaveLength(1);
   });
 });
 

@@ -258,7 +258,7 @@ export function registerOwnerFailureResumeTests(): void {
         const { status, error } = await run.outcome();
         expect(status).toBe('failed');
         expect(error).toContain(
-          `Loop group 'group' cannot restore named owner sessions: iteration 1 node '${node}'`
+          `Loop 'group' cannot restore named owner sessions: iteration 1 node '${node}'`
         );
         expect(callsTo('a').concat(callsTo('owner'))).toEqual([]);
       });

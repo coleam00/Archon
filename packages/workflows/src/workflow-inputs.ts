@@ -87,6 +87,11 @@ export interface StartMessage {
   readonly implied: boolean;
 }
 
+/** The text a start's message gives; undefined when it has none, or only blank text. */
+export function messageText(message: StartMessage | undefined): string | undefined {
+  return message === undefined || message.text.trim() === '' ? undefined : message.text;
+}
+
 /**
  * The caller's map with the start's message in the input that takes it. Blank text is no
  * value for that input, however it is given, so a `default` still applies and a required
@@ -104,7 +109,7 @@ export function suppliedWithMessage(
   if (name === undefined) return { ...supplied };
   const { [name]: value, ...others } = supplied;
   const given = value !== undefined && !(typeof value === 'string' && value.trim() === '');
-  const text = message === undefined || message.text.trim() === '' ? undefined : message.text;
+  const text = messageText(message);
   if (given) {
     if (text !== undefined && message?.implied === false)
       throw new WorkflowInputContractError(
@@ -245,6 +250,7 @@ export function resolveDeclaredInputs(
  *
  * `message` is the child's own message: the node's `input:`, or its fan-out item.
  *
+ * @returns the child's `inputs`, and the names of those the parent `given`, without the defaults.
  * @throws WorkflowInputContractError on a pack-setting name, then as
  *   {@link suppliedWithMessage} and {@link resolveDeclaredInputs}.
  */
@@ -254,7 +260,7 @@ export function resolveCallerInputs(
   context: string,
   calleeLabel: string,
   message: StartMessage | undefined
-): Record<string, JsonValue> {
+): { inputs: Record<string, JsonValue>; given: string[] } {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
   const settings = callee.pack?.settings ?? {};
   const setsSetting = Object.keys(supplied).filter(
@@ -268,7 +274,8 @@ export function resolveCallerInputs(
   }
   const filled = suppliedWithMessage(supplied, callee.inputs, message, context);
   try {
-    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    const inputs = resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    return { inputs, given: Object.keys(filled) };
   } catch (error) {
     if (!(error instanceof WorkflowInputContractError) || error.missingRequired.length === 0)
       throw error;

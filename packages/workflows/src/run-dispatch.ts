@@ -33,6 +33,7 @@ import {
 import type { JsonValue } from './output-ref';
 import { resolveRunStartInputs, type MisnamedPackSettings } from './pack-settings';
 import { includeOnlyRefusal } from './workflow-inputs';
+import { givenInputNames } from './schemas/given-inputs';
 import { isContainerRun, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { executionClaim } from './store';
@@ -204,6 +205,7 @@ async function resolveRunPacks(
   const supplied =
     (opts.preCreatedRun ? readSubrunMetadata(opts.preCreatedRun.metadata).inputs : undefined) ??
     opts.inputs;
+  const given = givenInputNames(opts.preCreatedRun?.metadata) ?? Object.keys(supplied ?? {});
   // A row accepted before launch records its capture; a run handed one (a `workflow:` child)
   // records it only once it is adopted, after this.
   const settings = opts.preparedSource
@@ -221,9 +223,7 @@ async function resolveRunPacks(
         ? { pack: workflow.pack.key, pack_workflow: workflow.pack.workflow }
         : {}),
       inputs_resolved: true,
-      ...(supplied !== undefined && Object.keys(supplied).length > 0
-        ? { supplied_inputs: Object.keys(supplied) }
-        : {}),
+      ...(given.length > 0 ? { supplied_inputs: given } : {}),
     },
     startInputs: inputs,
     ...(settingsMismatch ? { settingsMismatch } : {}),

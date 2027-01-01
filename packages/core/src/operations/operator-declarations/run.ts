@@ -100,7 +100,8 @@ export const runDeclarations = declareOperations({
         supersedes: {
           kind: 'string',
           value: '<run-id>',
-          description: 'Record the run as replacing an ended run, by id or id prefix',
+          description:
+            "Record the run as replacing an ended run, by id or id prefix; for the same workflow it takes over that run's inputs, except those read from the item, which are read again, and each input you give replaces that one",
         },
         conversation: {
           kind: 'string',

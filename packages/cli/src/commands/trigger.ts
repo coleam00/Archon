@@ -32,7 +32,7 @@ import {
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { unservedCommand } from '../routes/context';
-import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { writeJsonLine } from '../utils/stdout';
 import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
@@ -335,14 +335,12 @@ async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   await writeJsonLine({ added, ...(await addedRule(added)) });
 }
 
-/** When a file just added starts, if it is a clock or attention rule; one that does not read says why. */
+/** When a file just added starts, if it is a clock or attention rule. */
 async function addedRule(added: string): Promise<{
   clock?: { next: string; timeZone: string };
   attention?: { minIntervalSeconds: number };
 }> {
-  const { clock, attention, unread } = await readWatchedBindings(getTriggersPath());
-  for (const { file, reason, fix } of unread)
-    if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
+  const { clock, attention } = await readWatchedBindings(getTriggersPath());
   const timed = clock.find(({ file }) => file === added);
   if (timed !== undefined) {
     const { next } = clockTimes(timed.clock, new Date());

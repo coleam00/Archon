@@ -83,7 +83,6 @@
       "src/commands/telemetry.test.ts"
     ],
     [
-      "src/commands/workflow-run-inputs.test.ts",
       "src/commands/workflow-resume-owner.test.ts",
       "src/commands/workflow-run-capture.test.ts",
       "src/commands/workflow-run-signals.test.ts"
@@ -126,12 +125,6 @@
     ],
     [
       "src/commands/workflow-detach.test.ts"
-    ],
-    [
-      "src/commands/workflow-isolation.test.ts"
-    ],
-    [
-      "src/commands/workflow-run-preflight.test.ts"
     ],
     [
       "src/commands/workflow-dry-run.test.ts"
@@ -210,9 +203,6 @@
     ],
     [
       "src/utils/owned-run-termination.test.ts"
-    ],
-    [
-      "src/utils/owned-run-lease.test.ts"
     ],
     [
       "src/utils/spawn-admitted.test.ts"

@@ -29,7 +29,8 @@ import {
 } from '../operations/workflow/resume-refusal';
 import { failOnGoneSource } from '../operations/workflow/run-actions';
 import { resolveRunWorkflow } from './resolve-run-workflow';
-import { assertResumeAiReady } from './resume-ai';
+import { assertResumeAiReady, needsAiRepair } from './resume-ai';
+import { containerRunOptions, type RunContainer } from './run-container';
 import {
   CONTINUATION_PASS_SIZE,
   countSourceFailure,
@@ -37,6 +38,7 @@ import {
   forgetSourceFailures,
 } from './continuation-eligibility';
 import { createLogger } from '@archon/paths';
+import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import type {
   IWorkflowEngine,
   WorkflowResumeAdmission,
@@ -105,8 +107,18 @@ export type ContinuationContext =
   | { kind: 'unavailable'; reason: string };
 
 /** What a host passes through to the execution of a resumed run. */
-export type ResumeExecutionOptions = Pick<WorkflowResumeOptions, 'deferScratchCleanup'> &
-  OwnedRunHooks;
+export interface ResumeExecutionOptions
+  extends Pick<WorkflowResumeOptions, 'deferScratchCleanup'>,
+    OwnedRunHooks {
+  /**
+   * Restart the container of `run`, which the engine has admitted, for a surface that can
+   * (`restartRunContainer`). A surface that omits it refuses every container run.
+   */
+  restartContainer?: (
+    run: WorkflowRun,
+    cwd: string
+  ) => Promise<{ cwd: string; container: RunContainer }>;
+}
 
 /**
  * The project a run belongs to: where its workflow source resolves and what the engine needs,
@@ -171,9 +183,10 @@ async function recordedSourceUnavailable(
 }
 
 /**
- * Continue a run outside a container: the one path of an operator's resume, on any surface, and
- * of a wake pass. Each surface supplies where the run's messages go (`resolveContext`), and a
- * process that executes only this run its signal handling and PID (`OwnedRunHooks`).
+ * Continue a run: the one path of an operator's resume, on any surface, and of a wake pass. Each
+ * surface supplies where the run's messages go (`resolveContext`); one that can restart a
+ * container, how (`restartContainer`); and a process that executes only this run, its signal
+ * handling and PID (`OwnedRunHooks`).
  *
  * Without `resolveProject`, a run of a registered project stays unavailable.
  */
@@ -195,9 +208,11 @@ export async function resumeRunContinuation(
   const sourceMissing = await recordedSourceUnavailable(host.deps.store, run);
   if (sourceMissing) return sourceMissing;
   if (!run.working_path) return { kind: 'unavailable', reason: 'run has no recorded working path' };
-  if (isContainerRun(run)) {
-    return { kind: 'unavailable', reason: 'container isolation requires manual workflow resume' };
-  }
+  if (isContainerRun(run) && !options.restartContainer)
+    return {
+      kind: 'unavailable',
+      reason: `it runs in a container, which only \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\` on the host that runs it can restart`,
+    };
   const {
     resolveProject = resolveWithoutRecords,
     actorUserId,
@@ -268,14 +283,23 @@ type UnleasedResumeInput = Omit<
 async function resumeWithLiveOwner(
   { deps, engine }: { deps: WorkflowDeps; engine: IWorkflowEngine },
   input: UnleasedResumeInput,
-  { guardOwnedRun, detachedProcessPid }: OwnedRunHooks,
+  {
+    guardOwnedRun,
+    detachedProcessPid,
+    restartContainer,
+  }: Omit<ResumeExecutionOptions, 'deferScratchCleanup'>,
   onAccepted: (() => Promise<void>) | undefined
 ): Promise<ContinuationAdmission> {
   const { run, cwd, legacyWorkflow: workflow } = input;
   try {
-    await assertResumeAiReady(deps, workflow, run, { cwd, codebaseId: input.options.codebaseId });
+    const { codebaseId } = input.options;
+    const preparedAi = await assertResumeAiReady(deps, workflow, run, { cwd, codebaseId });
     const owner = await startRunLiveOwner(run.id, { detachedProcessPid });
     let claim: string | null | undefined;
+    let interrupted: Error | undefined;
+    const throwIfInterrupted = (): void => {
+      if (interrupted) throw interrupted;
+    };
     let releaseGuard: (() => void) | undefined;
     let releasing: Promise<void> | undefined;
     const release = (): Promise<void> => {
@@ -293,6 +317,7 @@ async function resumeWithLiveOwner(
         runId: run.id,
         liveOwner: owner,
         getExecutionClaim: () => claim,
+        interruptPreparation: reason => (interrupted ??= reason),
       });
       const options: WorkflowResumeOptions = {
         ...input.options,
@@ -302,12 +327,25 @@ async function resumeWithLiveOwner(
         ...input,
         cursor: leasedResumeCursor(input.cursor, owner.lease),
         options,
-        ...(onAccepted && {
-          prepareExecution: async () => {
-            await onAccepted();
-            return { cwd, options };
-          },
-        }),
+        // A throw here fails the admitted run, which can then be resumed again.
+        prepareExecution: async admitted => {
+          throwIfInterrupted();
+          const prepared = { cwd, options };
+          if (isContainerRun(admitted) && restartContainer) {
+            const lane = await restartContainer(admitted, cwd);
+            throwIfInterrupted();
+            const { execContext } = lane.container;
+            await assertRunCredentials(deps, preparedAi, { cwd: lane.cwd, execContext });
+            prepared.cwd = lane.cwd;
+            prepared.options = { ...options, ...containerRunOptions(lane.container, workflow) };
+          }
+          await onAccepted?.();
+          throwIfInterrupted();
+          // From here a signal settles the run under this claim. Await nothing between the check
+          // and this line: a signal there would do neither.
+          claim = executionClaim(admitted.metadata);
+          return prepared;
+        },
       });
       accepted = true;
       const settled = admission.settled.finally(release);
@@ -567,17 +605,23 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
-  // A missing directory can come back without an operator, so that run keeps its schedule.
-  if (
-    run.status === 'failed' &&
-    admission.kind === 'refused' &&
-    needsOperator(admission.refusal) &&
-    admission.refusal.kind !== 'checkout_missing'
-  )
+  if (run.status === 'failed' && admission.kind === 'refused' && onlyOperatorClears(admission))
     return dropRefusedSchedule(store, run);
   // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
   if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;
   return false;
+}
+
+/**
+ * Whether only an operator can clear what refused `admission`. A missing directory can come back
+ * without one, and so can an AI configuration check that failed for a cause outside it.
+ */
+function onlyOperatorClears({
+  refusal,
+  error,
+}: Extract<ContinuationAdmission, { kind: 'refused' }>): boolean {
+  if (refusal.kind === 'ai_not_ready') return needsAiRepair(error);
+  return needsOperator(refusal) && refusal.kind !== 'checkout_missing';
 }
 
 /**
