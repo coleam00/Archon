@@ -8,6 +8,7 @@ import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearConfigCache } from '@archon/core/config/config-loader';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
 import { buildAiProfile, TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
@@ -229,6 +230,7 @@ describe('diagnoseWithSelectedModels', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'setup-diagnose-'));
     process.env.ARCHON_HOME = join(root, 'home');
+    setPlatformPolicies([]);
     clearConfigCache();
     clearRegistry();
   });

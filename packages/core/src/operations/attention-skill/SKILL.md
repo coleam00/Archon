@@ -98,8 +98,9 @@ Follow the work with two reads, through `operate_read`:
 A question the work raises opens as an attention item; work it as "The order" says.
 
 When runs fail because of a login or a missing program, or before you order on an install you do
-not know, read `installHealth` (through `operate_read`, for the operator or an admin). It gives the version and
-each check with its status and what to do. `not_checked` is not a pass: nobody looked.
+not know, read `installHealth` (through `operate_read`, for the operator or an admin). It gives
+the version and each check with its status and what to do. `not_checked` is not a pass: nobody
+looked.
 
 ## Naming a project
 
