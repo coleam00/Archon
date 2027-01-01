@@ -126,7 +126,10 @@ A provider can lose a session, for example when its files were deleted or the ru
 - **Claude, Codex and Pi:** the node starts new and the run shows a warning.
 - **`{ resume: <node> }`:** the node fails, on every provider.
 
-An archived Codex conversation is not lost: the node fails until you run `codex unarchive <id>`.
+Two cases on Codex are not a lost session, and the node fails on every try:
+
+- **The conversation is archived.** Run `codex unarchive <id>`.
+- **Only the files of an earlier run are gone.** A conversation continued across runs also needs the files of the runs before. Reset the saved session, as below.
 
 To forget the saved sessions of `same` and `persist_session`, so that the next run starts new:
 
@@ -135,5 +138,7 @@ archon workflow reset-sessions --workflow <name> --scope <conversation-id>
 archon workflow reset-sessions --workflow <name> --scope item:<item-id>
 archon workflow reset-sessions --workflow <name> --all-scopes
 ```
+
+`<item-id>` is the item's `id` in `archon item list --project <project> --json`, not the key you gave to `--item`.
 
 To make a lost session harmless, let the node write what it learned to a file, and tell the next node to read it.
