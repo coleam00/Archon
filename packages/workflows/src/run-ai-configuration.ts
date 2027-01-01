@@ -10,8 +10,14 @@ import {
   RUN_AI_CONFIGURATION_METADATA_KEY,
   type RunAiConfigurationSnapshot,
 } from './schemas/run-ai-configuration';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 
 export { RUN_AI_CONFIGURATION_METADATA_KEY } from './schemas/run-ai-configuration';
+
+/** The AI configuration a run recorded cannot be restored on this install. */
+class RecordedAiConfigurationError extends RunPreflightRefusedError {
+  override readonly name = 'RecordedAiConfigurationError';
+}
 
 export function createRunAiConfigurationSnapshot(
   providers: ProviderRegistry,
@@ -50,7 +56,8 @@ export function readRunAiConfigurationSnapshot(
   const parsed = runAiConfigurationSnapshotSchema.safeParse(
     metadata[RUN_AI_CONFIGURATION_METADATA_KEY]
   );
-  if (!parsed.success) throw new Error('Invalid recorded run AI configuration.');
+  if (!parsed.success)
+    throw new RecordedAiConfigurationError('Invalid recorded run AI configuration.');
   try {
     readRunModelBindingsMetadata(providers, {
       model_bindings: {
@@ -76,7 +83,9 @@ export function readRunAiConfigurationSnapshot(
       assistants: runAiConfigurationSnapshotSchema.shape.assistants.parse(assistants),
     };
   } catch {
-    throw new Error('Recorded run AI configuration has unavailable or invalid provider defaults.');
+    throw new RecordedAiConfigurationError(
+      'Recorded run AI configuration has unavailable or invalid provider defaults.'
+    );
   }
 }
 

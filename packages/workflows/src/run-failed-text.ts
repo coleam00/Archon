@@ -111,15 +111,16 @@ const supersedeRunCommand = (run: RunRecord): string =>
   );
 
 /**
- * What `supersedeCommand` leaves to the reader: a superseding start is a new run, not a restart. A
- * chat or MCP caller reads it in a refusal, so it names operations and labels their CLI forms.
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
+ * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
+ * names operations and labels their CLI forms.
  */
-const supersedeTakesNothing = (runId: string): string =>
-  `the new run does not take over the inputs or message of run ${runId}: read them with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give them again as its inputs and message (on the CLI: --input <name>=<value> and --message <text>)`;
+const supersedeLeavesMessage = (runId: string): string =>
+  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
-  `${START_AGAIN_WITH.superseding_run}, by runStart with supersedes (on the CLI: \`${supersedeRunCommand(run)}\`); ${supersedeTakesNothing(run.id)}`;
+  `${START_AGAIN_WITH.superseding_run}, by runStart with supersedes (on the CLI: \`${supersedeRunCommand(run)}\`); ${supersedeLeavesMessage(run.id)}`;
 
 /**
  * What starts the work of a run that cannot resume again, as a clause. With `run`, a superseding
@@ -144,7 +145,7 @@ function startAgainText(runId: string, restart: RestartWay, run = 'it', closes =
   if (restart === 'record')
     return `start ${run} again from its record, ${RESTART_REPEATS}${closes}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   if (typeof restart === 'object')
-    return `supersede ${run} with a new run of its workflow (${WHY_NOT_FROM_RECORD.superseding_run}), ${RESTART_REPEATS}${closes}; ${supersedeTakesNothing(runId)}: ${restart.supersede}`;
+    return `supersede ${run} with a new run of its workflow (${WHY_NOT_FROM_RECORD.superseding_run}), ${RESTART_REPEATS}${closes}; ${supersedeLeavesMessage(runId)}: ${restart.supersede}`;
   return `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${WHY_NOT_FROM_RECORD[restart]}`;
 }
 

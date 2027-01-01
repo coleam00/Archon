@@ -60,9 +60,10 @@ describe('ownResumedRun — signal cleanup guard (#1123)', () => {
 
   /** The SIGTERM listeners added since `baseline` (i.e. by the command under test). */
   function addedSigtermListeners(baseline: readonly unknown[]): Array<() => void> {
-    return process.listeners('SIGTERM').filter(listener => !baseline.includes(listener)) as Array<
-      () => void
-    >;
+    return process
+      .listeners('SIGTERM')
+      .filter(listener => !baseline.includes(listener))
+      .map(listener => () => (listener as (signal: 'SIGTERM') => void)('SIGTERM'));
   }
 
   beforeEach(() => {

@@ -46,7 +46,7 @@ Use `restart` too when the run failed because one of its sub-runs was cancelled.
 
 - **A sub-run.** Restart its parent, or the top run when the parent is a sub-run too. If the parent is one of the two kinds below, start the parent's work again as that kind says.
 - **A run on a pull request's head.** Send a new event to its binding, or make the request on the pull request again.
-- **A run whose recorded workflow source cannot be read.** Start a new run with `archon workflow run --workflow <name> --project <project> --supersedes <run-id>`. Unlike a restart, it does not take over the inputs or the message. Read them with `archon workflow get <run-id> --json` and give them again with `--input <name>=<value>` and `--message <text>`.
+- **A run whose recorded workflow source cannot be read.** Start a new run with `archon workflow run --workflow <name> --project <project> --supersedes <run-id>`. It takes over the inputs but, unlike a restart, not the message. Read that with `archon workflow get <run-id> --json` and give it again with `--message <text>`.
 
 A failed run on a held item or project cannot be resumed until the [hold](/guides/starts/#hold-new-work) is gone. [When a node fails](/guides/failure-and-resume/) covers retries and what counts as completed.
 
