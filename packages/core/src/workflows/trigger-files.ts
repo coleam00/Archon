@@ -112,7 +112,6 @@ export interface UnreadTriggerFile {
     sourceInstanceId?: string;
     hostId?: string;
     on?: { kind: OnKind; workflowName?: string };
-    /** The workflow its binding starts (`launch.workflowName`). */
     starts?: string;
   };
 }
