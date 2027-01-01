@@ -6,7 +6,10 @@ import {
   runStopRequestSchema,
   STOP_REQUEST_METADATA_KEY,
 } from '@archon/workflows/schemas/run-stop-request';
-import { reportedOpenRestartSchema } from '@archon/workflows/schemas/start-acceptance';
+import {
+  reportedOpenRestartSchema,
+  reportedRunRepairSchema,
+} from '@archon/workflows/schemas/start-acceptance';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -308,9 +311,13 @@ export const workflowRunDetailSchema = z
         description:
           "The run's restart that waits or runs now, which abandoning the run leaves alone; `withdrawCommand` drops it while it waits. Absent when none is open.",
       }),
+      repair: reportedRunRepairSchema.nullable().openapi({
+        description:
+          "What does a failed run's work again now, by the rule that holds the run back from attention: a live run (`by: run`), or the open restart (`by: restart`) of run `of`, which is this run or another run of the same failure. Null when nothing does, and for a run that is not failed.",
+      }),
       refused_resume: refusedResumeSchema.nullable().openapi({
         description:
-          "What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed.",
+          "What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. They do not name what already does the work again; `repair` does. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed.",
       }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({

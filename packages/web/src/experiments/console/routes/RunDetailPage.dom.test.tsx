@@ -551,33 +551,65 @@ test("abandon asks with the run's restart as it stands at the click, whatever th
   );
 });
 
-test('Resume on a page read before the restart was made starts nothing, and the page then names it', async () => {
-  const root = await page({ status: 'failed' }, []);
-  expect(actions(root)).toEqual(['Resume', 'Abandon']);
-  const paths: string[] = [];
-  await askedWith(
-    path => {
-      paths.push(path);
-      return detailWith({
-        startId: 'run-2',
-        receiptId: 'receipt-1',
-        status: 'admitted',
-        runId: 'run-2',
-      });
-    },
-    async () => {
-      await click(root, 'Resume');
-      await settle();
-    }
-  );
-  expect(paths).toContain('/api/workflows/runs/run-1');
-  expect(paths).not.toContain('/api/run/resume');
-  expect(root.textContent).toContain('Not resumed: its restart (run-2) was open');
-  expect(root.textContent).toContain('Its restart, run-2, is under way.');
-  expect(actions(root)).toEqual(['Abandon']);
-});
+const admittedRestart = {
+  startId: 'run-2',
+  receiptId: 'receipt-1',
+  status: 'admitted',
+  runId: 'run-2',
+} as const;
+const queuedRestart = {
+  ...admittedRestart,
+  status: 'queued',
+  withdrawCommand: 'archon start withdraw --start run-2',
+} as const;
 
-test('Resume starts nothing when the console cannot check for an open restart', async () => {
+const repairedBy = (repair: DetailRun['repair']): Response =>
+  Response.json({ ...detailFixture, run: { ...detailFixture.run, status: 'failed', repair } });
+
+test.each([
+  [
+    'its restart was made',
+    { by: 'restart', of: 'run-1', restart: admittedRestart },
+    "Not resumed. Its restart (run-2) is already doing this run's work again",
+    'Its restart, run-2, is under way.',
+  ],
+  [
+    'its restart was queued',
+    { by: 'restart', of: 'run-1', restart: queuedRestart },
+    'Not resumed. Its restart (run-2) is open and waits to start',
+    'Its restart (run-2) waits to start.',
+  ],
+  [
+    'a superseding run started',
+    { by: 'run', runId: 'run-3' },
+    "Not resumed. Run run-3 is already doing this run's work again",
+    "Run run-3 is doing this run's work again.",
+  ],
+] as const)(
+  'Resume on a page read before %s starts nothing, and the page then names it',
+  async (_case, repair, refusal, note) => {
+    const root = await page({ status: 'failed' }, []);
+    expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    const paths: string[] = [];
+    await askedWith(
+      path => {
+        paths.push(path);
+        return repairedBy(repair);
+      },
+      async () => {
+        await click(root, 'Resume');
+        await settle();
+      }
+    );
+    expect(paths).toContain('/api/workflows/runs/run-1');
+    expect(paths).not.toContain('/api/run/resume');
+    expect(root.textContent).toContain(refusal);
+    expect(root.textContent).toContain(note);
+    expect(actions(root)).toEqual(['Abandon']);
+  }
+);
+
+test('Resume starts nothing when the console cannot check what does its work again', async () => {
   const root = await page({ status: 'failed' }, []);
   const paths: string[] = [];
   await askedWith(
@@ -593,40 +625,35 @@ test('Resume starts nothing when the console cannot check for an open restart', 
   expect(root.textContent).toContain('database is locked');
 });
 
-test("a failed run's page offers Resume again by itself once its restart is no longer open", async () => {
-  // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
-  const beats: (() => void)[] = [];
-  const original = globalThis.setInterval;
-  globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
-    if (ms === 30000) beats.push(handler);
-    return original(() => undefined, 2 ** 30);
-  }, original) as typeof setInterval;
-  try {
-    const root = await page(
-      {
-        status: 'failed',
-        open_restart: {
-          startId: 'run-2',
-          receiptId: 'receipt-1',
-          status: 'admitted',
-          runId: 'run-2',
-        },
-      },
-      []
-    );
-    expect(actions(root)).toEqual(['Abandon']);
-    await askedWith(
-      () => detailWith(undefined),
-      async () => {
-        await act(async () => beats.forEach(beat => beat()));
-        await settle();
-      }
-    );
-    expect(actions(root)).toEqual(['Resume', 'Abandon']);
-  } finally {
-    globalThis.setInterval = original;
+test.each([
+  ['its restart', { by: 'restart', of: 'run-1', restart: admittedRestart }],
+  ['a superseding run', { by: 'run', runId: 'run-3' }],
+] as const)(
+  "a failed run's page offers Resume again by itself once %s no longer does its work",
+  async (_case, repair) => {
+    // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
+    const beats: (() => void)[] = [];
+    const original = globalThis.setInterval;
+    globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
+      if (ms === 30000) beats.push(handler);
+      return original(() => undefined, 2 ** 30);
+    }, original) as typeof setInterval;
+    try {
+      const root = await page({ status: 'failed', repair }, []);
+      expect(actions(root)).toEqual(['Abandon']);
+      await askedWith(
+        () => repairedBy(null),
+        async () => {
+          await act(async () => beats.forEach(beat => beat()));
+          await settle();
+        }
+      );
+      expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    } finally {
+      globalThis.setInterval = original;
+    }
   }
-});
+);
 
 test('abandon asks nothing about a run whose page was left before the server answered', async () => {
   cacheRun({ id: 'run-2', status: 'failed' });

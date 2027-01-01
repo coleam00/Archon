@@ -5,7 +5,7 @@ import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
 import { runChanged } from './changes';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
-import { restartName, restartReplacing } from './open-restart';
+import { restartName, whoseRestart, type RunRepair } from './run-repair';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
@@ -32,25 +32,31 @@ async function leftRestart(runId: string): Promise<string> {
 }
 
 /**
- * Throws when a restart of the failed run is open, since resuming it too would do, and pay for,
- * the work twice. Read at the click for the reason `leftRestart` gives. A failed read refuses as
- * well: unlike an abandon, a resume can wait until the console knows.
+ * Throws when something already does the failed run's work again, since resuming it too would do,
+ * and pay for, the work twice. Read at the click for the reason `leftRestart` gives. A failed read
+ * refuses as well: unlike an abandon, a resume can wait until the console knows.
  */
-async function refuseBesideRestart(runId: string): Promise<void> {
+async function refuseBesideRepair(runId: string): Promise<void> {
   let run: Run;
   try {
     run = (await skill.getRun(runId)).run;
   } catch (e: unknown) {
     throw new Error(
-      `Not resumed: the console could not check whether a restart of it is open. (${errorDetail(e)})`,
+      `Not resumed: the console could not check whether something already does its work again. (${errorDetail(e)})`,
       { cause: e }
     );
   }
-  const open = restartReplacing(run);
-  if (open !== undefined)
-    throw new Error(
-      `Not resumed: its restart (${restartName(open)}) was open, and both would have done the work.`
-    );
+  if (run.repair) throw new Error(`Not resumed. ${besideRepair(run.id, run.repair)}`);
+}
+
+/** Why a resume of run `runId` would do its work twice. */
+function besideRepair(runId: string, repair: RunRepair): string {
+  if (repair.by === 'run')
+    return `Run ${repair.runId} is already doing this run's work again, and both would have done it.`;
+  const restart = `${whoseRestart(runId, repair)} (${restartName(repair.restart)})`;
+  return repair.restart.withdrawCommand === undefined
+    ? `${restart} is already doing this run's work again, and both would have done it.`
+    : `${restart} is open and waits to start, and both would have done this run's work.`;
 }
 
 /**
@@ -112,8 +118,8 @@ const NO_RESULT: ActionResult = {
 };
 
 /**
- * Sends `action` to the server and returns what there is to show for it. A resume checks for an
- * open restart first, and sends nothing when there is one.
+ * Sends `action` to the server and returns what there is to show for it. A resume first
+ * checks whether something already does the run's work again, and sends nothing when it does.
  */
 async function perform(action: RunAction, runId: string): Promise<Partial<ActionResult>> {
   switch (action) {
@@ -126,7 +132,7 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
           : 'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.',
       };
     case 'resume':
-      await refuseBesideRestart(runId);
+      await refuseBesideRepair(runId);
       return { notice: await skill.resumeRun(runId) };
     case 'restart':
       return { restarted: await skill.restartRun(runId) };
@@ -163,9 +169,9 @@ export function offeredEndings(
 /**
  * Cancel, pause, resume, restart and abandon for one run, with the state a surface shows around them.
  * Every surface that offers one of these goes through here, so each asks before ending a run,
- * checks for an open restart before resuming one, and reports a refusal the same way. The
- * result also goes to the card's keeper (`CardResults`), if there is one: the action may close
- * the card that shows it.
+ * checks that nothing does a run's work again before resuming it, and reports a refusal the same
+ * way. The result also goes to the card's keeper (`CardResults`), if there is one: the action may
+ * close the card that shows it.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);

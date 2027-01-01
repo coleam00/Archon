@@ -199,6 +199,8 @@ export type FailedRunWay =
 /** Whether a failed run can be resumed, and how its work goes on. */
 export interface FailedRunWayOn {
   resume: FailedResume;
+  /** What does the run's work again now, whatever the way on is; null when nothing does. */
+  repair: RunRepair | null;
   on: FailedRunWay;
 }
 
@@ -229,7 +231,7 @@ function subRunLines(runId: string, resume: FailedResume, parentRunId: string | 
 
 /**
  * What a failed run says of itself: why it cannot be resumed when it cannot, and the way on. The
- * console's `page` shows the abandon and the run's own open restart beside these lines, so they
+ * console's `page` shows the abandon and whatever repairs the run beside these lines, so they
  * leave both out there.
  */
 export function failedRunWayOnLines(
@@ -243,10 +245,8 @@ export function failedRunWayOnLines(
       return unknownOutcomeAdvice(runId, resume);
     case 'sub_run':
       return [...why, ...subRunLines(runId, resume, on.parentRunId)];
-    case 'repaired': {
-      const shown = page && on.repair.by === 'restart' && on.repair.of === runId;
-      return shown ? why : [...why, repairLine(runId, on.repair)];
-    }
+    case 'repaired':
+      return page ? why : [...why, repairLine(runId, on.repair)];
     case 'closed':
       return [
         ...why,

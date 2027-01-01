@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { shortRunId } from '../lib/format';
-import { restartName, restartReplacing } from '../lib/open-restart';
 import { continuePath, rerunPath } from '../lib/rerun';
+import { restartName, whoseRestart } from '../lib/run-repair';
 import { offeredEndings, useRunActions, type RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
 import { TextLines } from './AttentionEntryList';
@@ -34,8 +34,10 @@ interface RunActionBarProps {
  *   failed    → Resume · Abandon · Re-run. A run the server says cannot be resumed
  *               (`resumeRefusal`) has no Resume: its page says why and the way on in the server's
  *               words, and has Restart there when that is the way on (`refusedResume`). Nor is
- *               there a Resume while a restart of the run is open: the bar names
- *               that restart, with the command to withdraw it while it waits
+ *               there a Resume while something does the run's work again (`repair`): a run that
+ *               supersedes it, or an open restart of it or of a run of the same failure. The bar
+ *               names that run or restart, with the command to withdraw a restart that waits.
+ *               Resume returns once that run fails or is cancelled, or the restart is withdrawn
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  * A paused run with no action left keeps the bar while it has a message: a cancel's answer
@@ -59,7 +61,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
           <TextLines lines={run.refusedResume.lines} />
         </div>
       ) : null}
-      <OpenRestartNote run={run} />
+      <RepairNote run={run} />
       <div className="flex flex-wrap items-center gap-2.75">
         <PauseAction run={run} busy={busy} onPause={() => void call('pause')} />
 
@@ -119,43 +121,52 @@ function PauseAction({
 
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' &&
-      run.resumeRefusal === null &&
-      restartReplacing(run) === undefined) ||
+    (run.status === 'failed' && run.resumeRefusal === null && !run.repair) ||
     run.attention?.kind === 'usage_limit'
   );
 }
 
-/** Which restart does a failed run's work now, and how to drop one that still waits. */
-function OpenRestartNote({ run }: RunActionBarProps): ReactElement | null {
-  const open = restartReplacing(run);
-  if (open === undefined) return null;
-  const name = <span className="select-text break-all font-mono">{restartName(open)}</span>;
+/** What does a failed run's work again now, and how to drop a restart that still waits. */
+function RepairNote({ run: { id, repair } }: RunActionBarProps): ReactElement | null {
+  if (!repair) return null;
   return (
     <p className="mb-2.75 text-console-12 text-text-secondary">
-      {open.withdrawCommand !== undefined ? (
+      {repair.by === 'run' ? (
+        <>
+          Run <RepairingRun runId={repair.runId} /> is doing this run&apos;s work again.
+        </>
+      ) : repair.restart.withdrawCommand !== undefined ? (
         // Not a link: no run has a queued restart's id until its start is admitted.
         <>
-          Its restart ({name}) waits to start. To drop it:{' '}
-          <span className="select-text break-all font-mono">{open.withdrawCommand}</span>
+          {whoseRestart(id, repair)} (
+          <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>)
+          waits to start. To drop it:{' '}
+          <span className="select-text break-all font-mono">{repair.restart.withdrawCommand}</span>
         </>
       ) : (
         <>
-          Its restart,{' '}
-          {open.runId === null ? (
-            name
+          {whoseRestart(id, repair)},{' '}
+          {repair.restart.runId === null ? (
+            <span className="select-text break-all font-mono">{restartName(repair.restart)}</span>
           ) : (
-            <Link
-              to={runDetailPath({ id: open.runId, projectId: run.projectId })}
-              className="underline hover:text-text-primary"
-            >
-              {name}
-            </Link>
+            <RepairingRun runId={repair.restart.runId} />
           )}
           , is under way.
         </>
       )}
     </p>
+  );
+}
+
+/** Links the run without a project: a run can supersede one of another project. */
+function RepairingRun({ runId }: { runId: string }): ReactElement {
+  return (
+    <Link
+      to={runDetailPath({ id: runId, projectId: null })}
+      className="select-text break-all font-mono underline hover:text-text-primary"
+    >
+      {runId}
+    </Link>
   );
 }
 

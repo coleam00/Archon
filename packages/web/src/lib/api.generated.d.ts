@@ -28995,7 +28995,29 @@ export interface components {
           receiptId: string;
           withdrawCommand?: string;
         };
-        /** @description What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed. */
+        /** @description What does a failed run's work again now, by the rule that holds the run back from attention: a live run (`by: run`), or the open restart (`by: restart`) of run `of`, which is this run or another run of the same failure. Null when nothing does, and for a run that is not failed. */
+        repair:
+          | {
+              /** @enum {string} */
+              by: 'run';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              by: 'restart';
+              of: string;
+              restart: {
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
+                /** @enum {string} */
+                status: 'admitted' | 'queued' | 'pending';
+                runId: string | null;
+                receiptId: string;
+                withdrawCommand?: string;
+              };
+            }
+          | null;
+        /** @description What a failed run that cannot be resumed (`resume_refusal`) says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. They do not name what already does the work again; `repair` does. `restartable` is true when the way on is a restart from the run's record (`POST /api/run/restart`). Null for a run that is not failed or can be resumed. */
         refused_resume: {
           lines: string[];
           restartable: boolean;

@@ -1,4 +1,3 @@
-import { restartReplacing } from '../lib/open-restart';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -46,7 +45,7 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
- * for runs that are still running/paused, and for a failed run while its restart is open.
+ * for runs that are still running/paused, and for a failed run while something does its work again.
  */
 const TOGGLE_KEYS = {
   system: 'archon.console.showSystem',
@@ -154,13 +153,11 @@ function useRunDetailData(runId: string | undefined) {
   // may have missed terminal events in the meantime. A 30s heartbeat refetch
   // while status is non-terminal catches that without being polling proper —
   // it stops the moment the run hits a terminal state. A failed run's page keeps it
-  // while a restart of the run is open: the restart's events do not name this run, so
-  // nothing else would bring Resume back once that restart ends or is withdrawn.
+  // while something does its work again (`repair`): the repairing run's events do not name
+  // this run, so nothing else would bring Resume back once that run fails or is cancelled,
+  // or the restart is withdrawn.
   const status = detail?.run.status;
-  const live =
-    status === 'running' ||
-    status === 'paused' ||
-    (detail !== undefined && detail !== null && restartReplacing(detail.run) !== undefined);
+  const live = status === 'running' || status === 'paused' || Boolean(detail?.run.repair);
   useEffect(() => {
     if (runId === undefined) return;
     if (!live) return;
