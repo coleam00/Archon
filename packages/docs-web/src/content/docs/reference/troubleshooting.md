@@ -83,7 +83,9 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000
 archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operations":["pr.view"]}'
 ```
 
-This makes one real read with the credential Archon would use, and says why it fails. One credential is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. In GitHub App mode, set neither: the server refuses to start with one. See [forge](/reference/forge/).
+This makes one real read with your token or `gh` login, and says why it fails. One is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. See [forge](/reference/forge/).
+
+**With a GitHub App, this command does not test the App, and you need no login.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
 
 ## Why did a node do that?
 
@@ -161,11 +163,23 @@ archon project rename --project <id> --name new-owner/api --repository new-owner
 
 1. Run the command that doctor printed. It changes the name, the recorded remote, and the remotes in the checkout. The project keeps its runs, items and state.
 2. Run `archon doctor` again.
-3. Update what else has the old name: the `repository` in your event bindings, `launch.inputs` in trigger files, and in GitHub App mode the entries under `githubApp.tokenRepositories`. For a pack's rules, run `archon pack bindings` with the new `--repo`. The App must be installed for the new owner.
 
 If the command was interrupted, run it again. If doctor says that another project has the new name, an event probably registered it. Archon does not merge projects: remove the new one with `archon project remove`, then run doctor again. If Archon cloned that project, this deletes the clone with any unpushed work.
 
 If doctor could not check the repository, it does not mean that it moved. A repository your credential cannot see looks the same as a deleted one. Look on GitHub.
+
+Then update what else has the old name:
+
+1. In rules you wrote yourself, change the `repository` in event bindings and `launch.inputs` in trigger files. In GitHub App mode, change the entries under `githubApp.tokenRepositories`, and install the App for the new owner.
+2. Let the starts that still wait begin first: `archon trigger list` shows them. One that waits under an old rule of a pack is refused when that rule is replaced. The apply then names it, and you start its work by hand.
+3. Replace the rules of each pack. Run this in the checkout, read the plan, and run it again without `--dry-run`:
+
+   ```bash
+   archon pack bindings <pack> --repo github.com/new-owner/api --run-as <user-id> <your other flags> --apply --dry-run
+   ```
+
+   The plan shows each old rule as `replace <new file> (was <old file>)`. What you turned off stays off, and your labellers and timers carry over. If you used your own `--out` folder, pass it again. An old rule or timer that runs with an edit you made by hand refuses the apply, and the message says what to do. A timer you remove for this stays off until you schedule its new file: the plan prints the command.
+4. Run `archon trigger check`.
 
 ## Report a bug
 

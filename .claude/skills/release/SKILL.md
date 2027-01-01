@@ -13,20 +13,17 @@ description: |
 
 # Release Skill
 
-Creates a release by comparing dev to main, generating changelog entries from commits, bumping the version, and creating a PR. After the tag is pushed and the release workflow finishes building binaries, updates the Homebrew formula with the real SHA256 values from the published `checksums.txt`, syncs the `coleam00/homebrew-archon` tap, and verifies the end-to-end install path via `/test-release`.
+Creates a release by comparing dev to main, generating changelog entries from commits, bumping the version, and creating a PR. After the tag is pushed, waits for the release workflow to succeed, checks the Homebrew formula that CI wrote against the published `checksums.txt`, syncs the `coleam00/homebrew-archon` tap, and verifies the end-to-end install path via `/test-release`.
 
-> **⚠️ CRITICAL — Homebrew formula SHAs cannot be known until after the release workflow builds binaries.**
+> **⚠️ CRITICAL: CI writes the version and digests in `homebrew/archon.rb`. Never write them by hand.**
 >
-> The `version` field in `homebrew/archon.rb` and the `sha256` fields must be updated **atomically**. Never update one without the other.
+> The digests exist only once the release workflow has built the binaries. The sequence is:
+> 1. The tag is pushed, and the workflow's `release` job uploads the binaries and `checksums.txt`.
+> 2. Its `update-homebrew` job runs `scripts/update-homebrew.sh`, which writes the new version and the new digests together, and commits them to dev.
+> 3. This skill checks that formula against `checksums.txt` (Step 10).
+> 4. This skill copies it to `Formula/archon.rb` in the `coleam00/homebrew-archon` tap (Step 11).
 >
-> The correct sequence is:
-> 1. Tag is pushed → release workflow fires → binaries built → `checksums.txt` uploaded
-> 2. Fetch `checksums.txt` from the published release
-> 3. Parse the SHA256 per platform
-> 4. Update `homebrew/archon.rb` with the new version AND the new SHAs in a single commit
-> 5. Sync to the `coleam00/homebrew-archon/Formula/archon.rb` tap repo
->
-> Updating the formula's `version` field without also updating the `sha256` values creates a stale, misleading formula that looks valid but produces checksum mismatches on install. This has happened before (v0.3.0: version updated to 0.3.0 but SHAs were still from v0.2.13). Always do both or neither.
+> A new version with old digests looks valid but fails the checksum on install. This happened in v0.3.0, whose formula still had the digests of v0.2.13.
 
 ## Process
 
@@ -43,7 +40,7 @@ git fetch origin main
 If not on dev or working tree is dirty, abort with a clear message.
 
 **Then check that dev actually contains main.** Anything committed directly to
-main — a docs typo fix, a hotfix, the previous release's formula commit — stays
+main, such as a docs typo fix or a hotfix, stays
 stranded there until someone merges it back. The release PR would then propose
 *reverting* it, and the next release inherits the drift.
 
@@ -197,9 +194,9 @@ Two commit kinds in that range are **release plumbing, not changelog material**,
 and the `--invert-grep` above drops them:
 
 - `Release x.y.z (#NNNN)` — main's squash commit, pulled back by Step 9's sync
-- `chore: update Homebrew formula for vx.y.z` / `chore(homebrew): …` — the CI job
-  and the Step 10 commit; note these appear as *two different SHAs* with the same
-  content, one per branch
+- `chore: update Homebrew formula for vx.y.z`: the CI job's commit. Releases up to
+  0.21.2 also have a `chore(homebrew): …` commit, from when this skill wrote the
+  formula too
 
 > The `Release` pattern is anchored to a full `x.y.z` version deliberately. A bare
 > `^Release ` would also swallow a legitimate feature commit whose subject starts
@@ -453,8 +450,8 @@ git pull origin main --no-rebase
 git push origin dev
 
 # Verify the sync actually converged — do not assume it did. FAIL CLOSED:
-# continuing past a failed sync publishes a formula and tap from a tree that
-# does not match what was released.
+# a failed sync leaves main's release commit off dev, and the next release
+# inherits the drift.
 git fetch origin
 if git merge-base --is-ancestor origin/main origin/dev; then
   echo "dev contains main — OK"
@@ -473,9 +470,8 @@ fi
 
 > **Expect to run this twice.** The CI `update-homebrew` job pushes its own
 > formula commit to dev while you are working, so the `git push origin dev` here
-> (and again in Step 10) can be rejected with `Updates were rejected`. That is
-> normal: `git pull origin dev --no-rebase`, then push again. On 0.7.1 both this
-> step and Step 10 required a second pass.
+> can be rejected with `Updates were rejected`. That is normal:
+> `git pull origin dev --no-rebase`, then push again.
 
 > **Important**: This sync ensures dev has the merge commit from main. Without it,
 > dev and main diverge. The CI `update-homebrew` job only pushes the formula
@@ -491,11 +487,13 @@ fi
 > went from `+80/-1` to `+6626/-300` after a `git reset --hard origin/main` on
 > dev). The plain `git pull origin main --no-rebase` above creates a regular merge commit on
 > dev. The merge bubble in dev's `git log` is the right cost for preserving
-> open-PR sanity. If the merge produces a `homebrew/archon.rb` conflict during a
-> recovery flow, resolve with `git checkout origin/main -- homebrew/archon.rb`
-> (note: `origin/main`, NOT `main` — local main is often stale because the
-> release pushes via `git push origin dev:main` without fast-forwarding the local
-> branch).
+> open-PR sanity.
+
+> **If the sync reports a conflict in `homebrew/archon.rb`, dev's copy wins.** It
+> happens when your dev already has CI's formula commit for this release: main
+> still has the previous release's formula until the next release PR. Resolve with
+> `git checkout origin/dev -- homebrew/archon.rb`, then `git commit --no-edit`.
+> Main's copy would put the previous release's formula back.
 
 The GitHub Release is distinct from the git tag — without it, the release won't appear on the repository's Releases page. Always create it.
 
@@ -511,204 +509,72 @@ bun run generate:sqlite-vintages   # writes packages/core/src/db/fixtures/sqlite
 bun run check:sqlite-vintages
 ```
 
-### Step 10: Wait for Release Workflow and Update Homebrew Formula
+### Step 10: Wait for the Release Workflow and Check the Formula
 
-> **Note**: The `update-homebrew` CI job in `.github/workflows/release.yml` runs automatically
-> after the release job and handles the formula update + push to dev (part of Step 10).
-> Step 11 (tap sync to `coleam00/homebrew-archon`) is always manual. Check the Actions tab
-> before running Step 10 manually.
+The tag's run of `.github/workflows/release.yml` builds the binaries and uploads them (`release`, 5-10 minutes). Then it builds and pushes the Docker image (`publish-image`, 15-25 minutes more) and commits the Homebrew formula to dev (`update-homebrew`).
 
-After the tag is pushed, `.github/workflows/release.yml` builds platform binaries and uploads them to the GitHub release. This takes 5-10 minutes. The Homebrew formula SHA256 values cannot be known until these binaries exist.
+**Wait for the whole run.** The `release` job fails when any upload fails, so its result says whether the release is complete; files on the release page do not.
 
-Then its `publish-image` job builds and pushes the Docker image, which takes 15-25 minutes more. It waits for the binaries because the image carries the Slack plugin of its own release. There is no pin to move. Go on with the formula meanwhile, and check before you announce the release that the job passed. If only that job failed, run `gh run rerun <RUN_ID> --failed`.
-
-**Wait for all assets to appear on the release:**
+Run this block in the background, because it outlasts a normal command timeout. If it is interrupted, run it again: it finds the same run, and GitHub's attempt number shows whether the one rerun is used.
 
 ```bash
-echo "Waiting for release workflow to finish uploading binaries..."
-WORKFLOW_FAILED=0
+REPO=coleam00/Archon
+TAG=vx.y.z
+run_field() { gh run view "$RUN_ID" --repo "$REPO" --json "$1" --jq ".$1"; }
+
+# 0: the whole run succeeded. 1: it finished without success.
+# `gh run watch` also exits non-zero when its connection drops, so ask whether the run has finished.
+wait_for_run() {
+  until gh run watch "$RUN_ID" --repo "$REPO" --exit-status --interval 30; do
+    RUN_STATE=$(run_field status) || { echo "Cannot read run $RUN_ID. Run this block again."; exit 1; }
+    [ "$RUN_STATE" = completed ] && return 1
+    sleep 30
+  done
+}
+
+# The run of this tag, not the newest one. It can take a moment to be listed after the push.
+RUN_ID=""
 for i in {1..30}; do
-  ASSET_COUNT=$(gh release view "vx.y.z" --repo coleam00/Archon --json assets --jq '.assets | length')
-  # Expect 7 assets: 5 binaries (darwin-arm64, darwin-x64, linux-arm64, linux-x64, windows-x64.exe) + archon-web.tar.gz + checksums.txt
-  if [ "$ASSET_COUNT" -ge 7 ]; then
-    echo "All $ASSET_COUNT assets uploaded"
-    break
-  fi
-
-  # Short-circuit: if the release workflow itself has failed, stop waiting.
-  # Hanging for 15 min when CI already crashed just delays the recovery path.
-  WORKFLOW_STATUS=$(gh run list --workflow release.yml --event push --limit 1 --json conclusion,status --jq '.[0] | "\(.status)|\(.conclusion)"')
-  if [[ "$WORKFLOW_STATUS" == "completed|failure" ]]; then
-    echo "Release workflow FAILED — no point waiting longer"
-    WORKFLOW_FAILED=1
-    break
-  fi
-
-  echo "  Assets so far: $ASSET_COUNT/7 — waiting 30s (attempt $i/30)..."
-  sleep 30
+  RUN_ID=$(gh run list --repo "$REPO" --workflow release.yml --event push --branch "$TAG" --json databaseId --jq '.[0].databaseId // empty')
+  [ -n "$RUN_ID" ] && break
+  sleep 10
 done
+[ -n "$RUN_ID" ] || { echo "No release run found for $TAG. Check that the tag was pushed. This is not the recovery case."; exit 1; }
 
-if [ "$WORKFLOW_FAILED" -eq 1 ] || [ "$ASSET_COUNT" -lt 7 ]; then
-  # Triage: rerun once in case it's transient, then check again.
-  RUN_ID=$(gh run list --workflow release.yml --event push --limit 1 --json databaseId --jq '.[0].databaseId')
-  echo "Release workflow failed on run $RUN_ID. Rerunning failed jobs once to confirm..."
-  gh run rerun "$RUN_ID" --failed
-  gh run watch "$RUN_ID" --exit-status --interval 30 || true
-
-  # Re-check asset count + run status after rerun.
-  ASSET_COUNT=$(gh release view "vx.y.z" --repo coleam00/Archon --json assets --jq '.assets | length')
-  if [ "$ASSET_COUNT" -ge 7 ]; then
-    echo "Rerun succeeded — all assets now present"
-  else
-    echo ""
-    echo "===== DETERMINISTIC CI FAILURE ====="
-    echo "The release workflow failed on two consecutive runs. This is NOT a flake."
-    echo "The tag and release exist but have no (or incomplete) assets."
-    echo ""
-    echo "install.sh and similar 'releases/latest' paths are now 404-ing."
-    echo "Proceeding with Homebrew/tap sync would publish a formula pointing at"
-    echo "missing or inconsistent binaries."
-    echo ""
-    echo "Jump to the 'Recovery: deterministic release CI failure' section at the"
-    echo "bottom of this skill and execute it. Do NOT continue past this point."
+while ! wait_for_run; do
+  ATTEMPT=$(run_field attempt) || exit 1
+  if [ "$ATTEMPT" -ge 2 ]; then
+    # Recovery deletes the GitHub release, so only the `release` job's result may lead there.
+    RELEASE_JOB=$(gh run view "$RUN_ID" --repo "$REPO" --json jobs --jq '.jobs[] | select(.name == "release") | .conclusion') || exit 1
+    if [ "$RELEASE_JOB" = success ]; then
+      echo "The files of $TAG are published, but another job of run $RUN_ID failed after a rerun. Do NOT go to recovery."
+      gh run view "$RUN_ID" --repo "$REPO" --json jobs --jq '.jobs[] | select(.conclusion != "success") | "\(.name): \(.conclusion)"'
+    else
+      echo "The release job of run $RUN_ID ended '$RELEASE_JOB' after a rerun: $TAG is not complete."
+      echo "Go to 'Recovery: deterministic release CI failure'. Do NOT continue past this point."
+    fi
     exit 1
   fi
-fi
-```
-
-**Fetch checksums.txt and extract SHA256 values:**
-
-```bash
-TMP_DIR=$(mktemp -d)
-gh release download "vx.y.z" --repo coleam00/Archon --pattern "checksums.txt" --dir "$TMP_DIR"
-
-DARWIN_ARM64_SHA=$(awk '/archon-darwin-arm64$/ {print $1}' "$TMP_DIR/checksums.txt")
-DARWIN_X64_SHA=$(awk '/archon-darwin-x64$/ {print $1}' "$TMP_DIR/checksums.txt")
-LINUX_ARM64_SHA=$(awk '/archon-linux-arm64$/ {print $1}' "$TMP_DIR/checksums.txt")
-LINUX_X64_SHA=$(awk '/archon-linux-x64$/ {print $1}' "$TMP_DIR/checksums.txt")
-
-# Sanity check — all four must be present and non-empty
-for var in DARWIN_ARM64_SHA DARWIN_X64_SHA LINUX_ARM64_SHA LINUX_X64_SHA; do
-  if [ -z "${!var}" ]; then
-    echo "ERROR: $var is empty — checksums.txt may be malformed"
-    cat "$TMP_DIR/checksums.txt"
-    exit 1
-  fi
+  echo "Run $RUN_ID failed. Rerunning its failed jobs once..."
+  gh run rerun "$RUN_ID" --repo "$REPO" --failed || exit 1
+  # Until GitHub lists the new attempt, a watch would return the old failure at once.
+  until [ "$(run_field attempt)" -gt "$ATTEMPT" ]; do sleep 5; done
 done
-
-rm -rf "$TMP_DIR"
+echo "Release run $RUN_ID succeeded"
 ```
 
-**Update `homebrew/archon.rb` in the main repo atomically with version AND SHAs:**
+**When the files are published but another job failed**, read its log (`gh run view <RUN_ID> --repo coleam00/Archon --log-failed`), fix the cause, rerun the failed jobs (`gh run rerun <RUN_ID> --repo coleam00/Archon --failed`) and run the block again.
+- `update-homebrew` failed on a rejected push: dev moved while it ran. The rerun checks out dev afresh.
+- Only `publish-image` failed: the formula check and Step 11 can go on, but do not announce the release until the image job has passed.
 
-Rewrite the formula file using the exact template below. Before using it, diff it against the current `homebrew/archon.rb`: if the current formula has a block the template lacks, update the template first (v0.12.0's first regeneration dropped `caveats` this way). Do NOT edit in place with sed — the whole file should be regenerated from this template so there is zero risk of partial updates.
-
-```bash
-cat > homebrew/archon.rb << EOF
-# Homebrew formula for Archon CLI
-# To install: brew install coleam00/archon/archon
-#
-# This formula downloads pre-built binaries from GitHub releases.
-# For development, see: https://github.com/coleam00/Archon
-
-class Archon < Formula
-  desc "Governed agentic automation engine"
-  homepage "https://github.com/coleam00/Archon"
-  version "x.y.z"
-  license "MIT"
-
-  on_macos do
-    on_arm do
-      url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-darwin-arm64"
-      sha256 "${DARWIN_ARM64_SHA}"
-    end
-    on_intel do
-      url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-darwin-x64"
-      sha256 "${DARWIN_X64_SHA}"
-    end
-  end
-
-  on_linux do
-    on_arm do
-      url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-linux-arm64"
-      sha256 "${LINUX_ARM64_SHA}"
-    end
-    on_intel do
-      url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-linux-x64"
-      sha256 "${LINUX_X64_SHA}"
-    end
-  end
-
-  def install
-    binary_name = case
-    when OS.mac? && Hardware::CPU.arm?
-      "archon-darwin-arm64"
-    when OS.mac? && Hardware::CPU.intel?
-      "archon-darwin-x64"
-    when OS.linux? && Hardware::CPU.arm?
-      "archon-linux-arm64"
-    when OS.linux? && Hardware::CPU.intel?
-      "archon-linux-x64"
-    end
-
-    bin.install binary_name => "archon"
-  end
-
-  def caveats
-    <<~EOS
-      Archon ships without AI providers. Add the ones you use:
-        archon setup
-      or directly:
-        archon provider add <claude|codex|pi>
-
-      Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.
-
-      Update with `archon update`: it upgrades archon through brew and brings
-      the providers you added to the new version.
-    EOS
-  end
-
-  test do
-    # Basic version check - archon version should exit with 0 on success
-    assert_match version.to_s, shell_output("#{bin}/archon version")
-  end
-end
-EOF
-```
-
-**Commit the formula update to main, then sync back to dev:**
+**Check the formula.** `update-homebrew` has committed it to dev. Verify it against the published checksums before Step 11 copies it to the tap: a wrong value here breaks every Homebrew install.
 
 ```bash
-git checkout main
-git pull origin main --no-rebase
-git add homebrew/archon.rb
-git commit -m "chore(homebrew): update formula to vx.y.z"
-git push origin main
+git checkout dev && git pull origin dev --no-rebase || exit 1
 
-# Sync dev with main so the formula update is on both branches
-git checkout dev
-git pull origin main --no-rebase
-git push origin dev   # may be rejected — see below
-```
-
-**The CI `update-homebrew` job races you here.** It writes its own formula commit
-directly to dev (e.g. `chore: update Homebrew formula for vx.y.z`) while you are
-committing the same change to main. Both touch the same four `sha256` lines. The
-push above then fails with `Updates were rejected`:
-
-```bash
-git pull origin dev --no-rebase   # merges CI's commit; usually resolves clean
-git push origin dev
-```
-
-**A clean merge is not proof the SHAs are right.** Two commits editing the same
-lines can merge without conflict and still leave the wrong values. Verify against
-the published checksums before pushing — this is the one file where a wrong value
-breaks every user's install:
-
-```bash
 VERSION=x.y.z   # without the leading v
-gh release download "v$VERSION" --repo coleam00/Archon --pattern checksums.txt --dir /tmp/rel
+CHECKSUMS_DIR=$(mktemp -d)
+gh release download "v$VERSION" --repo coleam00/Archon --pattern checksums.txt --dir "$CHECKSUMS_DIR" || exit 1
 
 fail=0
 
@@ -725,7 +591,7 @@ fi
 # two platforms with swapped hashes both pass — and an empty digest degenerates
 # to `grep -q ""`, which matches every file.
 for p in archon-darwin-arm64 archon-darwin-x64 archon-linux-arm64 archon-linux-x64; do
-  real=$(awk -v p="$p" '$2 ~ "(^|/)" p "$" {print $1}' /tmp/rel/checksums.txt | head -1)
+  real=$(awk -v p="$p" '$2 ~ "(^|/)" p "$" {print $1}' "$CHECKSUMS_DIR/checksums.txt" | head -1)
   if ! printf '%s' "$real" | grep -qE '^[0-9a-f]{64}$'; then
     echo "  BAD $p: no 64-char digest in checksums.txt (got '$real')"
     fail=1
@@ -742,33 +608,24 @@ for p in archon-darwin-arm64 archon-darwin-x64 archon-linux-arm64 archon-linux-x
     fail=1
   fi
 done
+rm -rf "$CHECKSUMS_DIR"
 
-[ "$fail" -eq 0 ] || { echo "formula verification FAILED — do not push"; exit 1; }
+[ "$fail" -eq 0 ] || { echo "formula verification FAILED — do not sync the tap"; exit 1; }
 echo "formula verified against v$VERSION checksums"
 ```
 
-Every line must print `OK` and the version must match. On any `BAD`, regenerate
-the formula from the Step 10 template rather than hand-editing — a hand edit is
-how a digest ends up under the wrong platform in the first place.
-
-Finally, confirm convergence. **Fail closed** — Step 11 publishes to the tap that
-users install from, so do not proceed on an unconverged tree:
+Every line must print `OK` and the version must match. On any `BAD`, do not edit the
+formula by hand: fix `scripts/update-homebrew.sh` on dev, then rerun the
+`update-homebrew` job, which checks out dev, and check again. Get the job's id and rerun it:
 
 ```bash
-git fetch origin
-converged=1
-git merge-base --is-ancestor origin/main origin/dev \
-  || { echo "DIVERGED: dev does not contain main"; converged=0; }
-stranded=$(git log origin/dev..origin/main --oneline | wc -l | tr -d ' ')
-[ "$stranded" -eq 0 ] || { echo "STRANDED: $stranded commit(s) on main not on dev:"; \
-  git log origin/dev..origin/main --oneline; converged=0; }
-[ "$converged" -eq 1 ] || { echo "sync incomplete — resolve before Step 11"; exit 1; }
-echo "branches converged — OK"
+gh run view <RUN_ID> --repo coleam00/Archon --json jobs --jq '.jobs[] | select(.name == "update-homebrew") | .databaseId'
+gh run rerun --repo coleam00/Archon --job <JOB_ID>
 ```
 
 ### Step 11: Sync the Homebrew Tap Repo
 
-The `coleam00/homebrew-archon` repository hosts the actual tap formula that Homebrew reads when users run `brew tap coleam00/archon && brew install coleam00/archon/archon`. The file `coleam00/Archon/homebrew/archon.rb` is the source-of-truth template; the file `coleam00/homebrew-archon/Formula/archon.rb` is what users actually install from. These must be kept in sync.
+The `coleam00/homebrew-archon` repository hosts the actual tap formula that Homebrew reads when users run `brew tap coleam00/archon && brew install coleam00/archon/archon`. The file `homebrew/archon.rb` on this repository's dev is the source, and CI writes its version and digests; the file `coleam00/homebrew-archon/Formula/archon.rb` is what users actually install from. These must be kept in sync.
 
 ```bash
 TAP_DIR=$(mktemp -d)
@@ -866,7 +723,7 @@ command their Archon lacks.
 
 ## Recovery: deterministic release CI failure
 
-Reached here because Step 10 detected two consecutive workflow failures. The tag `vx.y.z` is pushed, the GitHub release exists, but assets are missing or incomplete. No Docker image of `x.y.z` exists either: it is built only after the assets are uploaded, so `latest` is still the previous release. Every `install.sh` run currently resolves `releases/latest` to this broken release and 404s on download. Homebrew users are safe because Step 10's atomic formula update was blocked.
+Reached only when Step 10 found that the `release` job did not succeed after a rerun. The tag `vx.y.z` is pushed, the GitHub release exists, but assets are missing or incomplete. No Docker image of `x.y.z` exists either: it is built only after the assets are uploaded, so `latest` is still the previous release. Every `install.sh` run currently resolves `releases/latest` to this broken release and 404s on download. Homebrew users are safe because `update-homebrew` runs only after `release` succeeds.
 
 **Do not re-run the release workflow a third time hoping it succeeds.** If the failure was reproducible twice, it's a code bug — you need to ship code to fix it.
 
@@ -875,7 +732,7 @@ Reached here because Step 10 detected two consecutive workflow failures. The tag
 Delete the GitHub Release so `releases/latest` falls back to the previous version. Keep the git tag — tag immutability matters and there are no shipped artifacts pointing at it anyway.
 
 ```bash
-gh release delete "vx.y.z" --yes
+gh release delete "vx.y.z" --repo coleam00/Archon --yes
 # Do NOT delete the tag:
 #   git push --delete origin vx.y.z   ← do not run
 # Tag stays so git history records the attempt; no release means no assets
@@ -894,8 +751,8 @@ gh api repos/coleam00/Archon/releases/latest --jq '.tag_name'
 The release workflow logs tell you which target failed and at what stage (compile vs. smoke-test vs. upload):
 
 ```bash
-gh run list --workflow release.yml --limit 2 --json databaseId,conclusion
-gh run view <RUN_ID> --log-failed
+gh run list --repo coleam00/Archon --workflow release.yml --event push --branch vx.y.z --json databaseId,conclusion
+gh run view <RUN_ID> --repo coleam00/Archon --log-failed
 ```
 
 Common causes:
@@ -932,7 +789,7 @@ Include a line in the new release's CHANGELOG that references the broken prior v
 
 - **Do not force-push or rewrite the tag.** Once a tag exists, it's a public promise of that SHA. Deleting and re-creating to a different SHA is tag-spoofing and breaks any downstream that cached the original.
 - **Do not skip this recovery path to "just push more binaries to the broken release".** The release exists with a specific commit SHA; uploading binaries built from a newer SHA creates binary/source drift that is hard to diagnose later.
-- **Do not update the Homebrew formula before v0.3.(z+1) is fully shipped.** The formula should always point at a version with all 7 assets uploaded and `/test-release brew` passing.
+- **Do not point the Homebrew formula at the broken version by hand.** The fixed release's own run writes the formula once its `release` job succeeds.
 
 ## Important Rules
 
@@ -948,10 +805,11 @@ Include a line in the new release's CHANGELOG that references the broken prior v
 - **ALWAYS verify sync convergence rather than assuming it.**
   `git merge-base --is-ancestor origin/main origin/dev` after every sync step.
   A commit made directly to main stays stranded silently otherwise.
-- **NEVER trust a clean `homebrew/archon.rb` merge.** The CI `update-homebrew`
-  job edits the same `sha256` lines on dev that you edit on main; the merge can
-  succeed and still be wrong. Diff the four values against the published
-  `checksums.txt` before pushing.
+- **NEVER write the version or digests in `homebrew/archon.rb` by hand.** The CI
+  `update-homebrew` job writes them together. Check them against the published
+  `checksums.txt` (Step 10) before the tap sync.
+- **NEVER judge a release complete by the files on it.** Only the result of the
+  tag's `release` job says so (Step 10).
 - **Flag a version bump that contradicts the commit range.** If `patch` was
   requested but the range contains `feat:` commits or new user-facing CLI
   surface, say so at the Step 7 review and let the user decide — do not silently
@@ -964,6 +822,5 @@ Include a line in the new release's CHANGELOG that references the broken prior v
 - NEVER add emoji to changelog entries unless the user asks
 - If the user says "ship it" without specifying bump type, default to patch
 - The commit message is just `Release x.y.z` — clean and simple
-- **NEVER update `homebrew/archon.rb` version field without also updating the `sha256` values**. They must move together atomically. The correct SHAs only exist after the release workflow finishes building binaries — see Step 10. Updating the version field alone produces a stale formula that looks valid but causes checksum mismatches on install.
-- **NEVER skip Step 11 (tap sync).** The `coleam00/Archon/homebrew/archon.rb` file is only a template; users install from `coleam00/homebrew-archon/Formula/archon.rb`. If you update one without the other, users get stale or wrong data.
+- **NEVER skip Step 11 (tap sync).** Users do not install from this repository's `homebrew/archon.rb`; they install from `coleam00/homebrew-archon/Formula/archon.rb`. If you update one without the other, users get stale or wrong data.
 - **NEVER announce a release that failed `/test-release brew`.** A release that installs but crashes on first invocation is worse than no release — it burns user trust. If the release verification fails, cut a hotfix before telling anyone the release exists.

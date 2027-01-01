@@ -94,6 +94,16 @@ export interface IGitHubAppAuthProvider {
   withApiToken<T>(owner: string, repo: string, call: (token: string) => Promise<T>): Promise<T>;
 
   /**
+   * `withApiToken` on the token `getInstallationToken` gives, so the call reaches only the
+   * repository and what its {@link TokenReach} names, never the whole installation by default.
+   */
+  withRepositoryToken<T>(
+    owner: string,
+    repo: string,
+    call: (token: string) => Promise<T>
+  ): Promise<T>;
+
+  /**
    * Prime the lookup cache from a webhook payload (which carries
    * `installation.id`) — saves one HTTP round trip on inbound events.
    */

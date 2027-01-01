@@ -7,7 +7,7 @@ import { readForgeBlock } from '@archon/core/config/config-file';
 import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { randomUUID } from 'node:crypto';
 import { discoverPlugins, unansweredRemote, type PluginDiscovery } from '@archon/forge/discovery';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, type GitHubAppForHost } from '@archon/forge/dispatch';
 import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   type ForgeRequest,
@@ -177,10 +177,14 @@ async function findChange(
 /** The plugins one lookup dispatches through. */
 type Discovery = () => Promise<PluginDiscovery>;
 
-/** How a read reaches the forge: its plugins (`forgePluginsOnce`) and the environment. */
+/**
+ * How a read reaches the forge: its plugins (`forgePluginsOnce`), the environment, and the
+ * install's GitHub App for a machine with no `gh` login.
+ */
 export interface ForgeHostOptions {
   plugins: Discovery;
   env: NodeJS.ProcessEnv;
+  githubApp?: GitHubAppForHost;
   dispatch?: typeof dispatchForge;
 }
 
@@ -192,6 +196,7 @@ function asker(options: ForgeHostOptions): Ask {
         discovery: await options.plugins(),
         env: options.env,
         credentialEnv: options.env,
+        githubApp: options.githubApp,
       })
     ).response;
 }

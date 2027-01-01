@@ -651,6 +651,7 @@ async function packBindings(
         {
           generated,
           scope: { key: pack.key, repository: `${repo.host}/${repo.path}` },
+          cwd: target.cwd,
           outDir: target.outDir,
           force: options.force === true,
           scheduleNew: options.schedule === true,

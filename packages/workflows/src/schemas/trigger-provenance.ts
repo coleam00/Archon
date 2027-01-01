@@ -3,7 +3,8 @@ import { z } from 'zod';
 /**
  * `pack` of a trigger file: which pack wrote it, for which repository, from which of its
  * bindings. `archon pack bindings` writes it, and `--apply` treats a file as its own only by
- * it: a file without it was written by hand and is never replaced or removed by an apply.
+ * it, also when it names a repository the checkout was before a rename (`pack-apply-former` in
+ * the CLI): a file without it was written by hand and is never replaced or removed by an apply.
  * `version` is the installed pack's commit, absent for a pack read or installed from
  * a folder.
  * `repository` also finds the binding an operator orders an item of that repository through

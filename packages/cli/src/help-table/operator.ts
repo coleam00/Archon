@@ -426,7 +426,7 @@ export const operatorHelp: HelpGroup = {
       prints:
         'the values it defaulted, the files it wrote, with --apply each change to triggers, events\nand timers, and what to do next; with --json, { pack, defaulted, written, applied, ... }',
       deletes:
-        'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
+        'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped and of the name the repository had before a rename, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {
