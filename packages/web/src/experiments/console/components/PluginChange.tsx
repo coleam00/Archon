@@ -52,8 +52,7 @@ export function PluginChanges({ children }: { children: ReactNode }): ReactEleme
       setRunning(undefined);
       // After a failure too: an interrupted request may still have changed something.
       invalidate(K.plugins);
-      // A workflow pack brings workflows to every project, or takes them away.
-      invalidate(K.allWorkflows);
+      invalidate(K.packs);
     }
   };
   return (

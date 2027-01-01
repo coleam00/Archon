@@ -373,18 +373,19 @@ test('a member sees the plugins, why they cannot change them, and no buttons', a
   expect(offers(root)).toEqual([]);
 });
 
-test('a change reads the workflow lists again, also when it failed', async () => {
-  let reads = 0;
-  const RunPicker = (): null => {
-    useEntity(K.workflows('/project'), async () => ++reads);
+test('a change reads what comes from packs again, also when it failed', async () => {
+  const reads = { workflows: 0, graph: 0 };
+  const PackReader = (): null => {
+    useEntity(K.workflows('/project'), async () => ++reads.workflows);
+    useEntity(K.packGraph('project', 'acme.kit'), async () => ++reads.graph);
     return null;
   };
-  const root = await page({ plugins: [plugin('acme/kit')] }, [], {}, <RunPicker />);
-  expect(reads).toBe(1);
+  const root = await page({ plugins: [plugin('acme/kit')] }, [], {}, <PackReader />);
+  expect(reads).toEqual({ workflows: 1, graph: 1 });
   answerChange = () => json({ report: [], needsRestart: false });
   await click(root, 'Remove acme/kit');
-  expect(reads).toBe(2);
+  expect(reads).toEqual({ workflows: 2, graph: 2 });
   answerChange = () => json({ error: 'no' }, 422);
   await click(root, 'Remove acme/kit');
-  expect(reads).toBe(3);
+  expect(reads).toEqual({ workflows: 3, graph: 3 });
 });
