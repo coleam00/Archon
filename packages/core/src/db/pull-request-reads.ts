@@ -27,8 +27,10 @@ const READ_SECONDS = 60;
 /** The least time between two reads of a pull request no condition waits for. */
 const LEFT_READ_SECONDS = 60 * 60;
 /**
- * How many pull requests no condition waits for are read per `READ_SECONDS`, by all hosts
- * together, so an install with many stopped items sends its forge no burst.
+ * How many pull requests no condition waits for one pass reads at most. Reads that recorded no
+ * merge in the last `READ_SECONDS`, by any host, count against it, so those stay at this many per
+ * `READ_SECONDS`. One that recorded a merge does not count, as its row goes with the item's reason
+ * to be read: a backlog of merged pull requests is read at this many per pass, each once.
  */
 const LEFT_READS = 2;
 /** How many failures in a row need a person, unless the forge says the last one is temporary. */
@@ -266,6 +268,7 @@ async function readLeft(query: TransactionQuery): Promise<readonly LeftPullReque
 /**
  * When a left pull request is due (`at`, in ms), and whether its last read still counts against
  * `LEFT_READS`: it was made within `READ_SECONDS`, or a reader took it and has not recorded it.
+ * One whose merge was recorded is not left any more, so its read is not among these.
  */
 function leftRead(row: ReadRow | undefined, now: number): { at: number; counts: boolean } {
   if (row === undefined) return { at: 0, counts: false };

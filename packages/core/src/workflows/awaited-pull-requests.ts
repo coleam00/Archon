@@ -1,6 +1,6 @@
 /**
  * The pass that asks the forge about each pull request a condition waits for, and much less often
- * about the one an item without an active run left unmerged (`duePullRequests`), and records what
+ * about that of an item with no merge and no active run (`duePullRequests`), and records what
  * it said. The server makes one on its tick and `workflow wake` beside its observation, so it
  * needs no event source and no run. It runs outside the drain, so a slow forge delays no start,
  * and asks between two store calls, so never under the admission lock. The next host pass then
