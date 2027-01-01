@@ -139,6 +139,18 @@ The project keeps its runs, items and state. After a folder moved, also [repair 
 
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 
+### A worktree directory was deleted by hand
+
+Git still lists the worktree, so a new run on that branch is refused. If the directory is on a disk that is not mounted, mount it and run again. If it is gone for good, clear its entry, then start the same run again:
+
+```bash
+git -C <repository> worktree remove <path>
+```
+
+This keeps the branch and its commits. Uncommitted files went with the directory. `archon isolation complete --branch <name>` also clears the entry while Archon still has a record of the worktree, but it deletes the local branch too.
+
+If the entry is locked, Git refuses that command. `git -C <repository> worktree list --porcelain` shows the lock and its reason. Find out who holds it: another start may be creating the worktree. Only when nothing uses it, run `git -C <repository> worktree unlock <path>`, then the command above.
+
 ### Runs start from an old base branch
 
 The project may have a stored base branch. Remove it to follow the default branch of the remote, in the console under **Base branch** in the project's menu, or with:
