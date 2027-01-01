@@ -320,7 +320,7 @@ test.each([
         workflowType: 'task',
         identifier: 'resumed',
         codebaseId,
-        project: { name: 'test/repo', storage_key: null },
+        project: { name: 'test/repo', storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(repo),
       },
       createdByPlatform: 'cli',
