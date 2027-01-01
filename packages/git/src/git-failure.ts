@@ -9,8 +9,10 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isMissingPathError } from '@archon/paths/missing-path';
+import { shellWord } from '@archon/paths/shell-word';
 import { GitFailure, type GitFailureKind } from './errors';
 import type { GitDeadline } from './git-deadline';
+import { packTableIsStale } from './pack-table';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -175,11 +177,55 @@ export async function toGitFailure(
   maskGitFailure(cause, args);
   const detail = cause instanceof Error ? cause.message : String(cause);
   const kind = await classifyGitFailure(cause, args, options, deadline);
-  return new GitFailure(
-    kind,
-    kind === 'timeout' ? `${detail}\n${timeoutReport(args, options, deadline)}` : detail,
-    cause
-  );
+  const dir = gitCallDirectory(args, options.cwd);
+  // A call that failed without a word is an answer, such as an unset config key.
+  const said = cause instanceof Error && 'stderr' in cause && Boolean(cause.stderr);
+  let report: string | undefined;
+  if (kind === 'timeout') report = timeoutReport(args, options, deadline);
+  else if (kind === 'unclassified' && said && dir !== undefined)
+    report = await stalePackTableReport(dir, options.env, deadline);
+  return new GitFailure(kind, report === undefined ? detail : `${detail}\n${report}`, cause);
+}
+
+/**
+ * What to do about the clone at `dir` when its pack table names packs that are gone: git then
+ * misses objects that are there, and its own message reads like a damaged repository. Undefined
+ * when the table is sound. A failed call gets this in its message only, never as its kind: it
+ * may have failed for another reason.
+ */
+export async function stalePackTableReport(
+  dir: string,
+  env: NodeJS.ProcessEnv | undefined,
+  deadline: GitDeadline
+): Promise<string | undefined> {
+  const left = Math.floor(deadline.at - performance.now());
+  if (left <= 0) return undefined;
+  try {
+    // The worktrees of a clone share one table, so git says where it is.
+    const { stdout } = await promisifiedExecFile(
+      'git',
+      [
+        ...['-C', dir, 'rev-parse', '--path-format=absolute'],
+        ...['--git-path', 'objects/pack/multi-pack-index'],
+      ],
+      { windowsHide: true, env, timeout: left }
+    );
+    const table = stdout.replace(/\r?\n$/, '');
+    if (!(await packTableIsStale(table))) return undefined;
+    // Git writes the table read-only, which Remove-Item refuses without -Force.
+    const remove =
+      process.platform === 'win32'
+        ? `Remove-Item -Force -LiteralPath ${shellWord(table)}`
+        : `rm -f ${shellWord(table)}`;
+    return (
+      "Git's pack table (multi-pack-index) in this clone names packs that are gone, so git does " +
+      `not find objects that are there. Delete the table with \`${remove}\`, then start again. ` +
+      'Git reads the packs without it and writes a new one when it next packs the clone.'
+    );
+  } catch {
+    // Failed inspection leaves git's own message as it is.
+    return undefined;
+  }
 }
 
 /**

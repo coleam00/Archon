@@ -122,7 +122,6 @@ const FAILURE_MESSAGES = {
     '`packages/isolation/docker/runner.Dockerfile`.',
   coverage_fetch: undefined,
   coverage_ancestry: undefined,
-  stale_pack_table: undefined,
   unclassified: undefined,
   branch_checked_out: undefined,
   branch_exists: undefined,

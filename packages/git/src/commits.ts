@@ -1,11 +1,13 @@
-import { exitedUnclassified } from './errors';
+import { exitedUnclassified, GitFailure } from './errors';
 import { execFileAsync } from './exec';
+import { gitDeadline } from './git-deadline';
+import { stalePackTableReport } from './git-failure';
 import type { RepoPath, WorktreePath } from './types';
 
 /**
  * The commit a revision names in the repository at `cwd`. Undefined means Git finds no such
  * commit: an unknown name, a missing object, or an object that is not a commit. A throw means
- * Git could not answer.
+ * Git could not answer, which includes a clone whose stale pack table can hide the commit.
  */
 export async function commitOf(
   cwd: RepoPath | WorktreePath,
@@ -23,8 +25,10 @@ export async function commitOf(
     ]);
     return stdout.trim() || undefined;
   } catch (error) {
-    if (exitedUnclassified(error, [1])) return undefined;
-    throw error;
+    if (!exitedUnclassified(error, [1])) throw error;
+    const stale = await stalePackTableReport(cwd, undefined, gitDeadline());
+    if (stale === undefined) return undefined;
+    throw new GitFailure('unclassified', `Git finds no commit ${rev} in ${cwd}.\n${stale}`, error);
   }
 }
 

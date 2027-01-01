@@ -25,22 +25,24 @@ export function appendGitConfigParameters(
   return [...(inherited ? [inherited] : []), ...entries].join(' ');
 }
 
-const MAINTENANCE_IN_FOREGROUND = gitConfigParameter('maintenance.autoDetach', 'false');
+const NO_AUTO_MAINTENANCE = gitConfigParameter('maintenance.auto', 'false');
 
 /**
- * Make every git started with `env` do its automatic maintenance in the foreground.
+ * Keep every git started with `env` from starting git's automatic maintenance. `tidyClone`
+ * (`@archon/git/housekeeping`) runs it instead, when a run ends.
  *
  * Git starts maintenance by itself after a commit or a fetch, and `objects/maintenance.lock`
- * lets one run at a time work on a clone. Git 2.54 loses that lock when it detaches: the lock
+ * lets one at a time work on a clone. Git 2.54 loses that lock when it detaches: the lock
  * belongs to the parent, which exits, and the child repacks without it. Worktrees of one clone
- * then repack it at the same time, and objects are lost. In the foreground the lock is held to
- * the end, and a second automatic run does nothing. The commit or fetch waits for the repack.
+ * then repack it at the same time, and objects are lost.
  *
- * `core.multiPackIndex=false` is not the fix: repacks still overlap, and a repack that ignores
- * the pack table deletes packs the table names, which breaks every git that reads the table.
+ * Two settings that look like the fix are not. With `maintenance.autoDetach=false` git keeps the
+ * lock, but a run stopped with SIGKILL leaves it behind, and then nothing packs the clone again.
+ * With `core.multiPackIndex=false` repacks still overlap, and a repack that ignores the pack
+ * table deletes packs the table names, which breaks every git that reads the table.
  */
-export function holdGitMaintenanceLock(env: NodeJS.ProcessEnv = process.env): void {
+export function turnOffAutomaticMaintenance(env: NodeJS.ProcessEnv = process.env): void {
   // A CLI started inside a run inherits the entry.
-  if (env.GIT_CONFIG_PARAMETERS?.includes(MAINTENANCE_IN_FOREGROUND)) return;
-  env.GIT_CONFIG_PARAMETERS = appendGitConfigParameters(env, [MAINTENANCE_IN_FOREGROUND]);
+  if (env.GIT_CONFIG_PARAMETERS?.includes(NO_AUTO_MAINTENANCE)) return;
+  env.GIT_CONFIG_PARAMETERS = appendGitConfigParameters(env, [NO_AUTO_MAINTENANCE]);
 }

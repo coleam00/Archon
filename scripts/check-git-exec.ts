@@ -39,6 +39,10 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
     "the credential-helper probe, run under the call's deadline; cannot import exec.ts (cycle)",
   ],
   [
+    'packages/git/src/housekeeping.ts',
+    'git maintenance in a process group of its own, which execFile cannot start, and never killed',
+  ],
+  [
     'packages/isolation/src/providers/git-hook-support.ts',
     'a probe of the installed git that only tests import',
   ],

@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
+import { execFileAsync } from './exec';
 
 export interface RecordedGitInvocation {
   argv: string[];
@@ -67,4 +68,24 @@ export async function createRecordingGitFixture(root: string): Promise<Recording
         .map(line => JSON.parse(line) as RecordedGitInvocation);
     },
   };
+}
+
+/**
+ * Pack every object of `clone`, then leave it a pack table that looks for `hidden` in a pack that
+ * is gone. Git cannot find those objects until the table is deleted. Returns the table's path.
+ */
+export async function hideBehindStalePackTable(
+  clone: string,
+  hidden: readonly string[]
+): Promise<string> {
+  const packs = join(clone, '.git', 'objects', 'pack');
+  const git = async (args: string[], input?: string): Promise<string> =>
+    (await execFileAsync('git', ['-C', clone, ...args], { input })).stdout.trim();
+  await git(['repack', '-q', '-a', '-d']);
+  const ids = await git(['rev-parse', ...hidden]);
+  const gone = `pack-${await git(['pack-objects', '-q', join(packs, 'pack')], `${ids}\n`)}`;
+  await git(['multi-pack-index', 'write', `--preferred-pack=${gone}.idx`]);
+  for (const file of await readdir(packs))
+    if (file.startsWith(gone)) await rm(join(packs, file), { force: true });
+  return join(packs, 'multi-pack-index');
 }
