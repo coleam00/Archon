@@ -779,8 +779,8 @@ async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>)
     if (githubAppAuth) {
       getLog().info(
         'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
-          'repositories the GitHub App serves do not use its gh login, and event sources and the ' +
-          'item tracker act as the App there. Run `gh auth login` for other repositories; those two then use that login for the whole host.'
+          'repositories the GitHub App serves do not use its gh login. Event sources and the item tracker use the App only ' +
+          'if gh has no login for the host: repair a login that fails with `gh auth login`, or remove it with `gh auth logout`.'
       );
       return;
     }
