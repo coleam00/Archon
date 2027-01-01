@@ -128,12 +128,17 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   };
 }
 
+/** A run that another run started. */
+export type SubRun = components['schemas']['SubRun'];
+
 export async function getRun(id: string): Promise<{
   run: Run;
   events: RunEvent[];
   nodes: RunNodeState[];
   loopRounds: LoopRound[];
   knownPaths: KnownPath[];
+  /** Every run this one started directly; null when the server could not read them. */
+  subRuns: SubRun[] | null;
 }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
@@ -142,6 +147,7 @@ export async function getRun(id: string): Promise<{
     nodes: res.run.nodes,
     loopRounds: res.run.loop_rounds ?? [],
     knownPaths: res.run.known_paths,
+    subRuns: res.run.sub_runs,
   };
 }
 

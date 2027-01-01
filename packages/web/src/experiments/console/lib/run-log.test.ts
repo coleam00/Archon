@@ -110,6 +110,7 @@ function build(
 ): ReturnType<typeof buildRunLog> {
   return buildRunLog({
     messages: [],
+    subRuns: [],
     providerEvents: new Map(),
     knownPaths: [],
     loopRounds: [],
@@ -549,6 +550,23 @@ describe('buildRunLog', () => {
     expect(orphan?.kind === 'section' ? orphan.node : 'not a section').toBeNull();
   });
 
+  test('a sub-run shows at the step that started it, and one of no shown step is not lost', () => {
+    const subRun = (id: string, nodeId: string | null) =>
+      ({ id, workflow: 'part', status: 'completed', nodeId, index: null }) as const;
+    const nodes = [node('skip', 0, 'skipped'), node('parts', 1, 'completed', 1000)];
+    const subRuns = [subRun('a', 'parts'), subRun('b', 'gone'), subRun('c', null)];
+    const log = build(nodes, { subRuns });
+    // Both steps are quick: only the sub-run keeps the second one out of a fold.
+    expect(
+      log.entries.map(e => (e.kind === 'section' ? [e.stepName, e.subRuns.map(s => s.id)] : e.kind))
+    ).toEqual([
+      ['skip', []],
+      ['parts', ['a']],
+    ]);
+    expect(log.otherSubRuns?.map(s => s.id)).toEqual(['b', 'c']);
+    expect(build(nodes, { subRuns, selectedNodeId: 'parts' }).otherSubRuns).toEqual([]);
+  });
+
   describe('folds', () => {
     test('folds two or more consecutive skipped or sub-5 s nodes, and no others', () => {
       const log = build([
@@ -709,6 +727,7 @@ describe('one round of a loop', () => {
         { node_id: 'outer.fix', state: 'completed' },
         { node_id: 'outer.inner.check', state: 'completed' },
       ],
+      subRuns: [],
       loopRounds: steps.map(s => s.round),
       round: path === null ? null : frames(...path),
       providerEvents: new Map([

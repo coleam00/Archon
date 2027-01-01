@@ -10,6 +10,7 @@ import type { RetryableFailure } from '../../retry';
 import {
   cutOffClause,
   formatWatchdogResetDiagnostic,
+  stoppedAtOutputLimit,
   structuredOutputCorrectionBlock,
   structuredOutputMaxReasks,
   structuredOutputPass,
@@ -102,7 +103,13 @@ export async function runAgentTurn(
     );
     return failedTurn('cancelled', 'Cancelled by user');
   }
-  if (structured !== undefined && structured.kind !== 'accepted') return structured;
+  if (structured !== undefined && structured.kind !== 'accepted') {
+    const { failure } = structured;
+    if (pc.earlierMiss && failure.failureKind === 'schema_unmet')
+      failure.error +=
+        '\nThis was a fresh attempt: the answer of an earlier one did not fit the format.';
+    return structured;
+  }
   return (
     unsettledFailure(pc, state) ??
     emptyOutputFailure(pc, state) ??
@@ -361,7 +368,7 @@ function acceptStructuredOutput(
   | RejectedTurn {
   const log = { ...turnLog(pc), workflowRunId: pc.ctx.workflowRun.id };
   const payload = state.structuredOutput;
-  if (state.stopReason === 'max_tokens') {
+  if (stoppedAtOutputLimit(state.stopReason)) {
     getLog().warn({ ...log, hadPayload: payload !== undefined }, 'dag.structured_output_cut_off');
     return rejectedTurn(
       'schema_unmet',

@@ -66,6 +66,7 @@ beforeEach(() => {
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
     loopRounds: [],
     knownPaths,
+    subRuns: [],
   } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.artifacts('run-1'), { files: [], unreadable: [] });
   globalThis.fetch = Object.assign(
@@ -138,6 +139,7 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
     loopRounds: [],
     knownPaths,
+    subRuns: [],
   } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.project('project-1'), {
     id: 'project-1',
@@ -242,10 +244,10 @@ function delayRunLoad(): () => Promise<void> {
   return () => act(async () => respond?.(Response.json(detailFixture)));
 }
 
-/** Picks `value` in the Log's node filter. */
-async function chooseNode(value: string): Promise<void> {
-  const select = container.querySelector('select');
-  if (!select) throw new Error('Missing node filter');
+/** Picks `value` in the select named `label`. */
+async function choose(label: string, value: string): Promise<void> {
+  const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+  if (!select) throw new Error(`Missing select ${label}`);
   await act(async () => {
     select.value = value;
     const event = document.createEvent('Event');
@@ -253,6 +255,8 @@ async function chooseNode(value: string): Promise<void> {
     select.dispatchEvent(event);
   });
 }
+
+const chooseNode = (value: string): Promise<void> => choose('Filter stream by node', value);
 
 test('tab and node changes push history; Back and Forward restore the URL selection', async () => {
   await open(`${base}?view=log&node=&keep=yes`);
@@ -417,6 +421,7 @@ test.each(['link', 'graph click'])(
         nodes: [...detailFixture.run.nodes, { node_id: 'verify', state: 'completed' }],
         loopRounds: [],
         knownPaths,
+        subRuns: [],
       } satisfies Awaited<ReturnType<typeof getRun>>);
     });
     expect(query().get('node')).toBe('verify');
@@ -453,6 +458,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
     nodes: [...detailFixture.run.nodes, { node_id: 'all', state: 'completed' }],
     loopRounds: [],
     knownPaths,
+    subRuns: [],
   } satisfies Awaited<ReturnType<typeof getRun>>);
   localStorage.setItem(viewKey, 'graph');
   await open(base);
@@ -504,7 +510,8 @@ test('the node named all is distinct from all nodes across graph, log, history a
   expect(container.querySelector('#node-transition-outcome')).toBeNull();
 });
 
-test('a click inside a loop selects Log, the step and the round shown in one history entry, and the link opens them', async () => {
+/** A run whose loop `rounds` failed its one step in round 1 and completed it in round 2. */
+function seedLoop(): void {
   seedGraph();
   set(graphKey, [
     { ...promptNode, id: 'rounds', kind: 'loop_group', dependsOn: [], maxIterations: 3 },
@@ -535,9 +542,14 @@ test('a click inside a loop selects Log, the step and the round shown in one his
     nodes: [{ node_id: 'rounds.fix', state: 'completed' }],
     loopRounds: [round(1, 'failed'), round(2, 'completed')],
     knownPaths,
+    subRuns: [],
   } satisfies Awaited<ReturnType<typeof getRun>>);
-  const fixStep = () => container.querySelector<HTMLButtonElement>('button[title^="rounds.fix ·"]');
+}
 
+const fixStep = () => container.querySelector<HTMLButtonElement>('button[title^="rounds.fix ·"]');
+
+test('a click inside a loop selects Log, the step and the round shown in one history entry, and the link opens them', async () => {
+  seedLoop();
   // A link with a round opens its loop at that round.
   await open(`${base}?view=graph&node=&loop=rounds&round=1`);
   expect(fixStep()?.title).toBe('rounds.fix · prompt · failed');

@@ -52,7 +52,9 @@ const getProjectConfigRoute = createRoute({
   summary: "Get a project's merged configuration (safe subset)",
   description:
     "Defaults, ~/.archon/config.yaml and the project's .archon/config.yaml, merged and " +
-    'with secrets removed. `envKeys` names the keys of the `env:` block; values are never returned.',
+    'with secrets removed. `envKeys` names the keys of the `env:` block; values are never returned. ' +
+    '`baseBranch` is the base branch in effect for new worktrees and the setting that names it; ' +
+    'absent when none is set.',
   request: { params: codebaseIdParamsSchema },
   responses: {
     200: {
@@ -178,7 +180,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      return c.json(toSafeProjectConfig(await loadConfig(codebase.default_cwd)));
+      return c.json(toSafeProjectConfig(await loadConfig(codebase.default_cwd), codebase));
     } catch (error) {
       // `summary` names what is wrong without the server-side file path.
       if (error instanceof InvalidConfigError || error instanceof ConfigParseError) {

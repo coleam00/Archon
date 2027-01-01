@@ -3,6 +3,7 @@ import { NavLink, useNavigate, useLocation } from 'react-router';
 import { ChartLine, Factory, Inbox, Puzzle, Settings, type LucideIcon } from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
+import { BaseBranchDialog } from './BaseBranchDialog';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
@@ -167,6 +168,8 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
   const location = useLocation();
   const scope = extractProjectId(location.pathname) ?? 'all';
   const [envProject, setEnvProject] = useState<Project | null>(null);
+  // An id, not the row: the dialog reads the row as refetched after a save.
+  const [branchProjectId, setBranchProjectId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [width, setWidth] = useState<number>(readRailWidth);
   const [resizing, setResizing] = useState(false);
@@ -174,6 +177,11 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
   widthRef.current = width;
 
   const { data: projects, error } = useEntity<Project[]>(K.projects, () => skill.listProjects());
+
+  const branchProject = projects?.find(project => project.id === branchProjectId);
+  const closeBaseBranch = useCallback((): void => {
+    setBranchProjectId(null);
+  }, []);
 
   const allSelected = scope === 'all';
 
@@ -367,6 +375,9 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
                   }}
                   onRemove={() => removeProject(p.id)}
                   onRename={name => renameProject(p.id, name)}
+                  onEditBaseBranch={() => {
+                    setBranchProjectId(p.id);
+                  }}
                   onEditEnv={() => {
                     setEnvProject(p);
                   }}
@@ -447,6 +458,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
           setEnvProject(null);
         }}
       />
+      <BaseBranchDialog project={branchProject} onClose={closeBaseBranch} />
     </nav>
   );
 }

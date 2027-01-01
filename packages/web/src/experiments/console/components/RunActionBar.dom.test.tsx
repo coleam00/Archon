@@ -312,7 +312,7 @@ test('a running run whose pause is already requested offers no Pause', async () 
   expect(buttonsOf(mounted.container)).not.toContain('Pause');
 });
 
-test('a running sub-run offers no Pause and links the parent run, until it is stopping', async () => {
+test('a running sub-run offers no Pause and says why, until it is stopping', async () => {
   const subRun = detailRun({
     id: 'sub-run',
     workflow_name: 'deliver',
@@ -328,11 +328,6 @@ test('a running sub-run offers no Pause and links the parent run, until it is st
   );
   expect(buttonsOf(mounted.container)).toEqual(['Cancel']);
   expect(mounted.container.textContent).toContain('Only the root run can be paused.');
-  const link = mounted.container.querySelector('a');
-  expect(link?.textContent).toBe('Open parent run 4f035b1e');
-  expect(link?.getAttribute('href')).toBe(
-    '/console/p/project-1/r/4f035b1e-1111-4111-8111-111111111111'
-  );
   await mounted.unmount();
 
   const stopping = await mount(

@@ -4,10 +4,11 @@ import type { AssertNever } from '../packages/provider-contract/src/effort';
 import type { FieldDrift } from './sdk-boundary-conformance';
 import type { OAuthCredentials } from '../packages/core/src/credentials/delivery';
 import type { OAuthAuthInfo, OAuthDeviceCodeInfo, OAuthLoginCallbacks } from '../packages/core/src/credentials/subscription-oauth';
+import type { SettingSource } from '../packages/paths/src/skills';
 import type { AgentDefinition } from '../packages/provider-contract/src/agent-provider';
 import type { EffortLevel } from '../packages/workflows/src/schemas/effort';
 import type { SandboxSettings } from '../packages/workflows/src/schemas/provider-options';
-import type { AgentDefinition as SdkAgentDefinition, EffortLevel as SdkEffortLevel, SandboxSettings as SdkSandboxSettings } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentDefinition as SdkAgentDefinition, EffortLevel as SdkEffortLevel, SandboxSettings as SdkSandboxSettings, SettingSource as SdkSettingSource } from '@anthropic-ai/claude-agent-sdk';
 import type { OAuthAuthInfo as SdkOAuthAuthInfo, OAuthCredentials as SdkOAuthCredentials, OAuthDeviceCodeInfo as SdkOAuthDeviceCodeInfo, OAuthLoginCallbacks as SdkOAuthLoginCallbacks } from '@earendil-works/pi-ai/oauth';
 
 export type AgentDefinitionConformance = AssertNever<FieldDrift<AgentDefinition, SdkAgentDefinition>>;
@@ -17,3 +18,4 @@ export type OAuthCredentialsConformance = AssertNever<Exclude<SdkOAuthCredential
 export type OAuthDeviceCodeInfoConformance = AssertNever<FieldDrift<OAuthDeviceCodeInfo, SdkOAuthDeviceCodeInfo>>;
 export type OAuthLoginCallbacksConformance = AssertNever<Exclude<OAuthLoginCallbacks, SdkOAuthLoginCallbacks>>;
 export type SandboxSettingsConformance = AssertNever<FieldDrift<SandboxSettings, SdkSandboxSettings>>;
+export type SettingSourceConformance = AssertNever<Exclude<SdkSettingSource, SettingSource>>;

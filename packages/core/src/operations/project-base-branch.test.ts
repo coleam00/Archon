@@ -22,8 +22,13 @@ describe('setProjectBaseBranch', () => {
   execFileSync('git', ['init', '-q', ambiguous]);
   for (const name of ['upstream', 'fork'])
     execFileSync('git', ['-C', ambiguous, 'remote', 'add', name, join(ambiguous, 'missing', name)]);
+  const unreachable = mkdtempSync(join(tmpdir(), 'archon-set-base-branch-unreachable-'));
+  execFileSync('git', ['init', '-q', unreachable]);
+  const missing = join(unreachable, 'missing');
+  execFileSync('git', ['-C', unreachable, 'remote', 'add', 'origin', missing]);
   afterAll(() => {
     removeTempTree(root);
+    removeTempTree(unreachable);
     removeTempTree(ambiguous);
   });
 
@@ -64,8 +69,11 @@ describe('setProjectBaseBranch', () => {
   test('with no remote, pins a local branch and null clears it', async () => {
     const project = row('repo', null);
     const { codebases } = store(project);
-    expect((await setProjectBaseBranch(codebases, project, 'main')).default_branch).toBe('main');
-    expect((await setProjectBaseBranch(codebases, project, null)).default_branch).toBeNull();
+    const pinned = await setProjectBaseBranch(codebases, project, 'main');
+    expect(pinned.codebase.default_branch).toBe('main');
+    expect(pinned.unchecked).toBeUndefined();
+    const cleared = await setProjectBaseBranch(codebases, project, null);
+    expect(cleared.codebase.default_branch).toBeNull();
   });
 
   test('with no remote, refuses a branch the checkout lacks, writing nothing', async () => {
@@ -77,12 +85,15 @@ describe('setProjectBaseBranch', () => {
     expect(writes).toEqual([]);
   });
 
-  test('with several remotes and none selected, pins a branch nothing can refuse', async () => {
-    const project = row('repo', null, ambiguous);
+  test.each([
+    ['several remotes and none selected', ambiguous, 'ambiguous_remote'],
+    ['a remote that cannot be read', unreachable, 'remote_unavailable'],
+  ] as const)('with %s, pins the branch and says it was not checked', async (_, path, kind) => {
+    const project = row('repo', null, path);
     const { codebases } = store(project);
-    expect((await setProjectBaseBranch(codebases, project, 'nobranch')).default_branch).toBe(
-      'nobranch'
-    );
+    const { codebase, unchecked } = await setProjectBaseBranch(codebases, project, 'nobranch');
+    expect(codebase.default_branch).toBe('nobranch');
+    expect(unchecked?.kind).toBe(kind);
   });
 
   test('refuses a folder project and an invalid branch name, writing nothing', async () => {

@@ -22,7 +22,8 @@ import { resolveRunStartInputs, type PackSettingsSource, type SettingFiles } fro
 import { inputDeclaration } from './workflow-inputs';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
-import { runWithRunRepository } from './workflow-variables';
+import { readHead } from './checkout-observation';
+import { runWithRunScope } from './workflow-variables';
 import {
   isExecNode,
   isAgentNode,
@@ -32,7 +33,12 @@ import {
   type ResolvedWorkflow,
   type RunCompletedOutcome,
 } from './schemas';
-import { DRY_RUN_ID, firstOperationalFailure, type DryRunContext } from './dry-run/context';
+import {
+  DRY_RUN_ID,
+  firstOperationalFailure,
+  type DryRunContext,
+  type OutcomeList,
+} from './dry-run/context';
 import {
   dryRunResultSchema,
   type DryRunResult,
@@ -194,6 +200,7 @@ function createDryRunContext(
   inputs: Readonly<Record<string, JsonValue>>
 ): DryRunContext {
   const assistantModels = options.config ? assistantModelDefaults(options.config) : {};
+  const outcomeList: OutcomeList = [];
   return {
     envVars: options.config?.envVars,
     protectedEnvKeys: options.config?.protectedEnvKeys,
@@ -215,7 +222,8 @@ function createDryRunContext(
     loopBodyScopes: [],
     loopGroupPath: [],
     typedOutputs: [],
-    nodeOutcomes: { byInvocation: new Map(), firstFailedNode: null },
+    nodeOutcomes: { recorded: outcomeList, firstFailedNode: null },
+    outcomeList,
     unlistedNodes: new Set(),
     generatedOutputs: new WeakSet(),
     // Laid out as a run's own, so a pointer into it is checked by the run's check.
@@ -318,9 +326,16 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     const repository = JSON.stringify(
       runRepositorySource(options.workflow, ctx.inputs.values, null)
     );
+    // Executed code can diff against the commit, so it gets the one its workspace stands at.
+    // A preview starts no Git process.
+    const startCommit = ctx.execCode
+      ? ((await readHead(ctx.execWorkspace))?.commit ?? null)
+      : 'dry-run-start-commit';
     const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
     await runWithSecrets(secrets, () =>
-      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
+      runWithRunScope({ adoptedRunDir: undefined, repository, startCommit }, () =>
+        simulateNodes(options.workflow.plan, outputs, ctx)
+      )
     );
     notices = await ctx.store.notices();
     fires = await ctx.store.fires();
