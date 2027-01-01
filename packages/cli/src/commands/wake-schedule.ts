@@ -88,6 +88,10 @@ export function workflowWakeScheduleConfig(
     output: 'discard',
     // Its watch writes the job's record only when started by this definition (`wake-job.ts`).
     keyed: true,
+    // The `archon update` of a release up to 0.21 reads the definition that the new version's
+    // install wrote, and would take the launcher for the installation. The job needs none: after
+    // a refused start the scheduler starts it again within one interval.
+    withoutLauncher: true,
     removeCommand: archonCommand(WAKE_SCHEDULE_REMOVE_ARGS),
     installCommand: archonCommand(wakeScheduleInstallArgs(intervalSeconds)),
   };
