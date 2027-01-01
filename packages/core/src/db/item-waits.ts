@@ -18,6 +18,7 @@ import {
   waitAboutText,
 } from '@archon/workflows/schemas/item-wait';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import type { StartIds } from '@archon/workflows/start-ids';
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   sourceReceiptAcceptanceSchema,
@@ -203,9 +204,6 @@ export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdra
     return { kind: 'withdrawn', waits: [closed, ...others] };
   });
 }
-
-/** The id of the start each binding of a receipt makes, the same at every call. */
-export type StartIds = (bindingId: string) => string;
 
 type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
 

@@ -211,7 +211,6 @@ function source(world: World = {}): ItemWindowSource {
       listHeldItemStarts: async () => [],
       listAllHeldItemStarts: async () => [],
       listPreparingStarts: async () => [],
-      listItemStarts: async () => [],
       getResourceStartRequest: async () => null,
       getStartReceipt: async () => null,
     },
