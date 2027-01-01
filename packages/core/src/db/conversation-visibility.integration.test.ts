@@ -96,6 +96,20 @@ describe('listConversations userId filter', () => {
   });
 });
 
+test('codebaseId null lists only conversations without a project, still within visibility', async () => {
+  await db.query(
+    "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('app', 'app', '/app')"
+  );
+  await db.query(
+    "UPDATE remote_agent_conversations SET codebase_id = 'app' WHERE id = 'alice-cli'"
+  );
+  const listed = await conversations.listConversations(
+    { kind: 'owner', userId: 'alice' },
+    { codebaseId: null }
+  );
+  expect(ids(listed)).toEqual(['alice-web', 'team-slack']);
+});
+
 describe('isRunTranscriptConversation', () => {
   test("a hidden worker and a CLI run's conversation are transcripts", async () => {
     expect(await workflows.isRunTranscriptConversation('alice-worker')).toBe(true);

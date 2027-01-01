@@ -9,12 +9,13 @@ afterEach(() => {
   globalThis.window = originalWindow;
 });
 
-test('creates and lists project chats with generated inputs and platform ids', async () => {
+test('creates and lists the chats of a project, and of none, with generated inputs and platform ids', async () => {
   const calls: string[] = [];
+  const created: unknown[] = [];
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     calls.push(String(input));
     if (init?.method === 'POST') {
-      expect(JSON.parse(String(init.body))).toEqual({ codebaseId: 'p/1', message: 'hello' });
+      created.push(JSON.parse(String(init.body)));
       return Promise.resolve(Response.json({ conversationId: 'web-1', id: 'db-1' }));
     }
     return Promise.resolve(
@@ -31,9 +32,17 @@ test('creates and lists project chats with generated inputs and platform ids', a
   }) as typeof fetch;
   expect(await createConversation('p/1', 'hello')).toEqual({ conversationId: 'web-1', id: 'db-1' });
   expect(await listConversations('p/1')).toEqual([
-    { id: 'web-1', platformType: 'web', title: null, lastActivityAt: null },
+    { id: 'web-1', title: null, lastActivityAt: null },
   ]);
-  expect(calls).toEqual(['/api/conversations', '/api/conversations?codebaseId=p%2F1&mine=true']);
+  await createConversation(undefined, 'hello');
+  await listConversations();
+  expect(created).toEqual([{ codebaseId: 'p/1', message: 'hello' }, { message: 'hello' }]);
+  expect(calls).toEqual([
+    '/api/conversations',
+    '/api/conversations?codebaseId=p%2F1&platform=web&mine=true',
+    '/api/conversations',
+    '/api/conversations?withoutProject=true&platform=web&mine=true',
+  ]);
 });
 
 test('sends JSON messages and multipart messages with multiple browser files', async () => {

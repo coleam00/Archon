@@ -227,6 +227,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_change_columns_failed',
+    apply: addItemChangeColumns,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -961,6 +967,18 @@ function addItemWaitAboutKindColumn(db: Database): void {
 function addItemWaitSinceCommitColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
+}
+
+// The forge's number for an item's change, the change it belongs to, and the change that merged; see
+// migrations/000_combined.sql.
+function addItemChangeColumns(db: Database): void {
+  const columns = columnNames(db, 'remote_agent_item_changes');
+  if (!columns.has('number'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN number INTEGER');
+  if (!columns.has('number_of'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN number_of TEXT');
+  if (!columns.has('merged_change'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN merged_change TEXT');
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

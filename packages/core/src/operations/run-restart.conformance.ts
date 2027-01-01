@@ -479,8 +479,15 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(await statusOf(runId)).toBe('running');
     });
 
-    test('a sub-run is refused sub_run: its parent is the run to restart', async () => {
-      const parent = await failedRun();
+    test.each([
+      ['a plain run, whose restart it names', {}, true],
+      [
+        "a run on a pull request's head, and names no restart",
+        { pr_head: { pr: { number: 7 } } },
+        false,
+      ],
+    ])('a sub-run is refused sub_run under %s', async (_, metadata, named) => {
+      const parent = await failedRun({ metadata });
       const { codebaseId, workflow } = await newWorkflow();
       const { id } = await host.store.createWorkflowRun({
         workflow_name: workflow,
@@ -490,7 +497,9 @@ export function runRestartConformance(host: ConformanceHost): void {
       });
       await host.store.claimPendingWorkflowRun(id);
       await host.store.failWorkflowRun(id, 'failed');
-      expect(await call('runRestart', { run: id })).toEqual(refused('sub_run'));
+      const answer = await call('runRestart', { run: id });
+      expect(answer).toEqual(refused('sub_run'));
+      expect(JSON.stringify(answer).includes('workflow restart')).toBe(named);
     });
 
     test("a record that cannot describe the run's start is refused with why", async () => {

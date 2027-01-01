@@ -49,8 +49,8 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run's work can only be started again.
- *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none for a
- *   run on a pull request's head, which no restart from its record reads.
+ *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none when
+ *   the record of that run refuses a restart (`startAgainOf`).
  * `checkout_missing`: the run's working path does not exist on this host, though no record
  *   says it was removed. `restartCommand` as for `checkout_released`.
  * `checkout_unlinked`: git does not link the run's worktree to the project's repository, because

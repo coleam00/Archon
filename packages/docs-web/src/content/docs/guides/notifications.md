@@ -9,7 +9,7 @@ sidebar:
   order: 6
 ---
 
-Archon can tell you that a run needs you in a browser, in a chat channel, or on the issue or pull request. The first two need `archon serve`.
+Archon can tell you that a run needs you in a browser, in a chat channel, on the issue or pull request, or at a web address. The first two need `archon serve`.
 
 ## In a browser
 
@@ -63,6 +63,59 @@ Now item `issue-42` is issue 42. An item whose key matches no prefix gets no com
 - Things that happened before you turned it on are not posted.
 - No server is needed. The server and the commands that start or end runs bring the comments up to date, and so does `archon tracker sync`, which also says what is wrong with the setup.
 - `archon tracker release` frees a pass that another machine still holds. First confirm that the process there is gone. Otherwise both may post.
+
+## At a web address
+
+To wake an agent or service that takes signed webhooks, let a rule start a small workflow that sends one. Save this as `.archon/workflows/notify-webhook.yaml` in the project and commit it:
+
+```yaml
+name: notify-webhook
+description: Tell another system, in one signed message, that something needs someone
+mutates_checkout: false
+inputs:
+  changes: { required: true }
+nodes:
+  - id: send
+    runtime: bun
+    with: { changes: $INPUTS.changes }
+    script: |
+      import { createHmac } from 'node:crypto';
+      import { emit, input } from 'archon:script';
+      const id = process.env.WORKFLOW_ID;
+      const at = String(Math.floor(Date.now() / 1000));
+      const body = JSON.stringify({ type: 'attention.changed', data: { new: JSON.parse(input('changes')).length } });
+      const key = Buffer.from(process.env.NOTIFY_SECRET.replace(/^whsec_/, ''), 'base64');
+      const signature = createHmac('sha256', key).update(`${id}.${at}.${body}`).digest('base64');
+      const reply = await fetch(process.env.NOTIFY_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'webhook-id': id,
+          'webhook-timestamp': at,
+          'webhook-signature': `v1,${signature}`,
+        },
+        body,
+        redirect: 'manual', // a followed redirect would drop the message
+      });
+      if (!reply.ok) throw new Error(`The receiver answered ${reply.status}`);
+      emit({ sent: true });
+```
+
+Put the address and the shared secret in `~/.archon/.env`. The secret is `whsec_` and base64:
+
+```bash
+NOTIFY_URL=https://agent.example.com/hooks/archon
+NOTIFY_SECRET=whsec_...
+```
+
+A container run does not get that file. There, set both as the project's variables.
+
+Then register an [attention rule](/guides/triggers/#when-something-needs-someone) that starts `notify-webhook` and passes what is new in `changes`.
+
+- **The message only says how many entries are new**, not how many are open. The receiver reads the rest with `archon workflow attention` or over [MCP](/guides/mcp-connector/).
+- **Each message is a run**, and the rule's `minIntervalSeconds` is the shortest time between two. One rule covers one project.
+- A message that the receiver refuses fails the run, and attention lists it. A resume sends it again under the same `webhook-id`, so the receiver can drop a repeat.
+- An agent that takes MCP events needs none of this: see [MCP](/guides/mcp-connector/).
 
 ## Send and receive messages in a workflow
 

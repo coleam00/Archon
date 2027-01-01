@@ -806,6 +806,8 @@ export interface paths {
         query?: {
           platform?: string;
           codebaseId?: string;
+          /** @description `true` lists only conversations that belong to no project. Not with `codebaseId`. */
+          withoutProject?: 'true' | 'false';
           mine?: 'true' | 'false';
         };
         header?: never;
@@ -821,6 +823,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['ConversationListResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -4381,9 +4392,9 @@ export interface paths {
          *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
-         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too.
+         *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.
          *     - `pr_head`: The run was started on a pull request's head, which a restart cannot fetch. Start it again with a new event its binding matches, or, when no binding started it, with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest).
-         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known.
+         *     - `source_unreadable`: The run's record of its workflow source cannot be read, so where it was meant to start is not known. Start its work again with a new run of its workflow that supersedes it (runStart with supersedes).
          *     - `source_missing`: The path the run read its workflow from is no longer a directory.
          *     - `project_missing`: The run's project no longer exists.
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
@@ -6120,7 +6131,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it */
     post: {
       parameters: {
         query?: never;
@@ -13875,7 +13886,7 @@ export interface components {
       /** @enum {boolean} */
       restartable?: true;
       /** @enum {string} */
-      restart: 'record' | 'binding' | 'operator';
+      restart?: 'record' | 'binding' | 'operator';
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -14037,7 +14048,7 @@ export interface components {
         lastFailedAt: string;
       };
       /** @enum {string} */
-      restart: 'record' | 'binding' | 'operator';
+      restart?: 'record' | 'binding' | 'operator';
     };
     /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
@@ -19011,6 +19022,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -20889,6 +20906,12 @@ export interface components {
         project: string;
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       /** Format: date-time */
@@ -21092,6 +21115,12 @@ export interface components {
       item: {
         key: string;
         title: string | null;
+        /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+        pullRequest: {
+          url: string;
+          number: number | null;
+          merged: boolean;
+        } | null;
       } | null;
       parentRunId: string | null;
       reason?: string[];
@@ -22138,6 +22167,7 @@ export interface components {
     };
     ItemChangeRecordResult: {
       change: string;
+      number: number | null;
       /** Format: date-time */
       recordedAt: string;
       fromRun: {
@@ -22178,6 +22208,7 @@ export interface components {
       project: string;
       item: string;
       change: string;
+      number?: number;
     };
     ItemMergeRecordResult: {
       merge: {
@@ -22195,7 +22226,7 @@ export interface components {
       };
       recorded: boolean;
       /**
-       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)
        * @enum {string}
        */
       outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
@@ -22398,6 +22429,12 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       waitsOn: (
         | {
@@ -26798,6 +26835,12 @@ export interface components {
           nodePath: string;
         } | null;
       } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
+      } | null;
       landing: {
         branch: string;
         from:
@@ -27921,6 +27964,12 @@ export interface components {
           runId: string;
           nodePath: string;
         } | null;
+      } | null;
+      /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
+      pullRequest: {
+        url: string;
+        number: number | null;
+        merged: boolean;
       } | null;
       landing: {
         branch: string;

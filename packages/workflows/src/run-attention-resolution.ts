@@ -22,6 +22,8 @@ import { runStopRequest } from './schemas/run-stop-request';
 import type { IWorkflowStore } from './store';
 import { rowQueuedAttention } from './given-up-attention';
 import { withLoadRefusal } from './captured-workflow-load';
+import { readParentRecord } from './item-of-run';
+import { readContinuationGiveUp } from './schemas/continuation-give-up';
 
 export type RunAttentionReadStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
 
@@ -226,7 +228,12 @@ async function resolveFrom(
   const current = await withLoadRefusal(row);
   // The queue has no item for a run that ended, one blocked on children, or one running with an
   // unreadable record of stalled calls. The walk needs all three, so it falls back to them.
-  const attention = rowQueuedAttention(current) ?? runAttention(current);
+  // Only a give-up names the parent's way on, and few runs hold one.
+  const parent =
+    readContinuationGiveUp(current.metadata) === undefined
+      ? undefined
+      : await readParentRecord(store, current);
+  const attention = rowQueuedAttention(current, parent) ?? runAttention(current);
   if (attention?.kind === 'blocked_on_children') {
     return resolveBlockedRun(store, current, attention, rootId, visited);
   }
