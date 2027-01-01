@@ -180,6 +180,7 @@
       "src/dispatch-guards.test.ts",
       "src/workflow-scope-boot.test.ts",
       "src/help.test.ts",
+      "src/documented-commands.docs.test.ts",
       "src/default-cwd-canonicalization.test.ts",
       "src/utils/stdout.test.ts",
       "src/utils/cli-user.test.ts",
