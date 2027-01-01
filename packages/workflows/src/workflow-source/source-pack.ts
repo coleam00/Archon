@@ -1,5 +1,5 @@
 import { readFile, stat } from 'fs/promises';
-import { dirname, join } from 'path';
+import { dirname, join, relative } from 'path';
 import * as archonPaths from '@archon/paths';
 import {
   describeIssues,
@@ -9,6 +9,13 @@ import {
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
 import { liveFiles, type WorkflowFiles } from '../workflow-discovery/files';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type ConfigWithSourceSettings,
+  type LiveWorkflowSourceRoots,
+  type PackCopy,
+} from './roots';
 import { listTree, type TreeFile, type TreeListing } from './tree';
 import { directoryPackFiles, isLookupResourcePath, scanPackLookup } from '../pack-files';
 
@@ -134,6 +141,8 @@ export async function loadablePackFolder(dir: string): Promise<SourcePackFolder 
  * A manifest that does not read as a pack (invalid, or ambiguous with a nested copy)
  * freezes only the manifest, so the captured read reports the load error live discovery
  * reports, and the project's other workflows still start.
+ *
+ * A check of an explicit source reads the folder through this list too (`explicitSourceRoots`).
  */
 export async function sourcePackFiles(
   dir: string,
@@ -165,6 +174,39 @@ export async function sourcePackFiles(
     ),
     skip
   );
+}
+
+/**
+ * Roots for checking a source an operator named (`--workflow-source`), under its own settings.
+ * When it is a pack folder they carry the files a run of it copies, so a check does not pass a
+ * workflow or script the run leaves out. Throws when Git cannot list the folder, as a run does.
+ */
+export async function explicitSourceRoots(
+  source: string,
+  loadConfig: (cwd: string) => Promise<ConfigWithSourceSettings>
+): Promise<LiveWorkflowSourceRoots> {
+  const roots = liveSourceRoots(source, workflowSourceConfigFrom(await loadConfig(source)));
+  const listing = await sourcePackFiles(source);
+  if (listing === null) return roots;
+  const held = new Set([...listing.dirs, ...listing.files.map(file => file.relPath)]);
+  return { ...roots, packCopy: { holds: path => held.has(relative(source, path)) } };
+}
+
+/** `files` as a run's copy of the pack folder shows them: what it does not hold is absent. */
+export function packCopyView(files: WorkflowFiles, copy: PackCopy): WorkflowFiles {
+  const held = (path: string): string => {
+    if (copy.holds(path)) return path;
+    throw Object.assign(new Error(`ENOENT: not in a run's copy of the pack, '${path}'`), {
+      code: 'ENOENT',
+    });
+  };
+  return {
+    readdir: async path =>
+      (await files.readdir(held(path))).filter(entry => copy.holds(join(path, entry))),
+    isDirectory: async path => files.isDirectory(held(path)),
+    readFile: async path => files.readFile(held(path)),
+    access: async path => files.access(held(path)),
+  };
 }
 
 /** The folder's tracked files and the untracked ones git does not ignore, relative to it. */

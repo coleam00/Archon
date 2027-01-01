@@ -14,11 +14,11 @@ import type { UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import type { PackGraph } from '@archon/workflows/pack-graph';
 import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
 import { resolveStageRoles, type StageRule } from '@archon/workflows/stage-roles';
-import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { loadWorkflowRunConfigFile } from '../config/run-config';
-import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { type BindingRefusal, missingCheckout } from './binding-acceptance';
 import { selectStartedWorkflow } from './binding-workflow';
-import { type BindingDefinitionsDeps, discoverBindingWorkflows } from './definition-source';
+import { discoverBindingWorkflows } from './checked-binding-workflows';
+import type { BindingDefinitionsDeps } from './definition-source';
 import { readEventStarts } from './event-files';
 import { bindingProjectKey, type RunEndedStartsDependencies } from './run-ended';
 import {
@@ -43,13 +43,13 @@ export interface PackRulesDeps
 /**
  * Whether a rule launches in `project`. A start from a missing checkout is in no project
  * (`launchProjectKey`), and which one it was meant for cannot be known, so such a rule comes
- * back with the problem `trigger check` gives it, to be shown and not hidden.
+ * back with the problems `trigger check` gives it, to be shown and not hidden.
  */
 export async function rulePlace(
   file: StartFile,
   project: string,
   deps: Pick<PackRulesDeps, 'isKnownUser' | 'projectKeyOf'>
-): Promise<'here' | 'elsewhere' | BindingCheck> {
+): Promise<'here' | 'elsewhere' | BindingRefusal[]> {
   const missing = await missingCheckout(file, deps.isKnownUser);
   if (missing !== null) return missing;
   const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;
@@ -90,7 +90,9 @@ export async function readPackRules(
       starts: launch.workflowName,
       configSource: launch.configSource ?? null,
       runAsUserId,
-      ...(place === 'here' ? await ruleRoles(file, deps) : { roles: [], problems: place.problems }),
+      ...(place === 'here'
+        ? await ruleRoles(file, deps)
+        : { roles: [], problems: place.map(({ problem }) => problem) }),
     });
   }
   return { rules, timerRulesRead: deps.timerFiles !== undefined };
@@ -103,17 +105,8 @@ async function ruleRoles(
 ): Promise<Pick<StageRule, 'roles' | 'problems'>> {
   const { launch, runAsUserId } = file.binding;
   const refused = (problems: string[]) => ({ roles: [], problems });
-  let read: Awaited<ReturnType<typeof discoverBindingWorkflows>>;
-  try {
-    read = await discoverBindingWorkflows(file, deps);
-  } catch (error) {
-    // A config its definitions are read with is this rule's to fix. Anything else, such as a
-    // store that cannot be read, fails the whole read.
-    if (error instanceof ConfigParseError || error instanceof InvalidConfigError)
-      return refused([error.message]);
-    throw error;
-  }
-  if ('refused' in read) return refused(read.refused.problems);
+  const read = await discoverBindingWorkflows(file, deps);
+  if ('refused' in read) return refused([read.refused.problem]);
   const started = selectStartedWorkflow(launch, read.discovered);
   if ('refused' in started) return refused([started.refused]);
   const userPrefs = await loadUserAiPrefs(deps, runAsUserId);

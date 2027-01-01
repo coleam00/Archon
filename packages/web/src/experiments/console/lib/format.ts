@@ -100,6 +100,18 @@ export function formatCost(usd: number): string {
   return `$${usd.toFixed(4)}`;
 }
 
+const compactCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** Input and output tokens at a glance: `1.2M in / 30K out`. */
+export function formatTokens({ input, output }: { input: number; output: number }): string {
+  return `${compactCount.format(input)} in / ${compactCount.format(output)} out`;
+}
+
+/** The same counts in full, for a title. */
+export function formatExactTokens({ input, output }: { input: number; output: number }): string {
+  return `${input.toLocaleString('en')} input tokens / ${output.toLocaleString('en')} output tokens`;
+}
+
 /** A tool call's duration: `850 ms` under a second, `11.2 s` under ten, `75 s` beyond. */
 export function formatCallDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms).toString()} ms`;

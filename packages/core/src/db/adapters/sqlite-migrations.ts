@@ -9,6 +9,7 @@ import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
 import { addOpenFailureIndexes } from './open-failures-index';
+import { addSettledEnds } from './settled-ends-columns';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -289,6 +290,8 @@ const sqliteMigrations: readonly Migration[] = [
   // Required: every admission reads the column.
   { kind: 'required', scope: 'schema', apply: addAwaitedPullRequestColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
+  // Required: the tracker, push notices and the attention listing name these indexes.
+  { kind: 'required', scope: 'schema', apply: addSettledEnds },
   // Last: its triggers name the columns earlier steps may have added.
   {
     kind: 'required',

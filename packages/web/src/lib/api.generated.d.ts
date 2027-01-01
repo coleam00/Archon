@@ -12131,6 +12131,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadline?: string;
         }
@@ -13040,6 +13048,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadlineAt?: string;
           answer?:
@@ -13260,6 +13276,14 @@ export interface components {
             /** @enum {string} */
             confidence?: 'low' | 'medium' | 'high';
           };
+          artifacts?: {
+            /** @enum {string} */
+            type: 'archon_artifact';
+            run_id: string;
+            path: string;
+            /** @enum {string} */
+            unavailable?: 'missing' | 'empty' | 'unreadable';
+          }[];
           /** Format: date-time */
           deadlineAt?: string;
           answer?:
@@ -13455,6 +13479,8 @@ export interface components {
         type: 'archon_artifact';
         run_id: string;
         path: string;
+        /** @enum {string} */
+        unavailable?: 'missing' | 'empty' | 'unreadable';
       }[];
       askedIn?: {
         runId: string;

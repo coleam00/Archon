@@ -46,6 +46,8 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  explicitSourceRoots,
+  type LiveWorkflowSourceRoots,
   liveSourceRoots,
   looseFilesOfPack,
 } from '@archon/workflows/workflow-source';
@@ -60,6 +62,7 @@ interface GraphDeps extends PackRulesDeps {
   /**
    * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
    * result while the files discovery reads are unchanged; without it every read discovers.
+   * Not used for a `workflowSource` that is a pack folder.
    */
   discover?: (root: string) => Promise<WorkflowLoadResult>;
 }
@@ -156,11 +159,12 @@ async function installedArrows(
     const place = await rulePlace(file, project, deps);
     if (place === 'elsewhere') continue;
     if (place !== 'here') {
-      installed.push({ ...entry, startsStep: true, problems: place.problems });
+      installed.push({ ...entry, startsStep: true, problems: place.map(({ problem }) => problem) });
       continue;
     }
     // The binding check: a binding with a problem refuses its own starts.
-    const { problems, startsStep } = await onBindingCheck(file, deps);
+    const { refusals, startsStep } = await onBindingCheck(file, deps);
+    const problems = refusals.map(({ problem }) => problem);
     installed.push({ ...entry, startsStep: !readsRole || startsStep, problems });
   }
   return { arrows: installed, unread };
@@ -253,6 +257,28 @@ async function projectKey(cwd: string, deps: GraphDeps): Promise<string> {
   return (await deps.projectKeyOf(cwd)) ?? cwd;
 }
 
+/** The workflows in reach of the checkout `cwd`, or of an explicit `workflowSource`, and their roots. */
+async function discoverFor(
+  cwd: string,
+  workflowSource: string | undefined,
+  deps: GraphDeps
+): Promise<{ roots: LiveWorkflowSourceRoots; discovered: WorkflowLoadResult }> {
+  const discover =
+    deps.discover ?? ((root: string) => discoverWorkflowsWithConfig(root, deps.loadConfig));
+  if (workflowSource === undefined)
+    return {
+      roots: liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
+      discovered: await discover(cwd),
+    };
+  const roots = await explicitSourceRoots(workflowSource, deps.loadConfig);
+  // `deps.discover` takes no roots, so it cannot read a pack folder as a run copies it.
+  const discovered =
+    roots.packCopy === undefined
+      ? await discover(workflowSource)
+      : await discoverWorkflowsWithConfig(workflowSource, deps.loadConfig, roots);
+  return { roots, discovered };
+}
+
 export async function readPackGraph(
   cwd: string,
   packKey: string,
@@ -262,9 +288,7 @@ export async function readPackGraph(
   // The arrows and the rules are mostly the same files: each base is read once for both.
   deps = withOneDefinitionsRead(deps);
   const source = options.workflowSource ?? cwd;
-  const discovered = await (deps.discover?.(source) ??
-    discoverWorkflowsWithConfig(source, deps.loadConfig));
-  const roots = liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const { roots, discovered } = await discoverFor(cwd, options.workflowSource, deps);
   const looseFiles = await looseFilesOfPack(roots, packKey);
   const workflows = packWorkflows(discovered, packKey, source, looseFiles);
   const stages = workflows.map(entry => entry.workflow);

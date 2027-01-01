@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -177,6 +178,37 @@ describe('readPackGraph', () => {
       ['policy', 'docs/missing.md'],
       ['label', 'hello'],
     ]);
+  });
+
+  test('lists a workflow Git ignores in a source pack folder as failed, not as a stage', async () => {
+    const { project, pack, deps } = await fixture('source');
+    await writeFile(
+      join(pack, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'chain',
+        description: 'd',
+        entrypoints: {
+          'chain-a': 'chain-a/chain-a.yaml',
+          'chain-b': 'chain-b/chain-b.yaml',
+        },
+      })
+    );
+    await writeFile(join(pack, '.gitignore'), 'chain-b/\n');
+    execFileSync('git', ['-C', pack, 'init', '-q']);
+
+    const graph = await readPackGraph(
+      project,
+      'chain',
+      { ...deps, discover: root => discoverWorkflowsWithConfig(root, deps.loadConfig) },
+      { workflowSource: pack }
+    );
+
+    expect(graph.stages.map(stage => stage.name)).toEqual(['chain-a']);
+    expect(graph.discoveryErrors).toContainEqual(
+      expect.objectContaining({ workflowName: 'chain-b' })
+    );
   });
 
   test('discovers through the discover it is given, from the workflow source', async () => {

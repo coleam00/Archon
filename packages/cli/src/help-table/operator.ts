@@ -412,7 +412,8 @@ export const operatorHelp: HelpGroup = {
       scopedFlags: [
         {
           spec: '--workflow-source <dir>',
-          description: "Where the pack's workflows are found when it is not in the checkout",
+          description:
+            "Where the pack's workflows are found when it is not in the checkout;\nin a pack folder, those Git ignores are left out, as in a run",
         },
       ],
     },
@@ -455,7 +456,8 @@ export const operatorHelp: HelpGroup = {
         },
         {
           spec: '--workflow-source <dir>',
-          description: "Where the pack's workflows are found when it is not in the checkout",
+          description:
+            "Where the pack's workflows are found when it is not in the checkout;\nin a pack folder, those Git ignores are left out, as in a run",
         },
         { spec: '--only <id,...>', description: 'Write only these bindings' },
         {

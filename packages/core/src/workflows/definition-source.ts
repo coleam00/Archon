@@ -23,10 +23,14 @@ import {
   toBranchName,
   toRepoPath,
 } from '@archon/git';
-import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
+import {
+  baseBranchFix,
+  type BaseBranchSource,
+  MissingLocalBaseError,
+  resolveWorktreeBase,
+} from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
-import { redactKnownSecrets } from '@archon/paths/credential-redaction';
-import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
+import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
@@ -46,35 +50,49 @@ import {
   type FrozenPackSettings,
 } from '@archon/workflows/workflow-source';
 import { loadRepoConfig } from '../config/config-loader';
+import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { oncePerCheckout } from '../services/codebase-checkout-resolver';
-import { type BindingCheck, bindingRefusal, type IsKnownUser } from './binding-acceptance';
+import { type BindingRefusal, type IsKnownUser, refusalText } from './binding-acceptance';
 import { selectStartedWorkflow } from './binding-workflow';
 import {
   belowPrefix,
-  insideGit,
   readCommandFolder,
   repositoryPlace,
   uncommittedFiles,
 } from './checkout-definitions';
-import {
-  readRemoteAs,
-  type RemoteReadIdentity,
-  remoteReadIdentity,
-  remoteWasUnreadable,
-  unreadableRemoteFix,
-} from './remote-read';
-import type { OnBindingFile } from './trigger-files';
+import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
 import type { Codebase } from '../schemas/codebase';
 
 const FETCH_TIMEOUT_MS = 60_000;
 
-/** A start refused because its definitions cannot be composed; the message says why. */
+/** `text` without its last period: git's errors and the base fixes are sentences. */
+const clause = (text: string): string => text.trimEnd().replace(/\.$/, '');
+
+/**
+ * A start refused because its definitions cannot be composed: why, and what repairs it. The
+ * message is the two together (`refusalText`), so the remedy is written once.
+ */
 export class DefinitionSourceError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
+  readonly problem: string;
+  readonly fix: string;
+  /** The setting that named the base, when the base is proven absent. */
+  readonly missingBase: BaseBranchSource | undefined;
+  constructor(
+    { problem, fix }: BindingRefusal,
+    { cause, missingBase }: { cause?: unknown; missingBase?: BaseBranchSource } = {}
+  ) {
+    const refusal = { problem: clause(problem), fix: clause(fix) };
+    super(refusalText(refusal), { cause });
     this.name = 'DefinitionSourceError';
+    this.problem = refusal.problem;
+    this.fix = refusal.fix;
+    this.missingBase = missingBase;
   }
 }
+
+/** Whether the error is a config file that does not read; its message names the file. */
+export const isConfigFault = (error: unknown): error is ConfigParseError | InvalidConfigError =>
+  error instanceof ConfigParseError || error instanceof InvalidConfigError;
 
 export interface LayeredDefinitionsInput {
   /** The operator's checkout. Read, never changed. */
@@ -302,8 +320,19 @@ export async function resolveDefinitionsBase(
       ...(base.source === undefined ? {} : { source: base.source }),
     };
   } catch (error) {
+    const cannot = 'Cannot read the base branch for this run';
+    if (error instanceof MissingLocalBaseError)
+      throw new DefinitionSourceError(
+        { problem: `${cannot}: ${error.fact}`, fix: baseBranchFix(error.source, input.project) },
+        { cause: error, missingBase: error.source }
+      );
     throw new DefinitionSourceError(
-      `Cannot read the base branch for this run: ${(error as Error).message}`,
+      {
+        problem: `${cannot}: ${(error as Error).message}`,
+        fix: isConfigFault(error)
+          ? `correct ${join(repoPath, PROJECT_CONFIG_FILE)}, then start again`
+          : 'settle what that names, then start again',
+      },
       { cause: error }
     );
   }
@@ -322,7 +351,10 @@ async function refuseInvalidConfig(
       ? 'the uncommitted copy in the checkout'
       : `the copy on ${ref}`;
     throw new DefinitionSourceError(
-      `This run's ${PROJECT_CONFIG_FILE}, ${side}, is invalid: ${(error as Error).message}`,
+      {
+        problem: `This run's ${PROJECT_CONFIG_FILE}, ${side}, is invalid: ${(error as Error).message}`,
+        fix: `correct ${PROJECT_CONFIG_FILE}, ${side}, then start again`,
+      },
       { cause: error }
     );
   }
@@ -349,13 +381,16 @@ async function fetchBase(
     return { remote, branch, commit };
   } catch (error) {
     // The named branch is proven absent: the fix is the setting that named it.
-    const fix =
-      error instanceof ConfiguredBaseBranchNotFoundError && source !== undefined
-        ? baseBranchFix(source, input.project)
-        : undefined;
+    const missingBase = error instanceof ConfiguredBaseBranchNotFoundError ? source : undefined;
     throw new DefinitionSourceError(
-      `Cannot read ${ref}, the base branch this run reads from: ${(error as Error).message}${fix === undefined ? '' : ` ${fix}`}`,
-      { cause: error }
+      {
+        problem: `Cannot read ${ref}, the base branch this run reads from: ${(error as Error).message}`,
+        fix:
+          missingBase === undefined
+            ? 'restore access to the remote, and make sure it has that branch, then start again'
+            : baseBranchFix(missingBase, input.project),
+      },
+      { cause: error, missingBase }
     );
   }
 }
@@ -366,15 +401,19 @@ async function readHead(top: string, checkout: string): Promise<string> {
     head = await commitOf(toRepoPath(top), 'HEAD');
   } catch (error) {
     throw new DefinitionSourceError(
-      `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
+      {
+        problem: `The HEAD of the checkout at ${checkout} could not be read: ${(error as Error).message}`,
+        fix: 'repair the checkout, then start again',
+      },
       { cause: error }
     );
   }
   // Git answers alike for an unborn HEAD, a missing commit object and a broken branch ref.
   if (head === undefined)
-    throw new DefinitionSourceError(
-      `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch.`
-    );
+    throw new DefinitionSourceError({
+      problem: `The checkout at ${checkout} has no commit, so its uncommitted changes cannot be laid on the base branch`,
+      fix: 'check out a branch that has a commit, or commit once, then start again',
+    });
   return head;
 }
 
@@ -392,17 +431,24 @@ async function readMergeBase(
     base = await mergeBase(toRepoPath(top), head, commit);
   } catch (error) {
     throw new DefinitionSourceError(
-      `The merge base of the checkout at ${checkout} (${short(head)}) and ${ref} (${short(commit)}) ` +
-        `could not be read: ${(error as Error).message}`,
+      {
+        problem:
+          `The merge base of the checkout at ${checkout} (${short(head)}) and ${ref} (${short(commit)}) ` +
+          `could not be read: ${(error as Error).message}`,
+        fix: 'repair the checkout, then start again',
+      },
       { cause: error }
     );
   }
   if (base === null)
-    throw new DefinitionSourceError(
-      `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
-        'so its uncommitted changes cannot be laid on the base branch. Run in place to use it as ' +
-        "it is: archon workflow run --no-worktree, or a binding's isolation: in-place."
-    );
+    throw new DefinitionSourceError({
+      problem:
+        `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
+        'so its uncommitted changes cannot be laid on the base branch',
+      fix:
+        'run in place to use it as it is: archon workflow run --no-worktree, or a ' +
+        "binding's isolation: in-place",
+    });
   return base;
 }
 
@@ -431,16 +477,17 @@ function refuseConflicts(
   );
   // An explicit source takes its settings by this same rule, so it is no way out for them.
   const sourceHelps = !conflicts.some(({ path }) => isPackSettingsFile(path.slice(prefix.length)));
-  throw new DefinitionSourceError(
-    `Cannot start: definition files changed both in the checkout and on the base branch:\n${lines.join('\n')}\n` +
-      `Bring the checkout up to date with ${at.ref} and reapply the change, or discard it, then ` +
+  throw new DefinitionSourceError({
+    problem: `Cannot start: definition files changed both in the checkout and on the base branch:\n${lines.join('\n')}`,
+    fix:
+      `bring the checkout up to date with ${at.ref} and reapply the change, or discard it, then ` +
       'start again. Committing it does not help: only uncommitted files are laid on the base ' +
       'branch.' +
       (sourceHelps
         ? " To run the checkout as it is, name it as the run's source with " +
           'archon workflow try --source <checkout>, or launch.discoveryCwd.'
-        : '')
-  );
+        : ''),
+  });
 }
 
 /** Read a view, translating a submodule that lacks a commit into a refused start. */
@@ -449,7 +496,7 @@ async function readView<T>(read: () => Promise<T>): Promise<T> {
     return await read();
   } catch (error) {
     if (error instanceof DefinitionViewError)
-      throw new DefinitionSourceError(error.message, { cause: error });
+      throw new DefinitionSourceError({ problem: error.message, fix: error.fix }, { cause: error });
     throw error;
   }
 }
@@ -460,7 +507,10 @@ export type DefinitionsProject = Pick<
   'id' | 'kind' | 'name' | 'default_cwd' | 'default_branch' | 'repository_url' | 'storage_key'
 >;
 
-type BindingLaunch = Pick<ResourceStartBindingIntent['launch'], 'discoveryCwd' | 'isolation'>;
+export type BindingLaunch = Pick<
+  ResourceStartBindingIntent['launch'],
+  'discoveryCwd' | 'isolation'
+>;
 
 /**
  * Where a binding start reads its definitions: a directory as it is, or base plus local.
@@ -551,7 +601,7 @@ export function withOneDefinitionsRead<T extends BindingDefinitionsDeps>(deps: T
 }
 
 /** `read()` once per key within the operation `deps` belongs to, or every time without one. */
-function readOnce<T>(
+export function readOnce<T>(
   deps: BindingDefinitionsDeps,
   key: string,
   read: () => Promise<T>
@@ -563,120 +613,6 @@ function readOnce<T>(
   const started = read();
   reads.set(key, started);
   return started;
-}
-
-/** What `discoverBindingWorkflows` reads of a file and its binding. */
-type CheckedBinding = Pick<OnBindingFile, 'file' | 'pack'> & {
-  binding: Pick<ResourceStartBindingIntent, 'runAsUserId'> & {
-    launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>;
-  };
-};
-
-type BindingDefinitions = { discovered: WorkflowLoadResult; config: () => Promise<WorkflowConfig> };
-
-/**
- * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
- * the binding's base, else the registered project's default branch, as fetched now by the
- * binding's run-as user, with the checkout's uncommitted changes on top. An explicit source
- * is read as it is, and its run's pack settings are composed as the start composes them.
- * `config` is the project config that start reads (`preparedSourceConfigRoot`): a base's, else
- * the launch checkout's, also beside an explicit source. It is read when called, but for a base.
- *
- * A binding its starts refuse (`bindingRefusal`) comes back refused before anything is read, so
- * no one is told to give an unknown run-as user access to the remote.
- *
- * A checkout outside git with no registered project is read as it is. When the base
- * cannot be composed and the workflow the binding starts pins itself in place, the
- * checkout is read as it is, as its start reads it. Any other composition failure comes
- * back as the problem, as does a run-as identity that cannot be resolved; nothing falls
- * back to the checkout or to the credential of the process that checks.
- */
-export async function discoverBindingWorkflows(
-  file: CheckedBinding,
-  deps: BindingDefinitionsDeps
-): Promise<BindingDefinitions | { refused: BindingCheck }> {
-  const { runAsUserId, launch } = file.binding;
-  const refusal = await bindingRefusal(file.binding, deps.isKnownUser, file);
-  if (refusal !== null) return { refused: { problems: [refusal.problem], fix: refusal.fix } };
-  const discover = async (root: string): Promise<WorkflowLoadResult> => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    return discoverWorkflowsWithConfig(root, deps.loadConfig);
-  };
-  const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>
-    readOnce(deps, `directory:${root}`, () => discover(root));
-  const asItIsIn = async (root: string): Promise<BindingDefinitions> => ({
-    discovered: await discoverOnce(root),
-    config: () => deps.loadConfig(launch.cwd),
-  });
-  const project = await deps.projectOf(launch.cwd);
-  if (!project && !(await readOnce(deps, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
-    return await asItIsIn(launch.discoveryCwd ?? launch.cwd);
-  const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
-  const fromCheckout = (): Promise<BindingDefinitions> =>
-    asItIsIn(plan.kind === 'directory' ? plan.root : launch.cwd);
-  const layers = plan.kind === 'directory' ? plan.settings : plan.input;
-  if (layers === undefined) return await fromCheckout();
-  // Resolved before the read, as the start does, so a failure never reaches the fallback to
-  // the checkout.
-  let identity: RemoteReadIdentity;
-  try {
-    identity = await runAsIdentity(project, runAsUserId, deps);
-  } catch (error) {
-    return {
-      refused: {
-        problems: [
-          `The GitHub credential to read the base branch as run-as user '${runAsUserId}' could not be resolved: ${redactKnownSecrets((error as Error).message)}`,
-        ],
-        fix: 'fix why the GitHub credential could not be resolved, then check again',
-      },
-    };
-  }
-  // `none` is the install's own access, the same for every user. The key holds no credential.
-  const readsAs = identity.user === 'none' ? null : runAsUserId;
-  const input = { ...layers, remoteIdentity: async () => identity };
-  const layersKey = JSON.stringify([layers, readsAs]);
-  const fromBase = async (): Promise<BindingDefinitions> => {
-    if (plan.kind === 'base')
-      return await readOnce(deps, `base:${layersKey}`, () =>
-        withLayeredDefinitions(input, async ({ root }) => {
-          const config = await deps.loadConfig(root);
-          return { discovered: await discover(root), config: async () => config };
-        })
-      );
-    // The start freezes the project's settings beside this source, so it is refused when they
-    // cannot be composed.
-    await readOnce(deps, `settings:${layersKey}`, () =>
-      withBasePackSettings(input, async () => undefined)
-    );
-    return await fromCheckout();
-  };
-  try {
-    return await readBindingDefinitions(launch, fromBase, fromCheckout);
-  } catch (error) {
-    if (!(error instanceof DefinitionSourceError)) throw error;
-    return {
-      refused: {
-        problems: [error.message],
-        ...(remoteWasUnreadable(error) ? { fix: unreadableRemoteFix(identity, runAsUserId) } : {}),
-      },
-    };
-  }
-}
-
-/** Who a start of a binding in `project` reads its remote as, resolved once per operation. */
-function runAsIdentity(
-  project: DefinitionsProject | null,
-  runAsUserId: string,
-  deps: BindingDefinitionsDeps
-): Promise<RemoteReadIdentity> {
-  return readOnce(
-    deps,
-    `identity:${JSON.stringify([project?.id ?? null, runAsUserId])}`,
-    async () => {
-      const github = await readOnce(deps, 'github', async () => deps.githubDeps());
-      return remoteReadIdentity(github, project, runAsUserId);
-    }
-  );
 }
 
 /**
@@ -709,11 +645,14 @@ export async function readBindingDefinitions<T extends { discovered: WorkflowLoa
   const live = await fromCheckout();
   if (startsPinnedInPlace(launch, live.discovered)) return live;
   await dispose(live);
-  throw new DefinitionSourceError(
-    `Workflow '${launch.workflowName}' runs in place on the base branch, but the checkout's copy ` +
-      'does not; its start is refused. Bring the checkout up to date with the base branch, or ' +
-      'name a source with launch.discoveryCwd.'
-  );
+  throw new DefinitionSourceError({
+    problem:
+      `Workflow '${launch.workflowName}' runs in place on the base branch, but the checkout's copy ` +
+      'does not; its start is refused',
+    fix:
+      'bring the checkout up to date with the base branch, or name a source with ' +
+      'launch.discoveryCwd',
+  });
 }
 
 /** Whether the workflow a binding starts, as `discovered` holds it, pins itself in place. */

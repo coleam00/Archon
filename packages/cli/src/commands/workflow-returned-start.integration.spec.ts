@@ -68,6 +68,7 @@ async function queuedBehindARun() {
   /** Record a start as `workflow run` does, drain it, and return its receipt. */
   const start = async (): Promise<string> => {
     const accepted = operatorStart({
+      startId: crypto.randomUUID(),
       hostId: 'host',
       runAsUserId: user.id,
       cwd: project,

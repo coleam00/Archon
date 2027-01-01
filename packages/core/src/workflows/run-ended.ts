@@ -72,8 +72,8 @@ export {
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
+import { bindingReport } from './trigger-fixes';
 import {
-  bindingReport,
   fileOn,
   mayBindEnd,
   readOnBindings,
