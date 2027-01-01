@@ -54,7 +54,8 @@ export interface DispatchHosts {
   selected: string;
   /**
    * The one other spelling of `repository` a resolver may answer with, where the remote writes
-   * its scheme's default port: a released plugin may drop that port, or keep it.
+   * its scheme's default port: a released plugin may drop that port, or keep it. Absent where an
+   * alias names the authority with its port, which has one canonical host.
    */
   normalized?: string;
 }
@@ -81,7 +82,7 @@ export function remoteDispatchHosts(
     return { ...authorityHosts(discovery, ssh.host), normalized: authority };
   }
   const hosts = authorityHosts(discovery, authority);
-  const bare = httpsDefaultPortRemoteHost(remote);
+  const bare = ssh?.isDefault ? ssh.host : httpsDefaultPortRemoteHost(remote);
   if (bare === undefined || discovery.remoteAliases.has(authority)) return hosts;
   return { ...hosts, selected: claimed ? authority : bare, normalized: bare };
 }

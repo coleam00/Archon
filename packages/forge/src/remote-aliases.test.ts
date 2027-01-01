@@ -474,22 +474,33 @@ test.each(['forge.example', 'forge.example:22'])(
   }
 );
 
-test('an exact claim on port 22 keeps its own credential', async () => {
-  const discovery = await discoverPlugins({
-    config: config(
-      [{ ...metadata, capabilities: ['resolve', 'repo.labels.list'] }],
-      { 'forge.example:22': { plugin: 'test', token_env: 'PORT_TOKEN' } },
-      { host: 'forge.example:22', path: 'team/repo' },
-      { 'forge.example': 'canonical-secret', 'forge.example:22': 'port-secret' }
-    ),
-    env: {},
-  });
-  const env = { CANONICAL_TOKEN: 'canonical-secret', PORT_TOKEN: 'port-secret' };
-  for (const [remote, credentialSource] of [
-    ['ssh://git@forge.example:22/team/repo.git', 'PORT_TOKEN'],
-    ['ssh://git@forge.example/team/repo.git', 'CANONICAL_TOKEN'],
-  ] as const)
-    expect(
-      await checkForgeAccess({ remote, operations: ['repo.labels.list'] }, { discovery, env })
-    ).toMatchObject({ credentialSource });
-});
+test.each(['forge.example', 'forge.example:22'])(
+  'an exact claim on port 22 keeps its own credential, for a plugin that answers %s',
+  async answered => {
+    const discovery = await discoverPlugins({
+      config: config(
+        [{ ...metadata, capabilities: ['resolve', 'repo.labels.list'] }],
+        { 'forge.example:22': { plugin: 'test', token_env: 'PORT_TOKEN' } },
+        { host: answered, path: 'team/repo' },
+        { 'forge.example': 'canonical-secret', 'forge.example:22': 'port-secret' }
+      ),
+      env: {},
+    });
+    const env = { CANONICAL_TOKEN: 'canonical-secret', PORT_TOKEN: 'port-secret' };
+    const resolved = await dispatchForge(
+      { operationId: 'port-22', op: 'resolve', remote: 'ssh://git@forge.example:22/team/repo.git' },
+      { discovery, env }
+    );
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: { value: { repo: { host: 'forge.example:22', path: 'team/repo' } } },
+    });
+    for (const [remote, credentialSource] of [
+      ['ssh://git@forge.example:22/team/repo.git', 'PORT_TOKEN'],
+      ['ssh://git@forge.example/team/repo.git', 'CANONICAL_TOKEN'],
+    ] as const)
+      expect(
+        await checkForgeAccess({ remote, operations: ['repo.labels.list'] }, { discovery, env })
+      ).toMatchObject({ credentialSource });
+  }
+);

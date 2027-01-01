@@ -1733,7 +1733,6 @@ test('dispatch resolves HTTPS default ports through exact or bare host claims', 
     `http://${host}:80/team/repo.git`,
     `http://${host}:443/team/repo.git`,
     `https://${host}:8443/team/repo.git`,
-    `ssh://git@${host}:443/team/repo.git`,
   ]) {
     const result = await dispatchForge(
       { operationId: 'unclaimed-port', op: 'resolve', remote },

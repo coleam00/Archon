@@ -4,7 +4,8 @@
 forge plugin serves, used to count as a project without a forge. `archon forge resolve` now fails
 with `no_plugin_for_host` where it answered `none`, and `repository()` in a script fails where it
 returned `null`. Cleanup keeps the worktrees of such a project. Port 22 is now the same as no port
-and needs nothing.
+and needs nothing. A port that a plugin or a `forge.hosts` key names, such as `ssh.github.com:443`,
+works as before.
 
 **What to do.**
 

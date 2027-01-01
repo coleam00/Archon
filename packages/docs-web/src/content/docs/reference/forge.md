@@ -122,13 +122,13 @@ forge:
       token_env: COMPANY_GITHUB_TOKEN     # optional: another variable for the token
 ```
 
-The key is the host, with the port of the forge's web address if it has one, and never a path. Only the install's config may name plugins, because a plugin is a program that runs as you. To run one you built, give `command` an absolute path beside `plugin`.
+The key is the host as the Git remote writes it, and never a path: with the port of an HTTPS remote that names one, and without a port for an SSH remote. Only the install's config may name plugins, because a plugin is a program that runs as you. To run one you built, give `command` an absolute path beside `plugin`.
 
 If a plugin is broken, repositories on the hosts it serves are refused rather than treated as having no forge. `archon doctor` and `archon plugin list` name it. After you add, update or remove a plugin, restart `archon serve`.
 
 ### An SSH remote with a port
 
-Port 22 is the same as no port. Another port names the SSH server and not the forge, so Archon does not guess which plugin serves it: the call fails with `no_plugin_for_host`, and cleanup keeps the worktrees. Move the port to your SSH config, and take it out of the remote:
+Port 22 is the same as no port. A port that a plugin or a `forge.hosts` key names, such as `ssh.github.com:443`, works as it is. Any other port on a host that a plugin serves names the SSH server and not the forge, so Archon does not guess: the call fails with `no_plugin_for_host`, and cleanup keeps the worktrees. Then move the port to your SSH config, and take it out of the remote:
 
 ```bash
 printf '\nHost git.example.com\n  Port 2222\n' >> ~/.ssh/config
