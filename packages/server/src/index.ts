@@ -10,19 +10,20 @@
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
 import './boot/load-env';
-import { BUNDLED_IS_BINARY } from '@archon/paths';
+import { BUNDLED_IS_BINARY, getArchonConfigPath, getPluginsPath } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs. A release server takes both from `bin.ts`.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { recordLoadedEngine } from '@archon/paths/engine-fingerprint';
+import { archonBuild } from '@archon/git/archon-build';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) {
   publishArchonCliCommand();
   recordLoadedEngine();
 }
+await archonBuild(); // Each run this server executes records it; the checkout can move later.
 
-import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { checkAiAuth } from './boot/ai-auth-check';
 import { assertPublicUrlAtBoot } from './boot/public-url-check';
@@ -123,7 +124,6 @@ import {
   removeServerRecord,
   writeServerRecord,
 } from '@archon/paths/server-discovery';
-import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { setServerForgeSources } from './services/forge-sources';
 import { serverOperatorDeps } from './services/operator-deps';
@@ -281,7 +281,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     drainQueuedStarts: resourceStarts.drain,
     operatorDeps,
     webDistPath: opts.webDistPath,
-    commit: await readArchonCommit(),
+    commit: (await archonBuild()).commit,
   });
 
   warnWebAuthHeaderTrust(bind);

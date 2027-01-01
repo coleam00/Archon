@@ -31,7 +31,6 @@ import { deliverUserCredentials, type CredentialDelivery } from '../credentials/
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import type { ResolveTurnGithubAccess, TurnGithubAccess } from '../github-auth/turn-github-access';
 import { projectKeyOfCodebase, selectCredential } from '../credentials/selection';
-import { readCredential, storedCredentialReader } from '../db/named-credentials';
 import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
@@ -39,6 +38,7 @@ import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
+import { chatWriters } from './chat-writers';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import {
   collectCredentialValues,
@@ -304,7 +304,7 @@ async function deliverChatCredential(
   }
   if (selection.state === 'native') return NO_CREDENTIAL;
   if (!consumesStoredCredential(spec, vendor, selection.kind)) return NO_CREDENTIAL;
-  const stored = await readCredential(selection.id);
+  const stored = await chatWriters.readCredential(selection.id);
   if (stored.state !== 'usable') {
     throw new ConnectedCredentialUnavailableError(vendor, {
       reason:
@@ -316,7 +316,11 @@ async function deliverChatCredential(
     const delivered = [
       { id: selection.id, name: selection.name, provider: vendor, cred: stored.credential },
     ];
-    return deliverUserCredentials(delivered, [provider], storedCredentialReader(delivered));
+    return deliverUserCredentials(
+      delivered,
+      [provider],
+      chatWriters.storedCredentialReader(delivered)
+    );
   } catch (err) {
     getLog().error(
       { err: err as Error, vendor, name: selection.name },

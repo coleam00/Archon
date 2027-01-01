@@ -571,6 +571,9 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
+    recordItemWaitReason: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // A scoped read opens only the named runs' files, so it costs what the scope does.
     listStoppedItemRuns: async scope =>
       scope?.runs.length === 0

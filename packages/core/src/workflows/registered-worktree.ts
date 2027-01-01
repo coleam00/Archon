@@ -3,14 +3,14 @@ import {
   getIsolationProvider,
   registerWorktree,
   type IIsolationStore,
-  type TaskIsolationRequest,
+  type IsolationRequest,
   type WorktreeCreationEnvironment,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 
 export interface RegisteredWorktreeInput {
-  request: TaskIsolationRequest;
+  request: IsolationRequest;
   setupExecutor?: WorktreeSetupExecutor;
   /** The record's `workflow_id`; defaults to the request identifier. */
   workflowId?: string;

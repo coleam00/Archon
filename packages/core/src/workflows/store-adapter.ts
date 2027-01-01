@@ -519,6 +519,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseAttentionClaim: attentionClaimsDb.releaseAttentionClaim,
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
+    recordItemWaitReason: itemWaitsDb.recordItemWaitReason,
     listStoppedItemRuns: scope => listStoppedItemRuns(listItemStarts, scope),
     listRunFailures,
     readFailureCarrier,
@@ -656,6 +657,10 @@ export function completedRunWorktreeDeps(
     release: async run => {
       const { cleanup, store, readers } = await load();
       await cleanup.releaseCompletedRunWorktree(run, store, readers);
+    },
+    assessChildren: async (parent, children) => {
+      const { cleanup, store, readers } = await load();
+      return cleanup.assessChildWorktrees(parent, children, store, readers);
     },
   };
 }

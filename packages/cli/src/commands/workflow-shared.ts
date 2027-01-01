@@ -111,8 +111,8 @@ function prefixOutsideProject(runId: string, onPrefixMiss: PrefixMiss): string {
 }
 
 /**
- * Resolve a run-id argument that may be the 8-char short id printed by
- * `workflow runs` into the full run id, through `resolveProjectRun` as every other
+ * Resolve a run-id argument that may be a short id (the start of a run's id)
+ * into the full run id, through `resolveProjectRun` as every other
  * surface does: the lookup is scoped to the cwd's codebase, a unique match resolves,
  * and an ambiguous prefix errors.
  *
@@ -120,8 +120,8 @@ function prefixOutsideProject(runId: string, onPrefixMiss: PrefixMiss): string {
  * Without that explicit scope, full UUIDs skip resolution entirely: exact lookup
  * is global, so full ids keep working from any directory. A caller that already resolved a project can
  * provide its id; otherwise `cwd` is the project gate's effective directory, and the
- * project is looked up as `workflow runs` looks it up (`runsProject`), so a prefix listed there
- * resolves to the same run.
+ * project is looked up as `workflow runs` looks it up (`runsProject`), so the start of an
+ * id listed there resolves to the same run.
  *
  * `onPrefixMiss` says what happens to a prefix that does not resolve. By default an
  * omitted or unregistered cwd and an unmatched prefix pass through unchanged, so the

@@ -4,13 +4,8 @@
  */
 
 import { z } from 'zod';
-import { repoRefSchema } from './identity';
+import { fullObjectIdSchema, repoRefSchema } from './identity';
 import { forgePrRecordSchema } from './lifecycle';
-
-/** A full object id: a branch name or a short id could name another commit later. */
-const fullObjectIdSchema = z
-  .string()
-  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'a full lowercase commit id of 40 or 64 hex digits');
 
 export const prOfCommitRequestSchema = z.object({
   operationId: z.string().min(1),

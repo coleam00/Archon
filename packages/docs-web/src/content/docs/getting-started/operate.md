@@ -76,7 +76,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `owner_elsewhere` | A paused run waits for a child whose process ran on [another machine](/guides/stop-and-resume/#the-child-ran-on-another-machine) and was not seen for a while | Resume the child on the machine that the entry names |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
-| `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
+| `overdue_wait` | An awaited event is late | The entry says why the wait cannot end, when its event source reported that. Fix it, or withdraw the wait |
 | `unreadable` | A paused run that Archon cannot continue | Read why, then make one of the moves the entry lists (in JSON, `cause` and `moves`). If its user has no GitHub connection, that user connects. If git does not link its worktree to the project, [repair the link](/guides/failure-and-resume/#what-a-resume-runs-again). If its directory is missing, put it back, or abandon the run. If its AI login or configuration cannot be used, log in or fix it. If its workflow files are missing here, resume it on [the machine that started it](/guides/stop-and-resume/#the-run-was-started-on-another-machine), or abandon it if they are gone. A waker or a resume then continues the run. A run that was waiting on its child runs needs the resume |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
@@ -184,7 +184,7 @@ Judge the result yourself before you merge, publish or report it. Read the outco
 
 Files of ended runs are removed after 14 days: artifacts, transcripts and the copy of the workflow. Copy what you want to keep, or change [`retention.days`](/reference/configuration/).
 
-These four commands accept the short id that `workflow runs` prints, when you are in the run's project. Commands that change a run need the full id, which `workflow runs --json` prints. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
+`workflow runs` prints the full id, which every command takes. These four commands also accept the start of it, when you are in the run's project. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
 
 ## Find what failed
 
