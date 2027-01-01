@@ -7,6 +7,7 @@ import type {
   RunsTabQuery,
 } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
+import { NO_STARTS, type ListedStarts } from '../primitives/start';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
 import {
   ACTIVE_STATUSES,
@@ -56,14 +57,41 @@ export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
 export const RUNS_PAGE = 50;
 
 /**
+ * The starts with no run that a runs tab shows. The waiting ones go above the active runs on the
+ * first page of Running and All. The refused ones are open until someone retries or withdraws
+ * them, so Failed and All page through them; Running shows those refused since the page opened.
+ */
+async function listTabStarts(
+  codebaseId: string | undefined,
+  { filter, search, offset, refusedOffset, watchingSince }: RunsTabQuery
+): Promise<ListedStarts> {
+  if (filter !== 'running' && filter !== 'failed' && filter !== 'all') return NO_STARTS;
+  const starts = await requestJson('/api/dashboard/starts', 'get', {
+    query: {
+      codebaseId,
+      search: search === '' ? undefined : search,
+      refusedAfter: filter === 'running' ? new Date(watchingSince).toISOString() : undefined,
+      limit: RUNS_PAGE,
+      offset: refusedOffset,
+    },
+  });
+  return filter === 'failed' || offset > 0 ? { ...starts, waiting: [] } : starts;
+}
+
+/**
  * One page of a runs tab. The Running tab also reads the runs that finished since the page
  * opened, because a short run can finish before the first read: without them, starting one
  * leaves the tab empty and the only sign of it is a counter on another tab.
+ *
+ * The starts are read before the runs: a start moves forward into its run, so one that does so
+ * between the two reads is in both, where the run is shown, and never in neither.
  */
 export async function listRunsTab(
   codebaseId: string | undefined,
-  { filter, search, offset, finishedOffset, watchingSince }: RunsTabQuery
+  query: RunsTabQuery
 ): Promise<RunsTab> {
+  const { filter, search, offset, finishedOffset, watchingSince } = query;
+  const listed = await listTabStarts(codebaseId, query);
   const matching = { codebaseId, search: search === '' ? undefined : search, limit: RUNS_PAGE };
   const [tab, finished] = await Promise.all([
     listRuns({ ...matching, status: filter === 'all' ? undefined : [filter], offset }),
@@ -71,10 +99,15 @@ export async function listRunsTab(
       ? listRuns({ ...matching, endedAfter: watchingSince, offset: finishedOffset })
       : null,
   ]);
-  if (finished === null) return { ...tab, finished };
+  const isRun = new Set([...tab.runs, ...(finished?.runs ?? [])].map(run => run.id));
+  const starts = {
+    ...listed,
+    waiting: listed.waiting.filter(({ id }) => id === null || !isRun.has(id)),
+  };
+  if (finished === null) return { ...tab, finished, starts };
   // A run that ended between the two reads is in both.
   const ended = new Set(finished.runs.map(run => run.id));
-  return { ...tab, runs: tab.runs.filter(run => !ended.has(run.id)), finished };
+  return { ...tab, runs: tab.runs.filter(run => !ended.has(run.id)), finished, starts };
 }
 
 /** Every run of a project, or of the install, that has not ended. */

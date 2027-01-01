@@ -628,6 +628,21 @@ describe('a run waiting to start', () => {
     expect(runStatusLabel(started)).toBe('Running');
   });
 
+  // A setup that has begun has its own words, and is still not running work.
+  test.each(['starting', 'unknown', 'unowned'] as const)(
+    'with an executor the server finds %s, it is never live',
+    async state => {
+      const { isBeingSetUp, isRunLive, statusLabel } = await import('../lib/run-status');
+      const awaiting_execution = { requestId: 'p', hostId: 'mini', state, executor: null };
+      const run = toListedRun(
+        listedRun({ id: 'p', workflow_name: 'build', status: 'pending', awaiting_execution })
+      );
+      expect(isBeingSetUp(run)).toBe(state !== 'unowned');
+      expect(runStatusLabel(run) === statusLabel.pending).toBe(state === 'unowned');
+      expect(isRunLive(run)).toBe(false);
+    }
+  );
+
   // A cancelled or failed start may keep the record; only a pending run's counts.
   test('reads what it waits for only while it is pending', () => {
     const startWait = { kind: 'checkout' as const, heldBy: 'h', since: '2026-12-07T00:00:00.000Z' };

@@ -30,6 +30,7 @@ import type {
   HeldItemStart,
   PreparingStart,
   RefusedStart,
+  StartWithoutRun,
 } from '@archon/workflows/resource-start-store';
 import * as refusedStartsDb from '../db/refused-starts';
 import { createStartWithdrawals } from '../db/withdrawn-starts';
@@ -67,6 +68,7 @@ import {
 } from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
+import { listStoredStartsWithoutRun } from '../db/starts-without-run';
 import { pendingRunSlotFull } from '../db/resource-slots';
 import {
   acceptStartReceipt,
@@ -291,6 +293,17 @@ async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   return starts;
 }
 
+/** See `IResourceStartStore.listStartsWithoutRun`: each placed in its project (`startProject`). */
+async function listStartsWithoutRun(): Promise<StartWithoutRun[]> {
+  const projectOf = startProjects();
+  return Promise.all(
+    (await listStoredStartsWithoutRun()).map(async ({ cwd, ...start }) => ({
+      ...start,
+      codebaseId: (await projectOf({ codebaseId: start.codebaseId, cwd }))?.id ?? null,
+    }))
+  );
+}
+
 /** See `IResourceStartStore.refusedStartStanding`: the one refusal, placed as the list places it. */
 async function refusedStartStanding(
   receiptId: string,
@@ -398,6 +411,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listStartsWithoutRun,
     listCheckoutPaths,
     ...installHold.admissionReports,
     admitResourceStart: resourceStarts.admitResourceStart,

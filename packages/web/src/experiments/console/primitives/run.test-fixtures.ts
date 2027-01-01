@@ -84,7 +84,13 @@ const SENT_BY_LISTS = {
 
 /** A run as the run list sends it, with `over` in place of the neutral values. */
 export function listedRun(over: Partial<ListedRun> = {}): ListedRun {
-  return { ...SENT_BY_LISTS, start_origin: null, ...over };
+  return {
+    ...SENT_BY_LISTS,
+    start_origin: null,
+    awaiting_execution: null,
+    launch_error: null,
+    ...over,
+  };
 }
 
 /** A run as the attention list sends it, with `over` in place of the neutral values. */
@@ -99,6 +105,7 @@ export function detailRun(over: Partial<DetailRun> = {}): DetailRun {
     supplied_inputs: {},
     usage: costReport(null, 'unknown', unknownCoverage.gaps),
     conversation_platform_id: null,
+    awaiting_execution: null,
     terminal_record: null,
     continued_from_run_id: null,
     adopted_by: [],

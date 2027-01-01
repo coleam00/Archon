@@ -80,6 +80,8 @@ beforeEach(() => {
           ? Response.json({ error: 'feed down' }, { status: 500 })
           : Response.json({ runs: feedRuns, counts: feedCounts(), total: feedRuns.length });
       }
+      if (url.startsWith('/api/dashboard/starts'))
+        return Response.json({ waiting: [], refused: { starts: [], total: 0 } });
       if (url.startsWith('/api/runs/attention'))
         return Response.json({ runs: [], items: [], answerRefusals: [] });
       if (url === '/api/workflows/runs/run-1') {

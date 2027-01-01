@@ -45,8 +45,7 @@ import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
 import { SSETransport } from './adapters/web/transport';
 import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
-import { DashboardEventPoller, wakeOnLocalEvents } from './adapters/web/dashboard-event-poller';
-import { PgNotifyListener } from './adapters/web/pg-notify-listener';
+import { startDashboardFeed } from './adapters/web/dashboard-feed';
 import { AttentionRouter } from './services/attention-router';
 import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import { WebPushDestination } from './services/web-push';
@@ -90,7 +89,6 @@ import {
   ConversationLockManager,
   startCleanupScheduler,
   stopCleanupScheduler,
-  getDbNotificationListener,
   loadConfig,
   logConfig,
   getPort,
@@ -101,7 +99,6 @@ import {
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
-import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import {
   logArchonPaths,
   validateAppDefaultsPaths,
@@ -219,7 +216,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info({ maxConcurrent }, 'lock_manager_initialized');
 
   const web = await startWebAdapter();
-  const dashboard = await startDashboardFeed(web.transport);
+  const stopDashboard = await startDashboardFeed(createWorkflowStore(), web.transport);
   const registry: PlatformRegistry = {
     workflowPlatforms: new Map([[web.adapter.getPlatformType(), web.adapter]]),
     activePlatforms: ['Web'],
@@ -330,7 +327,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const { eventWatcher, rules } = resourceStarts;
-  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher, rules }));
+  onStopSignal(createShutdown({ web, stopDashboard, chat, tracker, eventWatcher, rules }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
@@ -455,30 +452,6 @@ async function startWebAdapter(): Promise<WebPlatform> {
   await adapter.start();
   persistence.startPeriodicFlush();
   return { transport, persistence, adapter };
-}
-
-interface DashboardFeed {
-  poller: DashboardEventPoller;
-  stopLocalWake: () => void;
-  pgNotifyListener: PgNotifyListener | undefined;
-}
-
-/**
- * Stream workflow runs started in ANY process (this server, the `archon` CLI, a detached
- * executor) to the console dashboard. The poller follows the store's event feed
- * and is the dashboard's only source. This server's own workflow events wake it at
- * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
- * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
- */
-async function startDashboardFeed(transport: SSETransport): Promise<DashboardFeed> {
-  const poller = new DashboardEventPoller(createWorkflowStore());
-  const dbNotifier = getDbNotificationListener();
-  await poller.start(transport, dbNotifier ? 10_000 : 1_500);
-  const stopLocalWake = wakeOnLocalEvents(poller, getWorkflowEventEmitter());
-  if (!dbNotifier) return { poller, stopLocalWake, pgNotifyListener: undefined };
-  const pgNotifyListener = new PgNotifyListener(dbNotifier, poller);
-  await pgNotifyListener.start();
-  return { poller, stopLocalWake, pgNotifyListener };
 }
 
 function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
@@ -686,7 +659,7 @@ function warnWebAuthHeaderTrust(bind: BindHost): void {
 
 interface ServerServices {
   web: WebPlatform;
-  dashboard: DashboardFeed;
+  stopDashboard: () => Promise<void>;
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
   eventWatcher: EventWatcherRecorder;
@@ -726,7 +699,7 @@ function createShutdown(services: ServerServices): () => void {
 
 async function stopServices({
   web,
-  dashboard,
+  stopDashboard,
   chat,
   tracker,
   eventWatcher,
@@ -747,9 +720,7 @@ async function stopServices({
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
-    dashboard.stopLocalWake();
-    dashboard.pgNotifyListener?.stop();
-    dashboard.poller.stop();
+    await stopDashboard();
     await web.adapter.stop();
   } catch (error) {
     getLog().error({ err: error }, 'adapter_stop_error');
