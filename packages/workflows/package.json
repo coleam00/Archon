@@ -40,6 +40,7 @@
     "./workflow-run-failure": "./src/workflow-run-failure.ts",
     "./store-reader": "./src/store-reader.ts",
     "./attention-queue": "./src/attention-queue.ts",
+    "./attention-scope": "./src/attention-scope.ts",
     "./stalled-streams": "./src/stalled-streams.ts",
     "./attention-query": "./src/attention-query.ts",
     "./project-ref": "./src/project-ref.ts",

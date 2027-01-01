@@ -163,6 +163,8 @@ export function createTransactionReads(
     listRunEvents(events, id, types);
   const dashboardRun = (run: WorkflowRun): Promise<DashboardWorkflowRun> =>
     joinedRun(run, getCodebase);
+  const namedRuns = (ids?: readonly string[]): WorkflowRun[] =>
+    [...runs.values()].filter(run => ids?.includes(run.id) ?? true);
   return {
     // Every one: the store leaves out those kept from their slot before it takes a page.
     listDueWorkflowContinuations: async now =>
@@ -298,12 +300,12 @@ export function createTransactionReads(
       structuredClone(
         newestFirst([...runs.values()].filter(run => run.adopted_from_run_id === id))
       ),
-    listAttentionQueueRows: async () =>
-      structuredClone(newestFirst([...runs.values()].filter(isAttentionQueueRow))),
-    listUnfinishedRuns: async () =>
+    listAttentionQueueRows: async runIds =>
+      structuredClone(newestFirst(namedRuns(runIds).filter(isAttentionQueueRow))),
+    listUnfinishedRuns: async runIds =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
+          namedRuns(runIds).filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is

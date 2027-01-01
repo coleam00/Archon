@@ -612,20 +612,25 @@ export interface IResourceStartStore
   /**
    * The unprepared binding starts that name an item, across the install, each with the item it
    * names, so a read of many items reads them once; one whose checkout matches several
-   * projects is listed unplaced, never left out. A store without items returns none.
+   * projects is listed unplaced, never left out. With `itemKey`, those naming it, in any
+   * project. A store without items returns none.
    */
-  listAllHeldItemStarts(): Promise<ItemNamingHeldStart[]>;
+  listAllHeldItemStarts(itemKey?: string): Promise<ItemNamingHeldStart[]>;
   /** Every start on item `itemId` with no run yet (`ItemStart`). Itemless stores: none. */
   listItemStarts(itemId: string): Promise<ItemStart[]>;
-  /** Every binding a process is preparing now. A store that records no preparer returns none. */
-  listPreparingStarts(): Promise<PreparingStart[]>;
+  /**
+   * Every binding a process is preparing now; with `itemKey`, those naming it, in any project. A
+   * store that records no preparer returns none.
+   */
+  listPreparingStarts(itemKey?: string): Promise<PreparingStart[]>;
   /**
    * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
    * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
    * while that stop is listed, unless the binding itself cannot start. A store
-   * without items has none. One on no item is listed as `listStoredRefusedStarts` decides.
+   * without items has none. One on no item is listed as `listStoredRefusedStarts` decides. With
+   * `itemKey`, those naming it, in any project.
    */
-  listRefusedStarts(): Promise<RefusedStart[]>;
+  listRefusedStarts(itemKey?: string): Promise<RefusedStart[]>;
   /**
    * The install's run limit (`concurrency.runs`), how many run trees count against it now and
    * the queued starts only it holds (`RunLimitState`); null when none is set. A store without
@@ -718,14 +723,18 @@ export interface IResourceStartStore
   /**
    * The queued requests whose stored launch does not read, oldest first. Admission keeps
    * queue order, so each holds every request queued behind it on its resource and host until
-   * it is withdrawn. A store that parses every request when it reads it has none.
+   * it is withdrawn. With `itemId`, those on that item, each still counting what it holds in the
+   * whole queue. A store that parses every request when it reads it has none.
    */
-  listUnreadableQueuedStarts(): Promise<UnreadableQueuedStart[]>;
+  listUnreadableQueuedStarts(itemId?: string): Promise<UnreadableQueuedStart[]>;
   /**
    * The queued requests on a host not in `hostIds`, in queue order: only a drain of its own
-   * host admits each. A store with no queue has none.
+   * host admits each. With `itemId`, those on that item. A store with no queue has none.
    */
-  listQueuedStartsOffHosts(hostIds: readonly string[]): Promise<OffHostQueuedStart[]>;
+  listQueuedStartsOffHosts(
+    hostIds: readonly string[],
+    itemId?: string
+  ): Promise<OffHostQueuedStart[]>;
   /**
    * Record how host `hostId`'s latest drain ended: `failure`, or null for a success, which
    * clears a recorded failure and otherwise writes nothing. A repeated failure keeps its time.

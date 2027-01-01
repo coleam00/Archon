@@ -685,6 +685,10 @@ function addReceiptBindingColumns(db: Database): void {
     `CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
        ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id)`
   );
+  // The starts that name one item by the binding's own key; see migrations/000_combined.sql.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_binding_item_key ON remote_agent_start_receipt_bindings(item_key) WHERE item_key IS NOT NULL'
+  );
   // The starts handed one run's checkout: the holder read's lookup, as for idx_workflow_runs_env.
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from ON remote_agent_start_receipt_bindings(CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END) WHERE CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END IS NOT NULL"
@@ -726,6 +730,10 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('item_key')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN item_key TEXT');
   }
+  // The starts that name one item by their receipt's key; see migrations/000_combined.sql.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_receipts_item_key ON remote_agent_start_receipts(item_key) WHERE item_key IS NOT NULL'
+  );
   if (!columnNames(db, 'remote_agent_resource_start_requests').has('item_id')) {
     db.run(
       'ALTER TABLE remote_agent_resource_start_requests ADD COLUMN item_id TEXT REFERENCES remote_agent_items(id)'

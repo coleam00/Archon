@@ -64,7 +64,9 @@ import {
   describeSqlRunReadConformance,
   describeSqlRunReadFailureConformance,
 } from './workflow-run-reads.conformance';
+import { describeSqlItemAttentionScopeConformance } from './item-attention-scope.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
+import { itemScopedReads } from './item-scoped-reads.test-fixture';
 import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
 import { receiptBindingsSql } from './start-receipt-reads';
@@ -247,6 +249,47 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await harness.close();
     }
   });
+  test("one item's read of the attention queue is answered from the indexes on its item and runs", async () => {
+    const harness = await makeOwnHarness();
+    try {
+      // An install where many starts and runs of other items have the statuses the reads ask for:
+      // the planner weighs the item's index against the status's by what each would read.
+      await harness.db.query(
+        `INSERT INTO remote_agent_start_receipts
+           (id, source_instance_id, content_digest, received_at, outcome, item_key)
+         SELECT gen_random_uuid(), 'source', 'digest', now(), 'matched', 'issue-' || n
+           FROM generate_series(1, 2000) n`
+      );
+      await harness.db.query(
+        `INSERT INTO remote_agent_start_receipt_bindings
+           (receipt_id, binding_id, preparation_status, preparation_owner, refusal, item_key)
+         SELECT id, 'binding', (ARRAY['rejected', 'pending', 'preparing'])[1 + n % 3], 'owner', '{}',
+                CASE WHEN n % 2 = 0 THEN item_key END
+           FROM (SELECT id, item_key, row_number() OVER () AS n FROM remote_agent_start_receipts) r`
+      );
+      await harness.db.query(
+        `INSERT INTO remote_agent_workflow_runs (workflow_name, user_message, status)
+         SELECT 'build', '', 'paused' FROM generate_series(1, 2000)`
+      );
+      for (const table of ['start_receipts', 'start_receipt_bindings', 'workflow_runs'])
+        await harness.db.query(`ANALYZE remote_agent_${table}`);
+      for (const { sql, params, indexes } of itemScopedReads()) {
+        const plan = await harness.db.withTransaction(async query => {
+          // The asks and waits tables are empty, and an empty table is cheapest to scan.
+          await query('SET LOCAL enable_seqscan = off');
+          const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
+          return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+        });
+        for (const index of indexes) expect(plan).toContain(index);
+        expect(plan).not.toMatch(/Index Cond: .*status/);
+        expect(plan).not.toMatch(
+          /Seq Scan on remote_agent_(workflow_runs|start_receipts|start_receipt_bindings|item_asks|item_waits)\b/
+        );
+      }
+    } finally {
+      await harness.close();
+    }
+  });
   test('refusal and receipt reads seek retries by their original receipt', async () => {
     const harness = await makeOwnHarness();
     try {
@@ -270,7 +313,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await harness.db.query('ANALYZE remote_agent_start_receipts');
       await harness.db.query('ANALYZE remote_agent_start_receipt_bindings');
       for (const [sql, params] of [
-        [refusedStartBindingsSql, []],
+        [refusedStartBindingsSql([]), []],
         [receiptBindingsSql, [randomUUID()]],
       ] as const) {
         const plan = await harness.db.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, [
@@ -647,6 +690,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlItemAttentionScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);
   describeSqlRunWriteFailureConformance(makeOwnHarness);

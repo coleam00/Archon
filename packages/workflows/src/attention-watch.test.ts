@@ -2356,6 +2356,7 @@ describe('items runs stopped', () => {
     state.host = {
       ...host,
       itemsWithoutRun: async scope => {
+        if (scope !== undefined && 'item' in scope) throw new Error('a watch reads no one item');
         state.scopes.push(scope);
         if (scope === undefined) {
           state.duringWhole();

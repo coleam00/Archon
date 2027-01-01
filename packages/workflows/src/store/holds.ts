@@ -55,9 +55,10 @@ export interface IHoldStore {
   }): Promise<{ hold: Hold; alreadySet: boolean }>;
   /**
    * The conditions that need a person: each that can no longer be met, and each that waits for a
-   * pull request whose reads keep failing for a cause the forge does not call temporary.
+   * pull request whose reads keep failing for a cause the forge does not call temporary. With
+   * `itemId`, those on that item.
    */
-  listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]>;
+  listUnmetHolds(itemId?: string): Promise<{ hold: Hold; cause: UnmetHoldCause }[]>;
   /**
    * Hold the item until what `until` names is so (`readCondition`). It is kept beside a hold set
    * with `setHold` and beside other conditions; the same condition set again is kept as it was.

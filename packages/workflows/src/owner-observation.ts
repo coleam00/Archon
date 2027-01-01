@@ -23,10 +23,10 @@ import type { RunOwnerObservation } from './schemas/workflow-run-listing';
  * The runs that need an owner to move (`IWorkflowStore.listUnfinishedRuns`), what this
  * process observes about a running or paused run's execution owner, and about a pending
  * admitted start's executor (`awaitingExecution`; without it no pending run is listed).
- * A run the store cannot read is reported `run_unreadable`.
+ * A run the store cannot read is reported `run_unreadable`. With `runIds`, only those runs.
  */
 export interface OwnerObserver {
-  runs(): Promise<AttentionRead<WorkflowRun>[]>;
+  runs(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   observe(run: WorkflowRun): Promise<RunOwnerObservation | null>;
   awaitingExecution?(run: WorkflowRun): Promise<AwaitingExecution | null>;
   /** `waitedOnElsewhere` for this host; without it no run is listed as `owner_elsewhere`. */
