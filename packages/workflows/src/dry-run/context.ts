@@ -55,8 +55,8 @@ export interface RecordedOutcome {
 }
 
 /**
- * Outcomes in listing order. Each parallel peer records into a nested list of its own, so the
- * order in which peers end cannot change the listing.
+ * Outcomes in listing order. Each node of a layer records into a nested list of its own, so the
+ * order in which the layer's nodes run and end cannot change the listing.
  */
 export type OutcomeList = (RecordedOutcome | OutcomeList)[];
 
@@ -110,7 +110,7 @@ export interface DryRunContext
   typedOutputs: { recorded: RecordedTypedOutput; output: NodeOutput }[];
   /** One object for the whole simulation, so the context copies of parallel peers share it. */
   nodeOutcomes: { recorded: OutcomeList; firstFailedNode: string | null };
-  /** Where this context records: `nodeOutcomes.recorded`, or a parallel peer's own list in it. */
+  /** Where this context records: `nodeOutcomes.recorded`, or the list of the node being simulated. */
   outcomeList: OutcomeList;
   /**
    * Paths of the reached nodes that `nodeOutcomes` leaves out because their output is a

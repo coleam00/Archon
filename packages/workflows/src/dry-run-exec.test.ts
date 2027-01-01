@@ -591,20 +591,19 @@ process.exit(9);`,
     });
 
     /** Bash that waits until `condition` holds, or gives up so that a regression fails its test. */
-    const waitUntil = (condition: string, seconds = 10) =>
-      `while ! { ${condition}; } && [ $SECONDS -lt ${seconds} ]; do sleep 0.05; done`;
+    const waitUntil = (condition: string) =>
+      `while ! { ${condition}; } && [ $SECONDS -lt 10 ]; do sleep 0.05; done`;
 
-    /** Bash that fails step `id` and lets a peer wait for that failure with `hasFailed`. */
-    const failAs = (id: string) =>
-      `printf %s "$NODE_SCRATCH_DIR" > "$STATE_DIR/${id}.scratch"; exit 1`;
+    /** Bash that lets a peer wait with `hasEnded` until the node `id` it runs for has ended. */
+    const announce = (id: string) => `printf %s "$NODE_SCRATCH_DIR" > "$STATE_DIR/${id}.scratch"`;
 
-    /** A step's scratch directory is removed only after its failure is recorded. */
-    const hasFailed = (id: string) =>
+    /** A node's scratch directory is removed only after its end is traced and a failure recorded. */
+    const hasEnded = (id: string) =>
       `[ -s "$STATE_DIR/${id}.scratch" ] && [ ! -e "$(cat "$STATE_DIR/${id}.scratch")" ]`;
 
     const steps = [
-      { id: 'slow', bash: `${waitUntil(hasFailed('fast'))}; exit 1` },
-      { id: 'fast', bash: failAs('fast') },
+      { id: 'slow', bash: `${waitUntil(hasEnded('fast'))}; exit 1` },
+      { id: 'fast', bash: `${announce('fast')}; exit 1` },
     ];
 
     test.each([false, true])('names the first parallel failure (in loop: %s)', async inLoop => {
@@ -632,21 +631,20 @@ process.exit(9);`,
 
     test('a wait in the same layer keeps checkout-guarded steps sequential', async () => {
       const cwd = temporaryDirectory();
-      // In sequence `slow` gives up waiting for `fast` and fails first; in parallel it would not.
-      const slow = { id: 'slow', bash: `${waitUntil(hasFailed('fast'), 2)}; exit 1` };
-      const guarded = [slow, steps[1]].map(step => ({ ...step, mutates_checkout: false }));
+      // `reads` copies the listing it was started with, which has the failure only in sequence.
+      const guarded = [{ id: 'fails', bash: 'exit 1' }, reads].map(step => ({
+        ...step,
+        mutates_checkout: false,
+      }));
       await dryRunWorkflow({
         cwd,
         execCode: true,
         workflow: makeTestWorkflow({
           name: 'mixed-guards',
-          nodes: [
-            rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }]),
-            { ...reads, depends_on: ['rounds'] },
-          ],
+          nodes: [rounds([...guarded, { id: 'hold', wait: { attention: 'Continue?' } }])],
         }),
       });
-      expect(listingAt(cwd).first_failed_node).toBe('rounds.slow');
+      expect(listingAt(cwd).first_failed_node).toBe('rounds.fails');
     });
 
     test('keeps the first simulated failure after an all_done join accepts it', async () => {
@@ -703,11 +701,11 @@ process.exit(9);`,
           {
             id: 'retrying',
             retry: { max_attempts: 1, on_error: 'all' },
-            bash: `printf x >> "$STATE_DIR/retry.ran"; if [ "$(cat "$STATE_DIR/retry.ran")" = xx ]; then ${waitUntil(hasFailed('peer'))}; fi; exit 1`,
+            bash: `printf x >> "$STATE_DIR/retry.ran"; if [ "$(cat "$STATE_DIR/retry.ran")" = xx ]; then ${waitUntil(hasEnded('peer'))}; fi; exit 1`,
           },
           {
             id: 'peer',
-            bash: `${waitUntil('[ "$(cat "$STATE_DIR/retry.ran")" = xx ]')}; ${failAs('peer')}`,
+            bash: `${waitUntil('[ "$(cat "$STATE_DIR/retry.ran")" = xx ]')}; ${announce('peer')}; exit 1`,
           },
           { ...reads, depends_on: ['retrying', 'peer'] },
         ],
@@ -826,8 +824,8 @@ process.exit(9);`,
       'reports a failing loop-group body before a slower failing sibling (group %s slow)',
       async (_order, groupFirst) => {
         const cwd = temporaryDirectory();
-        const failingGroup = rounds([{ id: 'work', bash: failAs('work') }]);
-        const slowStep = { id: 'slow', bash: `${waitUntil(hasFailed('work'))}; exit 1` };
+        const failingGroup = rounds([{ id: 'work', bash: `${announce('work')}; exit 1` }]);
+        const slowStep = { id: 'slow', bash: `${waitUntil(hasEnded('work'))}; exit 1` };
         const layer = groupFirst ? [failingGroup, slowStep] : [slowStep, failingGroup];
         await dryRunWorkflow({
           cwd,
@@ -849,6 +847,7 @@ process.exit(9);`,
 
     const sharedIds = { first: ['a', 'b'], second: ['b', 'a'] };
     const withWaits = { first: ['work', 'hold'], second: ['work', 'hold'] };
+    const firstWaits = { first: ['a', 'hold'], second: ['a', 'b'] };
     test.each([
       ['at the top level', 'first', sharedIds],
       ['at the top level', 'second', sharedIds],
@@ -856,17 +855,21 @@ process.exit(9);`,
       ['nested', 'second', sharedIds],
       ['nested, each with a wait', 'first', withWaits],
       ['nested, each with a wait', 'second', withWaits],
+      // `second` cannot end last here: a group with a wait starts after its peers without one.
+      ['nested, the first with a wait', 'first', firstWaits],
     ] as const)(
       'lists two loop groups %s in file order when %s ends last',
       async (place, last, bodies) => {
         const cwd = temporaryDirectory();
         const nested = place !== 'at the top level';
-        // Each code step of the group that ends last waits until its namesake in the other ran.
+        const early = last === 'first' ? 'second' : 'first';
+        // The steps of the group that ends last wait for their namesakes in the other, and its
+        // completion check waits until the other group has ended.
         const group = (id: 'first' | 'second') => ({
           id,
           loop_group: {
             max_iterations: 1,
-            until_bash: 'true',
+            until_bash: id === last ? waitUntil(hasEnded(early)) : announce(id),
             nodes: bodies[id].map(step => {
               if (step === 'hold') return { id: step, wait: { attention: 'Continue?' } };
               const ran = `"$STATE_DIR/${step}.ran"`;
@@ -875,10 +878,10 @@ process.exit(9);`,
           },
         });
         const groups = [group('first'), group('second')];
-        await dryRunWorkflow({
+        const result = await dryRunWorkflow({
           cwd,
           execCode: true,
-          stubs: bodies === withWaits ? { hold: { text: 'ok' } } : {},
+          stubs: bodies === sharedIds ? {} : { hold: { text: 'ok' } },
           workflow: makeTestWorkflow({
             name: 'two-concurrent-loop-groups',
             nodes: nested
@@ -886,16 +889,48 @@ process.exit(9);`,
               : [...groups, { ...reads, depends_on: ['first', 'second'] }],
           }),
         });
-        const bodyEntries = listingAt(cwd).nodes.filter(
-          node => node.loop_group_path?.length === (nested ? 2 : 1)
-        );
+        const ended = result.trace.map(({ nodeId }) => nodeId);
+        expect(ended.filter(id => id === 'first' || id === 'second')).toEqual([early, last]);
+
         const prefix = nested ? 'rounds.' : '';
-        expect(bodyEntries.map(node => node.node_id)).toEqual([
-          ...bodies.first.map(step => `${prefix}first.${step}`),
-          ...bodies.second.map(step => `${prefix}second.${step}`),
-        ]);
+        const groupIds = [`${prefix}first`, `${prefix}second`];
+        const listed = listingAt(cwd).nodes.map(node => node.node_id);
+        expect(listed.filter(id => groupIds.includes(id))).toEqual(groupIds);
+        expect(listed.filter(id => groupIds.some(groupId => id.startsWith(`${groupId}.`)))).toEqual(
+          [
+            ...bodies.first.map(step => `${prefix}first.${step}`),
+            ...bodies.second.map(step => `${prefix}second.${step}`),
+          ]
+        );
       }
     );
+
+    test('lists a wait in a loop group in file order between the steps that run before it', async () => {
+      const cwd = temporaryDirectory();
+      await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        stubs: { hold: { text: 'ok' } },
+        workflow: makeTestWorkflow({
+          name: 'wait-between-steps',
+          nodes: [
+            rounds([
+              { id: 'one', bash: 'true' },
+              { id: 'hold', wait: { attention: 'Continue?' } },
+              { id: 'two', bash: 'true' },
+            ]),
+            { ...reads, depends_on: ['rounds'] },
+          ],
+        }),
+      });
+      expect(listingAt(cwd).nodes.map(node => node.node_id)).toEqual([
+        'rounds',
+        'reads',
+        'rounds.one',
+        'rounds.hold',
+        'rounds.two',
+      ]);
+    });
 
     test('hold stubbed, failed and executed steps, in its text and its environment', async () => {
       const cwd = temporaryDirectory();
