@@ -70,7 +70,7 @@ By default a run gets its own git worktree on a new branch, so it does not touch
 - `--branch` never resets a branch that exists. It is refused when another path has the branch checked out.
 - `--base` must exist on the remote.
 - `--no-worktree` uses the checkout the project is registered with, not your folder. It takes no `--branch`, `--base` or `--from`.
-- `--adopt` also keeps the models of the earlier run. `--supersedes` for the same workflow takes over its inputs, and any `--input` you pass replaces that one.
+- `--adopt` also keeps the models of the earlier run. `--supersedes` for the same workflow takes over its inputs, and any `--input` you pass replaces that one. Inputs filled from the item (`result_of`, `history_of`) are read again.
 
 Without `--base`, the base is the first of these that is set: the item's landing branch, `worktree.baseBranch` in the project's `.archon/config.yaml`, the branch stored with the project, the default branch of the remote. When the remote names no default branch, the start is refused.
 

@@ -80,11 +80,13 @@ export function messageInput(
 /**
  * The message a start carries. `implied`: nobody gave it for this start, because a restart
  * replays it or a fan-out child's item doubles as it. It may then stand beside a value for
- * the message input, which wins.
+ * the message input, which wins. `replaces`: the inputs whose values nobody gave for this start,
+ * because it took them over from the run it supersedes. The message wins over such a value.
  */
 export interface StartMessage {
   readonly text: string;
   readonly implied: boolean;
+  readonly replaces?: readonly string[];
 }
 
 /**
@@ -105,7 +107,8 @@ export function suppliedWithMessage(
   const { [name]: value, ...others } = supplied;
   const given = value !== undefined && !(typeof value === 'string' && value.trim() === '');
   const text = message === undefined || message.text.trim() === '' ? undefined : message.text;
-  if (given) {
+  const replaced = text !== undefined && message?.replaces?.includes(name) === true;
+  if (given && !replaced) {
     if (text !== undefined && message?.implied === false)
       throw new WorkflowInputContractError(
         `${context}: input '${name}' takes the message, and this start gives both. Give the message or input '${name}', not both.`

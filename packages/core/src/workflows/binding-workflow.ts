@@ -179,7 +179,11 @@ function startMessage(
 ): StartMessage | undefined {
   return overrides?.message === undefined
     ? undefined
-    : { text: overrides.message, implied: overrides.restart !== undefined };
+    : {
+        text: overrides.message,
+        implied: overrides.restart !== undefined,
+        replaces: overrides.takenOverInputs,
+      };
 }
 
 /**
@@ -208,12 +212,20 @@ export function resolveBindingInputs(
         ". Declare them under 'inputs:' in the workflow."
     );
   }
+  // A taken-over value of an input the item fills is the earlier run's reading: read it again.
+  const { takenOverInputs = [] } = intent.startOverrides ?? {};
+  const itemInputs = unsuppliedItemInputs(workflow, undefined);
+  const launchInputs = Object.fromEntries(
+    Object.entries(intent.launch.inputs ?? {}).filter(
+      ([name]) => !(takenOverInputs.includes(name) && itemInputs.has(name))
+    )
+  );
   try {
     // The same contract `--input` meets: the workflow's own inputs, or its pack's settings
     // checked against their declared types.
     return resolveInvocationInputs(
       workflow,
-      { ...intent.launch.inputs, ...intent.eventInputs },
+      { ...launchInputs, ...intent.eventInputs },
       startMessage(intent.startOverrides)
     );
   } catch (error) {

@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import { loadWorkflowCommands } from '../routes/workflow';
 import { runResumeOwner } from '../routes/workflow-run';
@@ -16,7 +17,9 @@ import {
   detail,
   itemRuns,
   makeFixture,
+  reader,
   run,
+  STAGE_A,
   terminalRecordOf,
 } from '../test-support/item-results-fixture';
 import { readArchonDb } from '../test-support/archon-db';
@@ -49,6 +52,24 @@ test('a reader gets the latest result of the workflow it names, from the databas
   ]);
   const { result } = await detail(fixture, runs[3]?.id);
   expect(result.value).toEqual({ read: { tag: 'r2', pad: 'x'.repeat(40_000) } });
+});
+
+test('a run that supersedes a reader keeps its inputs, and reads the item again', async () => {
+  const noted = reader('noted', 'stage-a').replace(
+    'inputs:',
+    'inputs:\n  note: { required: true }'
+  );
+  const fixture = await makeFixture(track, 'superseded', { 'stage-a': STAGE_A, noted });
+  await fixture.start(run('stage-a', 'tag=r1'));
+  await fixture.start(run('noted', 'note=kept'));
+  await fixture.start(run('stage-a', 'tag=r2'));
+  const [, first] = await itemRuns(fixture);
+  await fixture.start([...run('noted'), '--supersedes', String(first?.id)]);
+  const metadata = JSON.parse(fixture.rows().at(-1)?.metadata ?? '{}') as Record<string, unknown>;
+  expect(readSubrunMetadata(metadata).inputs).toEqual({
+    note: 'kept',
+    prior: { tag: 'r2', pad: '' },
+  });
 });
 
 test('a history reader gets every completed run of its workflow since the reset, oldest first', async () => {

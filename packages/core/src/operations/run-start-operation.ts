@@ -8,7 +8,7 @@
  * like every other start, then the operation reads the outcome back. Core spawns nothing.
  */
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
-import { jsonValueSchema } from '@archon/workflows/output-ref';
+import { type JsonValue, jsonValueSchema } from '@archon/workflows/output-ref';
 import type { ProjectRef } from '@archon/workflows/project-ref';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -20,6 +20,7 @@ import {
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { assertInputNames } from '@archon/workflows/workflow-inputs';
@@ -354,14 +355,33 @@ async function runAsUser(
   return { ok: true, userId: await deps.runStart.runAs(known) };
 }
 
+/**
+ * The inputs a start that supersedes a run of the same workflow takes over: the ones that run
+ * recorded, with their types, less those this start gives itself. Another workflow declares
+ * inputs of its own, and an adoption takes none.
+ */
+function takenOverInputs(
+  input: RunStartInput,
+  declared: ResolvedRunContinuation | undefined
+): Record<string, JsonValue> {
+  if (declared?.stamp.mode !== 'supersede' || declared.run.workflow_name !== input.workflow)
+    return {};
+  const recorded = readSubrunMetadata(declared.run.metadata).inputs ?? {};
+  return Object.fromEntries(
+    Object.entries(recorded).filter(([name]) => !Object.hasOwn(input.inputs ?? {}, name))
+  );
+}
+
 /** The start's own choices that ride beside its intent (`startOverrides`). */
 function overridesOf(
   input: RunStartInput,
+  takenOver: Record<string, JsonValue>,
   continuation: StartOverrides['continuation'],
   configFromRun: WorkflowRun | undefined
 ): StartOverrides {
   return {
     message: input.message ?? '',
+    ...(Object.keys(takenOver).length === 0 ? {} : { takenOverInputs: Object.keys(takenOver) }),
     ...(continuation === undefined ? {} : { continuation }),
     ...(input.config === undefined ? {} : { configLayer: input.config }),
     ...(configFromRun === undefined ? {} : { configFromRun: { runId: configFromRun.id } }),
@@ -513,16 +533,17 @@ async function resolveStart(
   const lane = await startLane(runStart, input, declared, codebase);
   if (!lane.ok) return lane;
   const continuation = declared && { runId: declared.run.id, mode: declared.stamp.mode };
+  const takenOver = takenOverInputs(input, declared);
   const start: OperatorStart = {
     hostId: await runStart.hostId(),
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
     discoveryCwd: runStart.discoveryCwd,
     workflowName: input.workflow,
-    inputs: input.inputs ?? {},
+    inputs: { ...takenOver, ...input.inputs },
     ...lane.value,
     itemKey: item.key,
-    startOverrides: overridesOf(input, continuation, fromRun.value),
+    startOverrides: overridesOf(input, takenOver, continuation, fromRun.value),
   };
   return { ok: true, value: { start, projectName: target.project.name } };
 }
