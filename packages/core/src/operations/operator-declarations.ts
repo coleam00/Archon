@@ -34,6 +34,7 @@ import { nodeSessionDeclarations } from './operator-declarations/node-session';
 import { operatorIdentityDeclarations } from './operator-declarations/operator';
 import { operatorTokenDeclarations } from './operator-declarations/operator-token';
 import { projectDeclarations } from './operator-declarations/project';
+import { projectEnvDeclarations } from './operator-declarations/project-env';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
 import { startDeclarations } from './operator-declarations/start';
@@ -46,6 +47,7 @@ export const operatorDeclarations = joinDeclarations(
   attentionDeclarations,
   waitDeclarations,
   projectDeclarations,
+  projectEnvDeclarations,
   workflowDeclarations,
   isolationDeclarations,
   startDeclarations,

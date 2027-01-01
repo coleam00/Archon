@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import * as dataFile from '../utils/data-file';
 import { WrongUse } from '../utils/wrong-use';
 
 // ---------------------------------------------------------------------------
@@ -222,7 +223,7 @@ describe('credential commands (no CLI identity)', () => {
   const IDENTITY_KEYS = ['ARCHON_USER_ID', 'USER', 'USERNAME'] as const;
   const savedIdentity: Partial<Record<(typeof IDENTITY_KEYS)[number], string>> = {};
   let savedTTY: boolean | undefined;
-  let stdinSpy: ReturnType<typeof spyOn<typeof Bun.stdin, 'text'>>;
+  let stdinSpy: ReturnType<typeof spyOn<typeof dataFile, 'readStdin'>>;
 
   /** Pipe `value` on stdin (non-TTY), the way a script hands the CLI a secret. */
   function pipe(value: string): void {
@@ -237,7 +238,7 @@ describe('credential commands (no CLI identity)', () => {
     const s = process.stdin as unknown as { isTTY?: boolean };
     savedTTY = s.isTTY;
     s.isTTY = false;
-    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('');
+    stdinSpy = spyOn(dataFile, 'readStdin').mockResolvedValue('');
     mockStartOAuth.mockClear();
     mockPollOAuth.mockClear();
   });
@@ -289,10 +290,9 @@ describe('credential commands (no CLI identity)', () => {
       expect(mockPersist).toHaveBeenCalledWith('anthropic', 'work', 'sk-ant-api03-x');
     });
 
-    it('empty piped stdin → 1 with a message, nothing stored (I4)', async () => {
+    it('blank piped stdin → 1, nothing stored (I4)', async () => {
       pipe('   ');
       expect(await aiKeySetCommand('openrouter', 'work')).toBe(1);
-      expect(out()).toContain('No API key provided on stdin');
       expect(mockPersist).not.toHaveBeenCalled();
     });
 

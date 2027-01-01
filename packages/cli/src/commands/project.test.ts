@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { spawnSync } from 'child_process';
 import {
   mkdirSync,
@@ -21,6 +22,7 @@ import * as projectDelete from '@archon/core/operations/project-delete';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
 import { captureCli } from '../test-support/command';
 import { answered } from '../test-support/answered';
+import * as dataFile from '../utils/data-file';
 import { projectCommand, projectConfigCommand } from './project';
 import { WrongUse } from '../utils/wrong-use';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
@@ -475,7 +477,60 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     ).toEqual([]);
   });
 
-  it('refuses rename, move and removal on the file store, which they cannot read, and keeps the project', async () => {
+  it('reads a variable from standard input only, once the call is complete, and never prints it', async () => {
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+    const secret = 'line-one-secret\nline-two-secret\n';
+    const wasTty = process.stdin.isTTY;
+    process.stdin.isTTY = false;
+    const stdin = spyOn(dataFile, 'readStdin').mockResolvedValue(`${secret}\n`);
+    const env = async (...args: string[]) => {
+      const { status, output } = await captureCli(['project', 'env', ...args, '--cwd', home], {
+        ARCHON_HOME: home,
+        DATABASE_URL: '',
+        LOG_LEVEL: 'trace',
+      });
+      expect(output).not.toContain('-secret');
+      return { status, output };
+    };
+    const stored = (): unknown => {
+      const db = new Database(join(home, 'archon.db'), { readonly: true });
+      try {
+        return db.query('SELECT key, value FROM remote_agent_codebase_env_vars').all();
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      const added = await cliIn(home)('project', 'add', '--path', home, '--folder', '--name', 'p');
+      expect(added.status, JSON.stringify(added.body)).toBe(0);
+
+      // Each is refused without waiting for input.
+      for (const args of [
+        ['set', 'KEY'],
+        ['set', '--project', 'p'],
+        ['set', 'KEY', 'typed-secret', '--project', 'p'],
+        ['set', 'KEY', '--project', 'p', '--value', 'typed-secret'],
+        ['set', 'KEY', '--project', 'p', '--value=typed-secret'],
+      ])
+        expect((await env(...args)).status, args.join(' ')).toBe(1);
+      expect(stdin).not.toHaveBeenCalled();
+
+      // Only the last line break goes: a key file keeps its own.
+      expect((await env('set', 'KEY', '--project', 'p')).status).toBe(0);
+      expect(stored()).toEqual([{ key: 'KEY', value: secret }]);
+      expect((await env('list', '--project', 'p')).output).toContain('KEY');
+
+      // A command that failed before the pipe gives nothing, and replaces nothing.
+      stdin.mockResolvedValue('');
+      expect((await env('set', 'KEY', '--project', 'p')).status).toBe(1);
+      expect(stored()).toEqual([{ key: 'KEY', value: secret }]);
+    } finally {
+      stdin.mockRestore();
+      process.stdin.isTTY = wasTty;
+    }
+  });
+
+  it('refuses rename, move, removal and variables on the file store, which they cannot read, and keeps the project', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
     writeFileSync(join(home, 'config.yaml'), 'store: files\n');
@@ -510,6 +565,16 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     );
     expect(moved.status).toBe(1);
     expect(JSON.stringify(moved.body)).toContain('files');
+    const unset = await cli(
+      'project',
+      'env',
+      'unset',
+      'TOKEN',
+      '--project',
+      (added.body as { project: Codebase }).project.id
+    );
+    expect(unset.status).toBe(1);
+    expect(JSON.stringify(unset.body)).toContain('files');
     expect(((await cli('project', 'list')).body as { projects: unknown[] }).projects).toHaveLength(
       1
     );

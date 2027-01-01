@@ -19,7 +19,6 @@ import {
   updateGlobalConfig,
 } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
-import * as envVarDb from '@archon/core/db/env-vars';
 import * as messageDb from '@archon/core/db/messages';
 import * as userDb from '@archon/core/db/users';
 import * as userAiPrefs from '@archon/core/db/user-ai-prefs-store';
@@ -28,10 +27,6 @@ import { subscribeWebPush } from './web-push';
 
 // Each writer calls through at call time, so a test's module mock of what it wraps applies.
 export const routeWriters = {
-  setProjectEnvVar: (...args: Parameters<typeof envVarDb.setCodebaseEnvVar>) =>
-    envVarDb.setCodebaseEnvVar(...args),
-  deleteProjectEnvVar: (...args: Parameters<typeof envVarDb.deleteCodebaseEnvVar>) =>
-    envVarDb.deleteCodebaseEnvVar(...args),
   getOrCreateConversation: (...args: Parameters<typeof conversationDb.getOrCreateConversation>) =>
     conversationDb.getOrCreateConversation(...args),
   setConversationTitle: (...args: Parameters<typeof conversationDb.updateConversationTitle>) =>

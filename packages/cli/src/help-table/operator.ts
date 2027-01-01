@@ -352,6 +352,12 @@ export const operatorHelp: HelpGroup = {
       'projectRemove',
       'Remove a project and its worktrees; refused while work holds its checkouts'
     ),
+    operationEntry(
+      'projectEnvSet',
+      "Set a project's environment variable for its runs, such as a secret, or replace its value"
+    ),
+    operationEntry('projectEnvList', "List a project's environment variables, by name only"),
+    operationEntry('projectEnvUnset', "Remove a project's environment variable"),
     groupEntry(
       'trigger',
       'Start configured workflows and inspect durable resource admission',

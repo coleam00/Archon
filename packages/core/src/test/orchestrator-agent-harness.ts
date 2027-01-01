@@ -277,6 +277,7 @@ mock.module('@archon/providers', () => ({
 
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mockGetCodebaseEnvVars,
+  listCodebaseEnvVarNames: async () => [],
 }));
 // A member's chat turn mints a credential for its assistant's shell and revokes it when the
 // turn ends; the store itself is covered by operator-tokens.sqlite.integration.test.ts.

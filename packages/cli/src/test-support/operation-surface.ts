@@ -5,7 +5,7 @@
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
  * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
- * fraction for a whole-number flag, no flag selecting the operation, or an input the CLI
+ * fraction for a whole-number flag or a secret, no flag selecting the operation, or an input the CLI
  * answers with its usage: one that leaves a key out, or an empty one the operation refuses)
  * goes in as `--data-file`, after the operation's mode flag.
  */
@@ -70,7 +70,9 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
     const flag = cli.input[key];
     // An integer flag carries only a whole number; the CLI refuses any other text as a flag
     // error before the operation runs, so the schema's refusal of it is reached by --data-file.
-    const carried = flag?.kind !== 'integer' || Number.isSafeInteger(input[key]);
+    // No flag carries a secret.
+    const carried =
+      flag?.kind !== 'secret' && (flag?.kind !== 'integer' || Number.isSafeInteger(input[key]));
     const flags =
       flag !== undefined && carried ? flagsOf(inputFlagName(key, flag), input[key]) : undefined;
     if (flags === undefined) return undefined;

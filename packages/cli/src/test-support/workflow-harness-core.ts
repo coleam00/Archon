@@ -24,7 +24,10 @@ mock.module('@archon/core/config/run-config', () => ({
     }
   },
 }));
-mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
+mock.module('@archon/core/db/env-vars', () => ({
+  getCodebaseEnvVars: async () => ({}),
+  listCodebaseEnvVarNames: async () => [],
+}));
 
 /**
  * The base-branch composition, faked: the checkout is passed through as the composed root.

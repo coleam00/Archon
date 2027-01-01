@@ -12,6 +12,7 @@ import { attentionClaimOperationEntries } from './attention-claim-operations';
 import { eventOperationEntries } from './event-operations';
 import { eventWaitOperationEntries } from './event-wait-operations';
 import { projectOperationEntries } from './project-operations';
+import { projectEnvOperationEntries } from './project-env-operations';
 import { capacityOperationEntries } from './capacity-operations';
 import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
@@ -65,6 +66,7 @@ export const operatorOperations = operatorTable({
   ...attentionClaimOperationEntries,
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
+  ...projectEnvOperationEntries,
   ...workflowValidateOperationEntries,
   ...startOperationEntries,
   ...triggerOperationEntries,

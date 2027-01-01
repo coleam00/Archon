@@ -12,6 +12,7 @@ import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-requests';
+import * as envVars from '@archon/core/db/env-vars';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
@@ -64,10 +65,16 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
+import { readSecretInput } from '../utils/read-secret';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlagName } from '../args';
-import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
+import {
+  inputFlagSpec,
+  missingFlags,
+  operationUsage,
+  secretInput,
+} from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
 import { printRefusal, type RefusalPrint } from '../utils/print-refusal';
 import {
@@ -88,6 +95,7 @@ import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
+import { PROJECT_ENV_OPERATION_TEXT } from './project-env-operation-text';
 import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
@@ -193,6 +201,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
   ...PROJECT_OPERATION_TEXT,
+  ...PROJECT_ENV_OPERATION_TEXT,
   ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
@@ -220,6 +229,9 @@ function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string
   if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
   return input.kind === 'integer' ? wholeNumber(inputFlagSpec(key, input), value) : value;
 }
+
+/** An operation's input as it is gathered, before the operation parses it. */
+type GivenInput = Record<string, unknown>;
 
 /** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
 async function documentValue(flag: string, path: string, cwd: string): Promise<unknown> {
@@ -253,7 +265,7 @@ async function inputValue(
  * malformed value. Any other input the schema refuses goes on to the operation, which answers
  * `input_invalid`.
  */
-function flagInput(operation: AnyOperation, raw: unknown): unknown {
+function flagInput(operation: AnyOperation, raw: GivenInput): GivenInput {
   const parsed = parseOperationInput(operation, raw);
   const missing = parsed.ok ? undefined : missingFlags(operation.cli, parsed.missing);
   if (missing === undefined) return raw;
@@ -261,9 +273,23 @@ function flagInput(operation: AnyOperation, raw: unknown): unknown {
 }
 
 /**
- * The operation's input: its input flags, each filling the key it is named for, or
- * `--data-file`, never both. This checks the flags' syntax and that none is left out
- * (`flagInput`); the operation's input schema validates every value, and all of the JSON.
+ * `given`, the input a call's flags gave, with the secret the operation takes, if any. Read only
+ * once the flags are complete, so a call that leaves one out is not left waiting on input.
+ */
+async function withSecret({ cli }: AnyOperation, given: GivenInput): Promise<GivenInput> {
+  const secret = secretInput(cli);
+  if (secret === undefined) return given;
+  const value = await readSecretInput(`${secret.input.description}:`);
+  if (value === null)
+    throw new UsageError(`No ${secret.key} on standard input.\n${operationUsage(cli)}`);
+  return { ...given, [secret.key]: value };
+}
+
+/**
+ * The operation's input: its input flags, each filling the key it is named for, and a secret
+ * from standard input; or `--data-file`, which carries all of it, never both. This checks the
+ * flags' syntax and that none is left out (`flagInput`); the operation's input schema validates
+ * every value, and all of the JSON.
  */
 async function readInput(
   operation: AnyOperation,
@@ -276,7 +302,8 @@ async function readInput(
     if (value !== undefined) given.push([key, value]);
   }
   const dataFile = string(flags['data-file']);
-  if (dataFile === undefined) return flagInput(operation, Object.fromEntries(given));
+  if (dataFile === undefined)
+    return withSecret(operation, flagInput(operation, Object.fromEntries(given)));
   if (given.length > 0)
     throw new UsageError('Pass the input as flags or with --data-file, not both.');
   const source = await readDataFile(dataFile, cwd);
@@ -473,9 +500,9 @@ async function refuseQueuedStart(
 }
 
 /**
- * Project rename, move and removal read and write the SQL tables directly: on a file store a
- * removal would find no registration and still delete the managed clone, and a rename or move
- * would find no row, so that store refuses them before anything.
+ * Project rename, move and removal, and project variables, use the SQL tables directly. On a file
+ * store a removal would still delete the managed clone, a rename or move would find no row, and a
+ * variable would reach no run, so that store refuses them before anything.
  */
 function refuseOnFileStore(capability: string): () => Promise<never> {
   return async () => {
@@ -513,6 +540,18 @@ function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedS
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
   return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
+}
+
+/** The CLI's project variables, which are kept in the SQL tables only. */
+async function cliProjectEnvDeps(host: WorkflowHost): Promise<OperatorDeps['projectEnv']> {
+  const refuse = refuseOnFileStore('project environment variables');
+  const files = (await loadStoreSelection()) === 'files';
+  return {
+    codebases: host.records.codebases,
+    store: files
+      ? { listCodebaseEnvVarNames: refuse, setCodebaseEnvVar: refuse, deleteCodebaseEnvVar: refuse }
+      : envVars,
+  };
 }
 
 /**
@@ -554,6 +593,7 @@ export async function cliOperatorDeps(
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
     projects: await cliProjectDeps(host),
+    projectEnv: await cliProjectEnvDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     workflowCheck: {
       codebases: host.records.codebases,

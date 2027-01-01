@@ -84,7 +84,7 @@ Put the servers in a JSON file and name the file. A path is relative to the run'
 ```
 
 - A server with a `command` runs as a local process. For a remote one, set `type` to `http` or `sse`, and `url`.
-- `$NAME` and `${NAME}` are expanded in `env` and `headers` only, never in `url` or `args`. Names are upper case. The values come from the project's variables (**Environment variables** in the console), then from Archon's own environment, such as `~/.archon/.env`, which a running server reads only when it starts. In a container run, Archon's own environment is not read. An unset one becomes empty, with a warning.
+- `$NAME` and `${NAME}` are expanded in `env` and `headers` only, never in `url` or `args`. Names are upper case. The values come from the [project's variables](/reference/security/#a-projects-secrets), then from Archon's own environment, such as `~/.archon/.env`, which a running server reads only when it starts. In a container run, Archon's own environment is not read. An unset one becomes empty, with a warning.
 - The agent sees a server's tools as `mcp__<server>__<tool>`. You do not add them to `allowed_tools`.
 - **Every server in the file must connect.** One that fails, or needs a login, fails the node before the first model call and is named in the error.
 - A run in a worktree sees the file only when it is committed or listed under `worktree.copyFiles`. See [Worktrees](/guides/worktrees/).

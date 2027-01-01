@@ -74,7 +74,7 @@ worktree:
 - Paths are relative to the repository root. Absolute entries (such as `/.env`) and paths outside the repository are skipped and named in a notice; `/` fails the config load.
 - List the real `.env`, not `.env.example`. The example is tracked, so the worktree has it already.
 - List only files that git ignores **on the base branch**. An ignore rule you have not committed is not in the worktree, so the copied `.env` shows up as a new file that an agent may commit. So does a copy of a tracked file.
-- A copied `.env` is a file in the worktree. Archon does not load it into the run.
+- A copied `.env` is a file in the worktree. Archon does not load it into the run. A secret that a run reads from its environment is a [project variable](/reference/security/#a-projects-secrets).
 - Workflows, commands and scripts need no copy; see above.
 
 **`linkFiles`** makes a symlink, so every worktree shares one folder. Use it for a large cache.

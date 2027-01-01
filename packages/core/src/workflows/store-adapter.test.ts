@@ -174,6 +174,7 @@ mock.module('../db/user-github-token-store', () => ({
 }));
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mock(() => Promise.resolve({})),
+  listCodebaseEnvVarNames: mock(() => Promise.resolve([])),
 }));
 mock.module('../db/workflow-node-sessions', () => ({
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),

@@ -10,9 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { GitHubAdapter } from '@archon/adapters';
-import { createCodebase } from '@archon/core/db/codebases';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
-import { getCodebaseEnvVars, setCodebaseEnvVar } from '@archon/core/db/env-vars';
 import { findOrCreateUserByPlatformIdentity, setUserRole } from '@archon/core/db/users';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
@@ -38,7 +36,6 @@ const saved = {
   ARCHON_WEB_AUTH_HEADER: process.env.ARCHON_WEB_AUTH_HEADER,
 };
 let root = '';
-let project = '';
 let app: OpenAPIHono;
 
 /** Whether distinct users reach the install; without them a request acts as the operator. */
@@ -55,7 +52,6 @@ beforeAll(async () => {
   resetDatabase();
   registerBuiltinProviders();
   setPlatformPolicies([]);
-  project = (await createCodebase({ name: 'route-access', default_cwd: root })).id;
   for (const role of ['member', 'admin'] as const) {
     const user = await findOrCreateUserByPlatformIdentity('web', role, role);
     await setUserRole(user.id, role);
@@ -136,8 +132,6 @@ const WRITING_ROUTES: Record<string, RouteAccess> = {
   'DELETE /api/auth/providers/:provider/:name': 'admin',
   'POST /api/auth/providers/:provider/oauth/start': 'admin',
   'POST /api/auth/providers/:provider/oauth/poll': 'admin',
-  'PUT /api/codebases/:id/env': 'admin',
-  'DELETE /api/codebases/:id/env/:key': 'admin',
   'POST /api/plugins': 'admin',
   'PATCH /api/config/assistants': 'admin',
   'PATCH /api/config/tiers': 'admin',
@@ -194,8 +188,6 @@ test('every admin route refuses a member and a caller nobody identified', async 
 
 /** One valid request per route this rule was missing on, each writing `value`. */
 const changes = (value: string): [method: string, path: string, body?: unknown][] => [
-  ['PUT', `/api/codebases/${project}/env`, { key: 'ADDED', value }],
-  ['DELETE', `/api/codebases/${project}/env/SEEDED`],
   ['PATCH', '/api/config/assistants', { assistants: { claude: { model: value } } }],
   ['PATCH', '/api/config/tiers', { tiers: { large: { provider: 'claude', model: value } } }],
   ['PATCH', '/api/config/aliases', { aliases: { '@x': { provider: 'claude', model: value } } }],
@@ -205,29 +197,18 @@ const readConfig = (): Promise<string> => readFile(join(root, 'config.yaml'), 'u
 test.each([
   ['an admin', true, 'admin'],
   ['the operator of an install without login', false, undefined],
-] as const)(
-  '%s changes project variables and model settings, a member none of them',
-  async (_name, login, who) => {
-    const value = `by-${who ?? 'operator'}`;
-    webLogin(login);
-    await setCodebaseEnvVar(project, 'SEEDED', 'secret');
-    for (const [method, path, body] of changes(value)) {
-      expect((await send(method, path, who, body)).status, `${method} ${path}`).toBe(200);
-    }
-    expect(await getCodebaseEnvVars(project)).toEqual({ ADDED: value });
-    const config = await readConfig();
-    expect(config.split(value)).toHaveLength(4); // the assistant, the tier and the alias
-
-    webLogin(true);
-    await setCodebaseEnvVar(project, 'SEEDED', 'secret');
-    for (const [method, path, body] of changes('by-member')) {
-      expect((await send(method, path, 'member', body)).status, `${method} ${path}`).toBe(403);
-    }
-    expect(await getCodebaseEnvVars(project)).toEqual({ ADDED: value, SEEDED: 'secret' });
-    expect(await readConfig()).toBe(config);
-
-    // Reading the names is everyone's; the values are nobody's.
-    const names = await send('GET', `/api/codebases/${project}/env`, 'member');
-    expect(await names.json()).toEqual({ keys: ['ADDED', 'SEEDED'] });
+] as const)('%s changes the model settings, a member none of them', async (_name, login, who) => {
+  const value = `by-${who ?? 'operator'}`;
+  webLogin(login);
+  for (const [method, path, body] of changes(value)) {
+    expect((await send(method, path, who, body)).status, `${method} ${path}`).toBe(200);
   }
-);
+  const config = await readConfig();
+  expect(config.split(value)).toHaveLength(4); // the assistant, the tier and the alias
+
+  webLogin(true);
+  for (const [method, path, body] of changes('by-member')) {
+    expect((await send(method, path, 'member', body)).status, `${method} ${path}`).toBe(403);
+  }
+  expect(await readConfig()).toBe(config);
+});

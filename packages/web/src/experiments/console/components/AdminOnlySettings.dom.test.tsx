@@ -30,7 +30,10 @@ const reads: Record<string, () => unknown> = {
   '/api/providers': () => ({ providers: [{ id: 'claude', displayName: 'Claude' }] }),
   '/api/auth/me/ai-prefs': () => prefs,
   '/api/auth/providers': () => ({ available: [], subscriptionAvailable: [], agents: [] }),
-  '/api/codebases/p/env': () => ({ keys: ['API_URL'] }),
+  '/api/project-env/list?project=p': () => ({
+    project: { id: 'p', name: 'P' },
+    names: ['API_URL'],
+  }),
   '/api/operator/whoami': () => ({ by: null, byProof: null, role: null, mayAdmin }),
 };
 

@@ -174,12 +174,6 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mock(async () => null),
   listMessages: mock(async () => []),
 }));
-mock.module('@archon/core/db/env-vars', () => ({
-  getEnvVars: mock(async () => []),
-  getEnvVarKeys: mock(async () => []),
-  setEnvVar: mock(async () => {}),
-  deleteEnvVar: mock(async () => {}),
-}));
 // Read before mocking: a mock factory that spread the module would read the mock itself.
 const realProviderModels = await import('@archon/core/services/provider-models');
 const mockListProviderModels = mock(

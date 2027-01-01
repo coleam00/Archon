@@ -42,8 +42,9 @@ describe('operationTools', () => {
     expect(tools.map(tool => tool.name)).toEqual(
       operationNames(operatorOperations).filter(name => modelMayCall(operatorOperations[name]))
     );
-    // Its answer is the token itself, which would stay in the transcript.
-    expect(tools.map(tool => tool.name)).not.toContain('operatorTokenCreate');
+    // The answer of one is a token and the input of the other a secret: both stay in a transcript.
+    for (const kept of ['operatorTokenCreate', 'projectEnvSet'])
+      expect(tools.map(tool => tool.name)).not.toContain(kept);
     for (const tool of tools) {
       expect(nativeToolInputParser(tool.inputSchema)).toBeDefined();
       expect(tool.inputSchema).toMatchObject({ jsonSchema: { type: 'object' } });

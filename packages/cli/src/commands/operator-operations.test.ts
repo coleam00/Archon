@@ -305,6 +305,7 @@ const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
   strings: ['x'],
   pairs: { x: 'x' },
   document: {},
+  secret: 'x',
 };
 
 /** What each variant of the input finds wrong in `raw`; a flat input is one variant. */
