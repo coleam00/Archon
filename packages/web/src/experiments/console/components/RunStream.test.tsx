@@ -69,6 +69,7 @@ const nodeStarted: NodeTransitionEvent = {
   durationMs: null,
   skipReason: null,
   skipExpr: null,
+  binding: null,
   costUsd: null,
   costPartial: false,
   costScope: null,

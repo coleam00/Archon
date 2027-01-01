@@ -1,6 +1,7 @@
 import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
+import type { Reported, TokenUsage } from './event';
 
 /** The outcome the server says to show: `succeeded` or `failed` for the boolean form, or a named one. */
 export type RunOutcome = components['schemas']['WorkflowRun']['displayed_outcome'];
@@ -18,6 +19,11 @@ type NormalizedWorkflowWait<T extends WorkflowWait = WorkflowWait> = T extends W
 export interface RunCost {
   usd: number;
   certainty: 'complete' | 'may_be_partial' | 'not_final';
+}
+
+/** A run's total tokens, as sure as the less sure of its two counts. */
+export interface RunTokens extends TokenUsage {
+  certainty: RunCost['certainty'];
 }
 
 export interface Run {
@@ -47,9 +53,12 @@ export interface Run {
   progress?: components['schemas']['DashboardWorkflowRun']['progress'];
   /**
    * What the run has cost: the server's usage report on a run detail, the stored total on a
-   * list row. Null when no cost is known, which is not a cost of zero.
+   * list row. Neither `not_reported` (a run detail whose steps ended without a figure) nor null
+   * (nothing to say yet, or a list row that stores none) is a cost of zero.
    */
-  cost: RunCost | null;
+  cost: Reported<RunCost>;
+  /** The usage report's token totals, on the same terms. Null on a list row, which sends none. */
+  tokens: Reported<RunTokens>;
   /** DB id of the conversation this run belongs to. */
   conversationId: WorkflowRun['conversation_id'];
   /**
@@ -248,10 +257,40 @@ function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   return { ...normalized, nodeId: `${nodeId}.${bodyWaitId}` };
 }
 
-/** The usage report's figure, which only the run page sends. */
-function reportedCost({ totals, coverage }: DetailRun['usage']): RunCost | null {
-  return totals.usd === null ? null : { usd: totals.usd, certainty: reportCertainty(coverage.usd) };
+type MetricCoverage = DetailRun['usage']['coverage']['usd'];
+
+/** The usage report's figures, which only the run page sends. */
+function reportedUsage({ totals, coverage }: DetailRun['usage']): Pick<Run, 'cost' | 'tokens'> {
+  const { usd, inputTokens: input, outputTokens: output } = totals;
+  const tokenCoverage = [coverage.inputTokens, coverage.outputTokens];
+  return {
+    cost:
+      usd === null
+        ? missingFigure([coverage.usd])
+        : { usd, certainty: reportCertainty([coverage.usd]) },
+    tokens:
+      input === null || output === null
+        ? missingFigure(tokenCoverage)
+        : { input, output, certainty: reportCertainty(tokenCoverage) },
+  };
 }
+
+/**
+ * A missing total is worth saying once the run has ended, if it ran a step that could report.
+ * `history_absent` is a run with no step on record, such as one cancelled before it started.
+ */
+function missingFigure(coverages: readonly MetricCoverage[]): 'not_reported' | null {
+  return hasGap(coverages, 'run_not_ended') ||
+    hasGap(coverages, 'history_absent') ||
+    coverages.every(({ state }) => state === 'not_applicable')
+    ? null
+    : 'not_reported';
+}
+
+const hasGap = (
+  coverages: readonly MetricCoverage[],
+  reason: MetricCoverage['gaps'][number]['reason']
+): boolean => coverages.some(({ gaps }) => gaps.some(gap => gap.reason === reason));
 
 /** The total stored on the run's row, for a list, which sends no usage report. */
 function storedCost(raw: ListedRun | DashboardWorkflowRun): RunCost | null {
@@ -264,9 +303,9 @@ function storedCost(raw: ListedRun | DashboardWorkflowRun): RunCost | null {
     : null;
 }
 
-function reportCertainty(coverage: DetailRun['usage']['coverage']['usd']): RunCost['certainty'] {
-  if (coverage.gaps.some(gap => gap.reason === 'run_not_ended')) return 'not_final';
-  return coverage.state === 'complete' || coverage.state === 'not_applicable'
+function reportCertainty(coverages: readonly MetricCoverage[]): RunCost['certainty'] {
+  if (hasGap(coverages, 'run_not_ended')) return 'not_final';
+  return coverages.every(({ state }) => state === 'complete' || state === 'not_applicable')
     ? 'complete'
     : 'may_be_partial';
 }
@@ -331,6 +370,7 @@ function dashboardFields(raw: ListedRun | DashboardWorkflowRun) {
   return {
     ...sharedFields(raw),
     cost: storedCost(raw),
+    tokens: null,
     projectName: raw.codebase_name,
     itemKey: raw.item_key,
     itemTitle: raw.item_title,
@@ -361,7 +401,7 @@ export function toAttentionRun(raw: DashboardWorkflowRun): Run {
 export function toDetailRun(raw: DetailRun): Run {
   return {
     ...sharedFields(raw),
-    cost: reportedCost(raw.usage),
+    ...reportedUsage(raw.usage),
     projectName: null,
     itemKey: null,
     itemTitle: null,

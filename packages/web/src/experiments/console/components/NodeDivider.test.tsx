@@ -81,6 +81,29 @@ describe('NodeDivider tokens', () => {
   });
 });
 
+test('the step line names the provider, model, effort and the other model that answered', () => {
+  const html = renderToStaticMarkup(
+    <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+      <NodeDivider
+        nodeId="plan"
+        nodeName="plan"
+        status="completed"
+        durationMs={null}
+        timestamp="2026-10-02T10:00:00.000Z"
+        binding={{
+          provider: 'claude',
+          model: 'sonnet',
+          effort: 'high',
+          resolvedModel: 'claude-haiku-5-5',
+        }}
+      />
+    </StreamContextProvider>
+  );
+  expect(html).toContain('claude/sonnet');
+  expect(html).toContain('high effort');
+  expect(html).toContain('ran claude-haiku-5-5');
+});
+
 describe('NodeDivider fan-out qualifier', () => {
   const zero = {
     failed: 0,

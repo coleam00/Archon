@@ -14,6 +14,7 @@ import {
   detailRun,
   listedRun,
   type ListedRun,
+  withTokens,
 } from './run.test-fixtures';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -243,6 +244,22 @@ describe('a run read from the server — cost', () => {
       usd: null,
       state: 'unknown',
       gaps: [{ reason: 'total_unavailable' }],
+      cost: 'not_reported',
+    },
+    {
+      name: 'a run cancelled before any step ran',
+      status: 'cancelled',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'total_unavailable' }],
+      cost: null,
+    },
+    {
+      name: 'a run that still runs and has no cost yet',
+      status: 'running',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'run_not_ended' }],
       cost: null,
     },
   ] as const)(
@@ -253,6 +270,35 @@ describe('a run read from the server — cost', () => {
       ).toEqual(cost);
     }
   );
+});
+
+describe('a run read from the server — tokens', () => {
+  const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
+  const counts = { input: 1_200_000, output: 30_000 };
+
+  test.each([
+    {
+      name: 'an ended run that knows its tokens and no cost',
+      usage: withTokens(noCost, counts, 'complete'),
+      tokens: { ...counts, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run without a token total',
+      usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      tokens: 'not_reported',
+    },
+    {
+      name: 'a run that has not ended and has no token total',
+      usage: withTokens(noCost, null, 'unknown', [{ reason: 'run_not_ended' }]),
+      tokens: null,
+    },
+  ])('$name', ({ usage, tokens }) => {
+    expect(toDetailRun(detailRun({ usage }))).toMatchObject({ cost: 'not_reported', tokens });
+  });
+
+  test('a list row has none, and says nothing of a cost it does not store', () => {
+    expect(toListedRun(listedRun())).toMatchObject({ cost: null, tokens: null });
+  });
 });
 
 describe('a run read from the server — operator pause', () => {
