@@ -19,6 +19,7 @@ import {
   type SessionCheckpoint,
   type SessionResumeIntent,
 } from '../../run-context';
+import { type AttemptCheckout, withNotice } from '../../attempt-checkout';
 import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
 import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
@@ -43,7 +44,8 @@ export async function executeAgentNode(
   iteration?: number,
   checkpointSession?: SessionCheckpoint,
   listings?: InvocationListings,
-  sessionStart: SessionStart = { intent: 'ordinary' }
+  sessionStart: SessionStart = { intent: 'ordinary' },
+  checkout?: AttemptCheckout
 ): Promise<NodeExecutionResult> {
   const { deps, platform, conversationId, workflowRun, logDir } = ctx;
   const nodeStartTime = Date.now();
@@ -144,7 +146,10 @@ export async function executeAgentNode(
     capabilities: binding.capabilities,
     configuredMcpServers: nodeMcp.kind === 'load' ? nodeMcp.servers : new Set(),
     aiClient: binding.aiClient,
-    queryOptions: attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
+    queryOptions: {
+      ...attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
+      ...(checkout ? { onProcesses: checkout.onProcesses } : {}),
+    },
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     nodeContext,
     streamingMode: platform.getStreamingMode(),
@@ -188,7 +193,7 @@ export async function executeAgentNode(
       : failAgentNode(withMcpDiagnostic(failure.error), failure.failureKind, {
           providerFailure: failure.providerFailure,
         });
-  const verdict = await runAgentTurn(pc, state, prompt.prompt, {
+  const verdict = await runAgentTurn(pc, state, withNotice(prompt.prompt, checkout?.notice()), {
     resumeSessionId: session.resumeSessionId,
     forksNamedSource: session.resumeIntent === 'source-fork',
   });

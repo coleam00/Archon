@@ -9,6 +9,7 @@ import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
 import { nodeTemplateReferences } from '../../references';
+import { AttemptCheckout, withNotice } from '../../attempt-checkout';
 import { runAttemptsWithRetry, runRetryBoundary, type RetriedAttempts } from '../../retry';
 import {
   createAttemptState,
@@ -72,12 +73,14 @@ export async function runIterationAttempts(
   const { ctx, node } = run;
   const needsFreshSession = node.loop.fresh_context || i === 1;
   const resumeSessionId = needsFreshSession ? undefined : state.sessionId;
+  const checkout = await AttemptCheckout.note(ctx, `${run.stepName}-iteration-${String(i)}`);
   let retried: RetriedAttempts<IterationAttempt>;
   try {
     retried = await runAttemptsWithRetry(
       run.retryConfig,
       {
-        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
+        run: () =>
+          runIterationAttempt(run, state, { i, iterationStart, resumeSessionId, checkout }),
         failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
       },
       runRetryBoundary({
@@ -88,6 +91,7 @@ export async function runIterationAttempts(
         store: ctx.deps.store,
         stepName: run.stepName,
         iteration: i,
+        checkout,
       })
     );
   } catch (error) {
@@ -95,6 +99,8 @@ export async function runIterationAttempts(
     // loop's spend so far lives only in its state, so keep it before the error leaves.
     if (error instanceof NodeEventWriteError) await preserveInterruptedLoopUsage(run, state);
     throw error;
+  } finally {
+    checkout.release();
   }
   if (retried.kind === 'stopped') {
     // A stop during the retry backoff leaves the loop between attempts, as an agent node's
@@ -167,7 +173,13 @@ async function runIterationAttempt(
     i,
     iterationStart,
     resumeSessionId,
-  }: { i: number; iterationStart: number; resumeSessionId: string | undefined }
+    checkout,
+  }: {
+    i: number;
+    iterationStart: number;
+    resumeSessionId: string | undefined;
+    checkout: AttemptCheckout;
+  }
 ): Promise<IterationAttempt> {
   const turn = createAttemptState();
   const listings = await writeInvocationListings(run.ctx, run.node);
@@ -175,9 +187,10 @@ async function runIterationAttempt(
   try {
     // Substitution throws on a referenced but empty variable such as $BASE_BRANCH; that
     // fails the iteration like any other attempt failure, before a provider is called.
-    const prompt = attemptPrompt(run, state, listings);
+    const prompt = withNotice(attemptPrompt(run, state, listings), checkout.notice());
     state.providerCalled = true;
     const pc = iterationTurn(run, i, iterationStart, resumeSessionId);
+    pc.queryOptions.onProcesses = checkout.onProcesses;
     verdict = await runAgentTurn(pc, turn, prompt, {
       resumeSessionId,
       forksNamedSource: false,

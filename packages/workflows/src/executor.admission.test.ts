@@ -312,6 +312,25 @@ describe('concurrent-run guard', () => {
   });
 });
 
+describe('whether a retried attempt may have its checkout put back', () => {
+  const proof = { envId: 'env-1', creationId: '11111111-1111-4111-8111-111111111111' };
+  const claimed = (checkoutShared: boolean): IWorkflowStore =>
+    makeStore({ claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared })) });
+
+  it.each<[string, NonNullable<Parameters<typeof startWorkflow>[0]>]>([
+    ['own', { store: claimed(false), options: { ownedWorktree: proof } }],
+    ['shared', { store: claimed(true), options: { ownedWorktree: proof } }],
+    // An environment id alone is also what a worktree handed on from another run has.
+    ['not_made_for_run', { store: claimed(false), options: { worktreeEnvId: 'env-1' } }],
+  ])('is %s', async (hold, input) => {
+    await startWorkflow({
+      ...input,
+      options: { ...input.options, preCreatedRun: makeRun({ status: 'pending' }) },
+    });
+    expect(mockExecuteDagWorkflow.mock.calls[0]?.[0].checkoutHold).toBe(hold as never);
+  });
+});
+
 describe('guarded scratch cleanup (#6750)', () => {
   const cleanupFlag = (): unknown =>
     mockExecuteDagWorkflow.mock.calls[0]?.[0].guardedScratchCleanup;

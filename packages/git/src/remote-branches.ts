@@ -17,6 +17,8 @@ export interface RemoteUnavailable {
 export type RemoteDefaultBranch =
   { status: 'available'; defaultBranch: BranchName | null } | RemoteUnavailable;
 export type RemoteBranchPresence = { status: 'available'; exists: boolean } | RemoteUnavailable;
+/** The commit every branch on the remote is at. */
+export type RemoteHeads = { status: 'available'; commits: string[] } | RemoteUnavailable;
 
 /**
  * The remote, or with no remote (`remote` null) the local repository, does not have the base
@@ -128,6 +130,14 @@ export async function inspectRemoteBranch(
     return advertised === ref && COMMIT.test(value);
   });
   return { status: 'available', exists };
+}
+
+/** The commits the remote's branches are at now, read from the remote and not a tracking ref. */
+export async function inspectRemoteHeads(target: RemoteBranchTarget): Promise<RemoteHeads> {
+  const read = await lsRemote(target, source => ['--heads', '--quiet', '--', source]);
+  if (read.status === 'unavailable') return read;
+  const commits = read.stdout.split('\n').map(line => line.split('\t')[0]);
+  return { status: 'available', commits: commits.filter(commit => COMMIT.test(commit)) };
 }
 
 const COMMIT = /^[0-9a-f]+$/;

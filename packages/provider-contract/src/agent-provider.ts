@@ -396,6 +396,17 @@ export interface ProviderAdmissionEvent {
   capacity: number;
 }
 
+/** The processes one `sendQuery` call started, for a caller that must know when they are gone. */
+export interface TurnProcesses {
+  /**
+   * The pids that still run once the provider has stopped what it can. Waits for that stop, and
+   * a few seconds for what it left to end. Rejects when it cannot be told.
+   */
+  running(): Promise<readonly number[]>;
+  /** The caller asks no more. It must call this; the processes are not ended by it. */
+  release(): void;
+}
+
 /**
  * Extended options for sendQuery, adding workflow-specific context.
  * The orchestrator path uses base AgentRequestOptions fields only.
@@ -409,6 +420,8 @@ export interface SendQueryOptions extends AgentRequestOptions {
   purpose?: 'title-generation';
   /** Observer for capped-provider admission transitions (queue visibility, #2817). */
   onAdmission?: (event: ProviderAdmissionEvent) => void;
+  /** Called once per call, when the provider's processes start. Host-only. */
+  onProcesses?: (processes: TurnProcesses) => void;
   /**
    * Engine-written texts to deliver, in order, as user messages into this call's live
    * session while its turn runs, without interrupting it. The engine passes it only to

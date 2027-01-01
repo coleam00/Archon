@@ -197,6 +197,8 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     platform: ctx.platform,
     conversationId: ctx.conversationId,
     cwd: ctx.cwd,
+    checkoutHold: ctx.checkoutHold,
+    besideOthers: ctx.besideOthers,
     // Forwarded for completeness — a `workflow:` node inside a loop_group body is
     // rejected at load time, so this closure is never actually invoked here.
     runChildWorkflow: ctx.runChildWorkflow,
