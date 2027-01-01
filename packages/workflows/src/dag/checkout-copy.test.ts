@@ -33,6 +33,7 @@ const read = (path: string): Promise<string> => readFile(join(repo, path), 'utf-
 beforeEach(async () => {
   repo = await realpath(await mkdtemp(join(tmpdir(), 'checkout-copy-')));
   await git('init', '-q', '-b', 'work');
+  await git('config', 'core.autocrlf', 'false');
   await write('.gitignore', 'artifacts/\nlogs/\nstate/\ndeps/\n');
   await write('a.txt', 'a\n');
   await write('b.txt', 'b\n');
@@ -134,13 +135,12 @@ describe('read-only steps side by side', () => {
     await write('a.txt', 'ours\n');
     await git('commit', '-qam', 'ours');
     await git('merge', 'other').catch(() => undefined);
-    const { failures, notices } = await run([
-      step('first', 'pwd > "$ARTIFACTS_DIR/first"'),
-      step('second', 'pwd > "$ARTIFACTS_DIR/second"'),
-    ]);
+    // Only the checkout itself holds the merge: in a copy, `.git` is a file.
+    const { failures, completed, notices } = await run(
+      ['first', 'second'].map(id => step(id, 'test -f .git/MERGE_HEAD'))
+    );
     expect(failures.size).toBe(0);
-    expect((await read('artifacts/first')).trim()).toBe(repo);
-    expect((await read('artifacts/second')).trim()).toBe(repo);
+    expect(completed).toEqual(expect.arrayContaining(['first', 'second']));
     expect(notices).toHaveLength(1);
   });
 
