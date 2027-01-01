@@ -7,7 +7,8 @@ import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { findRunArtifactsDir } from './workflow-inspect';
 import { type CommandRefused, type RefusalCode, refused } from '../utils/print-refusal';
 import { getLog, RunIdRefusedError } from './workflow-shared';
-import { describeWaitingStart } from './queued-start-text';
+import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
+import { waitingStartLines } from './queued-start-text';
 import { missingRunRefusal, readRunTarget, type RunTarget } from './run-target';
 import type { PlainExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
@@ -69,7 +70,7 @@ async function resolveArtifactsRun(
         ? read
         : {
             kind: 'waiting',
-            text: (await describeWaitingStart(host.deps.store, read)).lines.join('\n'),
+            text: waitingStartLines(await readWaitingStart(host.deps.store, read)).join('\n'),
           };
   } catch (error) {
     if (error instanceof RunIdRefusedError) throw refuse(runId, error.refusal);

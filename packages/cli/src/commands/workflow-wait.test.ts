@@ -9,9 +9,15 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import {
+  QUEUED_START,
+  queueStart,
+  RETURNED_START,
+  returnStart,
+} from '../test-support/queued-start-fixture';
+import { getRun } from '../test-support/get-run';
 import { answered } from '../test-support/answered';
-import { queuedStartJson, queuedStartLines } from './queued-start-text';
+import { queuedStartLines } from './queued-start-text';
 import { workflowWaitCommand } from './workflow-query';
 
 describe('workflowWaitCommand', () => {
@@ -555,10 +561,68 @@ describe('workflowWaitCommand', () => {
       expect(JSON.parse(String(stderrSpy.mock.calls[0]?.[0]))).toEqual({
         ...queued,
         result: 'waiting',
-        start: queuedStartJson(QUEUED_START),
+        start: expect.objectContaining({ kind: 'start', id, status: 'queued', workflow: 'plan' }),
       });
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({ ...queued, result: 'deadline' });
       expect(mockWaitForRunAttention).not.toHaveBeenCalled();
+    });
+
+    /** The `start` that wait announces under `--json`, which is what get prints for the id. */
+    async function announcedStart(host: ReturnType<typeof createTestWorkflowHost>) {
+      const claim = { id: 'project', name: 'acme', default_cwd: '/checkout', storage_key: null };
+      const codebases = { ...host.records.codebases, listCodebaseClaims: async () => [claim] };
+      Object.assign(host, { records: { ...host.records, codebases } });
+      expect(await workflowWaitCommand(host, id, true, '/repo', 0.05)).toBe(3);
+      const { start } = JSON.parse(String(stderrSpy.mock.calls[0]?.[0]));
+      stdoutSpy.mockClear();
+      expect(await getRun(host, id, { json: true })).toBe(0);
+      const { ok, ...got } = JSON.parse(firstJsonPayload(stdoutSpy));
+      expect(ok).toBe(true);
+      expect(start).toEqual(got);
+      return start;
+    }
+
+    it('describes a queued start as get does, with the limit and the holds that keep it', async () => {
+      const { host } = queueStart(createTestWorkflowHost());
+      const { store } = host.deps;
+      const set = { setBy: 'cli', setAt: '2026-12-22T10:00:00.000Z', setId: 's', until: null };
+      const hold = { ...set, id: 'h1', target: { scope: 'install' as const }, reason: 'upkeep' };
+      const runHold = {
+        ...set,
+        id: 'h2',
+        target: { scope: 'run' as const, runId: 'holder' },
+        reason: 'pid 7 was left running',
+      };
+      const held = { requestId: id, kind: 'queued', holds: [hold] };
+      const resumeAt = '2027-01-01T10:00:00.000Z';
+      const usageLimit = { provider: 'claude', resumeAt, runId: 'limited' };
+      Object.assign(store, {
+        listHeldStarts: async () => [held],
+        listHolds: async () => ({ holds: [hold, runHold], allows: [] }),
+        listUsageLimitedStarts: async () => [{ requestId: id, usageLimit }],
+      });
+
+      expect(await announcedStart(host)).toMatchObject({
+        status: 'queued',
+        project: { id: 'project', name: 'acme' },
+        usageLimit: { provider: 'claude', resetAt: resumeAt, runId: 'limited' },
+        holds: [hold],
+        runHolds: [runHold],
+      });
+    });
+
+    it('describes a start still to be prepared as get does', async () => {
+      const { host } = returnStart(createTestWorkflowHost(), {
+        codebaseId: 'project',
+        hostId: 'host',
+      });
+
+      expect(await announcedStart(host)).toMatchObject({
+        status: 'pending',
+        project: { id: 'project', name: 'acme' },
+        hostId: 'host',
+        ...RETURNED_START,
+      });
     });
   });
 });

@@ -53,7 +53,9 @@ import {
   missingRunRefusal,
 } from './run-target';
 import { missingStartField, type StartInWait } from '@archon/core/workflows/start-state';
-import { describeWaitingStart, startLabel } from './queued-start-text';
+import { readListedProject } from '@archon/core/operations/listed-projects';
+import { readWaitingStart, waitingStartDocument } from '@archon/core/workflows/waiting-start-read';
+import { startLabel, waitingStartLines } from './queued-start-text';
 import { capacityWaitLines } from './capacity-wait-text';
 import { definitionLines } from './workflow-definitions-text';
 import {
@@ -289,14 +291,16 @@ export function announceWaitAttached(
   });
 }
 
-/** Say on stderr that the wait is waiting for a start's run, and what the start waits for. */
+/**
+ * Say on stderr that the wait is waiting for a start's run, and what the start waits for: under
+ * `--json` as `workflow get --json` describes the start.
+ */
 export async function announceWaitStart(
-  store: Parameters<typeof describeWaitingStart>[0],
+  host: CliReaders,
   waiting: StartInWait,
   json?: boolean
 ): Promise<void> {
-  const start = await describeWaitingStart(store, waiting);
-  const text = `\n${start.lines.join('\n')}`;
+  const start = await readWaitingStart(host.deps.store, waiting);
   const waited =
     waiting.kind === 'queued'
       ? waiting.request.id
@@ -304,7 +308,16 @@ export async function announceWaitStart(
           runId: null,
           name: startLabel(waiting.workflow, { ...waiting.start, startId: null }),
         });
-  return announceWaiting(waited, waiting.kind, json, text, { start: start.json });
+  const text = `\n${waitingStartLines(start).join('\n')}`;
+  const fields = json
+    ? {
+        start: waitingStartDocument(
+          start,
+          await readListedProject(host.records.codebases, waiting.codebaseId)
+        ),
+      }
+    : {};
+  return announceWaiting(waited, waiting.kind, json, text, fields);
 }
 
 function announceWaiting(

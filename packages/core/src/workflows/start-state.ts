@@ -252,15 +252,21 @@ export async function startNamed(store: StartReads, id: string): Promise<NamedSt
 type EndedStart = Exclude<StartState, { status: 'pending' | 'queued' | 'admitted' }>;
 
 /** A start that waits to be prepared; `startId` is null for one an older binary recorded. */
-export type UnpreparedStart = Pick<NamedStart, 'workflow' | 'hostId' | 'codebaseId'> & {
-  startId: string | null;
+export type UnpreparedStart<Id extends string | null = string | null> = Pick<
+  NamedStart,
+  'workflow' | 'hostId' | 'codebaseId'
+> & {
+  startId: Id;
   start: Extract<StartState, { status: 'pending' }>;
 };
 
-/** A start that waits, queued or to be prepared, one no id names included. */
-export type StartInWait =
-  | { kind: 'queued'; request: ResourceStartRequestInspection }
-  | ({ kind: 'pending' } & UnpreparedStart);
+/**
+ * A start that waits, queued or to be prepared, one no id names included unless `Id` is `string`.
+ * `codebaseId` is its project.
+ */
+export type StartInWait<Id extends string | null = string | null> =
+  | { kind: 'queued'; request: ResourceStartRequestInspection; codebaseId: string | null }
+  | ({ kind: 'pending' } & UnpreparedStart<Id>);
 
 /**
  * What a full id names: a run, a start that still waits, or no run, with how the start that had
@@ -268,8 +274,7 @@ export type StartInWait =
  */
 export type NamedRun =
   | { kind: 'run'; run: WorkflowRun }
-  | { kind: 'queued'; request: ResourceStartRequestInspection; codebaseId: string | null }
-  | ({ kind: 'pending'; startId: string } & UnpreparedStart)
+  | StartInWait<string>
   | {
       kind: 'missing';
       start?: { state: EndedStart; receiptId: string | null };

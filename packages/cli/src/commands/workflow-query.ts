@@ -26,7 +26,8 @@ import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-c
 import { refused } from '../utils/print-refusal';
 import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
 import { missingStartField } from '@archon/core/workflows/start-state';
-import { describeWaitingStart } from './queued-start-text';
+import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
+import { waitingStartLines } from './queued-start-text';
 import {
   awaitAdmission,
   missingRunLines,
@@ -188,7 +189,7 @@ async function waitForTarget(
   let target = await readRunTarget(host, runId, cwd);
   if (target.kind === 'queued' || target.kind === 'pending') {
     const deadlineAt = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
-    await announceWaitStart(host.deps.store, target, json);
+    await announceWaitStart(host, target, json);
     target = await awaitAdmission(host, target, deadlineAt);
     if (deadlineAt !== undefined) deadlineMs = Math.max(0, deadlineAt - Date.now());
   }
@@ -253,7 +254,7 @@ async function readTranscriptRun(
 ): Promise<WorkflowRun | undefined> {
   let target = await readRunTarget(host, runId, cwd);
   if (target.kind === 'queued' || target.kind === 'pending') {
-    const { lines } = await describeWaitingStart(host.deps.store, target);
+    const lines = waitingStartLines(await readWaitingStart(host.deps.store, target));
     if (!follow)
       lines.push(
         `It has no transcript until it starts. Wait for it with: archon workflow logs ${waitingId(target)} --follow`
