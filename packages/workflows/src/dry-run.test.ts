@@ -478,7 +478,7 @@ describe('dry-run outcomes and trace', () => {
       state: 'stubbed',
       output: '["first","second"]',
     });
-    expect((await run()).trace[0]?.reason).toContain("Unknown input '$INPUTS.areas'");
+    expect((await run()).trace[0]?.reason).toContain("'$INPUTS.areas' is declared");
   });
 
   test.each(['broken', '{}', '$missing.output.items'])(

@@ -16,6 +16,8 @@ export interface CommandFileUse {
   nodeId: string;
   field: 'command' | 'loop.command';
   name: string;
+  /** The names a command node's own `with:` supplies to its body. */
+  boundInputs: readonly string[];
   /** A loop's prompt as composition compiled it, with its caller's `with:` values in place. */
   compiledPrompt?: string;
   /**
@@ -35,7 +37,13 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
     if (isIncludeDirective(node)) return;
     const nodeId = path + node.id;
     if (isAgentNode(node) && node.source.kind === 'command') {
-      uses.push({ nodeId, field: 'command', name: node.source.name, inFanOutBody });
+      uses.push({
+        nodeId,
+        field: 'command',
+        name: node.source.name,
+        boundInputs: Object.keys(node.source.with ?? {}),
+        inFanOutBody,
+      });
     } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
       const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[
         COMPILED_LOOP_COMMAND
@@ -44,6 +52,7 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
         nodeId,
         field: 'loop.command',
         name: node.loop.command,
+        boundInputs: [],
         inFanOutBody,
         ...(compiled?.prompt !== undefined ? { compiledPrompt: compiled.prompt } : {}),
       });

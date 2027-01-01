@@ -41,7 +41,7 @@ import {
 import { type JsonValue } from '../../../output-ref';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { resolveRunInputs, resolveValueTemplate } from '../../references';
+import { resolveValueTemplate } from '../../references';
 import { resolveChildRunInputs } from '../fan-out-shared';
 
 const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchema.exclude(
@@ -345,17 +345,13 @@ function resolveChildArguments(
   executionNodeId: string
 ): { args: RunChildWorkflowArgs } | { error: string } {
   const parentRun = ctx.workflowRun;
-  const parentInputs = resolveRunInputs(parentRun);
-
-  const input = resolveValueTemplate(node.input ?? '', ctx, parentInputs);
+  const input = resolveValueTemplate(node.input ?? '', ctx);
 
   // `with:` delivers logical JSON data to the child, never shell source.
   let resolvedInputs: Record<string, JsonValue> | undefined;
   try {
     resolvedInputs =
-      node.with !== undefined
-        ? resolveChildRunInputs(node.id, node.with, ctx, parentInputs)
-        : undefined;
+      node.with !== undefined ? resolveChildRunInputs(node.id, node.with, ctx) : undefined;
   } catch (err) {
     return { error: `'with:' on '${node.id}' could not be resolved: ${(err as Error).message}` };
   }

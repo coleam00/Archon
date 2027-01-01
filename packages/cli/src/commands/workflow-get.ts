@@ -9,7 +9,6 @@ import {
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { readRunLimit } from '@archon/workflows/node-record-reader';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { readWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
@@ -21,7 +20,7 @@ import { missingRunRefusal, missingStartField, readRunTarget, type RunTarget } f
 import { describeWaitingStart } from './queued-start-text';
 import { capacityWaitJson } from './capacity-wait-text';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
-import { readRunInspectContext } from './workflow-inspect-attention';
+import { runNeeds } from './workflow-run-needs';
 import {
   buildLeaveBehind,
   type LeaveBehind,
@@ -142,16 +141,16 @@ export async function workflowGetCommand(
     );
   }
 
-  const limit = await readRunLimit(host.deps.store, run);
-  const inspect = await readRunInspectContext(host, run);
-  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
+  const needs = await runNeeds(host, run);
+  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, needs };
   printRunDetail(run, {
     ...detail,
     requestedBy: origin,
     throughput: throughputReport,
     capacityWait: capacityWait ?? undefined,
-    ...inspect,
   });
+  // The run is shown with what could be read; the command still fails with what could not.
+  if (needs.unread !== undefined) throw needs.unread.error;
   return 0;
 }
 

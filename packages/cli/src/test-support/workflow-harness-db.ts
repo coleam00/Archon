@@ -54,6 +54,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
   create: mock(() => Promise.resolve({ id: 'iso-123' })),
   listActive: mock(() => Promise.resolve([])),
+  findLatestByCodebaseAndWorkingPath: mock(() => Promise.resolve(null)),
   // Reached only by the resume path. mock.module() merges over the real module,
   // so omitting this would leave the real implementation to hit the connection trap.
   listByCodebase: mock(() => Promise.resolve([])),

@@ -22,8 +22,8 @@ import { CommandRefused, type RefusalCode, refused } from '../utils/print-refusa
 import {
   announceWaitAttached,
   announceWaitStart,
-  formatWaitOutcome,
   waitOutcomePayload,
+  waitOutcomeText,
   type WaitOutcome,
 } from './workflow-inspect';
 import { startLabel } from './queued-start-text';
@@ -132,25 +132,29 @@ function startOutcome({ runId, receiptId, state }: ItemStartWait): WaitOutcome {
 }
 
 /** One result: its outcome, and how `--json` and text print it. */
-function itemWaitResult(wait: ItemWait): { outcome: WaitOutcome; payload: object; text: string } {
+function itemWaitResult(
+  host: CliReaders,
+  wait: ItemWait
+): { outcome: WaitOutcome; payload: object; text: () => Promise<string> } {
   if ('result' in wait) {
     const { runId, result } = wait;
     return {
       outcome: result,
       payload: waitOutcomePayload(runId, runId, result),
-      text: formatWaitOutcome(runId, result),
+      text: () => waitOutcomeText(host, runId, result),
     };
   }
   const { runId, receiptId, bindingId, workflow } = wait.start;
   const outcome = startOutcome(wait.start);
   const payload = waitOutcomePayload(runId, runId, outcome);
   if (runId !== null || receiptId === null)
-    return { outcome, payload, text: formatWaitOutcome(runId, outcome) };
+    return { outcome, payload, text: () => waitOutcomeText(host, runId, outcome) };
+  const name = startLabel(workflow, { startId: null, receiptId });
   return {
     outcome,
     // An older binary recorded it without an id, so its receipt and binding name it.
     payload: { ...payload, receiptId, bindingId },
-    text: formatWaitOutcome(runId, outcome, startLabel(workflow, { startId: null, receiptId })),
+    text: () => waitOutcomeText(host, runId, outcome, name),
   };
 }
 
@@ -190,14 +194,14 @@ export async function workflowWaitItemCommand(
   const runs = initial.runs.map(targetRun);
   if (waits.length === 0) throw noRunToWaitFor(key, runs);
 
-  const results = waits.map(itemWaitResult);
+  const results = waits.map(wait => itemWaitResult(host, wait));
   if (results.every(({ outcome }) => outcome.kind === 'not_found'))
     throw refused(
       'workflow wait',
       { code: 'no_run', message: `No run came of a start on item '${key}'.`, runs },
       {
         beside: { action: 'wait', item: key, results: results.map(({ payload }) => payload) },
-        text: results.map(({ text }) => text).join('\n'),
+        text: (await Promise.all(results.map(({ text }) => text()))).join('\n'),
         to: 'stdout',
       }
     );
@@ -209,7 +213,7 @@ export async function workflowWaitItemCommand(
       results: results.map(({ payload }) => payload),
     });
   } else {
-    for (const { text } of results) console.log(text);
+    for (const { text } of results) console.log(await text());
   }
   // 0 when a run needs attention, lost its owner or waits for one gone quiet elsewhere.
   const answers: readonly WaitOutcome['kind'][] = ['attention', 'owner_lost', 'owner_elsewhere'];

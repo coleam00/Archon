@@ -40,7 +40,8 @@ import { fanOutOutcome, type FanOutSlot } from '@archon/workflows/schemas/fan-ou
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { runAttentionLines } from '@archon/workflows/attention-text';
+import { rowNeeds } from '@archon/workflows/run-needs';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { RUN_ATTENTION_CASES } from '@archon/workflows/test-utils';
 
@@ -334,8 +335,9 @@ describe('workflowStatusCommand', () => {
 
   it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
     const run = {
+      ...mockWorkflowRun,
       id: 'run-att',
-      parent_run_id: null,
+      codebase_id: null,
       workflow_name: 'implement',
       working_path: '/repo',
       started_at: new Date(),
@@ -346,7 +348,9 @@ describe('workflowStatusCommand', () => {
     mockListDashboardRuns.mockResolvedValueOnce(statusRuns([run]));
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run);
+    const lines = runNeedLines(CLI_WORKFLOW_SURFACE, run, rowNeeds(run), {
+      subRuns: 'when_quiet',
+    });
     expect(lines.length).toBeGreaterThan(0);
     // Stall durations move with the clock; compare the call line up to them.
     for (const line of lines) expect(printed).toContain(`  ${line.replace(/ \(running .*$/u, '')}`);
@@ -1364,8 +1368,12 @@ describe('workflowGetCommand', () => {
       children.mockImplementation(async (id: string) =>
         id === parentId ? [subRun(local, hostname()), subRun(remote, 'other-host')] : []
       );
+      const host = createTestWorkflowHost();
+      const read = host.deps.store.getWorkflowRun;
+      host.deps.store.getWorkflowRun = async id =>
+        (await host.deps.store.findChildRuns(parentId)).find(child => child.id === id) ?? read(id);
       try {
-        expect(await workflowGetCommand(createTestWorkflowHost(), parentId)).toBe(0);
+        expect(await workflowGetCommand(host, parentId)).toBe(0);
       } finally {
         children.mockImplementation(async () => []);
       }
@@ -2322,6 +2330,8 @@ describe('workflowGetCommand', () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
       .mockResolvedValueOnce({
+        ...mockWorkflowRun,
+        codebase_id: null,
         id: EVENT_RUN_ID,
         checkout_baseline: null,
         files_retired_at: null,
@@ -2342,6 +2352,8 @@ describe('workflowGetCommand', () => {
         },
       })
       .mockResolvedValueOnce({
+        ...mockWorkflowRun,
+        codebase_id: null,
         id: 'run-limit-human',
         checkout_baseline: null,
         files_retired_at: null,
@@ -2361,6 +2373,8 @@ describe('workflowGetCommand', () => {
         },
       })
       .mockResolvedValueOnce({
+        ...mockWorkflowRun,
+        codebase_id: null,
         id: 'run-quota-human',
         checkout_baseline: null,
         files_retired_at: null,

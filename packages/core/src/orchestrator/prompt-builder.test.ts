@@ -14,7 +14,11 @@ import {
 import { join, resolve } from 'node:path';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import type { Codebase, Conversation } from '../types';
+import { mockWorkflowRun } from '../test/mocks/workflow-run';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import type { LimitFailure } from '@archon/workflows/node-record-reader';
+import { rowNeeds } from '@archon/workflows/run-needs';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
 /** The operator's chat, and a member who is not an admin. */
@@ -578,10 +582,17 @@ describe('buildRunManagementSection', () => {
 });
 
 describe('formatPausedGateSection', () => {
-  /** A paused run with `metadata`, in the shape formatPausedGateSection reads. */
-  const pausedRun = (metadata: Record<string, unknown>) => ({
-    run: { id: 'run-abc', workflow_name: 'prd', status: 'paused' as const, metadata },
-  });
+  /** A paused run with `metadata`, and what its row says it needs. */
+  const pausedRun = (metadata: Record<string, unknown>) => {
+    const run: WorkflowRun = {
+      ...mockWorkflowRun,
+      id: 'run-abc',
+      workflow_name: 'prd',
+      status: 'paused',
+      metadata,
+    };
+    return { run, needs: rowNeeds(run) };
+  };
   const attentionWait = (over: Record<string, unknown> = {}) => ({
     wait: {
       owner: 'node',
@@ -649,6 +660,50 @@ describe('formatPausedGateSection', () => {
     ).toBe('');
   });
 
+  const quotaWait = {
+    wait: {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'limit-1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      resumeAt: '2026-08-28T12:00:00.000Z',
+    },
+  };
+
+  const gaveUpOn = (reason: object) => ({
+    ...quotaWait,
+    continuation_given_up: {
+      ...reason,
+      at: '2026-08-28T13:00:00.000Z',
+      attempts: 3,
+      path: '/gone',
+      cursor: {
+        kind: 'wait',
+        nodeId: 'implement',
+        resumeAt: '2026-08-28T12:00:00.000Z',
+        pauseId: 'limit-1',
+      },
+    },
+  });
+
+  test('a run a host gave up on is not a usage limit: each move is spelled for the surface', () => {
+    const surface = { formatWorkflowCommand: (command: string) => `/runs ${command}` };
+    const gone = formatPausedGateSection({
+      ...pausedRun(gaveUpOn({ reason: 'checkout_gone' })),
+      surface,
+    });
+    expect(gone).toContain('nothing you can answer');
+    expect(gone).toContain('so no host resumes it');
+    expect(gone).toContain('Abandon: `/runs abandon --run run-abc`');
+    expect(gone).not.toContain('tries again');
+    expect(gone).not.toContain('resume --run');
+
+    const unreadSource = formatPausedGateSection({ ...pausedRun(gaveUpOn({})), surface });
+    expect(unreadSource).toContain('with /runs resume --run run-abc');
+    expect(unreadSource).not.toContain('archon workflow');
+  });
+
   test('says nothing for a `wait:` pause — the clock owns it, not a person', () => {
     const section = formatPausedGateSection(
       pausedRun({
@@ -707,21 +762,17 @@ describe('formatPausedGateSection', () => {
     expect(section).not.toContain('--choose');
   });
 
-  const quotaWait = {
-    wait: {
-      owner: 'node',
-      nodeId: 'implement',
-      kind: 'quota',
-      pauseId: 'limit-1',
-      waitingSince: '2026-08-28T10:00:00.000Z',
-      resumeAt: '2026-08-28T12:00:00.000Z',
-    },
-  };
-
   test("a usage limit on the provider's own login gives the store step, the switch, resume and abandon", () => {
+    const { run, needs } = pausedRun(quotaWait);
+    const limit: LimitFailure = {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'native' },
+    };
+    const [item] = needs.items;
+    if (item?.kind !== 'usage_limit') throw new Error('Missing usage-limit item');
     const section = formatPausedGateSection({
-      ...pausedRun(quotaWait),
-      limit: { provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } },
+      run,
+      needs: { ...needs, items: [{ ...item, ...limit }] },
     });
 
     expect(section).toContain("on the provider's own anthropic login at 'implement'");

@@ -36,7 +36,7 @@ import { getStaleCachedDependencies } from '../../stale-dependencies';
 import { beginExecution, type RunLayersContext } from '../../run-context';
 import { resolveAttentionAsk } from '../../attention-ask';
 import { armTimedWait, waitResult } from '../../timed-wait';
-import { resolveRunInputs, resolveAttentionDeclaration } from '../../references';
+import { resolveAttentionDeclaration } from '../../references';
 
 export interface WaitLoopOwner {
   groupId: string;
@@ -207,7 +207,7 @@ function armWait(pass: WaitPass): WorkflowNodeWaitContext {
   return {
     ...owner,
     pauseId: randomUUID(),
-    ...armTimedWait(node.id, condition, now, pass.ctx, resolveRunInputs(pass.ctx.workflowRun)),
+    ...armTimedWait(node.id, condition, now, pass.ctx, pass.ctx.inputs),
   };
 }
 

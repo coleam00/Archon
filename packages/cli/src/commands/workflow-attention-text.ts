@@ -5,7 +5,8 @@
  * and why, what each option does, and the exact command that answers this occurrence.
  * `--json` remains the complete machine form. What an item no run holds says under its
  * heading comes from `@archon/workflows/attention-text`, which the server also serves to
- * the Web UI, so both say the same thing.
+ * the Web UI, and what an item a run holds says from `@archon/workflows/run-needs-text`, which
+ * the views of one run also print, so all say the same thing.
  */
 import {
   isHeldByRun,
@@ -14,20 +15,17 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { ownerLostMovesText } from '@archon/workflows/owner-lost-text';
-import { moveLine } from '@archon/workflows/stuck-run';
 import { type AttentionQueueScope, isInstallWide } from '@archon/workflows/attention-query';
-import { briefLine, heldItemLead, usageLimitItemName } from '@archon/workflows/attention-brief';
-import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
-import { ownerElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
-import { limitCredentialLines } from '@archon/workflows/credential-switch';
+import { usageLimitItemName } from '@archon/workflows/attention-brief';
+import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
+import {
+  limitMovesLine,
+  limitSwitchLines,
+  queuedItemLines,
+} from '@archon/workflows/run-needs-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
-import {
-  CLI_WORKFLOW_SURFACE,
-  spellWorkflowCommand,
-  spellRunCommand,
-} from '@archon/workflows/deps';
-import { pauseAnswer, pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import type {
   AttentionAnswerer,
   AttentionAnswererProof,
@@ -44,60 +42,6 @@ import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 export type AttentionItemDetail = 'brief' | 'full';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
-
-const question = (message: string, detail: AttentionItemDetail): string =>
-  detail === 'full' ? message : briefLine(message);
-
-/**
- * A pause a run holds: what is asked, and every way to answer it by its ref, which names
- * the occurrence the reader saw.
- */
-function pauseLines(
-  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>,
-  detail: AttentionItemDetail
-): string[] {
-  const pause = queueItemPause(item);
-  return [
-    `${item.run.node}: ${question(item.message, detail)}`,
-    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, pause),
-    ...(detail === 'brief'
-      ? [`full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, pause).see}`]
-      : []),
-  ];
-}
-
-/** What an item a run holds says under its heading line. */
-function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
-  const { run } = item;
-  switch (item.kind) {
-    case 'ask':
-      return pauseLines(item, detail);
-    case 'usage_limit':
-      return [
-        heldItemLead(item),
-        ...limitSwitchLines(item),
-        `retry sooner: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
-      ];
-    case 'stalled':
-      return stalledLines(item);
-    case 'owner_elsewhere':
-      return ownerElsewhereLines(item);
-    case 'unreadable':
-      return [heldItemLead(item), ...(item.moves ?? []).map(moveLine)];
-    case 'stopping':
-      return [heldItemLead(item)];
-    case 'owner_lost':
-      return [
-        heldItemLead(item),
-        ownerLostMovesText({
-          id: run.id,
-          status: item.observedStatus,
-          stopRequested: item.stopRequested,
-          start: item.start,
-        }),
-      ];
-  }
-}
 
 /** When the run that holds `item` paused or stalled, as its heading says it. */
 function heldSince(item: RunAttentionQueueItem): string {
@@ -187,15 +131,13 @@ export function attentionItemLines(
   detail: AttentionItemDetail
 ): string[] {
   // No run holds it, so no run command answers it: it is answered by its ref.
-  const body = isHeldByRun(item) ? itemBody(item, detail) : attentionItemWithoutRunLines(item);
+  const body = isHeldByRun(item)
+    ? queuedItemLines(item, detail)
+    : attentionItemWithoutRunLines(item);
   return [...headLines(item), ...body.map(line => `    ${line}`)];
 }
 
 type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
-
-/** How to move off the credential that ran out, when the failure recorded one. */
-const limitSwitchLines = (item: UsageLimitItem): string[] =>
-  limitCredentialLines(item.credential, 'it goes again on the next wake pass');
 
 /** The key of the one limit an item waits on: its provider and the credential that ran out. */
 const limitKey = (item: UsageLimitItem): string | undefined =>
@@ -251,7 +193,7 @@ function usageLimitLines(group: LimitGroup): string[] {
     lines.push(
       ...headLines(item).map(line => `  ${line}`),
       `      ${item.run.node}: tries again by itself at ${item.resetAt}`,
-      `      retry sooner: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', item.run.id)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', item.run.id)}`
+      `      ${limitMovesLine(item)}`
     );
   return lines;
 }

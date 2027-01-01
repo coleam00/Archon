@@ -5,12 +5,7 @@ import type { JsonValue } from '../../output-ref';
 import { nodeInvocationKey } from '../../node-record-reader';
 import type { ChildWorkflowOutcome } from '../child-run';
 import type { RunLayersContext } from '../run-context';
-import {
-  resolveRunInputs,
-  resolveValueTemplate,
-  type ShellInputContext,
-  resolveWorkflowValue,
-} from '../references';
+import { resolveValueTemplate, type ShellInputContext, resolveWorkflowValue } from '../references';
 
 /**
  * Resolve a `workflow:` node's or runtime-width include's `with:` map for its child runs.
@@ -21,12 +16,11 @@ import {
 export function resolveChildRunInputs(
   consumerId: string,
   withMap: Record<string, JsonValue>,
-  ctx: ShellInputContext,
-  runInputs: Record<string, JsonValue> | undefined
+  ctx: ShellInputContext
 ): Record<string, JsonValue> {
   const resolved: Record<string, JsonValue> = {};
   for (const [name, rawValue] of Object.entries(withMap)) {
-    resolved[name] = resolveWorkflowValue(consumerId, name, rawValue, ctx, runInputs, false);
+    resolved[name] = resolveWorkflowValue(consumerId, name, rawValue, ctx, false);
   }
   return resolved;
 }
@@ -80,12 +74,11 @@ export function suspendedFanOut(
 export function resolveFanOutItems(
   node: Pick<WorkflowNode, 'id'>,
   ctx: ShellInputContext,
-  fanOut: Pick<FanOutConfig, 'items'>,
-  runInputs: Record<string, JsonValue> | undefined = resolveRunInputs(ctx.workflowRun)
+  fanOut: Pick<FanOutConfig, 'items'>
 ): { items: JsonValue[] } | { error: string } {
   let itemsText: string;
   try {
-    itemsText = resolveValueTemplate(fanOut.items, ctx, runInputs);
+    itemsText = resolveValueTemplate(fanOut.items, ctx);
   } catch (err) {
     return {
       error: `fan_out.items on '${node.id}' could not be resolved to a JSON array: ${(err as Error).message}`,
@@ -113,11 +106,10 @@ export function resolveFanOutItems(
 
 export function resolveFanOutStaticInputs(
   node: Pick<WorkflowNode, 'id' | 'with'>,
-  ctx: ShellInputContext,
-  parentInputs: Record<string, JsonValue> | undefined = resolveRunInputs(ctx.workflowRun)
+  ctx: ShellInputContext
 ): { inputs: Record<string, JsonValue> } | { error: string } {
   try {
-    return { inputs: resolveChildRunInputs(node.id, node.with ?? {}, ctx, parentInputs) };
+    return { inputs: resolveChildRunInputs(node.id, node.with ?? {}, ctx) };
   } catch (err) {
     return {
       error: `fan_out 'with:' on '${node.id}' could not be resolved: ${(err as Error).message}`,

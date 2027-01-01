@@ -194,7 +194,7 @@ test('a start refuses per-user GitHub under files, and a followed run prints its
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   expect(started.output).toContain('[before] Started\n');
   expect(started.output).toMatch(/\[before\] Completed \(\d/);
-  expect(started.error).toContain('needs attention: Approve?');
+  expect(started.error).toContain('Needs attention: Approve?');
   expect((await listRuns(f, false)).map(run => run.status)).toEqual(['paused']);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
