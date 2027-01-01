@@ -223,9 +223,10 @@ export async function withCapturedSource<T>(
  * cannot be read or verified, or whose workflow is missing or no longer loads: a run that
  * froze its source must continue with that source or stop.
  *
- * The workflow comes back with its parse warnings, and with the full discovery result, so a
- * caller that needs the other entries, load errors or source counts does not run discovery a
- * second time over the same roots.
+ * The result is the whole discovery entry of the definition the run froze (the workflow, where
+ * it was discovered, its parse warnings), with the full discovery result, so a caller that
+ * needs the other entries, load errors or source counts does not run discovery a second time
+ * over the same roots.
  */
 export async function resolveContinuationWorkflow(
   deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
@@ -266,12 +267,11 @@ export async function resolveContinuationWorkflow(
       capture.anchor.root
     );
   }
-  return { workflow: found.workflow, parseWarnings: found.parseWarnings, roots, workflows, errors };
+  return { ...found, roots, workflows, errors };
 }
 
-/** What a continuation resolved to, plus the discovery it already paid for. */
-export interface ResolvedContinuation
-  extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
+/** The discovery entry a continuation resolved to, plus the discovery it already paid for. */
+export interface ResolvedContinuation extends WorkflowWithSource {
   roots: WorkflowSourceRoots;
   workflows: readonly WorkflowWithSource[];
   errors: readonly WorkflowLoadError[];

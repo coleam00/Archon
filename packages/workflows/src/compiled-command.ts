@@ -295,8 +295,9 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *    block. The executor clears the sequential session cursor at it, so the block's
  *    first AI node begins as coldly as it would standalone, even when the block starts
  *    with a `bash:` or `script:` node.
- *  - `boundaries` — caller-level activation predicates for enclosing include instances,
- *    outermost first. Non-entry descendants enforce them before their local trigger rule.
+ *  - `boundaries` — every enclosing include instance, outermost first, each with its
+ *    caller-level activation predicate; one with no `dependsOn` and no `when` always runs.
+ *    Non-entry descendants enforce them before their local trigger rule.
  *  - `pack` — the pack the authoring workflow was loaded from, which `$PACK_DIR` names.
  *    Write-once like `origin`, and absent when that workflow is not in a pack: the
  *    includer's pack is never this node's.
@@ -314,7 +315,7 @@ export interface ComposedNodeMeta {
   pack?: Pick<WorkflowPack, 'source' | 'key'>;
   inputs?: Record<string, JsonValue>;
   blockSessionStart?: true;
-  boundaries?: ComposedBlockBoundary[];
+  boundaries: ComposedBlockBoundary[];
   forwarded?: string[];
 }
 

@@ -35,7 +35,12 @@ function attachEveryValue(node: DagNode, fanOutBody: DagNode): void {
   attachComposedFanOutBody(node, [fanOutBody]);
   attachEngineAsks(node, { asks: {} });
   attachWorkflowScopedFields(node, ['model']);
-  attachComposedMeta(node, { origin: 'author', nodeId: 'written', includes: ['first'] });
+  attachComposedMeta(node, {
+    origin: 'author',
+    nodeId: 'written',
+    includes: ['first'],
+    boundaries: [],
+  });
   setSessionArgument(node, { include: 'use', input: 'session' });
 }
 

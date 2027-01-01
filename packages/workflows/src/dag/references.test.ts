@@ -69,6 +69,7 @@ describe('output reference errors name the reference as written', () => {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
+        boundaries: [],
         inputs: { x: { from: '$a.output' } },
       });
       const outputs = new Map([['a', makeOutput(state)]]);
@@ -84,6 +85,7 @@ describe('output reference errors name the reference as written', () => {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
+        boundaries: [],
         inputs: { x: '$a.output' },
       });
       return inputEnvVars(node, ctx(new Map([['a', output]]))).env.INPUTS_X;
