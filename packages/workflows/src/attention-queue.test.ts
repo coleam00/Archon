@@ -520,7 +520,14 @@ describe('a continuation a host gave up on', () => {
           reason: 'checkout_gone',
         },
       });
-      const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
+      const withParent = {
+        ...source,
+        store: {
+          ...source.store,
+          getWorkflowRun: async (id: string) => (id === parent ? paused({}) : null),
+        },
+      };
+      const [item] = await attentionQueueItemsForRun(withParent, { ...run, parent_run_id: parent });
       return { detail: item && 'detail' in item ? item.detail : '', ...wayOut(item) };
     };
     const top = await gone(null);

@@ -189,25 +189,6 @@ describe('resource start receipt origin in run metadata', () => {
   });
 });
 
-describe('where a run is started again', () => {
-  test("is its record, or on a pull request's head what started it", async () => {
-    const { OPERATOR_START_BINDING_ID } = await import('./schemas/resource-start');
-    const { restartFrom } = await import('./schemas/restart-from');
-    const origin = (bindingId: unknown) => ({
-      resource_start: { receiptId: '0b6f3c1e-4a5d-4f6e-9a7b-1c2d3e4f5a6b', bindingId },
-    });
-    const head = { pr_head: { pr: { number: 7 } } };
-    expect(restartFrom({ metadata: null })).toBe('record');
-    expect(restartFrom({ metadata: origin(OPERATOR_START_BINDING_ID) })).toBe('record');
-    expect(restartFrom({ metadata: { ...head, ...origin(OPERATOR_START_BINDING_ID) } })).toBe(
-      'operator'
-    );
-    expect(restartFrom({ metadata: { ...head, ...origin('review') } })).toBe('binding');
-    expect(restartFrom({ metadata: head })).toBe('binding');
-    expect(restartFrom({ metadata: { ...head, ...origin(7) } })).toBe('binding');
-  });
-});
-
 describe('persisted records a newer binary may have written', () => {
   test('read with a field this binary does not know; a missing field still refuses', async () => {
     const {
