@@ -11,7 +11,7 @@ import { startCause } from '@archon/workflows/schemas/resource-start';
 import { shippedIntentSchema } from '../db/shipped-intent.test-fixture';
 import { storableIntent } from '../db/start-receipt-writes';
 import { operatorStart } from '../workflows/operator-start';
-import { runStartInputSchema, startIsolation } from './run-start-operation';
+import { runStartInputSchema, startIsolation, takenOverInputs } from './run-start-operation';
 
 describe('startIsolation', () => {
   test('maps each checkout input to the isolation the drain reconciles', () => {
@@ -25,6 +25,30 @@ describe('startIsolation', () => {
     });
     expect(startIsolation({ base: 'dev' })).toEqual({ kind: 'worktree', baseOverride: 'dev' });
   });
+});
+
+const dispatched = { base_branch: 'dev', inputs_resolved: true };
+// The last three rows are from before a start recorded the names it was given.
+test.each([
+  ['those its preparation recorded', { given_inputs: ['issue'] }, { issue: 7 }],
+  [
+    'those its preparation recorded, whatever its dispatch lists',
+    { given_inputs: [], dispatch: { ...dispatched, supplied_inputs: ['strict'] } },
+    {},
+  ],
+  [
+    'those its dispatch lists',
+    { dispatch: { ...dispatched, supplied_inputs: ['issue'] } },
+    { issue: 7 },
+  ],
+  ['none when a dispatched run lists none', { dispatch: dispatched }, {}],
+  ['all when the run was never dispatched', {}, { issue: 7, strict: false }],
+])('the inputs a superseding start takes over: %s', (_case, recorded, expected) => {
+  const inputs = {
+    inputs: { issue: '7', strict: 'false' },
+    inputs_values: { issue: 7, strict: false },
+  };
+  expect(takenOverInputs({ ...inputs, ...recorded })).toEqual(expected);
 });
 
 describe('the runStart input', () => {

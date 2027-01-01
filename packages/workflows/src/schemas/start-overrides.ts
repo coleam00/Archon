@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { jsonValueSchema } from '../output-ref';
 import { runModelOverridesSchema } from './model-binding';
 
 /**
@@ -21,6 +22,8 @@ export const startContinuationSchema = z.object({
  * - `models`: tier or `@alias` rebindings, as raw `name=spec` mappings;
  * - `restart`: the run a restart starts again, whose config and AI configuration it replays;
  * - `message`: the run's message (`$ARGUMENTS`), which a trigger never supplies;
+ * - `takenOverInputs`: the inputs a `runStart` takes over from the run it supersedes, which
+ *   every value this start gives outranks (`resolveBindingInputs`);
  * - `continuation`: the run this start is recorded as continuing;
  * - `conversation`: the correlation id the run's conversation takes, which an operator names;
  * - `container`: whether a folder project's run works in a container, over the workflow's and
@@ -41,6 +44,7 @@ export const startOverridesSchema = z.object({
   models: runModelOverridesSchema.optional(),
   restart: z.object({ runId: z.string().min(1) }).optional(),
   message: z.string().optional(),
+  takenOverInputs: z.record(z.string(), jsonValueSchema).optional(),
   continuation: startContinuationSchema.optional(),
   conversation: z.string().min(1).optional(),
   container: z.boolean().optional(),
