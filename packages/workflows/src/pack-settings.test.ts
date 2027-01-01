@@ -425,8 +425,8 @@ describe('readProjectPackSettings', () => {
     ['settings:\n  colour: red\n', "unknown setting 'colour'"],
     ['config:\n  forge: gh\n', "unknown key 'config'"],
     ...Object.keys(SPECS).flatMap(name => [
-      [`settings:\n  ${name}: &a [*a]\n`, `setting '${name}' must be a string`],
-      [`settings:\n  ${name}: &a {self: *a}\n`, `setting '${name}' must be a string`],
+      [`settings:\n  ${name}: &a [*a]\n`, `setting '${name}' must be `],
+      [`settings:\n  ${name}: &a {self: *a}\n`, `setting '${name}' must be `],
     ]),
   ])('refuses %p, naming the file and key', async (yaml, reason) => {
     await writeProject(yaml);
@@ -1082,8 +1082,8 @@ describe('discovery carries the pack', () => {
     it.each([
       ['tracker: { default: jira }', 'must be one of github, linear'],
       ['strict: { default: "yes" }', 'must be true or false'],
-      ['areas: { default: [1, 2] }', 'must be a string'],
-      ['areas: { default: null }', 'must be a string'],
+      ['areas: { default: [1, 2] }', 'must be comma-separated text'],
+      ['areas: { default: null }', 'must be comma-separated text'],
     ])('%s is refused, but not for an admitted run', async (input, allowed) => {
       await writeDeclaration(
         'alpha',

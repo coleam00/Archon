@@ -8,7 +8,8 @@ import { resolveWorkflowValue, type ShellInputContext } from './references';
 /**
  * Hold the values that `node`'s includes give to settings of their blocks' packs, and that load
  * could not know (`ComposedBlockBoundary.settings`), to the settings' types. The executor and the
- * dry run call it once the node is to run, and before its own `when:`, which may read the value.
+ * dry run call it once the node is to run, and before its own `when:`, which may read the value; the executor
+ * only for a run that `checksSettings`.
  *
  * @param isReal false for a value the dry run made up, which is not checked.
  * @throws when a value has the wrong type, or cannot be resolved.

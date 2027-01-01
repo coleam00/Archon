@@ -18,6 +18,7 @@ import {
 } from '../../../include/inline';
 import { buildInstanceSnapshots, type FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { checkSettingInputs, settingProblemsText } from '../../../pack-setting-value';
+import { checksSettings } from '../../../schemas/given-inputs';
 import { getLog } from '../../log';
 import { type RunLayersContext } from '../../run-context';
 import { resolveFanOutStaticInputs } from '../fan-out-shared';
@@ -111,7 +112,9 @@ export async function planComposeInstances(
     staticInputs.inputs,
     fanOut.as
   )) {
-    const { values, problems } = checkSettingInputs(snapshot.inputs, definition);
+    const { values, problems } = checkSettingInputs(snapshot.inputs, definition, () =>
+      checksSettings(parentRun)
+    );
     if (problems.length > 0) {
       return {
         error: `composed fan-out node '${node.id}', item ${String(snapshot.ordinal)}: the composed block '${definition.name}' reads settings of its pack: ${settingProblemsText(problems)}`,

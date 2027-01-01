@@ -14,6 +14,19 @@ import {
 const GIVEN_INPUTS_METADATA_KEY = 'given_inputs';
 const givenInputsSchema = runDispatchMetadataSchema.shape.supplied_inputs.unwrap();
 
+/**
+ * Marks a run whose workflow and inputs were held to the types of their pack settings when it
+ * was accepted. A run without it was accepted before that rule and may hold a default or a
+ * `with:` value the rule refuses, so nothing of it is held to the rule later either.
+ */
+const SETTINGS_CHECKED_METADATA_KEY = 'settings_checked';
+export const SETTINGS_CHECKED_METADATA = { [SETTINGS_CHECKED_METADATA_KEY]: true } as const;
+
+/** Whether the values this run passes to pack settings are checked ({@link SETTINGS_CHECKED_METADATA}). */
+export function checksSettings(run: { metadata: Record<string, unknown> }): boolean {
+  return run.metadata[SETTINGS_CHECKED_METADATA_KEY] === true;
+}
+
 /** What a prepared run's row records of its inputs: the values it starts with, and those given. */
 export function startInputsMetadata(
   inputs: Record<string, JsonValue>,

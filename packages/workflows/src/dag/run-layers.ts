@@ -18,6 +18,7 @@ import {
   isNodeContextResume,
   startsSequentialSession,
 } from '../schemas';
+import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { RunBudgetRefusedError } from '../run-budget';
@@ -280,7 +281,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
-  assertIncludeSettings(node, ctx);
+  if (checksSettings(ctx.workflowRun)) assertIncludeSettings(node, ctx);
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {

@@ -727,14 +727,13 @@ nodes:
     beforeEach(async () => {
       await writePackDeclaration(
         'kit',
-        'inputs:\n  tracker: { type: enum, values: [github, linear], default: github }\n'
+        'inputs:\n  tracker: { type: enum, values: [github, linear], default: github }\n  version: { default: "0" }\n'
       );
-      await writePackWorkflow(
-        'kit',
-        'kit-block',
-        'name: kit-block\ndescription: d\ninputs:\n  tracker: {}\nnodes:\n  - id: say\n    prompt: "t=$INPUTS.tracker"\n'
-      );
+      await writePackWorkflow('kit', 'kit-block', kitBlock('{}'));
     });
+
+    const kitBlock = (tracker: string) =>
+      `name: kit-block\ndescription: d\ninputs:\n  tracker: ${tracker}\n  version: { default: "0" }\nnodes:\n  - id: say\n    prompt: "t=$INPUTS.tracker v=$INPUTS.version"\n`;
 
     async function run(use: string): Promise<{
       success: boolean;
@@ -790,6 +789,86 @@ nodes:
       );
       expect(prompts).toEqual([]);
       expect(runNamed(store, 'kit-block')).toBeUndefined();
+    });
+
+    it('a number on a workflow: node is refused before the child starts', async () => {
+      const { success, prompts, store } = await run(
+        '  - id: blk\n    workflow: kit-block\n    with: { version: 1.10, tracker: github }\n'
+      );
+      expect(success).toBe(false);
+      expect(prompts).toEqual([]);
+      expect(runNamed(store, 'kit-block')).toBeUndefined();
+    });
+
+    describe('in a run that continues', () => {
+      /** Run `host` of the pack up to a failing first step, then resume it past that step. */
+      async function resume(
+        nodes: string,
+        acceptedBeforeTheRule: boolean
+      ): Promise<{ status: string | undefined; prompts: string[] }> {
+        const flag = join(cwd, 'flag');
+        await writePackWorkflow(
+          'kit',
+          'host',
+          `name: host\ndescription: d\ninputs:\n  tracker: { default: ${acceptedBeforeTheRule ? 'jira' : 'github'} }\nnodes:\n  - id: gate\n    bash: test -f '${flag}' && printf jira\n${nodes}`
+        );
+        const load = async (): Promise<ResolvedWorkflow> => {
+          const found = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+          return found.workflows.find(w => w.workflow.name === 'host')!.workflow;
+        };
+        const store = new InMemoryStore();
+        const { deps, prompts } = recordingDeps(store);
+        const execute = async (options: Parameters<typeof executeWorkflow>[7]): Promise<unknown> =>
+          executeWorkflow(
+            deps,
+            makePlatform(),
+            'conv-plat',
+            cwd,
+            await load(),
+            'goal',
+            { conversationId: 'conv-db' },
+            options
+          );
+        await execute({ baseBranch: 'main' });
+        const run = runNamed(store, 'host')!;
+        expect(run.status).toBe('failed');
+        // A row from before the rule has no such mark.
+        if (acceptedBeforeTheRule) delete run.metadata.settings_checked;
+        await writeFile(flag, '');
+        await execute({ ...(await hydrateResumableRun(deps, run))! });
+        return { status: (await store.getWorkflowRun(run.id))?.status, prompts };
+      }
+
+      const calls: [string, string][] = [
+        ['an include', 'include: kit-block'],
+        ['a fan-out include', `include: kit-block\n    fan_out: { items: '["x"]', as: item }`],
+        ['a workflow: node', 'workflow: kit-block'],
+      ];
+      const call = (target: string, tracker: string) =>
+        `  - id: blk\n    ${target}\n    depends_on: [gate]\n    with: { version: 1.10, tracker: ${tracker} }\n`;
+
+      it.each(calls)(
+        '%s keeps the wrong default and number of a run accepted before the rule',
+        async (_case, target) => {
+          // The block's own default is as wrong as the one the run passes.
+          const block = kitBlock('{ default: jira }');
+          await writePackWorkflow(
+            'kit',
+            'kit-block',
+            target.includes('fan_out') ? block.replace('inputs:\n', 'inputs:\n  item: {}\n') : block
+          );
+          const { status, prompts } = await resume(call(target, '$INPUTS.tracker'), true);
+          expect(status).toBe('completed');
+          expect(prompts.some(p => p.includes('t=jira v=1.1'))).toBe(true);
+        }
+      );
+
+      it('still refuses a wrong value that a run accepted under the rule computes', async () => {
+        const nodes = call('include: kit-block', '$gate.output').replace('1.10', '"1.10"');
+        const { status, prompts } = await resume(nodes, false);
+        expect(status).toBe('failed');
+        expect(prompts).toEqual([]);
+      });
     });
 
     it.each(uses)('%s takes a right one', async (_case, use) => {

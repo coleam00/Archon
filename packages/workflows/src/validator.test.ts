@@ -1035,7 +1035,8 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
         key: 'kit',
         source: 'project',
         workflow: 'packed',
-        settings: { version: { type: 'string' } },
+        // Excludes the text of a reference, which must not be what is checked.
+        settings: { version: { type: 'enum', values: ['1.10'] } },
       },
     });
     const node = dagNodeSchema.parse({ id: 'sub', workflow: 'packed', ...fields });

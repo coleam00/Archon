@@ -11,6 +11,6 @@ A value that only the run knows, such as `with: { tracker: $plan.output }`, now 
 
 A name that is both carries the text `"true"` or `"false"` where it carried a boolean.
 
-Runs that already started can be resumed. Their defaults and the values written in their files are not checked again, but a step that receives a wrong value computed during the run fails.
+Runs accepted before the update go on as they were, also when they are resumed: these checks do not apply to them. A restart is a new run and is checked.
 
-**What to do.** Run `archon validate workflows` and fix what it names. Quote numbers: `with: { max_usd: "5" }`. Write a list as comma-separated text, and remove a `default: null`. In a rule or an API call, send text. For a refused restart, give the value again with `--input <name>=<value>`.
+**What to do.** Run `archon validate workflows` and fix what it names. Quote numbers: `with: { max_usd: "5" }`. Write a list as comma-separated text, and remove a `default: null`. In a rule or an API call, send text. For a refused restart, give the value again with `--input <name>=<value>`. For a number from a step's structured output, which `validate` does not report, declare the field `type: string` in that step's `output_format`, so the step returns text.

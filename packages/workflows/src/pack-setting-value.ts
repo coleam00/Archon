@@ -8,6 +8,33 @@ import { isBindingDirectiveShape } from './schemas/node-bindings';
 import type { PackSettingSpec, WorkflowPack } from './schemas/pack-settings';
 import type { WorkflowInputSpec } from './schemas/workflow';
 
+/** What a setting's type allows, as a refusal says it. */
+function allowedText(spec: PackSettingSpec): string {
+  switch (spec.type) {
+    case 'string':
+      return 'a string';
+    case 'bool':
+      return 'true or false';
+    case 'enum':
+      return `one of ${spec.values.join(', ')}`;
+    case 'list':
+      return 'comma-separated text with no empty items, such as "1,2"';
+  }
+}
+
+function fitsType(spec: PackSettingSpec, text: string): boolean {
+  switch (spec.type) {
+    case 'string':
+      return true;
+    case 'bool':
+      return text === 'true' || text === 'false';
+    case 'enum':
+      return spec.values.includes(text);
+    case 'list':
+      return text === '' || text.split(',').every(item => item.trim() !== '');
+  }
+}
+
 /**
  * A setting's value as its text, or the reason it is not one. YAML booleans are accepted
  * for a `bool` only; any other non-string is refused rather than stringified. A number has
@@ -20,27 +47,16 @@ export function packSettingValue(
   raw: unknown
 ): { value: string } | { error: string } {
   if (typeof raw === 'boolean' && spec.type === 'bool') return { value: String(raw) };
-  if (typeof raw !== 'string') {
-    return {
-      error: `must be a string (quote it in YAML), got ${Bun.inspect(raw, { depth: 0, colors: false })}`,
-    };
-  }
-  switch (spec.type) {
-    case 'string':
-      return { value: raw };
-    case 'bool':
-      return raw === 'true' || raw === 'false'
-        ? { value: raw }
-        : { error: `must be true or false, got '${raw}'` };
-    case 'enum':
-      return spec.values.includes(raw)
-        ? { value: raw }
-        : { error: `must be one of ${spec.values.join(', ')}, got '${raw}'` };
-    case 'list':
-      return raw === '' || raw.split(',').every(item => item.trim() !== '')
-        ? { value: raw }
-        : { error: `must be a comma-separated list with no empty items, got '${raw}'` };
-  }
+  if (typeof raw === 'string')
+    return fitsType(spec, raw)
+      ? { value: raw }
+      : { error: `must be ${allowedText(spec)}, got '${raw}'` };
+  // Quoting makes text of a single value; of a YAML list it makes other items.
+  const single = typeof raw === 'number' || typeof raw === 'boolean';
+  const advice = single && spec.type !== 'bool' ? ' (quote it in YAML)' : '';
+  return {
+    error: `must be ${allowedText(spec)}${advice}, got ${Bun.inspect(raw, { depth: 0, colors: false })}`,
+  };
 }
 
 /** A value given to a setting that is not known yet, with what it must be once it is. */

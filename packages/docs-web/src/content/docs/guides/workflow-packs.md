@@ -127,7 +127,7 @@ Every value is held to the setting's type, wherever it comes from:
 - A name that is both a workflow's own input and a setting of its pack follows the setting's type, also for a value from `--input`, a rule or `with:`.
 - A wrong `default:` in a workflow is refused by `archon validate workflows` and at a start.
 - A wrong value in `with:`, on `include:` or `workflow:`, is refused too. Quote a number there: `with: { version: "1.10" }`. Without quotes it is refused, because `1.10` would arrive as `1.1`.
-- A value that only the run knows, such as `with: { tracker: $plan.output }`, is checked before the block's steps or the child run start. A wrong one fails there.
+- A value that only the run knows, such as `with: { tracker: $plan.output }`, is checked before the block's steps or the child run start. A wrong one fails there. So does a number from a step's structured output: declare that field `type: string` in the step's `output_format`.
 
 Use a setting for a value that must be exact. An opinion, such as how strict a review is, works better as a document the agent reads.
 

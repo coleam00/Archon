@@ -67,7 +67,11 @@ import type {
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
+import {
+  givenInputNames,
+  SETTINGS_CHECKED_METADATA,
+  startInputsMetadata,
+} from '@archon/workflows/schemas/given-inputs';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
@@ -288,7 +292,7 @@ async function prepareBinding(
             selected,
             preparedWorkflowSourceRecord(source, workflow),
             identity,
-            startInputsMetadata(inputs, given),
+            { ...startInputsMetadata(inputs, given), ...SETTINGS_CHECKED_METADATA },
             preparedAi,
             chosen
           ),
