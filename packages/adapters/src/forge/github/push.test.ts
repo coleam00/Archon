@@ -25,13 +25,13 @@ let beside: string;
 let server: ReturnType<typeof Bun.serve>;
 
 /** What GitHub says about the one pull request; each test changes what it is about. */
-const initial = { headRepo: PROJECT, edits: false, owner: 'User' };
+const initial = { headRepo: PROJECT, edits: false, owner: 'User', stale: false };
 let github = { ...initial };
 /** The head branch, new for each test. */
 let branch = '';
 let tests = 0;
 /** Called for every request; a promise it returns is the answer, so one that never ends stalls. */
-let intercept: (path: string) => Promise<Response> | undefined = () => undefined;
+let intercept: (path: string, request: Request) => Promise<Response> | undefined = () => undefined;
 let receivePacks = 0;
 
 function git(cwd: string, ...args: string[]): string {
@@ -60,7 +60,8 @@ function rest(path: string): Response {
     const at = branchAt(github.headRepo);
     const head = {
       ref: branch,
-      sha: at || theirs,
+      // `stale`: the record never shows what was pushed to the branch.
+      sha: github.stale ? theirs : at || theirs,
       repo: { full_name: github.headRepo, owner: { type: github.owner } },
     };
     return json({
@@ -105,7 +106,7 @@ beforeAll(async () => {
     fetch: async request => {
       const { pathname } = new URL(request.url);
       if (request.method === 'POST' && pathname.endsWith('/git-receive-pack')) receivePacks++;
-      const intercepted = intercept(pathname);
+      const intercepted = intercept(pathname, request);
       if (intercepted) return await intercepted;
       if (pathname === '/api/graphql')
         return json({ data: { repository: { viewerPermission: 'READ' } } });
@@ -152,16 +153,14 @@ const push = (pushDeadline?: AbortSignal): ReturnType<typeof handleGithubOperati
 test.each([
   ["the project's repository", PROJECT, false],
   ['a fork that allows maintainer edits', FORK, true],
-] as const)('a commit lands on %s, and a repeat changes nothing', async (_, repo, edits) => {
+] as const)('a commit lands on %s', async (_, repo, edits) => {
   contribute(repo);
   github.edits = edits;
-  for (const changed of [true, false])
-    expect(await push()).toMatchObject({
-      ok: true,
-      result: { value: { outcome: 'applied', changed, pr: { head_revision: ours } } },
-    });
+  expect(await push()).toMatchObject({
+    ok: true,
+    result: { value: { outcome: 'applied', changed: true, pr: { head_revision: ours } } },
+  });
   expect(branchAt(repo)).toBe(ours);
-  expect(receivePacks).toBe(1);
 });
 
 test.each([
@@ -187,21 +186,37 @@ test.each([
   expect(receivePacks).toBe(0);
 });
 
-test('a head that moves while the push runs is told from any other rejection', async () => {
-  contribute();
-  intercept = path => {
-    if (path.endsWith('/info/refs'))
+/** Another push lands after the dry run, just before the real push reads the branch. */
+function moveBeforePush(then: typeof intercept = () => undefined): void {
+  let signIns = 0;
+  intercept = (path, request) => {
+    if (path.endsWith('/info/refs') && basicLogin(request).password && ++signIns === 2)
       git(served(PROJECT), 'update-ref', `refs/heads/${branch}`, beside);
-    return undefined;
+    return signIns === 2 ? then(path, request) : undefined;
   };
+}
+
+test('a commit that lands while the push runs is kept, and the head is reported as moved', async () => {
+  contribute();
+  moveBeforePush();
   expect(await push()).toMatchObject({
     error: { kind: 'head_moved' },
     mutation: { outcome: 'refused' },
   });
   expect(branchAt(PROJECT)).toBe(beside);
+});
 
+test('a refusal whose reason could not be read says so', async () => {
+  contribute();
+  moveBeforePush(path => (path.endsWith('/pulls/7') ? Promise.resolve(json({}, 502)) : undefined));
+  expect(await push()).toMatchObject({
+    error: { kind: 'conflict', message: expect.stringContaining('502') },
+    mutation: { outcome: 'refused' },
+  });
+});
+
+test('a push the repository rejects for its own reason is a conflict', async () => {
   branch = 'protected';
-  intercept = () => undefined;
   contribute();
   expect(await push()).toMatchObject({
     error: { kind: 'conflict' },
@@ -210,15 +225,40 @@ test('a head that moves while the push runs is told from any other rejection', a
   expect(branchAt(PROJECT)).toBe(theirs);
 });
 
+test('a push whose answer is lost is unknown, and is not sent again', async () => {
+  contribute();
+  intercept = path =>
+    path.endsWith('/git-receive-pack')
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : undefined;
+  expect(await push()).toMatchObject({ mutation: { outcome: 'outcome_unknown' } });
+  expect(receivePacks).toBe(1);
+});
+
+test('a push the pull request never shows is not reported as applied, and a repeat sends nothing', async () => {
+  contribute();
+  github.stale = true;
+  expect(await push()).toMatchObject({ ok: false, mutation: { outcome: 'verification_failed' } });
+  expect(branchAt(PROJECT)).toBe(ours);
+
+  github.stale = false;
+  expect(await push()).toMatchObject({
+    ok: true,
+    result: { value: { outcome: 'applied', changed: false } },
+  });
+  expect(receivePacks).toBe(1);
+});
+
 test.each([
   ['a read', '/pulls/7', 'refused', 0],
   ['the sign-in', '/info/refs', 'refused', 0],
   ['the push itself', '/git-receive-pack', 'outcome_unknown', 1],
+  ['the read-back', '/pulls/7', 'verification_failed', 1],
 ] as const)('a forge that stalls on %s ends at the deadline', async (_, at, outcome, sent) => {
   contribute();
   const deadline = new AbortController();
   intercept = path => {
-    if (!path.endsWith(at)) return undefined;
+    if (!path.endsWith(at) || receivePacks !== sent) return undefined;
     deadline.abort();
     return new Promise(() => undefined);
   };

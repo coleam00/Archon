@@ -87,12 +87,14 @@ archon forge pr.push --data '{"ref":{"repo":{"host":"github.com","path":"acme/wi
 | `head_moved` | Someone pushed. Fetch the new head, build on it and push again with it as `expectedHead` |
 | `head_branch_deleted` | Open a pull request of your own |
 | `conflict` | The pull request is closed, or the forge rejected the push, for example by a branch rule. The message has the reason |
+| `authorization` | The token may not push there, or it expired. Use the token of a user who may push to the base repository |
+| `process_failed` | With the outcome `refused`, Git could not push: the forge did not let the token in, or `checkout` is not a Git checkout. The message has Git's own words. With `outcome_unknown`, the answer was lost: make the same call again |
 | `timeout` | The push has 100 seconds in all. `mutation.outcome` says whether the commit may have landed |
 
 - Repeating a `pr.push` is safe after any outcome. A commit that is already there answers `changed: false`.
 - Your Git config does not apply, so hooks, signing and credential helpers do not run. A proxy or certificate set only there is not used either.
 - `expectedHead` is checked just before the push, not in the same step. Git still refuses a push that would drop someone's commit, but a branch deleted in that moment is created again.
-- The token of a GitHub App may not be allowed to push to a fork. The push is then refused.
+- The token of a GitHub App may not be allowed to push to a fork. The push is then refused with `process_failed` or `conflict`. Use the token of a user who may push to the base repository, or open a pull request of your own.
 
 **Merging.** `pr.merge` needs the full commit id that was reviewed, in `conditions.head`. If the pull request moved since, it is refused. Never fill in the new commit to get past that; have it reviewed.
 

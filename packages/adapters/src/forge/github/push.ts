@@ -124,20 +124,25 @@ async function send(
   });
   if (push.status === 'pushed') return undefined;
   const exitCode = push.exitCode === undefined ? {} : { exitCode: push.exitCode };
-  const failed = (kind: ForgeError['kind']): ForgeError =>
-    timely(signal, { kind, message: push.evidence, ...exitCode });
+  const failed = (kind: ForgeError['kind'], note = ''): ForgeError =>
+    timely(signal, { kind, message: `${push.evidence}${note}`, ...exitCode });
   if (push.status === 'unknown') return unknown(request, failed('process_failed'));
   if (push.reason === 'no_commit') {
     const message = `${checkout} does not have the commit ${commit}`;
     return refused(request, { kind: 'invalid_request', message }, pr);
   }
+  const kind = push.reason === 'rejected' ? 'conflict' : 'process_failed';
   // The refusal stands whatever this read says; it only finds the reason a caller can act on.
-  const now = await readTarget(request, fetchImpl, token).catch(() => undefined);
-  if (now?.refusal) {
-    const message = `${now.refusal.message}\n${push.evidence}`;
-    return refused(request, { ...now.refusal, message }, now.pr);
+  let now: PushTarget;
+  try {
+    now = await readTarget(request, fetchImpl, token);
+  } catch (cause) {
+    const note = `\nThe reason could not be read: ${githubErrorDetail(cause).message}`;
+    return refused(request, failed(kind, note), pr);
   }
-  return refused(request, failed(push.reason === 'rejected' ? 'conflict' : 'process_failed'), pr);
+  if (!now.refusal) return refused(request, failed(kind), now.pr);
+  const message = `${now.refusal.message}\n${push.evidence}`;
+  return refused(request, { ...now.refusal, message }, now.pr);
 }
 
 /** `applied` only once the open pull request itself is at the commit. */
