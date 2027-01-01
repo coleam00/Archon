@@ -156,20 +156,6 @@
       "@archon/paths"
     ],
     "packages/core/src/orchestrator/chat-context-paused.integration.test.ts": ["../db/connection"],
-    "packages/core/src/orchestrator/orchestrator.test.ts": [
-      "../config/config-loader",
-      "../db/codebases",
-      "../db/conversations",
-      "../db/env-vars",
-      "../db/sessions",
-      "../db/workflows",
-      "../workflows/store-adapter",
-      "./prompt-builder",
-      "@archon/paths",
-      "@archon/providers",
-      "@archon/workflows/utils/tool-formatter",
-      "@archon/workflows/workflow-discovery"
-    ],
     "packages/core/src/orchestrator/post-message-reminder.test.ts": [
       "@archon/git",
       "@archon/paths"
@@ -804,7 +790,6 @@
       "buildRunManagementSection",
       "formatPausedGateSection",
       "formatProjectSection",
-      "formatWorkflowContextSection",
       "formatWorkflowSection"
     ],
     "packages/core/src/services/cleanup-service.ts": [
