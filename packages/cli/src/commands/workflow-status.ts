@@ -1,35 +1,42 @@
 /**
- * What `workflow status` needs beside the listing: the project it resolves to, and what this
- * process sees of each active run's owner.
+ * What `workflow status` needs: the project it resolves to, the active runs (`readRunList`, the
+ * read behind `workflow runs`), and the two views of them. Text and JSON come from the same read.
  */
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import { lostRunOf, observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { lostRunOf } from '@archon/core/services/run-attention-watch';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { eventWaitRef, withObservedOwners } from '@archon/workflows/attention-queue';
-import type { CliReaders } from '../utils/command-host';
-import { observeRunOwners } from '@archon/workflows/owner-observation';
+import { readListedProjects } from '@archon/core/operations/listed-projects';
+import { RUN_LIST_LIMIT } from '@archon/core/operations/operator-declarations/run-list';
+import type { readHeldStarts } from '@archon/core/workflows/live-runs';
+import { readRunList, type ListedRun } from '@archon/core/workflows/run-list-read';
+import { withObservedOwners } from '@archon/workflows/attention-queue';
+import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import {
   ownerLostMovesText,
   ownerLostRun,
   waitsOnLostText,
 } from '@archon/workflows/owner-lost-text';
-import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
+import type { RunDocument } from '@archon/workflows/run-document';
+import {
+  attentionItemsOf,
+  readRunItems,
+  readRunNeeds,
+  type RunNeeds,
+} from '@archon/workflows/run-needs';
+import { runNodes } from '@archon/workflows/run-nodes';
+import { runWaits } from '@archon/workflows/run-waits';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type {
-  DashboardWorkflowRun,
-  RunOwnerObservation,
-} from '@archon/workflows/schemas/workflow-run-listing';
-import { runAttention } from '@archon/workflows/schemas/workflow-run';
+import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
+import type { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
+import type { CliReaders } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
-import { buildNodeSummaries } from '@archon/workflows/run-nodes';
-import { fetchVerboseEvents } from './workflow-node-summaries';
+import { unreadableRunLines } from './run-list-text';
 import { printStatusRun } from './workflow-inspect';
-import type { readHeldStarts } from '@archon/core/workflows/live-runs';
+import { fetchVerboseEvents } from './workflow-node-summaries';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
-import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
-
 type HeldStarts = Awaited<ReturnType<typeof readHeldStarts>>;
+type Notices = Awaited<ReturnType<typeof latestWorkflowNotices>>;
 
 export async function resolveStatusCodebase(
   host: CliReaders,
@@ -49,28 +56,49 @@ export async function resolveStatusCodebase(
   }
 }
 
+/** The active runs `workflow status` lists, each with its row, and what the list says beside them. */
+export type ActiveRuns = Awaited<ReturnType<typeof readRunList>>;
+
+/** How many runs a page of `workflow status` holds. */
+const STATUS_PAGE = 50;
+
 /**
- * What this process sees of each run's owner, by the rule `workflow wait` and `workflow resume`
- * use, in `runs`' order. Reading changes nothing: a run whose owner does not answer is listed, never
- * ended.
+ * The running and paused runs of `projectId`, or of the install: the first page. With `lost`, every
+ * run of all pages whose owner reads `unreachable`; `unknown` is never lost.
  */
-export async function statusOwners(
+export async function readActiveRuns(
   host: CliReaders,
-  runs: readonly DashboardWorkflowRun[]
-): Promise<Map<string, RunOwnerObservation | null>> {
-  const observed = await observeRunOwners(
-    { observe: run => observeRunOwner(host.deps.store, run) },
-    runs
-  );
-  return new Map(runs.map((run, index) => [run.id, observed[index] ?? null]));
+  projectId: string | undefined,
+  lost: boolean
+): Promise<ActiveRuns> {
+  const found = await readListedProjects(host.records.codebases, projectId);
+  if (!found.ok) throw new Error(found.refusal.message);
+  const limit = lost ? RUN_LIST_LIMIT.max : STATUS_PAGE;
+  const readPage = (after?: string): Promise<ActiveRuns> =>
+    readRunList(host.deps.store, found.projects, {
+      statuses: ['running', 'paused'],
+      after,
+      limit,
+    });
+  const first = await readPage();
+  if (!lost) return first;
+  const entries: ActiveRuns['entries'] = [];
+  const degraded: ActiveRuns['list']['degraded'] = [];
+  for (let page = first; ; page = await readPage(page.list.next)) {
+    entries.push(...page.entries.filter(({ summary }) => summary.owner === 'unreachable'));
+    degraded.push(...page.list.degraded);
+    if (page.list.next === null) break;
+  }
+  const runs = entries.map(({ summary }) => summary);
+  return { list: { ...first.list, runs, total: runs.length, next: null, degraded }, entries };
 }
 
-/** `--lost` keeps only runs reported unreachable; `unknown` is never lost. */
-export function lostOnly(
-  runs: DashboardWorkflowRun[],
-  owners: ReadonlyMap<string, RunOwnerObservation | null>
-): DashboardWorkflowRun[] {
-  return runs.filter(run => owners.get(run.id) === 'unreachable');
+/** Attention's read, over the owners the list observed, so that no owner is observed twice. */
+function attentionSource(host: CliReaders, { entries }: ActiveRuns) {
+  return withObservedOwners(
+    attentionQueueSource(host.deps.store, host.records.isolation),
+    new Map(entries.map(({ summary }) => [summary.id, summary.owner]))
+  );
 }
 
 /**
@@ -81,7 +109,7 @@ export function lostOnly(
 async function ownerText(
   host: CliReaders,
   run: WorkflowRun,
-  owner: RunOwnerObservation | null | undefined,
+  owner: RunOwnerObservation | null,
   needs: RunNeeds
 ): Promise<string | undefined> {
   if (owner !== 'unreachable') return owner ?? undefined;
@@ -96,94 +124,85 @@ async function ownerText(
   }
 }
 
-async function verboseStatusRuns(
+/** The fields `workflow status` adds to a run that can be left unread; the first two are `workflow get`'s. */
+type UnreadField =
+  Extract<RunDocument['unread'][number], 'attentionItems' | 'waits.capacity'> | 'nodes';
+
+/** A listed run as JSON: its summary, what it needs and waits for, and its latest notice. */
+async function statusRunJson(
   host: CliReaders,
-  runs: DashboardWorkflowRun[],
-  rawEvents = false
+  source: ReturnType<typeof attentionSource>,
+  { summary, row }: ListedRun,
+  notices: Notices,
+  verbose: boolean
 ) {
-  const fetchedPerRun = await Promise.all(
-    runs.map(run => fetchVerboseEvents(host, run.id, rawEvents))
-  );
-  if (fetchedPerRun.some(result => result.failed)) {
-    throw new Error('Failed to fetch workflow events for verbose status.');
-  }
-  return runs.map((run, i) => {
-    const runEvents = fetchedPerRun[i]?.events ?? [];
-    return rawEvents
-      ? { ...run, ...waitFields(run), events: runEvents }
-      : { ...run, ...waitFields(run), nodes: buildNodeSummaries(runEvents) };
-  });
+  const attentionItems = attentionItemsOf(await readRunItems(source, row));
+  const capacity = await readCapacityWaitNow(host.deps.store, row);
+  const events = verbose ? await fetchVerboseEvents(host, row.id) : undefined;
+  const unread: UnreadField[] = [
+    ...(attentionItems === undefined ? (['attentionItems'] as const) : []),
+    ...(capacity === undefined ? (['waits.capacity'] as const) : []),
+    ...(verbose && events === undefined ? (['nodes'] as const) : []),
+  ];
+  return {
+    ...summary,
+    notice: notices.get(row.id) ?? null,
+    attentionItems: attentionItems ?? null,
+    waits: runWaits(row, capacity ?? null),
+    ...(verbose
+      ? { nodes: events === undefined ? null : runNodes(row, events, { verbose: true }) }
+      : {}),
+    unread,
+  };
 }
 
-/** What a run waits for: its attention, and the ref of the event wait it is paused at. */
-function waitFields(run: DashboardWorkflowRun) {
-  return { attention: runAttention(run), event_wait_ref: eventWaitRef(run) ?? null };
-}
-
-/** The JSON view: each run with its notice and owner, and what the listing was asked for. */
+/**
+ * The JSON view: the document `workflow runs --json` prints, for the active runs, with what the
+ * command adds to it and to each run. It walks no run's sub-runs, which are runs of the list.
+ */
 export async function writeStatusJson(
   host: CliReaders,
-  runs: DashboardWorkflowRun[],
-  owners: ReadonlyMap<string, RunOwnerObservation | null>,
-  notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,
-  scopeFallback: boolean,
-  holds: HeldStarts['holds'],
-  heldStarts: HeldStarts['heldStarts'],
-  opts: { verbose?: boolean; rawEvents?: boolean; lost?: boolean }
+  active: ActiveRuns,
+  notices: Notices,
+  { holds, heldStarts }: Pick<HeldStarts, 'holds' | 'heldStarts'>,
+  opts: { verbose?: boolean; lost?: boolean }
 ): Promise<void> {
-  const common = {
+  const source = attentionSource(host, active);
+  const runs: Awaited<ReturnType<typeof statusRunJson>>[] = [];
+  for (const entry of active.entries)
+    runs.push(await statusRunJson(host, source, entry, notices, opts.verbose === true));
+  await writeJsonLine({
+    ok: true,
+    ...active.list,
+    runs,
     ownerFilter: opts.lost ? 'unreachable' : null,
-    scopeFallback,
     holds,
     heldStarts,
-  };
-  if (!opts.verbose) {
-    await writeJsonLine({
-      runs: runs.map(run => ({
-        ...run,
-        ...waitFields(run),
-        notice: notices.get(run.id) ?? null,
-        owner: owners.get(run.id) ?? null,
-      })),
-      ...common,
-    });
-    return;
-  }
-  const runsOutput = await verboseStatusRuns(host, runs, opts.rawEvents);
-  await writeJsonLine({
-    runs: runsOutput.map(run => ({
-      ...run,
-      notice: notices.get(run.id) ?? null,
-      owner: owners.get(run.id) ?? null,
-    })),
-    ...common,
   });
 }
 
 /** The text view: each run with its notice and owner, headed by what the listing was asked for. */
 export async function printStatusText(
   host: CliReaders,
-  runs: DashboardWorkflowRun[],
-  owners: ReadonlyMap<string, RunOwnerObservation | null>,
-  notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,
+  active: ActiveRuns,
+  notices: Notices,
   opts: { verbose?: boolean; lost?: boolean }
 ): Promise<void> {
+  const { entries } = active;
+  const unreadable = unreadableRunLines(active.list.degraded);
   if (opts.lost) {
     console.log('Showing only runs whose recorded owner on this host does not answer (--lost).');
   }
-  if (runs.length === 0) {
+  if (entries.length > 0) {
+    console.log(`\nActive workflows (${entries.length}):\n`);
+    const source = attentionSource(host, active);
+    for (const { summary, row } of entries) {
+      const needs = await readRunNeeds(source, row);
+      const owner = await ownerText(host, row, summary.owner, needs);
+      await printStatusRun(host, row, opts.verbose, notices.get(row.id), owner, needs);
+    }
+  } else if (unreadable.length === 0) {
     console.log(opts.lost ? 'No active run has an unreachable owner.' : 'No active workflows.');
-    return;
   }
-
-  console.log(`\nActive workflows (${runs.length}):\n`);
-  const source = withObservedOwners(
-    attentionQueueSource(host.deps.store, host.records.isolation),
-    owners
-  );
-  for (const run of runs) {
-    const needs = await readRunNeeds(source, run);
-    const owner = await ownerText(host, run, owners.get(run.id), needs);
-    await printStatusRun(host, run, opts.verbose, notices.get(run.id), owner, needs);
-  }
+  for (const line of unreadable) console.log(line);
 }

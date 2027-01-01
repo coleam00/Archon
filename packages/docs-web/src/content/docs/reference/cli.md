@@ -47,7 +47,7 @@ The exit code says what happened:
 - The exit code is the same without `--json`.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
-- Test the exit code, not `ok`: some reads, such as `workflow status`, print the data without it.
+- Test the exit code, not `ok`: some reads, such as `workflow runs --item`, print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
@@ -78,7 +78,7 @@ In a script, do not depend on the folder:
 - `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
 - `--project` works on `workflow runs`, `workflow attention` and `state`.
 
-**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow status` does the same in a git repository that is not registered; in any other folder it fails. `workflow runs` lists the whole install, and `--json` says so with `project: null`. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
+**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow runs` and `workflow status` list the whole install too, and `--json` says so with `project: null`. Without `--json`, `workflow status` does this only in a git repository; in any other folder it fails. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 

@@ -600,6 +600,8 @@ async function resolveRegisteredCwd(
     const { codebase, repoRoot } = await resolveCodebaseForPath(realCwd, host.records.codebases);
     if (!repoRoot && codebase?.kind !== 'folder') {
       if (isByIdRead(ctx)) return await refuseShortRunId(ctx);
+      // Its document says what it listed (`project: null`); the text stays refused here.
+      if (ctx.command === 'workflow' && ctx.subcommand === 'status' && ctx.json) return realCwd;
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +

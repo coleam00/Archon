@@ -9,6 +9,8 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { TOOL_CALL_ATTENTION_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
+import type { RunDocument } from '@archon/workflows/run-document';
+import { firstJsonPayload, spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { attentionItemLines } from './workflow-attention-text';
 import { getRun } from '../test-support/get-run';
@@ -135,6 +137,16 @@ async function statusText(host: Host, runId: string): Promise<string> {
   if (entry === undefined) throw new Error(`workflow status lists no run ${runId}`);
   return entry;
 }
+/** The JSON document `command` prints. */
+async function json<T>(command: () => Promise<unknown>): Promise<T> {
+  const stdout = spyOnJsonStdout();
+  try {
+    await command();
+    return JSON.parse(firstJsonPayload(stdout)) as T;
+  } finally {
+    stdout.mockRestore();
+  }
+}
 const waitText = (host: Host, runId: string) =>
   output(() => workflowWaitCommand(host, runId, undefined, undefined, 20));
 
@@ -225,6 +237,14 @@ describe('the views of one run agree with attention', () => {
       // A lost owner is worded around what the view already says of the run.
       if (lead !== undefined && item?.kind !== 'owner_lost') expect(text).toContain(lead);
     }
+    // As JSON, both give attention's own items, and the same waits.
+    const get = await json<RunDocument>(() => getRun(host, runId, { json: true }));
+    const { runs } = await json<{ runs: RunDocument[] }>(() =>
+      workflowStatusCommand(host, '/tmp', { all: true, json: true })
+    );
+    const listed = runs.find(run => run.id === runId);
+    expect(listed?.attentionItems).toEqual(item == null ? [] : [item]);
+    expect(listed).toMatchObject({ attentionItems: get.attentionItems, waits: get.waits });
     if (item?.kind === 'owner_lost') {
       expect(views.get).toContain('Running, but its owner is gone.');
       expect(views.status).toContain('Owner:  unreachable — ');

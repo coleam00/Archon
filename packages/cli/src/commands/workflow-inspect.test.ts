@@ -3,7 +3,7 @@ import { usageEvents } from '../test-support/usage-fixtures';
 import { recordedSpendSchema } from '@archon/workflows/schemas/run-usage-report';
 import {
   mockCanonicalPath,
-  mockListDashboardRuns,
+  mockListRuns,
   statusRuns,
   spyOnJsonStdout,
   firstJsonPayload,
@@ -171,7 +171,7 @@ describe('workflowStatusCommand', () => {
   beforeEach(() => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
     stdoutSpy = spyOnJsonStdout();
-    mockListDashboardRuns.mockClear();
+    mockListRuns.mockClear();
   });
 
   afterEach(() => {
@@ -209,7 +209,7 @@ describe('workflowStatusCommand', () => {
           ],
         ],
       ]);
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'live',
@@ -241,7 +241,7 @@ describe('workflowStatusCommand', () => {
     await workflowStatusCommand(host, '/repo', { json, all: true });
     if (json)
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-        runs: [{ attention: { kind: 'stalled_tool_calls', status: 'running' } }],
+        runs: [{ status: 'running', attentionItems: [{ kind: 'stalled' }] }],
       });
     else {
       const printed = consoleSpy.mock.calls.flat().join(' ');
@@ -258,7 +258,7 @@ describe('workflowStatusCommand', () => {
   });
 
   it.each([false, true])('shows a usage-limit wait with its reset time (json=%s)', async json => {
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'limited',
@@ -286,10 +286,8 @@ describe('workflowStatusCommand', () => {
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
         runs: [
           {
-            attention: {
-              kind: 'usage_limit',
-              nodeId: 'implement',
-              resumeAt: '2026-10-15T14:00:00.000Z',
+            waits: {
+              on: { kind: 'usage_limit', node: 'implement', until: '2026-10-15T14:00:00.000Z' },
             },
           },
         ],
@@ -302,7 +300,7 @@ describe('workflowStatusCommand', () => {
 
   it.each([false, true])('shows the ref of an event wait (json=%s)', async json => {
     const id = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id,
@@ -329,7 +327,7 @@ describe('workflowStatusCommand', () => {
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { json, all: true });
     if (json)
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-        runs: [{ event_wait_ref: `${id}:checks-1` }],
+        runs: [{ waits: { ref: `${id}:checks-1` } }],
       });
     else
       expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
@@ -349,7 +347,7 @@ describe('workflowStatusCommand', () => {
       queued_nodes: [],
       ...fields,
     };
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([run]));
+    mockListRuns.mockResolvedValueOnce(statusRuns([run]));
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
     const lines = runNeedLines(CLI_WORKFLOW_SURFACE, run, rowNeeds(run), {
@@ -365,29 +363,29 @@ describe('workflowStatusCommand', () => {
     const gitSpelling = 'C:/workspace/project-a';
     const canonical = 'C:\\workspace\\project-a';
     const findExact = codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>;
+    const project = {
+      id: 'cb-project-a',
+      name: 'owner/project-a',
+      default_cwd: canonical,
+      storage_key: null,
+    };
     findExact.mockClear();
-    findExact.mockImplementation(async (path: string) =>
-      path === canonical
-        ? {
-            id: 'cb-project-a',
-            name: 'owner/project-a',
-            default_cwd: canonical,
-            storage_key: null,
-          }
-        : null
-    );
+    findExact.mockImplementation(async (path: string) => (path === canonical ? project : null));
+    (codebaseDb.listCodebaseClaims as ReturnType<typeof mock>).mockResolvedValueOnce([project]);
     mockCanonicalPath.mockImplementation(async (path: string) =>
       path === gitSpelling ? canonical : path
     );
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
+    mockListRuns.mockResolvedValueOnce(statusRuns([]));
     try {
       await workflowStatusCommand(createTestWorkflowHost(), gitSpelling, { json: true });
       expect(findExact).toHaveBeenCalledWith(canonical);
       expect(findExact).not.toHaveBeenCalledWith(gitSpelling);
-      expect(mockListDashboardRuns).toHaveBeenCalledWith(
+      expect(mockListRuns).toHaveBeenCalledWith(
         expect.objectContaining({ codebaseId: 'cb-project-a' })
       );
-      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({ scopeFallback: false });
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+        project: { id: 'cb-project-a', name: 'owner/project-a' },
+      });
     } finally {
       findExact.mockReset().mockResolvedValue(null);
       mockCanonicalPath.mockReset().mockImplementation(async (path: string) => path);
@@ -400,16 +398,18 @@ describe('workflowStatusCommand', () => {
     (git.getCanonicalRepoPath as ReturnType<typeof mock>).mockResolvedValueOnce(
       '/workspace/project-a'
     );
+    const project = {
+      id: 'cb-project-a',
+      name: 'owner/project-a',
+      default_cwd: '/workspace/project-a',
+      storage_key: null,
+      kind: 'repo',
+    };
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>)
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        id: 'cb-project-a',
-        name: 'owner/project-a',
-        default_cwd: '/workspace/project-a',
-        storage_key: null,
-        kind: 'repo',
-      });
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
+      .mockResolvedValueOnce(project);
+    (codebaseDb.listCodebaseClaims as ReturnType<typeof mock>).mockResolvedValueOnce([project]);
+    mockListRuns.mockResolvedValueOnce(statusRuns([]));
 
     await workflowStatusCommand(createTestWorkflowHost(), '/workspace/project-a-worktree', {
       json: true,
@@ -417,11 +417,12 @@ describe('workflowStatusCommand', () => {
 
     expect(git.getCanonicalRepoPath).toHaveBeenCalledWith('/workspace/project-a-worktree');
     expect(codebaseDb.findCodebaseByDefaultCwd).toHaveBeenCalledWith('/workspace/project-a');
-    expect(mockListDashboardRuns).toHaveBeenCalledWith(
+    expect(mockListRuns).toHaveBeenCalledWith(
       expect.objectContaining({ codebaseId: 'cb-project-a' })
     );
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as { scopeFallback: boolean };
-    expect(parsed.scopeFallback).toBe(false);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+      project: { id: 'cb-project-a' },
+    });
   });
 
   it('fails instead of returning install-wide runs when project lookup fails', async () => {
@@ -435,13 +436,13 @@ describe('workflowStatusCommand', () => {
     );
 
     expect(error.message).toBe('Failed to resolve workflow status project: lookup unavailable');
-    expect(mockListDashboardRuns).not.toHaveBeenCalled();
+    expect(mockListRuns).not.toHaveBeenCalled();
     expect(stdoutSpy).not.toHaveBeenCalled();
   });
 
   it('leaves provider events out of verbose node summaries, which never read them', async () => {
     const workflowEventsDb = await import('@archon/core/db/workflow-events');
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'run-summary',
@@ -468,53 +469,8 @@ describe('workflowStatusCommand', () => {
     });
   });
 
-  it('fetches verbose raw events only for runs selected by the project scope', async () => {
-    const workflowEventsDb = await import('@archon/core/db/workflow-events');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-project-a',
-      name: 'owner/project-a',
-      default_cwd: '/workspace/project-a',
-      storage_key: null,
-    });
-    mockListDashboardRuns.mockResolvedValueOnce(
-      statusRuns([
-        {
-          id: 'run-project-a',
-          workflow_name: 'implement',
-          working_path: '/workspace/project-a-worktree',
-          status: 'running',
-          started_at: new Date(),
-          active_nodes: [],
-          queued_nodes: [],
-        },
-      ])
-    );
-    const eventsSpy = workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>;
-    eventsSpy.mockClear();
-    eventsSpy.mockResolvedValueOnce([]);
-
-    await workflowStatusCommand(createTestWorkflowHost(), '/workspace/project-a', {
-      json: true,
-      verbose: true,
-      rawEvents: true,
-    });
-
-    expect(mockListDashboardRuns).toHaveBeenCalledWith(
-      expect.objectContaining({ codebaseId: 'cb-project-a' })
-    );
-    expect(eventsSpy).toHaveBeenCalledTimes(1);
-    expect(eventsSpy).toHaveBeenCalledWith('run-project-a');
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      scopeFallback: boolean;
-      runs: Array<{ id: string; events: unknown[] }>;
-    };
-    expect(parsed.scopeFallback).toBe(false);
-    expect(parsed.runs).toEqual([expect.objectContaining({ id: 'run-project-a', events: [] })]);
-  });
-
   it('names the item an active run is on, right after its name', async () => {
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'run-item',
@@ -538,7 +494,7 @@ describe('workflowStatusCommand', () => {
   });
 
   it('carries what this process sees of each owner, and never lists unknown as lost', async () => {
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         // A run with no recorded owner: unknown, which is not "gone".
         { id: 'run-no-owner', workflow_name: 'a', status: 'running', started_at: new Date() },
@@ -561,7 +517,7 @@ describe('workflowStatusCommand', () => {
     ]);
     expect(listed.ownerFilter).toBeNull();
 
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         { id: 'run-no-owner', workflow_name: 'a', status: 'running', started_at: new Date() },
       ])
@@ -580,7 +536,7 @@ describe('workflowStatusCommand', () => {
     const live = {
       id: 'run-live',
       workflow_name: 'b',
-      status: 'running',
+      status: 'running' as const,
       started_at: new Date(),
       active_nodes: [],
       queued_nodes: [],
@@ -588,15 +544,14 @@ describe('workflowStatusCommand', () => {
     const host = createTestWorkflowHost();
     host.deps.store.getWorkflowRun = async id =>
       id === orphan.id ? { ...mockWorkflowRun, ...orphan } : null;
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([orphan, live]));
+    mockListRuns.mockResolvedValueOnce(statusRuns([orphan, live]));
 
     await workflowStatusCommand(host, '/test/path', { all: true, lost: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    // A recovery read is only honest if it checks every active run: it pages from offset 0.
-    expect(mockListDashboardRuns).toHaveBeenNthCalledWith(1, {
-      status: ['running', 'paused'],
-      limit: 50,
-      offset: 0,
+    // A recovery read is only honest if it checks every active run: it asks for the largest page.
+    expect(mockListRuns).toHaveBeenNthCalledWith(1, {
+      statuses: ['running', 'paused'],
+      limit: 501,
     });
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
@@ -646,7 +601,7 @@ describe('workflowStatusCommand', () => {
       const row = rows.find(run => run.id === id);
       return row === undefined ? null : { ...mockWorkflowRun, ...row };
     };
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns(listed));
+    mockListRuns.mockResolvedValueOnce(statusRuns(listed));
 
     await workflowStatusCommand(host, '/test/path', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
@@ -662,7 +617,7 @@ describe('workflowStatusCommand', () => {
   });
 
   it('shows no outcome for an active run, even one an older binary wrote early', async () => {
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'run-paused',
@@ -684,7 +639,7 @@ describe('workflowStatusCommand', () => {
   });
 
   it('keeps parallel active nodes in non-verbose JSON', async () => {
-    mockListDashboardRuns.mockResolvedValueOnce(
+    mockListRuns.mockResolvedValueOnce(
       statusRuns([
         {
           id: 'run-parallel',
@@ -701,9 +656,9 @@ describe('workflowStatusCommand', () => {
     await workflowStatusCommand(createTestWorkflowHost(), '/test/path', { json: true, all: true });
 
     const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      runs: Array<{ active_nodes: string[] }>;
+      runs: Array<{ activeNodes: string[] }>;
     };
-    expect(parsed.runs[0]?.active_nodes).toEqual(['parallel-a', 'parallel-b']);
+    expect(parsed.runs[0]?.activeNodes).toEqual(['parallel-a', 'parallel-b']);
   });
 
   it('shows node results, output and errors in verbose mode, and no Nodes block without events', async () => {
@@ -713,7 +668,7 @@ describe('workflowStatusCommand', () => {
       id,
       workflow_name: 'implement',
       working_path: '/path/to/worktree',
-      status: 'running',
+      status: 'running' as const,
       started_at: new Date(Date.now() - 30 * 1000),
       active_nodes: [],
       queued_nodes: [],
@@ -732,7 +687,7 @@ describe('workflowStatusCommand', () => {
       data,
       created_at: new Date(Date.now() - secondsAgo * 1000).toISOString(),
     });
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([activeRun('run-verbose')]));
+    mockListRuns.mockResolvedValueOnce(statusRuns([activeRun('run-verbose')]));
     listEvents.mockResolvedValueOnce([
       event('node_started', 'plan', {}, 25),
       event('node_completed', 'plan', { node_output: 'Plan output here' }, 15),
@@ -753,7 +708,7 @@ describe('workflowStatusCommand', () => {
     expect(calls.some(c => c.includes('Compilation failed'))).toBe(true);
 
     consoleSpy.mockClear();
-    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([activeRun('run-empty')]));
+    mockListRuns.mockResolvedValueOnce(statusRuns([activeRun('run-empty')]));
     listEvents.mockResolvedValueOnce([]);
     await workflowStatusCommand(createTestWorkflowHost(), '/test/path', {
       verbose: true,
@@ -762,150 +717,6 @@ describe('workflowStatusCommand', () => {
     const empty: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(empty.some(c => c.includes('Nodes:'))).toBe(false);
   });
-
-  it('emits the shared ordered node summaries in verbose JSON by default', async () => {
-    const workflowEventsDb = await import('@archon/core/db/workflow-events');
-
-    mockListDashboardRuns.mockResolvedValueOnce(
-      statusRuns([
-        {
-          id: 'run-verbose-json',
-          workflow_name: 'implement',
-          working_path: '/path/to/worktree',
-          status: 'running',
-          started_at: new Date(),
-          active_nodes: ['beta'],
-          queued_nodes: [],
-        },
-      ])
-    );
-    (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(
-      VERBOSE_EVENTS_FIXTURE
-    );
-
-    await workflowStatusCommand(createTestWorkflowHost(), '/test/path', {
-      json: true,
-      verbose: true,
-      all: true,
-    });
-
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      runs: Array<{ nodes: Array<Record<string, unknown>>; events?: unknown[] }>;
-    };
-    expect(parsed.runs[0]?.nodes).toEqual(EXPECTED_VERBOSE_NODES);
-    expect(parsed.runs[0]?.events).toBeUndefined();
-    expect(parsed.runs[0]?.nodes.map(node => node.nodeId)).toEqual([
-      'zeta',
-      'alpha',
-      'middle',
-      'beta',
-      'orphan',
-      'skip-plain',
-    ]);
-
-    const [zeta, alpha, middle, beta, orphan] = parsed.runs[0]?.nodes ?? [];
-    expect(zeta).toMatchObject({
-      state: 'completed',
-      startedAt: '2026-08-03T10:00:01.000Z',
-      durationMs: 3_000,
-      outputPreview: 'x'.repeat(200),
-    });
-    expect(alpha).toMatchObject({
-      state: 'failed',
-      startedAt: '2026-08-03T10:00:02.000Z',
-      durationMs: 5_000,
-      error: 'Unknown error',
-    });
-    // A prior-success replay reports the success it describes, with no start
-    // time to derive a duration from (#2973).
-    expect(middle?.state).toBe('completed');
-    expect(middle?.startedAt).toBeUndefined();
-    expect(middle?.durationMs).toBeUndefined();
-    expect(beta).toMatchObject({
-      state: 'running',
-      startedAt: '2026-08-03T10:00:08.000Z',
-    });
-    expect(beta?.durationMs).toBeUndefined();
-    expect(orphan?.startedAt).toBeUndefined();
-    expect(orphan?.durationMs).toBeUndefined();
-    expect(orphan?.outputPreview).toBe(`${'y'.repeat(200)}...`);
-    expect(String(orphan?.outputPreview)).not.toContain('…');
-  });
-
-  it('emits raw events in verbose JSON when events=true', async () => {
-    const workflowEventsDb = await import('@archon/core/db/workflow-events');
-    mockListDashboardRuns.mockResolvedValueOnce(
-      statusRuns([
-        {
-          id: 'run-verbose-json',
-          workflow_name: 'implement',
-          working_path: '/path/to/worktree',
-          status: 'running',
-          started_at: new Date(),
-          active_nodes: ['beta'],
-          queued_nodes: [],
-        },
-      ])
-    );
-    (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce(
-      VERBOSE_EVENTS_FIXTURE
-    );
-
-    await workflowStatusCommand(createTestWorkflowHost(), '/test/path', {
-      json: true,
-      verbose: true,
-      rawEvents: true,
-      all: true,
-    });
-
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      runs: Array<{ events: WorkflowEventRow[]; nodes?: unknown[] }>;
-    };
-    expect(parsed.runs[0]?.events).toEqual(VERBOSE_EVENTS_FIXTURE);
-    expect(parsed.runs[0]?.nodes).toBeUndefined();
-  });
-
-  it.each([false, true])(
-    'fails verbose JSON when a later run event query fails (rawEvents=%s)',
-    async rawEvents => {
-      const workflowEventsDb = await import('@archon/core/db/workflow-events');
-      mockListDashboardRuns.mockResolvedValueOnce(
-        statusRuns([
-          {
-            id: 'run-available',
-            workflow_name: 'implement',
-            working_path: '/path/to/first-worktree',
-            status: 'running',
-            started_at: new Date(),
-            active_nodes: ['alpha'],
-            queued_nodes: [],
-          },
-          {
-            id: 'run-unavailable',
-            workflow_name: 'implement',
-            working_path: '/path/to/worktree',
-            status: 'running',
-            started_at: new Date(),
-            active_nodes: ['beta'],
-            queued_nodes: [],
-          },
-        ])
-      );
-      (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>)
-        .mockResolvedValueOnce(VERBOSE_EVENTS_FIXTURE)
-        .mockRejectedValueOnce(new Error('events unavailable'));
-
-      await expect(
-        workflowStatusCommand(createTestWorkflowHost(), '/test/path', {
-          json: true,
-          verbose: true,
-          rawEvents,
-          all: true,
-        })
-      ).rejects.toThrow('Failed to fetch workflow events');
-      expect(stdoutSpy).not.toHaveBeenCalled();
-    }
-  );
 });
 
 describe('workflow get', () => {

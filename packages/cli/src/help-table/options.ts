@@ -147,11 +147,6 @@ export const orderedFlags: FlagHelp[] = [
       'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
   },
-  {
-    spec: '--events',
-    description: 'With --json --verbose: raw event rows instead of node summaries',
-    owners: [{ command: 'workflow', subcommand: 'status' }],
-  },
   // The same row every operator operation that takes --as shows in its own help.
   { ...OPERATION_FLAG_ROWS.as, owners: [{ command: 'workflow', subcommand: 'answer' }] },
   {

@@ -54,24 +54,21 @@ export function formatFanOutOutcome(outcome: FanOutOutcome | undefined): string[
 export { formatSkipCause } from '@archon/workflows/skip-cause';
 
 /**
- * Keep query failure distinct from an empty history: human output can retain the
- * run summary with a warning, while JSON callers must fail the request.
+ * A run's events for its nodes, without those of its providers: a long run has thousands, and no
+ * node list reads them. Undefined, with the failure logged, when they could not be read, which a
+ * caller must not show as a run without nodes.
  */
 export async function fetchVerboseEvents(
   host: CliReaders,
-  runId: string,
-  rawEvents: boolean
-): Promise<{ events: WorkflowEventRow[]; failed: boolean }> {
+  runId: string
+): Promise<WorkflowEventRow[] | undefined> {
   try {
-    const { store } = host.deps;
-    // A long run has thousands of provider events, which only a caller that prints raw rows needs.
-    const events = rawEvents
-      ? await store.listWorkflowEvents(runId)
-      : await store.listWorkflowEvents(runId, { excludeEventTypes: PROVIDER_EVENT_ROW_TYPES });
-    return { events, failed: false };
+    return await host.deps.store.listWorkflowEvents(runId, {
+      excludeEventTypes: PROVIDER_EVENT_ROW_TYPES,
+    });
   } catch (error) {
     getLog().warn({ err: error as Error, runId }, 'cli.workflow_events_fetch_failed');
-    return { events: [], failed: true };
+    return undefined;
   }
 }
 

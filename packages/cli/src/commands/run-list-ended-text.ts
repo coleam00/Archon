@@ -2,6 +2,7 @@
 import type { runListEndedOperationEntries } from '@archon/core/operations/run-list-ended-operation';
 import type { EndedRun, EndedRunList } from '@archon/workflows/run-ended-list';
 import type { OperationText } from './operator-operations';
+import { unreadableRunLines } from './run-list-text';
 import { minute } from './workflow-item-text';
 
 /** One run: what it is, how and when it ended, and in the list of failed runs, why it failed. */
@@ -48,9 +49,7 @@ export const RUN_LIST_ENDED_TEXT: {
         ...runs.flatMap(run => ['', ...endedRunLines(run)]),
       ];
       const after = [
-        ...(degraded.length === 0
-          ? []
-          : [`Could not be read: ${degraded.map(({ runId }) => runId).join(', ')}`]),
+        ...unreadableRunLines(degraded),
         ...(listed === total
           ? []
           : [

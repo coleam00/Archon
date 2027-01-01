@@ -63,7 +63,7 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow status [--json]',
       description: 'Show running/paused workflows for this project',
       prints:
-        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, { runs, ownerFilter, scopeFallback, holds, heldStarts }',
+        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, the document of `workflow runs --json` for these runs, with ownerFilter, holds and\nheldStarts, and on each run notice, attentionItems, waits and unread',
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
     operationEntry(

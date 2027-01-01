@@ -117,6 +117,9 @@
       "src/commands/workflow-inspect.test.ts"
     ],
     [
+      "src/commands/workflow-status.test.ts"
+    ],
+    [
       "src/commands/workflow-runs.test.ts"
     ],
     [

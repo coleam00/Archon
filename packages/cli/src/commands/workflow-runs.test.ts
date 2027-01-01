@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import type { RunList } from '@archon/core/operations/run-list-operation';
+import type { RunList } from '@archon/core/workflows/run-list-read';
 import type { RunSummary } from '@archon/workflows/run-summary';
 import type { RunStartOrigin } from '@archon/workflows/schemas/resource-start';
 import { startOriginText, startOriginWithText } from '@archon/workflows/schemas/start-origin-text';

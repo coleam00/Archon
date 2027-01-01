@@ -84,7 +84,6 @@ export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit
   await route.commands.workflowStatusCommand(route.host, effectiveCwd, {
     json,
     verbose: values.verbose as boolean | undefined,
-    rawEvents: values.events as boolean | undefined,
     all: values.all as boolean | undefined,
     lost: values.lost as boolean | undefined,
   });

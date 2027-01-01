@@ -199,7 +199,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow logs': [CHAT, 'follow', 'format'],
   'workflow notice': ['label', 'json'],
   'workflow result': [CHAT, 'project-of', 'json'],
-  'workflow status': [CHAT, 'events', 'all', 'lost', 'json'],
+  'workflow status': [CHAT, 'all', 'lost', 'json'],
   'workflow test': ['json'],
   // And every flag of the `runStart` operation it calls (`COMMAND_OPERATIONS`).
   'workflow try': ['source', 'json'],

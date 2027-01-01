@@ -3,8 +3,9 @@
 **What breaks.** Scripts that read `archon workflow runs --json`. It printed the stored
 row of each run. It now prints the document that the new operation `runList` returns over
 HTTP, MCP and chat. `workflow get --json` has these fields too, with more about the one run
-(issue 8998). `workflow status --json`, and `workflow runs` with `--item`, `--item-of` or
-`--since` do not take this shape. One field of `--since` changes, see "Flags".
+(issue 8998), and so does `workflow status --json`, which adds to them (issue 8999).
+`workflow runs` with `--item`, `--item-of` or `--since` does not take this shape. One field of
+`--since` changes, see "Flags".
 
 **A `jq` filter for an old name gives `null` and does not fail.** A sum then reads 0,
 and a `select` matches nothing or everything.

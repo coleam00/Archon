@@ -1419,62 +1419,7 @@ describe('workflow status and runs project scope', () => {
         database.close();
       }
 
-      const scoped = await captureCli(['workflow', 'status', '--json', '--cwd', projectA], env);
-      expect({ status: scoped.status, stderr: scoped.stderr }).toEqual({ status: 0, stderr: '' });
-      const scopedJson = JSON.parse(scoped.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(scopedJson.scopeFallback).toBe(false);
-      expect(scopedJson.runs.map(run => run.workflow_name)).toEqual(['project-a-work']);
-
-      const otherProject = await captureCli(
-        ['workflow', 'status', '--json', '--cwd', projectB],
-        env
-      );
-      expect({ status: otherProject.status, stderr: otherProject.stderr }).toEqual({
-        status: 0,
-        stderr: '',
-      });
-      const otherProjectJson = JSON.parse(otherProject.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(otherProjectJson.scopeFallback).toBe(false);
-      expect(otherProjectJson.runs.map(run => run.workflow_name)).toEqual(['project-b-work']);
-
-      const global = await captureCli(
-        ['workflow', 'status', '--all', '--json', '--cwd', projectA],
-        env
-      );
-      expect({ status: global.status, stderr: global.stderr }).toEqual({ status: 0, stderr: '' });
-      const globalJson = JSON.parse(global.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(globalJson.scopeFallback).toBe(false);
-      expect(new Set(globalJson.runs.map(run => run.workflow_name))).toEqual(
-        new Set(['project-a-work', 'project-b-work'])
-      );
-
-      const fallback = await captureCli(
-        ['workflow', 'status', '--json', '--cwd', unregisteredProject],
-        env
-      );
-      expect({ status: fallback.status, stderr: fallback.stderr }).toEqual({
-        status: 0,
-        stderr: '',
-      });
-      const fallbackJson = JSON.parse(fallback.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(fallbackJson.scopeFallback).toBe(true);
-      expect(new Set(fallbackJson.runs.map(run => run.workflow_name))).toEqual(
-        new Set(['project-a-work', 'project-b-work'])
-      );
-
-      // `runs` lists the runs of the project, or, asked to or in no project, of the install.
+      // Both list the runs of the project, or, asked to or in no project, of the install.
       const both = ['project-a-work', 'project-b-work'];
       for (const { from, project, names } of [
         { from: ['--cwd', projectA], project: { name: 'fixture/a' }, names: ['project-a-work'] },
@@ -1482,31 +1427,38 @@ describe('workflow status and runs project scope', () => {
         { from: ['--cwd', unregisteredProject], project: null, names: both },
         { from: ['--cwd', plainDirectory], project: null, names: both },
       ]) {
-        const listed = await captureCli(['workflow', 'runs', '--json', ...from], env);
-        expect({ status: listed.status, stderr: listed.stderr }).toEqual({ status: 0, stderr: '' });
-        const answer = JSON.parse(listed.stdout) as {
-          project: unknown;
-          runs: { workflow: string }[];
-        };
-        expect(answer, from.join(' ')).toMatchObject({ project });
-        expect(answer.runs.map(run => run.workflow).sort()).toEqual(names);
+        for (const command of ['status', 'runs']) {
+          const listed = await captureCli(['workflow', command, '--json', ...from], env);
+          expect({ status: listed.status, stderr: listed.stderr }).toEqual({
+            status: 0,
+            stderr: '',
+          });
+          const answer = JSON.parse(listed.stdout) as {
+            project: unknown;
+            runs: { workflow: string }[];
+          };
+          expect(answer, [command, ...from].join(' ')).toMatchObject({ project });
+          expect(answer.runs.map(run => run.workflow).sort()).toEqual(names);
+        }
       }
 
-      // Neither a git checkout nor a registered folder: `status` has only `--all` to read there.
+      // Neither a git checkout nor a registered folder: the text of `status` needs `--all` there.
       const read = ['workflow', 'status', '--cwd', plainDirectory];
       const text = await captureCli([...read, '--all'], env);
       expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
       expect(text.stdout).toContain('project-a-work');
       expect(text.stdout).toContain('project-b-work');
 
-      const json = await captureCli([...read, '--all', '--json'], env);
-      expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
-      const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
-      expect(runs.map(run => run.workflow_name).sort()).toEqual(both);
-
       const refused = await captureCli(read, env);
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain('Not in a git repository');
+
+      const events = await captureCli(['workflow', 'status', '--all', '--json', '--events'], env);
+      expect(events.status).toBe(1);
+      expect(JSON.parse(events.stdout)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('--events does not apply'),
+      });
     } finally {
       await removeTempTree(scratch);
     }

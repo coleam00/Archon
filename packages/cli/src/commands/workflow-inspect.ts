@@ -119,11 +119,9 @@ export async function printStatusRun(
   }
 
   if (verbose) {
-    const { events, failed } = await fetchVerboseEvents(host, run.id, false);
-    if (failed) {
-      console.log('  (node events unavailable — see logs)');
-    }
-    printLines(verboseNodeLines(events));
+    const events = await fetchVerboseEvents(host, run.id);
+    if (events === undefined) console.log('  (node events unavailable — see logs)');
+    else printLines(verboseNodeLines(events));
   }
 
   console.log('');
