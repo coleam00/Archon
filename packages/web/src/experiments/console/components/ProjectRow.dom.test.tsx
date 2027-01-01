@@ -69,3 +69,44 @@ test('the selected row gives the repair as the server words it, and a click in i
   });
   expect(opened).toBe(1);
 });
+
+test('removing a project waits for the confirmation: cancelling does nothing, accepting removes it', async () => {
+  let removed = 0;
+  const mounted = await mount(
+    <ProjectRow
+      project={PROJECT}
+      selected={false}
+      onClick={() => undefined}
+      onRemove={() => {
+        removed += 1;
+      }}
+    />
+  );
+  unmount = mounted.unmount;
+
+  let asked = 0;
+  const answerRemoval = async (answer: boolean): Promise<void> => {
+    window.confirm = () => {
+      asked += 1;
+      return answer;
+    };
+    await act(async () => {
+      mounted.container.querySelector<HTMLElement>('[aria-label="More actions"]')?.click();
+    });
+    await act(async () => {
+      [...mounted.container.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find(item => item.textContent === 'Remove project')
+        ?.click();
+    });
+  };
+
+  const original = window.confirm;
+  try {
+    await answerRemoval(false);
+    expect({ asked, removed }).toEqual({ asked: 1, removed: 0 });
+    await answerRemoval(true);
+    expect({ asked, removed }).toEqual({ asked: 2, removed: 1 });
+  } finally {
+    window.confirm = original;
+  }
+});
