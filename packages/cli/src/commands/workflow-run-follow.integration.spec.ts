@@ -46,7 +46,7 @@ function scratch(): Scratch {
   writeFileSync(join(workflows, 'ok.yaml'), workflow('ok', 'echo follow-$ARGUMENTS'));
   writeFileSync(
     join(workflows, 'ignored.yaml'),
-    `${workflow('ignored', 'echo hello')}    env: { R: dropped }\n`
+    `${workflow('ignored', 'echo hello', 'deprecated: { message: Use ok instead. }\n')}    env: { R: dropped }\n`
   );
   writeFileSync(join(workflows, 'fails.yaml'), workflow('fails', 'exit 3'));
   writeFileSync(
@@ -132,6 +132,7 @@ test('follows a run to its end and exits with its result', async () => {
   const s = await registered(scratch());
   const ok = await cli(s, start('ok', '--message', 'here'));
   expect(ok.stdout).toContain('follow-here');
+  expect(ok.stderr).not.toContain('is deprecated');
   expect(ok.exitCode).toBe(0);
   const fails = await cli(s, start('fails'));
   expect(fails.stderr).toMatch(/Workflow run \S+ failed/);
@@ -243,13 +244,16 @@ test('--no-follow returns the run id once the start is admitted', async () => {
   await runStatus(s, result.runId, status => status === 'completed');
 }, 90_000);
 
-test('names an ignored key on stderr however it starts, and the run keeps it', async () => {
+test('names an ignored key and the removal notice on stderr however it starts, and the run keeps the key', async () => {
   const s = await registered(scratch());
   const named = "Node 'step': unknown key 'env' will be ignored.";
+  const notice =
+    '`ignored` is deprecated and will be removed in an upcoming release. Use ok instead.';
   for (const flags of [[], ['--no-follow'], ['--json']]) {
     const started = await cli(s, start('ignored', ...flags));
     expect(started.exitCode).toBe(0);
     expect(started.stderr).toContain(named);
+    expect(started.stderr.split(notice)).toHaveLength(2);
     if (!flags.includes('--json')) continue;
     const { runId } = JSON.parse(started.stdout) as { runId: string };
     await runStatus(s, runId, status => status === 'completed');
