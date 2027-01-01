@@ -53,6 +53,7 @@ import {
   parseOwnerRepo,
   resolveProjectStorageKey,
 } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { shellWord } from '@archon/paths/shell-word';
 import { operatorDeclarations } from '../operations/operator-declarations';
@@ -61,7 +62,6 @@ import { createLogger } from '@archon/paths';
 import {
   clonePrivately,
   cloneMissingCheckout,
-  managedCheckoutPath,
   placeCheckout,
   refuseOccupiedSource,
   removeFailedCheckout,

@@ -925,14 +925,22 @@ describe('base branch and remote', () => {
 
   test('fast-forwards a managed clone before cutting', async () => {
     const repoPath = '/test/.archon/workspaces/owner/repo/source';
-    await withConfig({}).create({ ...issueRequest, canonicalRepoPath: git.toRepoPath(repoPath) });
+    await withConfig({}).create({
+      ...issueRequest,
+      project: { name: 'owner/repo', storage_key: null },
+      canonicalRepoPath: git.toRepoPath(repoPath),
+    });
 
     expect(syncWorkspaceSpy).toHaveBeenCalledWith(repoPath, undefined, { remote: 'origin' });
   });
 
-  test('only fetches a checkout that only shares the workspaces prefix', async () => {
-    const repoPath = '/test/.archon/workspaces-old/owner/repo/source';
-    await withConfig({}).create({ ...issueRequest, canonicalRepoPath: git.toRepoPath(repoPath) });
+  test('only fetches a repository registered in place inside the workspaces', async () => {
+    const repoPath = '/test/.archon/workspaces/mine/repo';
+    await withConfig({}).create({
+      ...issueRequest,
+      project: { name: 'owner/repo', storage_key: null },
+      canonicalRepoPath: git.toRepoPath(repoPath),
+    });
 
     expect(fetchBaseBranchSpy).toHaveBeenCalledWith(repoPath, undefined, { remote: 'origin' });
     expect(syncWorkspaceSpy).not.toHaveBeenCalled();
@@ -1514,9 +1522,13 @@ describe('infrastructure failures during creation', () => {
         });
       }
       // Only a clone Archon manages is compared with its remote branch.
-      const canonicalRepoPath =
-        path === 'ancestry' ? git.toRepoPath('/test/.archon/workspaces/owner/repo/source') : REPO;
-      const error = await rejection(failing.create({ ...issueRequest, canonicalRepoPath }));
+      const managed = {
+        project: { name: 'owner/repo', storage_key: null },
+        canonicalRepoPath: git.toRepoPath('/test/.archon/workspaces/owner/repo/source'),
+      };
+      const error = await rejection(
+        failing.create({ ...issueRequest, ...(path === 'ancestry' ? managed : {}) })
+      );
       if (path === 'ancestry') {
         expect(error.cause).toBe(cause);
         expect(error.message).toContain('original git evidence');

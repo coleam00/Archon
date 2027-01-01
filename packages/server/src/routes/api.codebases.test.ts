@@ -10,8 +10,7 @@ import {
 import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
-import { join } from 'path';
-import { isPathInside } from '@archon/paths';
+import { dirname, join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -53,7 +52,6 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 
 // Capture before Bun replaces the shared export with the route mock.
 const workspacesRoot = join(tmpdir(), '.archon', 'workspaces');
-const insidePath = isPathInside;
 const canonicalForReal = canonicalPath;
 const removeRealWorktree = realRemoveWorktree;
 const BaseBranchNotFoundError = ConfiguredBaseBranchNotFoundError;
@@ -219,7 +217,6 @@ mock.module('@archon/paths/canonical-path', () => ({
   canonicalPath: (path: string) => mockCanonicalize(path),
 }));
 mock.module('@archon/paths', () => ({
-  isInsideArchonWorkspaces: (path: string) => insidePath(workspacesRoot, path),
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -1220,11 +1217,18 @@ describe('POST /api/project/remove', () => {
   });
 
   test('reports the retained workspace and manual cleanup when directory removal fails', async () => {
-    const path = join(workspacesRoot, 'owner', 'repo');
-    mockListCodebaseClaims.mockResolvedValue([{ ...MOCK_CODEBASE, default_cwd: path }]);
+    const path = join(workspacesRoot, 'owner', 'repo', 'source');
+    mockListCodebaseClaims.mockResolvedValue([
+      { ...MOCK_CODEBASE, name: 'owner/repo', default_cwd: path },
+    ]);
     mockListByCodebase.mockResolvedValueOnce([]);
     mockRm.mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
-    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
+    const previousHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = dirname(workspacesRoot);
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1').finally(() => {
+      if (previousHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = previousHome;
+    });
     expect(response.status).toBe(500);
     // The operator needs the retained path to clean it up by hand.
     expect(((await response.json()) as { error: string }).error).toContain(path);

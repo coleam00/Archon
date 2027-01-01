@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'path';
 const CUSTOM_HOME = resolve('/custom/archon');
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'fs';
-import { mkdir, writeFile, lstat, readlink, symlink } from 'fs/promises';
+import { mkdir, mkdtemp, writeFile, lstat, readlink, symlink } from 'fs/promises';
 import { removeTempTree, usePathEnvSnapshot } from './test-utils';
 import {
   toSafeNameSegment,
@@ -19,6 +19,7 @@ import {
   resolveProjectStorageKey,
   storageKeyToRecord,
   getManagedSourcePath,
+  managedCheckoutPath,
   getProjectStoragePaths,
   projectKeyForStorageRoot,
   projectKeyForCodebase,
@@ -255,6 +256,37 @@ describe('project-paths', () => {
       expect(getManagedSourcePath(local)).toBeNull();
       const linked = getProjectSourcePath('_local', 'widget');
       expect(getManagedSourcePath({ ...local, default_cwd: linked })).toBe(linked);
+    });
+
+    test('only a project registered at its own managed source has a checkout Archon cloned', () => {
+      const source = getProjectSourcePath('acme', 'widget');
+      const at = (default_cwd: string, kind = 'repo') =>
+        managedCheckoutPath({ kind, name: 'acme/widget', default_cwd, storage_key: null });
+      expect(at(source)).toBe(source);
+      for (const elsewhere of [
+        dirname(source),
+        join(source, 'docs'),
+        getProjectSourcePath('acme', 'other'),
+        '/repos/widget',
+        '.',
+      ])
+        expect(at(elsewhere)).toBeNull();
+      expect(at(source, 'folder')).toBeNull();
+    });
+
+    test("a checkout its managed source links to stays the operator's", async () => {
+      const root = await mkdtemp(join(tmpdir(), 'archon-managed-checkout-'));
+      try {
+        process.env.ARCHON_HOME = join(root, 'home');
+        const checkout = join(root, 'home', 'workspaces', 'mine', 'repo');
+        await mkdir(checkout, { recursive: true });
+        await createProjectSourceSymlink('acme', 'widget', checkout);
+        expect(
+          managedCheckoutPath({ name: 'acme/widget', default_cwd: checkout, storage_key: null })
+        ).toBeNull();
+      } finally {
+        await removeTempTree(root);
+      }
     });
   });
 

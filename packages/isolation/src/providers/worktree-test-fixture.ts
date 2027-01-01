@@ -13,10 +13,11 @@ import type { IsolationRequest, PRIsolationRequest } from '../types';
 
 // Fixed test home — path assertions use this constant; no duplication of production isDocker() logic.
 export const TEST_ARCHON_HOME = '/test/.archon';
+// `@archon/paths/archon-paths` stays real and reads the home from the environment.
+process.env.ARCHON_HOME = TEST_ARCHON_HOME;
 
 // Capture the production contracts before the package re-export is mocked.
 const {
-  isPathInside,
   parseOwnerRepo,
   resolveProjectStorageKey,
   resolveRepoProjectIdentity,
@@ -36,7 +37,6 @@ mock.module('@archon/paths', () => ({
   }),
   getArchonHome: () => TEST_ARCHON_HOME,
   getArchonWorkspacesPath: () => join(TEST_ARCHON_HOME, 'workspaces'),
-  isInsideArchonWorkspaces: (p: string) => isPathInside(join(TEST_ARCHON_HOME, 'workspaces'), p),
   getArchonWorktreesPath: () => join(TEST_ARCHON_HOME, 'worktrees'),
   getProjectWorktreesPath: (owner: string, repo: string) =>
     join(TEST_ARCHON_HOME, relative(getArchonHome(), getProjectWorktreesPath(owner, repo))),

@@ -9,7 +9,6 @@ import { isAbsolute } from 'path';
 
 import { readLocalWork } from '@archon/git';
 import type { LocalWork, RepoPath } from '@archon/git';
-import { isInsideArchonWorkspaces } from '@archon/paths';
 import type { CopyProblem } from '../../worktree-copy';
 import type { LinkProblem } from '../../worktree-link';
 import { getLog } from './shared';
@@ -51,7 +50,6 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
  * cut from the remote, so nobody else would see it. A failed read must not fail the start.
  */
 export async function localWorkWarnings(repoPath: RepoPath): Promise<string[]> {
-  if (!isInsideArchonWorkspaces(repoPath)) return [];
   try {
     const warning = localWorkWarning(await readLocalWork(repoPath));
     return warning === undefined ? [] : [warning];

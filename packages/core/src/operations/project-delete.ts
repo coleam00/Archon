@@ -5,7 +5,7 @@
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
 import { rm, stat } from 'fs/promises';
-import { isAbsolute, normalize } from 'path';
+import { isAbsolute } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   isWorktreeRegistered,
@@ -15,7 +15,8 @@ import {
   toWorktreePath,
   type RepoPath,
 } from '@archon/git';
-import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
+import { createLogger, isPathInside } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { shellWord } from '@archon/paths/shell-word';
 import * as codebaseDb from '../db/codebases';
@@ -130,7 +131,7 @@ export class ProjectWorktreeCleanupError extends Error {
   }
 }
 
-/** The registration is gone, but the managed clone under the Archon workspaces stayed. */
+/** The registration is gone, but the project's managed clone stayed. */
 export class ProjectWorkspaceRetainedError extends Error {
   constructor(
     readonly path: string,
@@ -223,7 +224,7 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * Callers classify what it throws with `projectRemovalRefusalOf`.
  */
 export async function deleteProject(
-  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd'>,
+  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd' | 'kind' | 'storage_key'>,
   options: { force?: boolean } = {}
 ): Promise<void> {
   const force = options.force === true;
@@ -237,7 +238,8 @@ export async function deleteProject(
   // Git removes a worktree from the project's checkout. A relative path names none, and Git
   // would run in this process's directory, so `force` does not skip this.
   if (problem && worktrees[0]) throw new ProjectWorktreeCleanupError(worktrees[0].id, problem);
-  const managedClone = managedClonePath(codebase.default_cwd);
+  // Null for a checkout registered by path, which stays on disk, forced or not.
+  const managedClone = managedCheckoutPath(codebase);
   if (!force) {
     // A clone that is gone or loops has no tree to inspect, and its removal deletes nothing.
     const realClone = managedClone ? await checkoutRealPath(managedClone) : undefined;
@@ -254,6 +256,7 @@ export async function deleteProject(
 
   await codebaseDb.deleteCodebase(codebase.id);
   if (managedClone) await removeManagedWorkspace(managedClone);
+  else getLog().info({ path: codebase.default_cwd }, 'project.registered_checkout_kept');
 }
 
 /**
@@ -440,19 +443,6 @@ async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Pro
   if (await isWorktreeRegistered(repo, env.working_path)) {
     throw new Error('Checkout is still registered with Git');
   }
-}
-
-/**
- * The project's clone when Archon manages it (an absolute path under the workspaces), else
- * undefined: a repository the operator registered from elsewhere is never deleted. A
- * relative legacy path is not resolved against the server's working directory.
- */
-function managedClonePath(cwd: string): string | undefined {
-  if (!isAbsolute(cwd)) return undefined;
-  const path = normalize(cwd);
-  if (isInsideArchonWorkspaces(path)) return path;
-  getLog().info({ path: cwd }, 'project.external_repo_skip_deletion');
-  return undefined;
 }
 
 async function removeManagedWorkspace(path: string): Promise<void> {

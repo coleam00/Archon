@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
 import { createLogger, getManagedSourcePath } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
 import { shellWord } from '@archon/paths/shell-word';
 import { loadRepoConfig } from '../config/config-loader';
 import { operatorDeclarations } from '../operations/operator-declarations';
@@ -232,12 +233,13 @@ export async function resolveSavedCheckout(
   remoteUrl: string,
   remoteAliases: RemoteAliases
 ): Promise<string> {
+  const managedCheckout = managedCheckoutPath(project);
+  if (managedCheckout !== null) {
+    await assertSavedCheckoutRemote(managedCheckout, remoteUrl, managedCheckout, remoteAliases);
+    return managedCheckout;
+  }
   const managedSource = getManagedSourcePath(project);
   const saved = project.default_cwd;
-  if (managedSource !== null && resolve(saved) === resolve(managedSource)) {
-    await assertSavedCheckoutRemote(saved, remoteUrl, managedSource, remoteAliases);
-    return resolve(saved);
-  }
   const stale =
     (await isWorktreePath(saved)) ||
     (/[\\/]worktrees[\\/]/.test(saved) && !existsSync(join(saved, '.git')));

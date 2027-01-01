@@ -262,6 +262,24 @@ export function getManagedSourcePath(project: ProjectStorageIdentity): string | 
 }
 
 /**
+ * The checkout Archon cloned for a project: its managed `source/`, when the project is
+ * registered exactly there. Null for a checkout registered by path anywhere else, also inside
+ * the workspaces, and for a relative legacy path, which names no directory. This decides whether
+ * Archon may move or delete a checkout. A repository the operator put at exactly that `source/`
+ * and registered by path counts as a clone: nothing stored tells the two apart.
+ *
+ * Compares the paths as text and never by their real path: a repository registered in place
+ * has a `source` link to the operator's checkout, so a real-path comparison would hand that
+ * checkout to Archon. `relative` ignores case on Windows, as the file system there does.
+ */
+export function managedCheckoutPath(project: ProjectStorageIdentity): string | null {
+  if (!isAbsolute(project.default_cwd)) return null;
+  const source = getManagedSourcePath(project);
+  if (source === null || relative(source, project.default_cwd) !== '') return null;
+  return resolve(project.default_cwd);
+}
+
+/**
  * Compose the output roots for a storage key. Every kind resolves UNDER
  * `ARCHON_HOME` — including `'cwd'`, which maps to the `@cwd` namespace.
  *

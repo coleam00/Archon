@@ -2005,6 +2005,75 @@ describe('cloning a registered project again', () => {
   });
 });
 
+describe('removing a project', () => {
+  const remove = async (codebaseId: string, options: { force?: boolean }): Promise<void> => {
+    const project = await getCodebase(codebaseId);
+    if (!project) throw new Error(`codebase ${codebaseId} missing`);
+    await deleteProject(project, options);
+    expect(await getCodebase(codebaseId)).toBeNull();
+  };
+  const note = async (directory: string): Promise<string> => {
+    await mkdir(directory, { recursive: true });
+    const file = join(directory, 'note.md');
+    await writeFile(file, 'keep');
+    return file;
+  };
+  /** A project cloned from a URL that Git reads from a local repository. */
+  const addByUrl = async (root: string) => {
+    const upstream = await gitCheckout(join(root, 'upstream'));
+    commitEmpty(upstream);
+    const url = 'https://github.com/acme/widget.git';
+    return withIsolatedGitConfig(root, async () => {
+      execFileSync('git', [
+        'config',
+        '--global',
+        `url.${pathToFileURL(upstream).href}.insteadOf`,
+        url,
+      ]);
+      return cloneRepository(codebases, url);
+    });
+  };
+
+  test.each([{ force: false }, { force: true }])(
+    'keeps a folder and a repository registered in place inside the workspaces ($force)',
+    async options => {
+      const root = await makeHome();
+      const mine = join(root, '.archon', 'workspaces', 'mine');
+
+      const folderFile = await note(join(mine, 'notes'));
+      const folder = await registerFolder(dirname(folderFile));
+      await remove(folder.codebaseId, options);
+      expect(await readFile(folderFile, 'utf8')).toBe('keep');
+
+      const repo = await gitCheckout(join(mine, 'repo'));
+      const untracked = await note(repo);
+      const repository = await registerRepository(repo);
+      await remove(repository.codebaseId, options);
+      expect(await readFile(untracked, 'utf8')).toBe('keep');
+      await access(join(repo, '.git'));
+    }
+  );
+
+  test("keeps a folder registered inside another project's clone", async () => {
+    const root = await makeHome();
+    const clone = await addByUrl(root);
+    const file = await note(join(clone.defaultCwd, 'docs'));
+    const folder = await registerFolder(dirname(file));
+    await remove(folder.codebaseId, {});
+    expect(await readFile(file, 'utf8')).toBe('keep');
+    expect(await getCodebase(clone.codebaseId)).not.toBeNull();
+  });
+
+  test('deletes the clone of a project added by URL', async () => {
+    const root = await makeHome();
+    const clone = await addByUrl(root);
+    expect(clone.defaultCwd).toBe(getProjectSourcePath('acme', 'widget'));
+    await access(join(clone.defaultCwd, '.git'));
+    await remove(clone.codebaseId, {});
+    await expect(access(clone.defaultCwd)).rejects.toThrow('ENOENT');
+  });
+});
+
 describe('clone sources the remote parser does not read', () => {
   test('a relative path clones into its parent and base name', async () => {
     const root = await makeHome();
