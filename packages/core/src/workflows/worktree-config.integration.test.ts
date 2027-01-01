@@ -62,7 +62,6 @@ async function createWorktree(): Promise<string> {
     codebaseId: 'cb-link',
     project: { name: 'test/repo', storage_key: null, repository_url: null },
     canonicalRepoPath: toRepoPath(repo),
-    workflowType: 'task',
     identifier: 'link',
     taskBranch: { kind: 'new', branch: toBranchName('link'), fromBranch: toBranchName('dev') },
   });
@@ -99,7 +98,6 @@ test('a worktree.baseBranch written with spaces around it is the branch a worktr
     codebaseId: 'cb-base',
     project: { name: 'test/repo', storage_key: null, repository_url: null },
     canonicalRepoPath: toRepoPath(repo),
-    workflowType: 'task',
     identifier: 'base',
   });
 

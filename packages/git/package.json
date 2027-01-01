@@ -89,6 +89,9 @@
       "src/repository.test.ts"
     ],
     [
+      "src/pack-table.test.ts"
+    ],
+    [
       "src/safe-directory.test.ts"
     ],
     [

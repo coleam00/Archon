@@ -1,7 +1,7 @@
 /**
- * Conformance for the turn that writes ending runs on one item take (`takeItemTurn`), on
- * PostgreSQL: two that overlap wait for each other and neither is a deadlock victim. SQLite has
- * one writer.
+ * Conformance for the turn that writes ending or resuming runs on one item take
+ * (`takeItemTurn`), on PostgreSQL: two that overlap wait for each other and neither is a
+ * deadlock victim. SQLite has one writer.
  */
 import { describe, expect, test } from 'bun:test';
 import { Pool } from 'pg';
@@ -21,7 +21,9 @@ import { endPgPool } from '../test/end-pg-pool';
 import { lockWaiters } from '../test/lock-waiters';
 import type { TransactionOptions } from './adapters/types';
 import type { Harness } from './item-asks.conformance';
+import { refuseRestart } from './refused-restart-stops.conformance';
 import type { TransactionQuery } from './resource-slots';
+import { starts } from './start-limits.conformance';
 import { cancelResumableRunsForConversation } from './workflow-run-transitions';
 
 type PostgresHarness = Harness & { url: string };
@@ -103,7 +105,7 @@ async function overlap(
 export function describePostgresItemTurnConformance(
   makeHarness: () => Promise<PostgresHarness>
 ): void {
-  describe('writes that end runs on one item and overlap do not deadlock', () => {
+  describe('writes that end or resume runs on one item and overlap do not deadlock', () => {
     const scene = (name: string, body: (harness: PostgresHarness) => Promise<void>): void =>
       test(name, async () => {
         const harness = await makeHarness();
@@ -162,6 +164,49 @@ export function describePostgresItemTurnConformance(
       await pause(harness, await start(harness, 'review'));
       await overlap(harness, older, () => harness.store.cancelWorkflowRun(older), reset);
     });
+
+    // The resume goes first in the next two: without the turn it gets the held row before the
+    // other write does, and the two deadlock.
+    scene(
+      'a failed run resumes while a later run completes, under a start limit',
+      async harness => {
+        const { store } = harness;
+        // Before the failure: a completed step ends the item's failures.
+        await starts(harness).admitted(KEY);
+        const failed = await fail(harness, 'build');
+        const later = await start(harness, 'review');
+        await overlap(
+          harness,
+          failed,
+          () => store.resumeWorkflowRun(failed),
+          () => store.completeWorkflowRun(later, done)
+        );
+        expect((await store.getWorkflowRun(failed))?.status).toBe('running');
+        expect((await store.getWorkflowRun(later))?.status).toBe('completed');
+      }
+    );
+
+    scene(
+      'a restart with a refused restart resumes while its failure is abandoned',
+      async harness => {
+        const { store } = harness;
+        const failed = await fail(harness, 'plan');
+        const restart = await start(harness, 'plan', {
+          adopted_from_run_id: failed,
+          metadata: { [CONTINUATION_METADATA_KEY]: { mode: CONTINUATION_MODES.supersede } },
+        });
+        await store.failWorkflowRun(restart, 'boom again');
+        await refuseRestart(harness, restart, KEY);
+        await overlap(
+          harness,
+          restart,
+          () => store.resumeWorkflowRun(restart),
+          () => store.cancelWorkflowRun(failed)
+        );
+        expect((await store.getWorkflowRun(restart))?.status).toBe('running');
+        expect((await store.getWorkflowRun(failed))?.status).toBe('cancelled');
+      }
+    );
 
     scene('an operator ends the item while a reset abandons its failures', async harness => {
       const { store } = harness;

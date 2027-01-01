@@ -6,35 +6,17 @@ import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
+import { appendGitConfigParameters, gitConfigParameter } from '@archon/paths/git-config-env';
 import {
   GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   carriesRunGitHubIdentity,
 } from '@archon/paths/github-token-env';
-import { shellQuote } from '@archon/paths/shell-word';
 import { type GitDeadline, timeLeft } from './git-deadline';
 import { type GitRunOptions, gitCallDirectory, toGitFailure } from './git-failure';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
-
-/** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
-export function gitConfigParameter(key: string, value: string): string {
-  return shellQuote(`${key}=${value}`);
-}
-
-/**
- * Append entries to the GIT_CONFIG_PARAMETERS in `env`, keeping what is already there.
- * Later entries win, and an empty helper resets the list built before it, so an entry
- * appended here also overrides an inherited one.
- */
-export function appendGitConfigParameters(
-  env: NodeJS.ProcessEnv,
-  entries: readonly string[]
-): string {
-  const inherited = env.GIT_CONFIG_PARAMETERS?.trim();
-  return [...(inherited ? [inherited] : []), ...entries].join(' ');
-}
 
 /**
  * A helper that serves GH_TOKEN as read when git runs; the token never enters the
