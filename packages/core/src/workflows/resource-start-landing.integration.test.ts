@@ -367,7 +367,7 @@ describe('the worktree cut for a start', () => {
       const lane = await layOut(
         null,
         { kind: 'worktree' },
-        { workflow_source: preparedWorkflowSourceRecord(source) }
+        { workflow_source: preparedWorkflowSourceRecord(source, {}) }
       );
 
       expect(lane).toMatchObject({ cutFromCommit: commit, resolvedBaseBranch: 'main' });

@@ -1,14 +1,13 @@
 /**
  * The one rule for a work order's state. A work order is an item other items are
  * `part_of` through an active link; it is open while any member is open, and done once
- * every member has merged (a merge on record), ended (an end that holds, `readHoldingItemEnd`)
+ * every member has merged (a merge on record), ended (an end that holds, `getHoldingItemEnd`)
  * or is itself a work order that is done. A work order's own merge or end does not close it:
  * only its members do. The state is derived on every read from the
  * links, merges and ends the store already holds, so it cannot drift from its members:
  * nothing is written, no timer decides, and no stage ends a work order. An item another
  * depends on is closed by its own merge or end first (`readItemState`).
  */
-import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemLink, ItemLinkRead } from './schemas/item-link';
 import type {
   WorkOrder,
@@ -18,7 +17,10 @@ import type {
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
-export type WorkOrderStore = ItemEndStore & Pick<IWorkflowStore, 'listItemLinks' | 'getItemMerge'>;
+export type WorkOrderStore = Pick<
+  IWorkflowStore,
+  'listItemLinks' | 'getItemMerge' | 'getHoldingItemEnd'
+>;
 
 /**
  * The walk's shared state. Links are operator data and may form a cycle. A member's state
@@ -48,7 +50,7 @@ async function readOwnFacts(store: WorkOrderStore, itemId: string) {
   return {
     links: await store.listItemLinks(itemId, { active: true }),
     merge: await store.getItemMerge(itemId),
-    end: await readHoldingItemEnd(store, itemId),
+    end: await store.getHoldingItemEnd(itemId),
   };
 }
 
@@ -137,7 +139,7 @@ export async function readOwnClose(
 ): Promise<'merged' | 'ended' | null> {
   const merge = await store.getItemMerge(itemId);
   if (merge !== null && !('type' in merge)) return 'merged';
-  const end = await readHoldingItemEnd(store, itemId);
+  const end = await store.getHoldingItemEnd(itemId);
   return end !== null && !('type' in end) ? 'ended' : null;
 }
 

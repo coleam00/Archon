@@ -2,7 +2,6 @@
 export type {
   IsolationWorkflowType,
   TaskBranchSelection,
-  TaskIsolationRequest,
   IsolationRequest,
   WorktreeCreationEnvironment,
   DestroyResult,
@@ -52,6 +51,7 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 // --- Errors ---
 export {
   IsolationFailure,
+  MissingLocalBaseError,
   MissingProjectDirectoryError,
   WorktreeUncommittedChangesError,
   classifyIsolationError,

@@ -10,7 +10,6 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -197,7 +196,7 @@ describe('a fire refused before launch, retried', () => {
     const report = {
       file,
       reason: expect.stringContaining('missing-stage'),
-      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+      fix: expect.stringContaining(`name another workflow in ${file}`),
     };
     expect(JSON.parse(fired?.refusal ?? '{}').binding).toMatchObject(report);
 
@@ -321,7 +320,9 @@ describe('a trigger whose workflow is gone, removed as its refusal says', () => 
       fixture.rows<{ id: string }>('SELECT id FROM remote_agent_start_receipts ORDER BY rowid');
     await fire(install());
     const [refused] = receipts();
-    expect(await attention()).toContain('fix: archon trigger remove nightly');
+    expect(await attention()).toMatch(
+      /fix: make workflow 'gone' load .*archon trigger remove nightly/
+    );
 
     await fixture.cli(route.trigger, ['trigger', 'remove', 'nightly']);
     const printed = `archon start withdraw --start ${startIdOf(fixture, refused?.id)}`;

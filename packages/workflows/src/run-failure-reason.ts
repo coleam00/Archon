@@ -27,6 +27,20 @@ export function readTerminalRecord(
 }
 
 /**
+ * What failed a run that could not launch, such as its worktree setup: the error it recorded,
+ * shortened (`shortError`). Null for any other run. `runFailureReason` names only that the launch
+ * failed, since attention is sent to other places; a list row carries the whole error already.
+ */
+export function launchError(run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>): string | null {
+  const { error } = run.metadata;
+  return run.status === 'failed' &&
+    readRunStopReason(run.metadata)?.reason === 'launch_failed' &&
+    typeof error === 'string'
+    ? shortError(error, run.id)
+    : null;
+}
+
+/**
  * Why `run` failed, from its terminal event among `events`: for a failed run the first failed
  * node's error, and for one that completed with a failed outcome what its `returns:` node said
  * (`terminalReason`). A failed run whose record is missing or unreadable falls back to the error

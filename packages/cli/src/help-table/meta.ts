@@ -28,7 +28,7 @@ export const metaHelp: HelpGroup = {
         {
           spec: '--workflow-source <dir>',
           description:
-            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them; config and pack settings stay with the project",
+            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them, without those Git ignores in a pack folder;\nconfig and pack settings stay with the project",
         },
       ],
     },
