@@ -28,11 +28,11 @@ import {
 import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {
   isContainerRun,
+  isSubrun,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { isSubrun } from '../operations/workflow/teardown';
 import type { IWorkflowHostStore } from './host-store';
 
 /** Why a run cannot be started again from its record. */

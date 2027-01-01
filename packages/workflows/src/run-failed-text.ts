@@ -1,7 +1,7 @@
 /**
  * What a `run_failed` attention entry says (`attentionItemWithoutRunLines` prints it): the
  * failure, and the ways to clear it that the engine accepts now. A fire that answers for a dead
- * run says the same ways (`failedRunAdvice`).
+ * run and the page of a run that cannot be resumed say the same ways (`failedRunAdvice`).
  */
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -9,7 +9,7 @@ import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
 import type { RestartFrom } from './schemas/restart-from';
-import type { OpenRestart } from './schemas/start-acceptance';
+import type { OpenRestart, RunRepair } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -83,6 +83,29 @@ export const START_AGAIN_WITH: Record<Exclude<RestartFrom, 'record'>, string> = 
 const startAgainOnHead = (restart: Exclude<RestartFrom, 'record'>, run = 'it'): string =>
   `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${ON_HEAD}`;
 
+/** Whether a failed run can be resumed, and its children's used-up limits (`readFailedResume`). */
+export type FailedResume = Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>;
+
+/** The limits the run's children used up, then why it cannot be resumed when it cannot. */
+const limitsAndRefusal = ({ resumeRefusal, childLimits = [] }: FailedResume): string[] => [
+  ...childLimits.map(
+    ({ limit, workflow }) =>
+      `the limit is in ${workflow}, which it started: ${CHILD_LIMIT_TEXT[limit].used}`
+  ),
+  ...(resumeRefusal === null
+    ? []
+    : [`it cannot be resumed: ${RESUME_REFUSAL_TEXT[resumeRefusal].why}`]),
+];
+
+/** Each used-up limit that a new run meets again until it is raised, to lead what starts one. */
+const raiseFirst = ({ resumeRefusal, childLimits = [] }: FailedResume): string =>
+  [
+    resumeRefusal === null ? '' : (RESUME_REFUSAL_TEXT[resumeRefusal].first ?? ''),
+    childLimits.length === 0
+      ? ''
+      : `${raiseEach(childLimits, checkout => (checkout === undefined ? '' : ' in the project'))}, then `,
+  ].join('');
+
 /**
  * How a failed run goes on and what closes its entry, the same on an item's stop and on a run's
  * own entry. The resume leads, since it repeats the least; a run it refuses (`resumeRefusal`) says
@@ -91,10 +114,7 @@ const startAgainOnHead = (restart: Exclude<RestartFrom, 'record'>, run = 'it'): 
  */
 export function failedRunAdvice(
   runId: string,
-  {
-    resumeRefusal,
-    childLimits = [],
-  }: Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>,
+  resume: FailedResume,
   /** Where it is started again (`restartFrom`). */
   restart: RestartFrom,
   others: readonly string[],
@@ -111,19 +131,13 @@ export function failedRunAdvice(
     separate?: boolean;
   } = {}
 ): string[] {
-  const refusal = resumeRefusal === null ? undefined : RESUME_REFUSAL_TEXT[resumeRefusal];
-  const limited = childLimits.length > 0;
-  const raiseForRestart = [
-    refusal?.first ?? '',
-    limited
-      ? `${raiseEach(childLimits, checkout => (checkout === undefined ? '' : ' in the project'))}, then `
-      : '',
-  ].join('');
-  const fix = limited
-    ? raiseEach(childLimits, checkout =>
-        checkout === undefined ? '' : ` in this run's checkout (${checkout})`
-      )
-    : 'fix what its error names';
+  const { resumeRefusal, childLimits = [] } = resume;
+  const fix =
+    childLimits.length > 0
+      ? raiseEach(childLimits, checkout =>
+          checkout === undefined ? '' : ` in this run's checkout (${checkout})`
+        )
+      : 'fix what its error names';
   const again =
     restart === 'record'
       ? `start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
@@ -131,30 +145,86 @@ export function failedRunAdvice(
         ? undefined
         : startAgainOnHead(restart, run);
   const ways = [
-    ...(refusal === undefined
+    ...(resumeRefusal === null
       ? [
           `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
         ]
       : []),
-    ...(again === undefined ? [] : [`${raiseForRestart}${again}`]),
+    ...(again === undefined ? [] : [`${raiseFirst(resume)}${again}`]),
     ...others,
   ];
   return [
-    ...childLimits.map(
-      ({ limit, workflow }) =>
-        `the limit is in ${workflow}, which it started: ${CHILD_LIMIT_TEXT[limit].used}`
-    ),
-    ...(refusal === undefined ? [] : [`it cannot be resumed: ${refusal.why}`]),
+    ...limitsAndRefusal(resume),
     ...ways.map((way, index) => `${index === 0 ? 'to clear this, ' : 'or '}${way}`),
     ...(separate && restart !== 'record'
-      ? [`${ON_HEAD}; ${START_AGAIN_WITH[restart]} does its work again and leaves this listed`]
+      ? [
+          `${ON_HEAD}; ${raiseFirst(resume)}${START_AGAIN_WITH[restart]} does its work again and leaves this listed`,
+        ]
       : []),
   ];
 }
 
-/** The way on for a run whose outcome is unknown: a restart would run its work a second time. */
-export const checkThenResumeText = (runId: string): string =>
-  `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+/**
+ * The way on for a run whose outcome is unknown, and why it cannot be resumed when it cannot. It
+ * names no restart, which would run its work a second time.
+ */
+export function unknownOutcomeAdvice(runId: string, resume: FailedResume): string[] {
+  const abandon = `abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
+  return resume.resumeRefusal === null
+    ? [
+        `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`,
+      ]
+    : [...limitsAndRefusal(resume), `check what it did, then ${abandon}`];
+}
+
+/** How the work of a failed run that cannot be resumed goes on; `readRefusedResume` decides it. */
+export type RefusedResumeWay =
+  | { way: 'unknown_outcome' }
+  /** A `workflow:` sub-run; `parentRunId` is null once its parent was deleted. */
+  | { way: 'sub_run'; parentRunId: string | null }
+  /** Something does its work again now. */
+  | { way: 'repaired'; repair: RunRepair }
+  /** Its failure ended, or its item is done. */
+  | { way: 'closed' }
+  /** `separate` as `failedRunAdvice` takes it. */
+  | { way: 'start_again'; restart: RestartFrom; separate: boolean };
+
+/** What does the work of failed run `runId` again; whoever shows its own restart names that one. */
+function repairLines(runId: string, repair: RunRepair): string[] {
+  if (repair.by === 'run')
+    return [
+      `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`,
+    ];
+  if (repair.of === runId) return [];
+  const { standing, inspect } = describeOpenRestart(repair.restart);
+  return [`a later restart does its work again, and is ${standing}: ${inspect}`];
+}
+
+/** What a failed run that cannot be resumed says of itself: why, and the way on. */
+export function refusedResumeLines(
+  runId: string,
+  resume: FailedResume,
+  on: RefusedResumeWay
+): string[] {
+  switch (on.way) {
+    case 'unknown_outcome':
+      return unknownOutcomeAdvice(runId, resume);
+    case 'sub_run':
+      return [
+        ...limitsAndRefusal(resume),
+        `${raiseFirst(resume)}go on from the run that started it, since a sub-run is not restarted alone${on.parentRunId === null ? '' : `: ${command(`get ${on.parentRunId}`)}`}`,
+      ];
+    case 'repaired':
+      return [...limitsAndRefusal(resume), ...repairLines(runId, on.repair)];
+    case 'closed':
+      return [
+        ...limitsAndRefusal(resume),
+        'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
+      ];
+    case 'start_again':
+      return failedRunAdvice(runId, resume, on.restart, [], { separate: on.separate });
+  }
+}
 
 /** What starts a cancelled run again: no resume takes one. */
 export const restartCancelledText = (runId: string, restart: RestartFrom): string =>

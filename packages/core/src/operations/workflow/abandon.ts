@@ -3,7 +3,11 @@ import { shellWord } from '@archon/paths/shell-word';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { readRunEndUsage } from '@archon/workflows/run-end-usage';
 import { releaseEndedRun } from '@archon/workflows/run-scratch';
-import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
+import {
+  isSubrun,
+  readExecutionOwner,
+  readOwnedWorktree,
+} from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
   OwnedWorktree,
@@ -25,7 +29,6 @@ import {
   collectRunTree,
   findParentBlockedOn,
   holdLines,
-  isSubrun,
   reclaimCancelledRunContainer,
   stopLiveOwner,
   stopRunTree,

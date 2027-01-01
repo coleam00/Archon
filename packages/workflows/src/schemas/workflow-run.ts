@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { checkoutObservationSchema } from './checkout-observation';
 import { workflowRunOutcomeSchema, workflowRunStatusSchema } from './run-status';
-import { readRunStopReason } from './run-metadata';
+import { readRunStopReason, SUBRUN_METADATA_KEYS } from './run-metadata';
 
 export * from './run-status';
 export * from './run-wait';
@@ -162,6 +162,16 @@ export const workflowRunSchema = z.object({
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+
+/**
+ * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
+ * the spawning node's id stays in the metadata, so a child stays a child.
+ */
+export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): boolean {
+  return (
+    run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
+  );
+}
 
 /**
  * Why a run whose files retention retired cannot be resumed, recovered, adopted or have its

@@ -86,6 +86,7 @@ export type WorkflowStoreReadMethod =
   | 'listWorkflowRuns'
   | 'readCheckoutRefusal'
   | 'readItemStartLimits'
+  | 'readRunRepair'
   | 'readWorkflowEventsAfter'
   | 'subscribeAttention';
 

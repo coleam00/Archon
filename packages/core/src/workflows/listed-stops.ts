@@ -99,7 +99,7 @@ export async function listRunFailures(
   scope?: StoppedItemRunsScope
 ): ReturnType<IWorkflowStore['listRunFailures']> {
   if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
-  const held = await runsUnderRepair();
+  const held = new Set((await runsUnderRepair()).keys());
   if (scope === undefined) return itemStopsDb.listRunFailures(held);
   const failures = await runsOfOneFailure(query, scope.runs);
   const runs = [...new Set([...failures.values()].flatMap(ids => [...ids]))];

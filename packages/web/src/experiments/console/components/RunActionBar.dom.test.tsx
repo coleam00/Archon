@@ -689,3 +689,58 @@ test('a run paused at a provider limit keeps Resume while a restart of it is ope
   unmount = mounted.unmount;
   expect(hasResume(mounted.container)).toBe(true);
 });
+
+const refusedRun = (restartable: boolean): Run =>
+  toDetailRun(
+    detailRun({
+      id: 'failed-run',
+      workflow_name: 'deliver',
+      codebase_id: 'project-1',
+      status: 'failed',
+      attention: { kind: 'terminal', runId: 'failed-run', status: 'failed', at: null },
+      resume_refusal: 'max_iterations',
+      refused_resume: { lines: ['why it cannot', 'the way on'], restartable },
+    })
+  );
+
+test('a failed run that cannot be resumed says why, and leads with the restart that one click makes', async () => {
+  const send = globalThis.fetch;
+  const requests: { url: string; body: unknown }[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return Response.json({ runs: [{ status: 'admitted', newRunId: 'run-22222' }] });
+    },
+    { preconnect: send.preconnect }
+  );
+  try {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={refusedRun(true)} />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const { container } = mounted;
+    expect([...container.querySelectorAll('p')].map(line => line.textContent)).toEqual([
+      'why it cannot',
+      'the way on',
+    ]);
+    expect(buttonsOf(container)).toEqual(['Restart', 'Abandon', 'Continue with note', 'Re-run']);
+    await press(container, 'Restart');
+    expect(requests).toEqual([{ url: '/api/run/restart', body: { run: 'failed-run' } }]);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Restarted as');
+  } finally {
+    globalThis.fetch = send;
+  }
+});
+
+test('a failed run whose way on is no restart says why and has no Restart', async () => {
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={refusedRun(false)} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(mounted.container.textContent).toContain('the way on');
+  expect(buttonsOf(mounted.container)).toEqual(['Abandon', 'Continue with note', 'Re-run']);
+});

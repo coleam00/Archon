@@ -1,5 +1,5 @@
 /**
- * Whether a failed run listed by `listRunFailures` is hidden from attention because its item
+ * Whether a failed run whose outcome is known is hidden from attention because its item
  * needs nothing more. Ordinary failures leave attention whenever the item is closed (ended or
  * merged). A launch failure ran no node, so a post-merge or post-end stage stays listed until
  * restarted or abandoned; a launch failure carrying `checkout_handoff` whose source run
@@ -49,7 +49,7 @@ async function handoffEndedBeforeMerge(
   return sourceRun.completed_at.getTime() < Date.parse(merge.at);
 }
 
-/** Whether a failed run from `listRunFailures` should be omitted from `runFailedItems`. */
+/** Whether the item of failed run `run` needs nothing more from it, so nothing lists the failure. */
 export async function isRunFailureHidden(
   store: RunFailureVisibilityStore,
   run: WorkflowRun

@@ -158,6 +158,11 @@ export interface Run {
    * console offers and sends no resume of that run (`restartReplacing`).
    */
   openRestart?: DetailRun['open_restart'];
+  /**
+   * For a failed run the server refuses to resume, its own words for why and for the way on, and
+   * whether that is a restart; undefined on a run not read from the run page.
+   */
+  refusedResume?: DetailRun['refused_resume'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -359,6 +364,7 @@ export function toDetailRun(raw: DetailRun): Run {
     adoptedBy: raw.adopted_by,
     currentItem: raw.current_item,
     openRestart: raw.open_restart,
+    refusedResume: raw.refused_resume,
     suppliedInputs: raw.supplied_inputs,
   };
 }

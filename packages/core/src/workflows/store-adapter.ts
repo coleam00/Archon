@@ -113,6 +113,7 @@ import type { StoredProjectIdentity } from '@archon/workflows/project-ref';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { readItemAnswers } from './item-answers';
 import { listRunFailures, listStoppedItemRuns } from './listed-stops';
+import { runsUnderRepair } from '../db/run-repairs';
 import {
   oncePerCheckout,
   registeredProjectForPath,
@@ -486,6 +487,7 @@ export function createWorkflowStore(): IWorkflowStore {
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns: scope => listStoppedItemRuns(listItemStarts, scope),
     listRunFailures,
+    readRunRepair: async runId => (await runsUnderRepair()).get(runId) ?? null,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
