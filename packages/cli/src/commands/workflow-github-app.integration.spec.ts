@@ -1108,6 +1108,12 @@ test.each(['user', 'scrub', 'fallback', 'absent'] as const)(
 test('a chat without a project has no git login, and adds a private repository by its address', async () => {
   const f = await fixture({ githubOrigin: true, repositoryUrl: 'https://example.com/owner/repo' });
   writeFileSync(join(f.home, 'config.yaml'), 'defaultAssistant: claude\n');
+  // A clone that is not given the App's token must fail here, never ask the operator's keychain.
+  Object.assign(f.env, {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(f.root, 'clone.gitconfig'),
+    GIT_ASKPASS: 'false',
+  });
   // The App is on, but without a project the agent is judged as a person who has not connected.
   f.mode = f.deliveryMode = 'scrub';
   let reply = '';
