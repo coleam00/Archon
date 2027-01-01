@@ -4,6 +4,11 @@
  * a string inside it. Nothing else the script imports resolves differently, the flag is
  * argv so a process the script starts does not inherit it, and a pack needs no file of
  * its own and no node_modules.
+ *
+ * The file also repeats an uncaught error's message after everything Bun prints about it: a
+ * shortened failure keeps its end, and Bun ends with the paths of the calls. It listens to the
+ * monitor event because an `uncaughtException` listener would handle the error, and the failed
+ * script would exit 0. A script with such a listener of its own decides what is printed.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -20,11 +25,18 @@ export { scriptApiDeclaration } from '@archon/script-api/text';
  * `archon script preload` writes this same text for a script run outside the engine.
  */
 export const scriptApiPreloadSource = `import { plugin } from 'bun';
+import { writeSync } from 'node:fs';
 plugin({
   name: 'archon-script',
   setup(build) {
     build.module('archon:script', () => ({ contents: ${JSON.stringify(scriptApiModuleSource)}, loader: 'ts' }));
   },
+});
+process.on('uncaughtExceptionMonitor', error => {
+  if (!(error instanceof Error) || process.listenerCount('uncaughtException') > 0) return;
+  process.once('exit', () => {
+    writeSync(2, \`\\n\${error.name}: \${error.message}\\n\`);
+  });
 });
 `;
 const PRELOAD_FILE = `preload-${createHash('sha256').update(scriptApiPreloadSource).digest('hex').slice(0, 16)}.ts`;
