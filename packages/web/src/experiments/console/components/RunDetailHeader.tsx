@@ -172,7 +172,7 @@ export function RunDetailHeader({
           own line in the flex-wrap header.
           TODO(#1882): add a "from chat →" link back to the originating
           conversation once the console chat route supports deep-linking. */}
-      <RunAdoptionLineage run={run} />
+      <RunLineage run={run} />
 
       {run.userMessage !== '' ? (
         <div className="flex w-full min-w-0 items-baseline gap-2 text-console-12">
@@ -208,12 +208,25 @@ function RunStatusPill({
   );
 }
 
-function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
+/** The runs this one is tied to: the run that started it, and those before and after it. */
+function RunLineage({ run }: { run: Run }): ReactElement | null {
   const fromRunId = run.continuedFromRunId ?? null;
+  const parentRunId = run.parentRunId ?? null;
   const adopters = run.adoptedBy ?? [];
-  if (fromRunId === null && adopters.length === 0) return null;
+  if (parentRunId === null && fromRunId === null && adopters.length === 0) return null;
   return (
     <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 font-mono text-console-11">
+      {parentRunId !== null ? (
+        <span className="flex items-center gap-1.5 text-text-tertiary">
+          <span>Sub-run of</span>
+          <Link
+            to={runDetailPath({ id: parentRunId, projectId: run.projectId })}
+            className="text-accent-bright underline-offset-2 hover:underline"
+          >
+            {shortRunId(parentRunId)}
+          </Link>
+        </span>
+      ) : null}
       {fromRunId !== null ? (
         <span className="flex items-center gap-1.5 text-text-tertiary">
           <span>Continued from</span>

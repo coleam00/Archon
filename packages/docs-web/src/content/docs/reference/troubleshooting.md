@@ -45,6 +45,8 @@ assistants:
 
 `CLAUDE_BIN_PATH` and `CODEX_BIN_PATH` do the same. A wrong path there is an error. Archon does not go on searching.
 
+On Windows, Archon does not start the `codex.cmd` that npm installs. Install Codex with [OpenAI's installer](/getting-started/agents/#codex).
+
 **The provider plugin has the wrong version.** Each provider is a plugin that must match Archon's version. After you update Archon by any other way than `archon update`, add them again: `archon provider add claude codex`.
 
 ## Claude uses the wrong account
@@ -137,7 +139,7 @@ A chat whose folder is gone refuses each message. Send `/setproject <name>` to c
 
 ### Runs start from an old base branch
 
-The project may have a stored base branch. Remove it to follow the default branch of the remote:
+The project may have a stored base branch. Remove it to follow the default branch of the remote, in the console under **Base branch** in the project's menu, or with:
 
 ```bash
 archon project set --project <id|name|key> --clear-base-branch

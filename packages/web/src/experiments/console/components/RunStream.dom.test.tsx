@@ -96,6 +96,7 @@ const input: Omit<RunLogInput, 'filter'> = {
       ]).flat(),
     ],
   ]),
+  subRuns: [],
   knownPaths: [],
   selectedNodeId: null,
   showSystem: false,
@@ -112,6 +113,7 @@ async function mountLog(filter: LogFilter): Promise<HTMLElement> {
         showSystem={false}
         fullPaths={false}
         knownPaths={[]}
+        projectId={null}
         live={false}
       />
     </StreamContextProvider>
@@ -231,6 +233,7 @@ async function mountRun(run: Omit<RunLogInput, 'filter'>, filter: LogFilter): Pr
         showSystem={false}
         fullPaths={false}
         knownPaths={[]}
+        projectId={null}
         live={false}
       />
     </StreamContextProvider>

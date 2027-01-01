@@ -15,7 +15,7 @@ import { isoTime } from './iso-time';
  *  - `overloaded`       provider capacity exhausted. Retried with capped exponential backoff.
  *  - `transient`        network or process failure that a new attempt may clear.
  *  - `schema_unmet`     the provider's own structured-output attempts ended without output meeting
- *                       the schema. Retried only when the node opts in with `on_error: schema_unmet` or `all`.
+ *                       the schema. Given one fresh attempt by default; `on_error` on the node changes that.
  *  - `unknown`          the provider knows the turn failed but not why. Retried only on `on_error: all`.
  */
 export const providerFailureClassSchema = z.enum([

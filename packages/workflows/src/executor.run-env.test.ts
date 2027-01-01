@@ -32,7 +32,7 @@ import {
 import type { IWorkflowStore } from './store';
 import { hashGitCredentialSecret } from './run-git-credential-binding';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { currentRunRepository } from './workflow-variables';
+import { currentRunScope } from './workflow-variables';
 import * as forgeAccess from './run-forge-access';
 
 /** The environment a run's nodes see: DB env vars, selected credentials and credential preflight. */
@@ -961,7 +961,7 @@ describe("the run's repository for its exec nodes", () => {
   async function delivered(input: Parameters<typeof startWorkflow>[0]): Promise<unknown> {
     let value: string | undefined;
     mockExecuteDagWorkflow.mockImplementation(async () => {
-      value = currentRunRepository();
+      value = currentRunScope()?.repository;
       return undefined;
     });
     await startWorkflow(input);

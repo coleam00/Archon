@@ -66,7 +66,9 @@ run whose start event follows a host restart has none.
 a run's own conversation. `destination` is the route's opaque value. An `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
-`value` is never sent to a plugin. An `attention` notice carries `cliAnswer`: how to answer the pause from the CLI, spelled by
+`value` is never sent to a plugin. `other`, when present, is one more choice, answered in the
+person's own words: a control for it collects text, because the host refuses it without.
+It is not in `options`; a host from before the field sends none. An `attention` notice carries `cliAnswer`: how to answer the pause from the CLI, spelled by
 the host. `command` answers the pause by its ref, `see` lists the full question and every
 choice, and `choices` holds each choice the pause accepts with its label, optional `does`
 and whole command. A plugin shows commands whole, never cut; where it cannot fit every

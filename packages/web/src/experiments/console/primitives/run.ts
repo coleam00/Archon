@@ -240,6 +240,10 @@ export function storedStatuses(shown: RunStatus): WorkflowRun['status'][] {
 /** The statuses of a run that has not ended. */
 export const ACTIVE_STATUSES: readonly RunStatus[] = ['running', 'paused'];
 
+/** Whether a run the server stores as `stored` has ended. */
+export const hasEnded = (stored: WorkflowRun['status']): boolean =>
+  !ACTIVE_STATUSES.includes(SHOWN_STATUS[stored]);
+
 /** Whether the feed draws the run with its actions; an ended one is a plain row. */
 export const isActive = (run: Pick<Run, 'status'>): boolean => ACTIVE_STATUSES.includes(run.status);
 

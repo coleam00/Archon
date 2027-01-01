@@ -120,6 +120,7 @@ export function detailRun(over: Partial<DetailRun> = {}): DetailRun {
     terminal_record: null,
     continued_from_run_id: null,
     adopted_by: [],
+    sub_runs: [],
     current_item: null,
     repair: null,
     refused_resume: null,

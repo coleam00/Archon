@@ -4,6 +4,7 @@ import { PathText, ToolCallItem } from './ToolCallItem';
 import { HookEventItem } from './HookEventItem';
 import { NodeDivider } from './NodeDivider';
 import { ArtifactItem } from './ArtifactItem';
+import { StepSubRuns } from './StepSubRuns';
 import { StreamCard } from './StreamCard';
 import type { ArtifactEvent, TextEvent } from '../primitives/event';
 import type { LogEntry, LogFilter, LogSection, Turn, TurnItem } from '../lib/run-log';
@@ -20,6 +21,8 @@ interface RunStreamProps {
   /** Show commands exactly as recorded, without path tokens. */
   fullPaths: boolean;
   knownPaths: readonly KnownPath[];
+  /** The run's project, which its sub-runs share. */
+  projectId: string | null;
   /** The run is running or paused, so more entries can still arrive. */
   live: boolean;
 }
@@ -39,6 +42,7 @@ export function RunStream({
   showSystem,
   fullPaths,
   knownPaths,
+  projectId,
   live,
 }: RunStreamProps): ReactElement | null {
   if (entries.length === 0) {
@@ -54,7 +58,7 @@ export function RunStream({
       </div>
     );
   }
-  const view: LogView = { filter, showSystem, fullPaths, knownPaths };
+  const view: LogView = { filter, showSystem, fullPaths, knownPaths, projectId };
   return <div className="flex flex-col">{entries.map(entry => renderEntry(entry, view))}</div>;
 }
 
@@ -63,6 +67,7 @@ interface LogView {
   showSystem: boolean;
   fullPaths: boolean;
   knownPaths: readonly KnownPath[];
+  projectId: string | null;
 }
 
 function renderEntry(entry: LogEntry, view: LogView): ReactElement {
@@ -214,6 +219,7 @@ function SectionView({ section, view }: { section: LogSection; view: LogView }):
   return (
     <div className="flex flex-col">
       <SectionHeader section={section} view={view} />
+      <StepSubRuns subRuns={section.subRuns} projectId={view.projectId} />
       {section.inWorktree && !view.fullPaths && worktree !== undefined ? (
         <p className="ml-18 py-1.5 text-console-12 text-text-tertiary">
           Commands run in <PathText text={worktree.path} knownPaths={[worktree]} /> unless they say

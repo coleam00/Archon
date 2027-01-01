@@ -1,4 +1,4 @@
-import type { SETTING_SOURCES } from '@archon/paths/skills';
+import type { SettingSource } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
 import type { RunCredentialSource } from './run-preflight';
 /**
@@ -236,7 +236,7 @@ export interface WorkflowConfig {
   assistants: ProviderDefaultsMap & {
     claude: {
       model?: string;
-      settingSources?: (typeof SETTING_SOURCES)[number][];
+      settingSources?: SettingSource[];
     };
     codex: {
       model?: string;

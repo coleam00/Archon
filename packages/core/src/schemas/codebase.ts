@@ -51,6 +51,14 @@ export const projectBaseBranchInspectionSchema = z.discriminatedUnion('kind', [
 
 export type ProjectBaseBranchInspection = z.infer<typeof projectBaseBranchInspectionSchema>;
 
+/** Why a base branch was stored without checking that it exists, and how to get it checked. */
+export const uncheckedBaseBranchSchema = z.object({
+  kind: z.enum(['ambiguous_remote', 'remote_unavailable']),
+  message: z.string(),
+});
+
+export type UncheckedBaseBranch = z.infer<typeof uncheckedBaseBranchSchema>;
+
 const codebaseSourceError = 'Provide either "url" or "path", not both and not neither';
 export const codebaseSourceSchema = z.union(
   [z.object({ url: z.string().min(1) }).strict(), z.object({ path: z.string().min(1) }).strict()],

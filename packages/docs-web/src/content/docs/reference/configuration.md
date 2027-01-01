@@ -25,7 +25,7 @@ What a workflow or node sets itself (`provider:`, `model:`, `effort:`) wins over
 
 **Some variables beat the files:** `BOT_DISPLAY_NAME` beats `botName` (`GITHUB_BOT_MENTION` beats both for the GitHub mention), `MAX_CONCURRENT_CONVERSATIONS` beats `concurrency.maxConversations`, and `SLACK_STREAMING_MODE` beats `streaming.slack`.
 
-`archon project config <project>` shows the merged assistants, tiers and aliases of one project, and the names of its variables, without secrets.
+`archon project config <project>` shows the merged assistants, tiers and aliases of one project, the names of its variables, and the base branch its settings name with where it comes from, without secrets.
 
 ## The install's file
 
