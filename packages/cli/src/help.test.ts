@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { cliForgeJsonSchemas } from '@archon/forge';
@@ -43,8 +44,8 @@ import { operationSpec, takesDataFile } from './routes/operator-operations';
 import { flagNameOf, flagsIn, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './utils/exit-codes';
-
-const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
+import { removeTempTree } from '@archon/paths/test-utils';
+import { captureCli } from './test-support/command';
 
 function indentType(type: string): string {
   return type.replace(/^/gm, '  ');
@@ -1345,28 +1346,29 @@ describe('CLI help output', () => {
       expect(forge.toLowerCase()).not.toContain(forgeName);
   });
 
-  it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
-    for (const argv of [
-      ['workflow', 'run'],
-      ['isolation', 'cleanup'],
-      ['workflow', 'logs'],
-      ['workflow', 'attention', 'label'],
-      ['workflow', 'abandon'],
-    ]) {
-      const viaHelp = spawnSync(process.execPath, [CLI_ENTRY, 'help', ...argv], {
-        encoding: 'utf8',
-        env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-      });
-      const viaFlag = spawnSync(process.execPath, [CLI_ENTRY, ...argv, '--help'], {
-        encoding: 'utf8',
-        env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-      });
-      expect(viaHelp.status).toBe(0);
-      expect(viaFlag.status).toBe(0);
-      expect(viaHelp.stdout).toBe(viaFlag.stdout);
-      expect(viaFlag.stdout).toBe(
-        `${renderHelpFor(argv, {}, { operation: operationFacts, command: commandFacts })}\n`
-      );
+  it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-help-parity-'));
+    const invoke = (args: string[]) =>
+      captureCli([...args, '--cwd', root], { ARCHON_HOME: join(root, 'home') });
+    try {
+      for (const argv of [
+        ['workflow', 'run'],
+        ['isolation', 'cleanup'],
+        ['workflow', 'logs'],
+        ['workflow', 'attention', 'label'],
+        ['workflow', 'abandon'],
+      ]) {
+        const viaHelp = await invoke(['help', ...argv]);
+        const viaFlag = await invoke([...argv, '--help']);
+        expect(viaHelp.status).toBe(0);
+        expect(viaFlag.status).toBe(0);
+        expect(viaHelp.stdout).toBe(viaFlag.stdout);
+        expect(viaFlag.stdout).toBe(
+          `${renderHelpFor(argv, {}, { operation: operationFacts, command: commandFacts })}\n`
+        );
+      }
+    } finally {
+      await removeTempTree(root);
     }
   });
 
