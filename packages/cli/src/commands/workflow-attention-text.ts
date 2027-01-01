@@ -54,17 +54,18 @@ function heldSince(item: RunAttentionQueueItem): string {
 }
 
 /**
- * The line that heads an item: the run that holds it, or, for an item no run
- * holds, its ref as an open ask with the item it belongs to and when it opened.
+ * The line that heads an item: the run that holds it, or, for an item no run holds, its
+ * ref and what it is; then the work item it is about, by key and title, and since when.
  */
 function headingLine(item: AttentionQueueItem): string {
   const files = item.kind === 'unread_trigger_files' || item.kind === 'event_sources';
   const project = item.project?.name ?? (isInstallWide(item) ? 'this install' : '(no project)');
   const mark = item.priority ? '  priority' : '';
+  const title = item.item?.title == null ? '' : `: ${item.item.title}`;
+  const about = item.item === undefined ? '' : `  item ${item.item.key}${title}`;
   if (isHeldByRun(item)) {
-    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${heldSince(item)}${mark}`;
+    return `  ${item.run.id}  ${item.run.workflow}  ${project}${about}  ${heldSince(item)}${mark}`;
   }
-  const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunWords(item);
   const at =
     item.kind === 'no_waker'
@@ -76,7 +77,7 @@ function headingLine(item: AttentionQueueItem): string {
         : item.pausedAt === null
           ? `${event} time not recorded`
           : `${event} ${formatAge(item.pausedAt)} ago`;
-  return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}`;
+  return `  ${item.ref}  ${what}  ${project}${about}  ${at}${mark}`;
 }
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
