@@ -77,7 +77,7 @@ test('removing a project waits for the confirmation: cancelling does nothing, ac
       project={PROJECT}
       selected={false}
       onClick={() => undefined}
-      onRemove={() => {
+      onRemove={async () => {
         removed += 1;
       }}
     />
