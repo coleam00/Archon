@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowResumeCursor } from '@archon/workflows/store';
+import { takeDue, type WorkflowResumeCursor } from '@archon/workflows/store';
 const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
 const mockWarn = mock((_fields: unknown, _message: string) => undefined);
 const paths = await import('@archon/paths');
@@ -27,6 +27,12 @@ const { WorkflowSourceUnavailableError, loadWorkflowSource, DEFAULT_WORKFLOW_SOU
 const mockListDueWorkflowContinuations = mock(
   async (_now: Date, _limit: number) => [] as WorkflowRun[]
 );
+/** The due rows the mock lists, narrowed by `takes` as every store narrows them. */
+const listDueWorkflowContinuations: IWorkflowStore['listDueWorkflowContinuations'] = async (
+  now,
+  limit = 25,
+  takes
+) => takeDue(await mockListDueWorkflowContinuations(now, limit), limit, takes);
 const mockDeferWorkflowContinuation = mock(async () => undefined);
 const mockUpdateWorkflowRun = mock(async () => undefined);
 const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true }));
@@ -34,7 +40,8 @@ const mockExpireAttentionWait = mock<IWorkflowStore['expireAttentionWait']>(asyn
   expired: true,
 }));
 const store = {
-  listDueWorkflowContinuations: mockListDueWorkflowContinuations,
+  canBeShared: () => false,
+  listDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
   expireAttentionWait: mockExpireAttentionWait,
   updateWorkflowRun: mockUpdateWorkflowRun,
@@ -834,17 +841,15 @@ for (const replacement of [false, true]) {
   });
 }
 
-test('blocked rows do not starve later continuations in the same database', async () => {
-  const candidates = Array.from({ length: 26 }, (_, i) =>
+test('a run this host gave up on is left out of its pass, and the others are taken', async () => {
+  const candidates = Array.from({ length: 3 }, (_, i) =>
     run(`queue-${i}`, 'paused', {
       wait: timeWait,
     })
   );
-  mockListDueWorkflowContinuations.mockImplementation(async (_now: Date, limit: number) =>
-    candidates.slice(0, limit)
-  );
+  mockListDueWorkflowContinuations.mockResolvedValue(candidates);
   const resume = mock(async (candidate: WorkflowRun) =>
-    candidate.id === 'queue-25'
+    candidate.id === 'queue-2'
       ? {
           kind: 'accepted' as const,
           run: candidate,
@@ -867,7 +872,7 @@ test('blocked rows do not starve later continuations in the same database', asyn
     resume
   );
   expect(resume).toHaveBeenCalledTimes(1);
-  expect(outcomes).toEqual([expect.objectContaining({ runId: 'queue-25', kind: 'accepted' })]);
+  expect(outcomes).toEqual([expect.objectContaining({ runId: 'queue-2', kind: 'accepted' })]);
 });
 
 test('a manually recovered run can wake at its next occurrence and warns only once per process', async () => {

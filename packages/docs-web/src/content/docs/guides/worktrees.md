@@ -246,4 +246,4 @@ archon isolation complete --branch fix/login  # one branch, with its local branc
 - **`archon workflow abandon --run <run-id>` deletes the uncommitted files in the run's worktree.** It keeps branches that have commits.
 - Do not commit in a worktree while cleanup runs.
 - Remote branches are never deleted. Turn on "Automatically delete head branches" in the GitHub repository.
-- When a project's folder is gone, its records stay, because the disk may only be unmounted. `--merged --release-gone` removes them, **and everything left in that project's worktrees, uncommitted files included**.
+- When a project's folder is gone, its records stay, because the disk may only be unmounted. `--merged --release-gone` removes them, **and everything left in that project's worktrees, uncommitted files included**. `archon project remove` removes the records with the project, and keeps and names the worktree folders.

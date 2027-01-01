@@ -69,6 +69,10 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
  *   resume (`failOnGoneSource`). `restartCommand` as for `not_resumable`.
+ * `other_home`: another Archon home on this database stored the run's workflow files, so only that
+ *   home continues it. `host` is where the run last ran, when it says.
+ * `source_home_unknown`: the run's workflow files are not in this home, and the run is from before
+ *   homes were recorded, so nobody here can tell gone files from another home's.
  * `requirement_unmet`: the run's workflow requires a connection (`requirement`) that `userId`,
  *   the user the run runs as, does not have. It clears once that user connects.
  */
@@ -103,6 +107,8 @@ export type ResumeRefusal =
   | { kind: 'workflow_not_loadable'; message: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
   | { kind: 'source_unavailable'; message: string; restartCommand?: string }
+  | { kind: 'other_home'; message: string; host?: string }
+  | { kind: 'source_home_unknown'; message: string }
   | {
       kind: 'requirement_unmet';
       message: string;
@@ -119,7 +125,9 @@ export type PrecheckRefusal = Extract<
       | 'awaiting_answer'
       | 'live_owner'
       | 'owner_unreachable'
-      | 'source_unavailable';
+      | 'source_unavailable'
+      | 'other_home'
+      | 'source_home_unknown';
   }
 >;
 

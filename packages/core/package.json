@@ -37,6 +37,8 @@
     "./credentials/setup-token": "./src/credentials/setup-token.ts",
     "./github-auth/errors": "./src/github-auth/errors.ts",
     "./github-auth/credential-helper-install": "./src/github-auth/credential-helper-install.ts",
+    "./github-auth/forge-credential": "./src/github-auth/forge-credential.ts",
+    "./github-auth/process-app": "./src/github-auth/process-app.ts",
     "./github-auth/git-credential-source": "./src/github-auth/git-credential-source.ts",
     "./handlers/clone": "./src/handlers/clone.ts",
     "./handlers/forge-auth": "./src/handlers/forge-auth.ts",

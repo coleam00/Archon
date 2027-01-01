@@ -359,7 +359,8 @@ function RowMenu({
           onSelect={() => {
             const confirmed = window.confirm(
               `Remove project "${projectName}" for everyone on this install?\n\n` +
-                'Its worktrees and stored env vars are deleted.\n\n' +
+                'Its worktrees and stored env vars are deleted. When the project folder itself ' +
+                'is gone, worktree folders stay on disk. Logs, artifacts and state are kept.\n\n' +
                 'If Archon cloned the project, the whole clone is deleted too, with its ' +
                 'uncommitted files, unpushed commits and local branches.\n\n' +
                 'A directory registered in place is kept. A repository registered at the exact ' +

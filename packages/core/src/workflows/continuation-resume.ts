@@ -8,7 +8,7 @@ import {
   type ContinuationRefusalReason,
 } from '@archon/workflows/schemas/continuation-refusal';
 import * as runSource from '@archon/workflows/run-source';
-import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
+import { resolveRunSourceCapture } from '@archon/workflows/workflow-source';
 import {
   CONTINUATION_RETRY_MS,
   WorkflowResourceBusyError,
@@ -27,7 +27,7 @@ import {
   resumeRefusalOf,
   type ResumeRefusal,
 } from '../operations/workflow/resume-refusal';
-import { failOnGoneSource } from '../operations/workflow/run-actions';
+import { assertSourceHere } from '../operations/workflow/run-actions';
 import { resolveRunWorkflow } from './resolve-run-workflow';
 import { assertResumeAiReady, needsAiRepair } from './resume-ai';
 import { containerRunOptions, type RunContainer } from './run-container';
@@ -64,6 +64,7 @@ import type {
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
+  assertRunFilesNotRetired,
   continuableSourceRelease,
   isContainerRun,
   isScheduledWorkflowResume,
@@ -165,29 +166,23 @@ const resolveWithoutRecords: ResolveProject = async run =>
     : { kind: 'ready', sourceCwd: undefined, options: {} };
 
 /**
- * Why the workflow source a run recorded cannot be read, if it cannot. A source that is gone
- * fails the run (`failOnGoneSource`); any other unreadable or unverifiable source leaves it
- * unchanged, `unavailable` on this host.
+ * Why the workflow source a run recorded cannot be read here, if it cannot. A source that is gone
+ * fails the run and another home's run is refused (`assertSourceHere`); any other unreadable or
+ * unverifiable source leaves it unchanged, `unavailable` on this host.
  */
 async function recordedSourceUnavailable(
   store: IWorkflowStore,
   run: WorkflowRun
 ): Promise<Exclude<ContinuationAdmission, { kind: 'accepted' }> | undefined> {
   try {
-    await resolveRecordedRunSource(run);
+    // Retention is named before missing files: it is what removed them.
+    assertRunFilesNotRetired(run);
+    await assertSourceHere(store, run);
+    await resolveRunSourceCapture(run.metadata);
     return undefined;
   } catch (error) {
-    if (error instanceof RunFilesRetiredError)
-      return { kind: 'refused', refusal: { kind: 'run_files_retired', message: error.message } };
-    if (error instanceof runSource.WorkflowSourceGoneError) {
-      try {
-        return await failOnGoneSource(store, run, error);
-      } catch (settled) {
-        const refusal = resumeRefusalOf(settled);
-        if (refusal === undefined) throw settled;
-        return { kind: 'refused', refusal, error: settled };
-      }
-    }
+    const refusal = resumeRefusalOf(error);
+    if (refusal !== undefined) return { kind: 'refused', refusal, error };
     if (!(error instanceof runSource.WorkflowSourceIntegrityError)) throw error;
     return {
       kind: 'unavailable',
@@ -423,6 +418,8 @@ export type WakeAdmission =
   | { kind: 'run_limit_full'; message: string }
   /** Attention shows a paused run refused for one of these, and a later wake retries it. */
   | { kind: ContinuationRefusalReason; message: string }
+  /** The run is another Archon home's, which continues it; nothing was written. */
+  | { kind: 'other_home'; message: string; host?: string }
   | { kind: 'failed'; error: unknown };
 
 /** The wake pass's projection of an admission. */
@@ -446,7 +443,10 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'ai_not_ready':
     case 'checkout_missing':
     case 'workflow_not_loadable':
+    case 'source_home_unknown':
       return { kind: refusal.kind, message: refusal.message };
+    case 'other_home':
+      return refusal;
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
     // Reported failed. A wake pass retries it while a removal holds the checkout, and records
@@ -481,6 +481,7 @@ export type ContinuationWakeOutcome = { runId: string; deferError?: unknown } & 
 
 type ContinuationStore = Pick<
   IWorkflowStore,
+  | 'canBeShared'
   | 'listDueWorkflowContinuations'
   | 'deferWorkflowContinuation'
   | 'expireAttentionWait'
@@ -574,7 +575,9 @@ export async function wakeContinuation(
  *
  * A full slot adds no delay: the due list leaves the run out until its slot has room
  * (`resumeRunHolder`). The time is still written, because a follow of `workflow run` may be the
- * run's only waker and tells one refused attempt from the next by it.
+ * run's only waker and tells one refused attempt from the next by it. Nor does a paused run whose
+ * files another machine may have: this host skips it from now on (`eligibleDueContinuations`),
+ * and the machine that has them must not wait.
  */
 async function deferRefused(
   store: Pick<ContinuationStore, 'deferWorkflowContinuation'>,
@@ -584,7 +587,10 @@ async function deferRefused(
   cursor: WorkflowResumeCursor
 ): Promise<void> {
   const runId = run.id;
-  const delay = outcome.kind === 'waiting_for_capacity' ? 0 : CONTINUATION_RETRY_MS;
+  const noDelay =
+    outcome.kind === 'waiting_for_capacity' ||
+    (outcome.kind === 'source_home_unknown' && run.status === 'paused');
+  const delay = noDelay ? 0 : CONTINUATION_RETRY_MS;
   try {
     const retryAt = new Date(now.getTime() + delay).toISOString();
     const refused = needsOperator(outcome) ? continuationRefusal(run.metadata, outcome) : undefined;
@@ -615,21 +621,29 @@ async function endsWithoutRetry(
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
   if (run.status === 'failed' && admission.kind === 'refused' && onlyOperatorClears(admission))
     return dropRefusedSchedule(store, run);
-  // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
-  if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;
-  return false;
+  // The resume settled the run itself (`failOnGoneSource`), or the run is another home's: this
+  // host has nothing to retry.
+  return (
+    admission.kind === 'refused' &&
+    (admission.refusal.kind === 'source_unavailable' || admission.refusal.kind === 'other_home')
+  );
 }
 
 /**
  * Whether only an operator can clear what refused `admission`. A missing directory can come back
- * without one, and so can an AI configuration check that failed for a cause outside it.
+ * without one, another machine can have the run's files, and an AI configuration check can fail
+ * for a cause outside the configuration.
  */
 function onlyOperatorClears({
   refusal,
   error,
 }: Extract<ContinuationAdmission, { kind: 'refused' }>): boolean {
   if (refusal.kind === 'ai_not_ready') return needsAiRepair(error);
-  return needsOperator(refusal) && refusal.kind !== 'checkout_missing';
+  return (
+    needsOperator(refusal) &&
+    refusal.kind !== 'checkout_missing' &&
+    refusal.kind !== 'source_home_unknown'
+  );
 }
 
 /**

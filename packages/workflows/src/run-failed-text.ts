@@ -3,6 +3,7 @@
  * failure, and the ways to clear it that the engine accepts now. One failed run read on its own
  * says the same ways (`failedRunWayOnLines`).
  */
+import { hostname } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -34,6 +35,12 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   checkout_released: { why: 'its worktree was removed or is being removed' },
   checkout_missing: {
     why: 'its working directory does not exist on this host; if another host has it, resume it there',
+  },
+  other_home: {
+    why: 'only the Archon home that has its workflow files can resume it',
+  },
+  source_home_unknown: {
+    why: 'its workflow files are not on this machine and it does not record which one has them; resume it on the machine that started it',
   },
   budget_refused: {
     why: 'its run budget refuses more work, and a resume keeps that budget and what the run used',
@@ -155,7 +162,18 @@ function startAgainText(runId: string, restart: RestartWay, run = 'it', closes =
 }
 
 /** Whether a failed run can be resumed, and its children's used-up limits (`readFailedResume`). */
-export type FailedResume = Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>;
+export type FailedResume = Pick<
+  RunFailedQueueItem['failed'],
+  'resumeRefusal' | 'resumeHost' | 'childLimits'
+>;
+
+/** What a run's text calls the other Archon home it belongs to, last run on `host`. */
+export function otherHomeName(host: string | undefined): string {
+  if (host === undefined) return 'the Archon home on another machine';
+  return host === hostname()
+    ? `another Archon home on this machine (${host})`
+    : `the Archon home on host ${host}`;
+}
 
 /** The limits the run's children used up, then why it cannot be resumed when it cannot. */
 const limitsAndRefusal = ({ resumeRefusal, childLimits = [] }: FailedResume): string[] => [
@@ -188,6 +206,18 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
   return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 }
 
+/** The resume of a failed run, here or in the home that can make it; none when nothing can. */
+function resumeWays(runId: string, resume: FailedResume, run: string): string[] {
+  switch (resume.resumeRefusal) {
+    case null:
+      return [resumeText(runId, resume, run)];
+    case 'other_home':
+      return [`in ${otherHomeName(resume.resumeHost)}, ${resumeText(runId, resume, run)}`];
+    default:
+      return [];
+  }
+}
+
 /** Gives the run up, the last way of every failure; an entry for several runs names the newest. */
 export const abandonFailedText = (runId: string, run = 'the run', closes = 'this'): string =>
   `abandon ${run}, which closes ${closes} and removes its worktree if it has one: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
@@ -198,8 +228,8 @@ const waysToClear = (ways: readonly string[]): string[] =>
 /**
  * How a failed run goes on and what closes its entry, the same on an item's stop and on a run's
  * own entry. The resume leads, since it repeats the least; a run it refuses (`resumeRefusal`) says
- * why instead. A limit a child used up (`childLimits`) is raised before either. The restart
- * follows, and then the entry's `others`.
+ * why first, and keeps the resume only when another Archon home can make it. A limit a child used
+ * up (`childLimits`) is raised before either. The restart follows, and then the entry's `others`.
  */
 export function failedRunAdvice(
   runId: string,
@@ -226,7 +256,7 @@ export function failedRunAdvice(
       ? startAgainText(runId, restart, run, ', and closes this once it completes')
       : undefined;
   const ways = [
-    ...(resume.resumeRefusal === null ? [resumeText(runId, resume, run)] : []),
+    ...resumeWays(runId, resume, run),
     ...(again === undefined ? [] : [`${raiseFirst(resume)}${again}`]),
     ...others,
   ];
@@ -247,11 +277,14 @@ export function failedRunAdvice(
  */
 export function unknownOutcomeAdvice(runId: string, resume: FailedResume): string[] {
   const abandon = `abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
-  return resume.resumeRefusal === null
-    ? [
-        `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`,
-      ]
-    : [...limitsAndRefusal(resume), `check what it did, then ${abandon}`];
+  const refusal = resume.resumeRefusal === null ? [] : limitsAndRefusal(resume);
+  if (resume.resumeRefusal !== null && resume.resumeRefusal !== 'other_home')
+    return [...refusal, `check what it did, then ${abandon}`];
+  const where = resume.resumeRefusal === null ? '' : ` in ${otherHomeName(resume.resumeHost)}`;
+  return [
+    ...refusal,
+    `check what it did, then resume it${where} with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`,
+  ];
 }
 
 /** How the work of a failed run goes on; `readFailedRunWayOn` decides it. */
@@ -302,9 +335,9 @@ function repairLine(runId: string, repair: RunRepair): string {
  * it makes the parent's resume fail, so only one whose parent was deleted names them.
  */
 function subRunLines(runId: string, resume: FailedResume, parentRunId: string | null): string[] {
-  const resumable = resume.resumeRefusal === null;
-  if (resumable && parentRunId === null)
-    return waysToClear([resumeText(runId, resume, 'it'), abandonFailedText(runId)]);
+  const ways = resumeWays(runId, resume, 'it');
+  const resumable = ways.length > 0;
+  if (resumable && parentRunId === null) return waysToClear([...ways, abandonFailedText(runId)]);
   // Where a limit is raised for a resume, the parent's read says: it may be in its checkout.
   const first = resumable ? '' : raiseFirst(resume);
   const parent = parentRunId === null ? '' : `: ${command(`get ${parentRunId}`)}`;
@@ -338,7 +371,7 @@ export function failedRunWayOnLines(
         ...why,
         ...waysToClear([
           `go on from run ${on.runId}, which did its work again and failed too: ${command(`get ${on.runId}`)}`,
-          ...(resume.resumeRefusal === null ? [resumeText(runId, resume, 'this run')] : []),
+          ...resumeWays(runId, resume, 'this run'),
         ]),
       ];
     case 'start_again':
