@@ -12,13 +12,16 @@ export const scopeKey = (scope: Scope): string =>
 const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
 
 const ATTENTION = 'attention';
+const WORKFLOWS = 'workflows';
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
-  workflows: (cwd: string): string => `workflows:${cwd}`,
+  workflows: (cwd: string): string => `${WORKFLOWS}:${cwd}`,
+  /** Every project's workflow list, to read them all again. */
+  allWorkflows: WORKFLOWS,
   /**
    * The install's attention list, which the rail reads on every page. Outside `runs`, so node
    * and iteration events do not refetch it (`lib/changes.ts` says what does).

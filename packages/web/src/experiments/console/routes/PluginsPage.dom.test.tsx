@@ -1,9 +1,9 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
-import { invalidate } from '../store/cache';
+import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 
 const { mount, settle } = await installDom();
@@ -84,7 +84,8 @@ afterEach(async () => {
 async function page(
   { plugins, broken = [] }: { plugins: Installed[]; broken?: InstalledPlugins['broken'] },
   market: PluginMarketplace['plugins'],
-  overrides: Record<string, () => Response | Promise<Response>> = {}
+  overrides: Record<string, () => Response | Promise<Response>> = {},
+  beside?: ReactElement
 ): Promise<HTMLElement> {
   installed = { plugins, broken, configured: [] };
   const plain = { ...installed, plugins: plugins.map(({ update: _update, ...rest }) => rest) };
@@ -99,6 +100,7 @@ async function page(
   const mounted = await mount(
     <MemoryRouter>
       <PluginsPage />
+      {beside}
     </MemoryRouter>
   );
   unmount = mounted.unmount;
@@ -369,4 +371,20 @@ test('a member sees the plugins, why they cannot change them, and no buttons', a
   expect(root.textContent).toContain('Only the operator or an admin may change plugins.');
   expect(root.querySelectorAll('button[aria-label^="Remove"]')).toHaveLength(0);
   expect(offers(root)).toEqual([]);
+});
+
+test('a change reads the workflow lists again, also when it failed', async () => {
+  let reads = 0;
+  const RunPicker = (): null => {
+    useEntity(K.workflows('/project'), async () => ++reads);
+    return null;
+  };
+  const root = await page({ plugins: [plugin('acme/kit')] }, [], {}, <RunPicker />);
+  expect(reads).toBe(1);
+  answerChange = () => json({ report: [], needsRestart: false });
+  await click(root, 'Remove acme/kit');
+  expect(reads).toBe(2);
+  answerChange = () => json({ error: 'no' }, 422);
+  await click(root, 'Remove acme/kit');
+  expect(reads).toBe(3);
 });

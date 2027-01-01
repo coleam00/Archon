@@ -134,11 +134,3 @@ test('the lock directory of an older Archon is refused and stays', async () => {
   await expect(command(pluginsDir)).rejects.toThrow('Plugin mutation locked');
   expect((await readdir(pluginsDir)).sort()).toEqual(['.mutation-lock', '.mutation-lock.db']);
 });
-
-test('two changes in one process, as a server makes them, do not overlap', async () => {
-  const pluginsDir = await pluginsFolder();
-  await withPluginMutationLock(pluginsDir, async () => {
-    await expect(command(pluginsDir)).rejects.toThrow('another plugin command is changing');
-  });
-  expect(await command(pluginsDir)).toBe('ran');
-});

@@ -1,7 +1,6 @@
 /**
  * Adding, updating and removing a plugin from the Plugins page: one change at a time, with
- * what it did in the installer's own words. The page asks before it installs a plugin that is
- * not official and before it removes one; an update does not ask.
+ * what it did in the installer's own words.
  */
 import {
   createContext,
@@ -53,6 +52,8 @@ export function PluginChanges({ children }: { children: ReactNode }): ReactEleme
       setRunning(undefined);
       // After a failure too: an interrupted request may still have changed something.
       invalidate(K.plugins);
+      // A workflow pack brings workflows to every project, or takes them away.
+      invalidate(K.allWorkflows);
     }
   };
   return (
@@ -71,7 +72,7 @@ function OutcomeNote({ outcome }: { outcome: Outcome }): ReactElement {
         role="alert"
         className="whitespace-pre-line rounded-lg border border-error/40 px-4 py-2.5 text-console-13 text-error [overflow-wrap:anywhere]"
       >
-        {outcome.plugin} was not changed: {outcome.error}
+        Changing {outcome.plugin} failed: {outcome.error}
       </p>
     );
   const { report, needsRestart } = outcome.changed;
