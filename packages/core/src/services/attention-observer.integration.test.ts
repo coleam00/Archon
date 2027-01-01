@@ -25,7 +25,7 @@ const { closeDatabase, getDatabase } = await import('../db/connection');
 const { ATTENTION_SEQUENCE_READ_SQL } = await import('../db/adapters/attention-sequence-sql');
 const { attentionQueueSource } = await import('../operations/attention-queue');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
-const { holdAttentionObserver } = await import('./attention-observer');
+const { holdAttentionObserver, observeHostAttention } = await import('./attention-observer');
 const { leftoverProcessesPath, searchLeftovers } = await import('./leftover-processes');
 
 afterAll(async () => {
@@ -222,6 +222,12 @@ test("a start's preparer moves the sequence once when it dies, and never while i
     stdio: 'ignore',
   });
   const exited = once(preparer, 'exit');
+  /** An age in the observation would differ a minute later, and wake every waiter again. */
+  const sameAMinuteLater = async (): Promise<void> => {
+    const now = Date.now();
+    const observed = await observeHostAttention(store, new Date(now));
+    expect(await observeHostAttention(store, new Date(now + 60_000))).toBe(observed);
+  };
   try {
     await getDatabase().query(
       'UPDATE remote_agent_start_receipt_bindings SET preparation_process = $2 WHERE receipt_id = $1',
@@ -229,10 +235,12 @@ test("a start's preparer moves the sequence once when it dies, and never while i
     );
     await movesOnceWhen(store, 'host-preparing', async () => {
       expect(await listed(store, 'preparation_lost')).toEqual([]);
+      await sameAMinuteLater();
       preparer.kill('SIGKILL');
       await exited;
     });
     expect(await listed(store, 'preparation_lost')).toMatchObject([{ start: { receiptId } }]);
+    await sameAMinuteLater();
   } finally {
     preparer.kill('SIGKILL');
   }
