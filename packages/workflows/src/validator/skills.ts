@@ -1,5 +1,9 @@
 import { join } from 'path';
-import { locateSkillNames, projectSkillSearchRoots } from '@archon/paths/skills';
+import {
+  locateSkillNames,
+  projectSkillSearchRoots,
+  type SettingSource,
+} from '@archon/paths/skills';
 import { declaredSkillRoots } from '@archon/provider-contract';
 import { nodeIgnoresField, skillDeclaration } from '../schemas';
 import {
@@ -13,7 +17,7 @@ import type { NodeValidation, ResourceValidation } from './context';
 interface SkillScope {
   discovery: NonNullable<NodeValidation['descriptor']>['skillDiscovery'];
   env: Record<string, string> | undefined;
-  sources: readonly ('project' | 'user')[] | undefined;
+  sources: readonly SettingSource[] | undefined;
   searchRoots: string[];
   projectRoots: string[];
 }

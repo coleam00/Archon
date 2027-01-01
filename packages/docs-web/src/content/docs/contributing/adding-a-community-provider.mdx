@@ -43,7 +43,7 @@ directory, `user` roots relative to the user directory, and an optional
 its home-relative fallback. Such a provider must refuse a named skill whose directory
 exists but is not loadable from its enabled roots, and workflow validation reports that
 case as an error. With the `settingSources` capability, the `project` and `user` setting
-sources gate those roots. A provider without `skillDiscovery` is validated against
+sources gate those roots; `local` gates none. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
 A request's `systemPrompt` uses the provider's native system-instruction behavior. It is
