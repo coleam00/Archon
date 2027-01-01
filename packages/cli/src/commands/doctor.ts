@@ -12,7 +12,7 @@ import type { DoctorReport } from '@archon/core/doctor/report';
 import { type DoctorChecks, runDoctor } from '@archon/core/doctor/run';
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { BUNDLED_SKILL_FILES } from '../bundled-skill';
-import { getArchonVersion } from '../utils/archon-version';
+import { readArchonVersion } from '@archon/git/archon-build';
 import { cliDoctorHost } from '../utils/doctor-host';
 import type { PlainExit } from '../utils/exit-codes';
 import { writeJsonLine } from '../utils/stdout';
@@ -41,7 +41,7 @@ export async function doctorCommand({
       host: cliDoctorHost,
       actor: { kind: 'operator' },
       env: process.env,
-      version: await getArchonVersion(),
+      version: readArchonVersion(),
       folder: { cwd: directory, cwdEnvStrip, bundledSkillFiles: BUNDLED_SKILL_FILES },
     },
     injected

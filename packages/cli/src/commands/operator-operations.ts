@@ -107,7 +107,7 @@ import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
 import { INSTALL_HEALTH_TEXT } from './doctor-text';
-import { getArchonVersion } from '../utils/archon-version';
+import { readArchonVersion } from '@archon/git/archon-build';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
@@ -517,7 +517,7 @@ function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedS
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
+  return { install: homeBackupInstall(readArchonVersion()), userOf: getUserById };
 }
 
 /**

@@ -20695,6 +20695,26 @@ export interface components {
         at: string;
       }[];
       ignoredKeys: string[];
+      /** @description Every Archon that ran the run, in order, each as `archon version` names it. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
+      archonBuilds: {
+        version: string;
+        commit: string | null;
+        at: string;
+        /** @enum {string} */
+        on: 'start' | 'resume';
+      }[];
+      /** @description The installed pack its workflow came from: the `commit` and `tag` of one from GitHub, or the `digest` of one installed from a folder. Null when it came from elsewhere or the pack is not recorded */
+      installedPack:
+        | {
+            id: string;
+            commit: string;
+            tag: string | null;
+          }
+        | {
+            id: string;
+            digest: string;
+          }
+        | null;
       /** @description Only when throughput was asked for */
       throughput?: {
         runId: string;
@@ -31658,7 +31678,11 @@ export interface components {
               | 'invalid_response'
               | 'duplicate_host'
               | 'process_failed'
-              | 'timeout';
+              | 'timeout'
+              | 'maintainer_edits_disabled'
+              | 'organization_fork'
+              | 'head_moved'
+              | 'head_branch_deleted';
             message: string;
           };
         }
@@ -31836,7 +31860,11 @@ export interface components {
                     | 'invalid_response'
                     | 'duplicate_host'
                     | 'process_failed'
-                    | 'timeout';
+                    | 'timeout'
+                    | 'maintainer_edits_disabled'
+                    | 'organization_fork'
+                    | 'head_moved'
+                    | 'head_branch_deleted';
                   message: string;
                 };
                 remedy?: string;
