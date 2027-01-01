@@ -86,7 +86,7 @@ githubApp:
 
 ## Long runs, and your own shell
 
-`git` and `gh` in a run ask Archon for a fresh token at each call, so a run may take longer than an hour. Two cases keep the token from the run's start and fail after it expires: **`gh` on Windows, and `gh` in the shell of a Codex agent.** Let a bash or script node do that step, or use `archon forge`.
+`git` and `gh` in a run ask Archon for a fresh token at each call, so a run may take longer than an hour. Two cases keep the token from the run's start and fail after it expires: **`gh` on Windows, and `gh` in the shell of a Codex agent.** Use `archon forge` for that step. For a Codex agent, a bash or script node helps too, except on Windows.
 
 **A clone that Archon made gives your own shell no token.** Log in with `gh auth login`, or use an SSH remote.
 
