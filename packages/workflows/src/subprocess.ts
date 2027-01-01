@@ -575,10 +575,7 @@ async function escalateAfterGrace(group: OwnedGroup): Promise<void> {
   await stopTree(group, 'SIGKILL');
 }
 
-/**
- * Whether the deadline is the last thing that ends this node's tree: a detached owner's, or
- * that of a POSIX node with neither a run nor a recorder, as in a dry run.
- */
+/** Nothing ends the tree after its deadline: a detached owner's, or a dry run's on POSIX. */
 function endsAtDeadline({ recorder, posix, node }: OwnedGroup): boolean {
   if (recorder) return recorder.mode === 'detached-posix';
   return posix && node !== undefined && node.run === undefined;
