@@ -143,7 +143,7 @@ async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): P
   // commits on no remote stays, as it does in the stale sweep.
   const repo = toRepoPath(env.codebase_default_cwd);
   const commits = readWorktreeBranchCreated(env.metadata)
-    ? await countUnpushedCommits(env, repo, await sweep.remoteTips(repo))
+    ? await countUnpushedCommits(env, repo, (await sweep.remoteTips(repo)).commits)
     : 0;
   if (commits > 0) {
     sweep.report.skipped.push({

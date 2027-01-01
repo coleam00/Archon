@@ -7,7 +7,7 @@ import type { ResultOf } from '@archon/core/operations/operation';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { queuedStartDrainLines } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
-import { namedId } from './queued-start-text';
+import { namedId } from '@archon/core/workflows/waiting-start-text';
 
 const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
   install_config: 'install config',

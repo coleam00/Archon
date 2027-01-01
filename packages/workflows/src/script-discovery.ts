@@ -23,6 +23,8 @@ import {
   loadablePackFolder,
   type WorkflowSourceRoots,
 } from './workflow-source';
+import type { PackCopy } from './workflow-source/roots';
+import { packCopyView } from './workflow-source/source-pack';
 import {
   formatPackagedResourceReference,
   isValidWorkflowFolderSegment,
@@ -104,6 +106,16 @@ export function resolveNamedScript(
  */
 const MAX_SCRIPT_DISCOVERY_DEPTH = 1;
 
+/** What one discovery selects, passed through every folder it reads. */
+interface ScriptScan {
+  /** Only these scripts; all when omitted. */
+  readonly requestedNames?: ReadonlySet<string>;
+  /** Told of each path that is not there. */
+  readonly onMissing?: (path: string, error: unknown) => void;
+  /** The source pack's files a run copies; the others count as absent. */
+  readonly packCopy?: PackCopy;
+}
+
 function selectedScriptRuntime(
   entry: string,
   requestedNames?: ReadonlySet<string>
@@ -115,11 +127,10 @@ function selectedScriptRuntime(
 
 async function readScriptEntries(
   dirPath: string,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  { requestedNames, onMissing, packCopy }: ScriptScan
 ): Promise<string[]> {
   try {
-    return requestedNames
+    const entries = requestedNames
       ? (await readdir(dirPath, { withFileTypes: true }))
           .filter(
             entry =>
@@ -129,6 +140,7 @@ async function readScriptEntries(
           )
           .map(entry => entry.name)
       : await readdir(dirPath);
+    return packCopy ? entries.filter(entry => packCopy.holds(join(dirPath, entry))) : entries;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') {
@@ -176,24 +188,23 @@ async function inspectScriptEntry(
 async function scanScriptDir(
   dirPath: string,
   scripts: Map<string, ScriptDefinition>,
-  depth = 0,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  scan: ScriptScan,
+  depth = 0
 ): Promise<void> {
-  const entries = await readScriptEntries(dirPath, requestedNames, onMissing);
+  const entries = await readScriptEntries(dirPath, scan);
 
   for (const entry of entries) {
     const entryPath = join(dirPath, entry);
-    const runtime = selectedScriptRuntime(entry, requestedNames);
+    const runtime = selectedScriptRuntime(entry, scan.requestedNames);
 
-    const entryStat = await inspectScriptEntry(entryPath, runtime, onMissing);
+    const entryStat = await inspectScriptEntry(entryPath, runtime, scan.onMissing);
     if (entryStat === undefined) continue;
 
     if (entryStat.isDirectory()) {
       // 1-depth cap: allow one level of grouping (e.g. `.archon/scripts/triage/foo.ts`)
       // but stop there. Matches the workflows/commands convention — no nested folders.
       if (depth >= MAX_SCRIPT_DISCOVERY_DEPTH) continue;
-      await scanScriptDir(entryPath, scripts, depth + 1, requestedNames, onMissing);
+      await scanScriptDir(entryPath, scripts, scan, depth + 1);
       continue;
     }
 
@@ -228,8 +239,12 @@ export async function discoverScripts(
   requestedNames?: ReadonlySet<string>,
   onMissing?: (path: string, error: unknown) => void
 ): Promise<Map<string, ScriptDefinition>> {
+  return scanScripts(dir, { requestedNames, onMissing });
+}
+
+async function scanScripts(dir: string, scan: ScriptScan): Promise<Map<string, ScriptDefinition>> {
   const scripts = new Map<string, ScriptDefinition>();
-  await scanScriptDir(dir, scripts, 0, requestedNames, onMissing);
+  await scanScriptDir(dir, scripts, scan);
   getLog().info({ count: scripts.size, dir }, 'scripts_discovery_completed');
   return scripts;
 }
@@ -255,9 +270,9 @@ async function isPackagedDirectory(
 async function discoverPackagedScripts(
   workflowsRoot: string,
   source: WorkflowSource,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  scan: ScriptScan
 ): Promise<Map<string, ScriptDefinition>> {
+  const { requestedNames, onMissing } = scan;
   const scripts = new Map<string, ScriptDefinition>();
   let packs: string[];
   try {
@@ -284,7 +299,7 @@ async function discoverPackagedScripts(
       continue;
     const packPath = join(workflowsRoot, pack);
     if (!(await isPackagedDirectory(packPath, onMissing))) continue;
-    await discoverPackScripts(packPath, pack, source, scripts, requestedNames, onMissing);
+    await discoverPackScripts(packPath, pack, source, scripts, scan);
   }
   return scripts;
 }
@@ -299,9 +314,10 @@ async function discoverPackagedScripts(
 async function packScriptFolders(
   packPath: string,
   pack: string,
-  onMissing?: (path: string, error: unknown) => void
+  { onMissing, packCopy }: ScriptScan
 ): Promise<string[]> {
-  const listing = await readPackWorkflowFolders(liveFiles, packPath, pack);
+  const files = packCopy ? packCopyView(liveFiles, packCopy) : liveFiles;
+  const listing = await readPackWorkflowFolders(files, packPath, pack);
   if ('error' in listing) {
     const err = listing.error.cause as NodeJS.ErrnoException | undefined;
     if (err?.code === 'ENOENT') {
@@ -352,25 +368,22 @@ async function discoverPackScripts(
   pack: string,
   source: WorkflowSource,
   scripts: Map<string, ScriptDefinition>,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  scan: ScriptScan
 ): Promise<void> {
-  const workflowFolders = await packScriptFolders(packPath, pack, onMissing);
-  const requested = requestedPackScripts(requestedNames, source, pack);
+  const workflowFolders = await packScriptFolders(packPath, pack, scan);
+  const requested = requestedPackScripts(scan.requestedNames, source, pack);
   if (requested?.size === 0) return;
-  const sharedScripts = await discoverScripts(
-    join(packPath, PACK_SHARED_SCRIPTS_PATH),
-    requested && new Set([...requested.values()].flatMap(names => [...names])),
-    onMissing
-  );
+  const sharedScripts = await scanScripts(join(packPath, PACK_SHARED_SCRIPTS_PATH), {
+    ...scan,
+    requestedNames: requested && new Set([...requested.values()].flatMap(names => [...names])),
+  });
   for (const workflow of workflowFolders) {
     const localNames = requested && (requested.get(workflow) ?? new Set<string>());
     if (localNames?.size === 0) continue;
-    const ownScripts = await discoverScripts(
-      join(packPath, workflow, 'scripts'),
-      localNames,
-      onMissing
-    );
+    const ownScripts = await scanScripts(join(packPath, workflow, 'scripts'), {
+      ...scan,
+      requestedNames: localNames,
+    });
     // Shared first, so the workflow's own script of the same name replaces it.
     const available = [...sharedScripts, ...ownScripts].filter(
       ([name]) => localNames === undefined || localNames.has(name)
@@ -385,8 +398,7 @@ async function discoverPackScripts(
 /** Installed packs' scripts, from the same receipts or capture discovery reads. */
 async function discoverInstalledPackScripts(
   roots: WorkflowSourceRoots,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  scan: ScriptScan
 ): Promise<Map<string, ScriptDefinition>> {
   const scripts = new Map<string, ScriptDefinition>();
   const listed = await listInstalledPacks(roots.installed);
@@ -395,7 +407,7 @@ async function discoverInstalledPackScripts(
     if (failure) throw failure.cause ?? new Error(failure.message);
   }
   for (const pack of listed.packs) {
-    await discoverPackScripts(pack.dir, pack.key, 'installed', scripts, requestedNames, onMissing);
+    await discoverPackScripts(pack.dir, pack.key, 'installed', scripts, scan);
   }
   return scripts;
 }
@@ -469,13 +481,12 @@ async function materializeBundledScripts(): Promise<Map<string, ScriptDefinition
 
 async function discoverBundledPackagedScripts(
   roots: WorkflowSourceRoots,
-  requestedNames?: ReadonlySet<string>,
-  onMissing?: (path: string, error: unknown) => void
+  scan: ScriptScan
 ): Promise<Map<string, ScriptDefinition>> {
   // A captured run reads the bundled scripts IT froze — the capture materialized a
   // binary's embedded ones to files, so the filesystem path serves both builds.
   if (roots.kind === 'captured')
-    return discoverPackagedScripts(roots.bundledWorkflows, 'bundled', requestedNames, onMissing);
+    return discoverPackagedScripts(roots.bundledWorkflows, 'bundled', scan);
   if (isBinaryBuild()) return materializeBundledScripts();
   const files = (await collectInstalledBundleSources(roots.bundledWorkflows)) ?? [];
   const scripts = new Map<string, ScriptDefinition>();
@@ -516,6 +527,7 @@ export async function discoverScriptsForCwd(
   // from, not the workspace it acts on. Omitting `sourceRoots` reads live off `cwd`,
   // which is both the in-place case and the pre-capture behavior.
   const roots = sourceRoots ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const scan: ScriptScan = { requestedNames, onMissing };
   const sharedNames =
     requestedNames &&
     new Set([...requestedNames].filter(name => !parsePackagedResourceReference(name)));
@@ -523,40 +535,22 @@ export async function discoverScriptsForCwd(
     sharedNames?.size === 0
       ? Promise.resolve(new Map<string, ScriptDefinition>())
       : discoverScripts(dir, sharedNames, onMissing);
-  const bundledPackagedScripts = await discoverBundledPackagedScripts(
-    roots,
-    requestedNames,
-    onMissing
-  );
+  const bundledPackagedScripts = await discoverBundledPackagedScripts(roots, scan);
   const homeScripts = await sharedScripts(roots.globalScripts);
-  const homePackagedScripts = await discoverPackagedScripts(
-    roots.globalWorkflows,
-    'global',
-    requestedNames,
-    onMissing
-  );
+  const homePackagedScripts = await discoverPackagedScripts(roots.globalWorkflows, 'global', scan);
   const repoScripts = roots.project
     ? await sharedScripts(join(roots.project, '.archon', 'scripts'))
     : new Map<string, ScriptDefinition>();
   const repoPackagedScripts = roots.project
-    ? await discoverPackagedScripts(
-        join(roots.project, '.archon', 'workflows'),
-        'project',
-        requestedNames,
-        onMissing
-      )
+    ? await discoverPackagedScripts(join(roots.project, '.archon', 'workflows'), 'project', scan)
     : new Map<string, ScriptDefinition>();
   // A source that is a pack folder, live or captured, holds a project pack at its root.
   const sourcePack = roots.project ? await loadablePackFolder(roots.project) : null;
   if (sourcePack) {
-    await discoverPackScripts(
-      sourcePack.dir,
-      sourcePack.name,
-      'project',
-      repoPackagedScripts,
-      requestedNames,
-      onMissing
-    );
+    await discoverPackScripts(sourcePack.dir, sourcePack.name, 'project', repoPackagedScripts, {
+      ...scan,
+      packCopy: roots.kind === 'live' ? roots.packCopy : undefined,
+    });
   }
 
   // Internal packaged keys include their scope, so included workflows retain
@@ -571,7 +565,6 @@ export async function discoverScriptsForCwd(
     merged.set(name, def);
   }
   for (const [name, def] of repoPackagedScripts) merged.set(name, def);
-  for (const [name, def] of await discoverInstalledPackScripts(roots, requestedNames, onMissing))
-    merged.set(name, def);
+  for (const [name, def] of await discoverInstalledPackScripts(roots, scan)) merged.set(name, def);
   return merged;
 }

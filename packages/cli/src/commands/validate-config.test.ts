@@ -3,6 +3,7 @@
  * `validate.test.ts` mocks `@archon/core`, so these run in a process of their own.
  */
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,4 +85,30 @@ test('a malformed project config fails validate commands with the loader error',
   const { project } = await setup();
   await malformConfig(project);
   await expect(validateCommandsCommand(project)).rejects.toThrow('is not valid YAML');
+});
+
+test('a workflow Git ignores in a source pack folder fails validate workflows', async () => {
+  const { project } = await setup();
+  const pack = await tempDir('archon-validate-config-pack-');
+  await writeFile(
+    join(pack, 'archon-plugin.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'demo',
+      description: 'd',
+      compatibility: { archon: '>=0.1.0' },
+      entrypoints: { t: 'hidden/t.yaml' },
+    })
+  );
+  await mkdir(join(pack, 'hidden'));
+  await writeFile(
+    join(pack, 'hidden', 't.yaml'),
+    'name: t\ndescription: one bash node\nnodes:\n  - id: run\n    bash: "true"\n'
+  );
+  execFileSync('git', ['-C', pack, 'init', '-q']);
+  expect(await validate(project, pack)).toBe(0);
+
+  await writeFile(join(pack, '.gitignore'), 'hidden/\n');
+  expect(await validate(project, pack)).toBe(1);
 });

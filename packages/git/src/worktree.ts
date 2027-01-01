@@ -19,7 +19,7 @@ import { removeTree } from '@archon/paths/writable-tree';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
+import type { RepoPath, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 import {
   nothingAt,
@@ -203,34 +203,6 @@ export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]>
     getLog().error({ repoPath, err: error }, 'worktree.list_failed');
     throw error;
   }
-}
-
-/**
- * Find an existing worktree by branch name pattern.
- * Useful for discovering skill-created worktrees when app receives GitHub event.
- *
- * Matches by exact name first, then by slash-to-dash slugification
- * (e.g., "feature/auth" matches a worktree on branch "feature-auth")
- * since some tools slugify branch names when creating worktree directories.
- */
-export async function findWorktreeByBranch(
-  repoPath: RepoPath,
-  branchPattern: BranchName
-): Promise<WorktreePath | null> {
-  const worktrees = await listWorktrees(repoPath);
-
-  // Exact match first
-  const exact = worktrees.find(wt => wt.branch === branchPattern);
-  if (exact) return exact.path;
-
-  // Partial match (e.g., "feature-auth" matches "feature/auth" after slugification)
-  const slugified = branchPattern.replace(/\//g, '-');
-  const partial = worktrees.find(
-    wt => wt.branch.replace(/\//g, '-') === slugified || wt.branch === slugified
-  );
-  if (partial) return partial.path;
-
-  return null;
 }
 
 /**

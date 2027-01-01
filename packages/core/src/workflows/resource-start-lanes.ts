@@ -21,7 +21,7 @@ import {
   refuseMissingStartPoint,
   refuseUnappliedStartPoint,
   recordWorktreeAdoption,
-  type TaskIsolationRequest,
+  type IsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import {
@@ -298,7 +298,7 @@ async function adoptBranchWorktree(
   };
 }
 
-/** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
+/** The base commit a run's definitions were captured at; see `IsolationRequest.startCommit`. */
 type StartCommit = { commit: string; branch: BranchName };
 
 /**
@@ -306,7 +306,7 @@ type StartCommit = { commit: string; branch: BranchName };
  * run's definitions were captured at, or the pull-request head the lane names, which the
  * cut fetches when it is not here yet. `landing` is the item's branch when that is the base.
  */
-type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
+type LaneCut = Pick<IsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
 
 /** Reads the remote as the run's user (`landingLane`). Required, so no lane reads as the host. */
 type RemoteIdentity = () => Promise<RemoteReadIdentity>;
@@ -315,13 +315,12 @@ function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut & Pick<TaskIsolationRequest, 'remoteEnv'>,
+  cut: LaneCut & Pick<IsolationRequest, 'remoteEnv'>,
   configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
   return {
-    workflowType: 'task',
     identifier: lane.branch ?? identifier,
     taskBranch:
       lane.branch || fromBranch
@@ -450,7 +449,6 @@ async function continueLane(
   const created = await readRemoteAs(await remoteIdentity(), remoteEnv =>
     createRegisteredWorktree(host.records.isolation, {
       request: {
-        workflowType: 'task',
         identifier: handoff.branch,
         taskBranch: lane.taskBranch,
         codebaseId: codebase.id,

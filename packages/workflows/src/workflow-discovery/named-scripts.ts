@@ -125,7 +125,7 @@ async function validateFileScripts(
       },
     };
   }
-  const sources = await readTargetSources(workflow, targets, scripts, readScript);
+  const sources = await readTargetSources(context, workflow, targets, scripts, readScript);
   if (!(sources instanceof Map)) return sources;
 
   const validation = validateExecInputTargets(
@@ -147,6 +147,7 @@ async function validateFileScripts(
 }
 
 async function readTargetSources(
+  { roots }: DiscoveryContext,
   workflow: WorkflowDefinition,
   targets: readonly ExecInputValidationTarget[],
   scripts: Awaited<ReturnType<typeof discoverScriptsForCwd>>,
@@ -168,7 +169,7 @@ async function readTargetSources(
       };
     }
     if (!resolved.ok) {
-      const error = packagedScriptNotFound(target.slot.value);
+      const error = packagedScriptNotFound(target.slot.value, roots);
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
       return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };
@@ -195,9 +196,15 @@ async function readTargetSources(
   return sources;
 }
 
-function packagedScriptNotFound(reference: string): string | undefined {
+function packagedScriptNotFound(
+  reference: string,
+  roots: DiscoveryContext['roots']
+): string | undefined {
   const packaged = parsePackagedResourceReference(reference);
   if (packaged === null) return undefined;
   const { pack, workflow: folder } = packaged.owner;
-  return `Named script '${packaged.name}' was not found in ${pack}/${folder}/scripts/ or ${pack}/${PACK_SHARED_SCRIPTS_PATH}/.`;
+  const missing = `Named script '${packaged.name}' was not found in ${pack}/${folder}/scripts/ or ${pack}/${PACK_SHARED_SCRIPTS_PATH}/.`;
+  return roots.kind === 'live' && roots.packCopy !== undefined
+    ? `${missing} A script Git ignores counts as missing: a run leaves it out.`
+    : missing;
 }

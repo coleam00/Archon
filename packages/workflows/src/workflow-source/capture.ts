@@ -2,13 +2,13 @@ import { copyFile, mkdir, rename, rm, stat } from 'fs/promises';
 import { dirname, join, relative, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
+import type {
+  InstalledFolderPackRecord,
+  InstalledPluginRecord,
+} from '../schemas/installed-pack-record';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { resolveBundledScope, writeBundledScope } from './bundled-scope';
-import {
-  listInstalledPacks,
-  type InstalledFolderPackRecord,
-  type InstalledPluginRecord,
-} from './installed-packs';
+import { listInstalledPacks } from './installed-packs';
 import { isSystemError, WorkflowSourceUnavailableError } from './integrity';
 import {
   digestEntries,

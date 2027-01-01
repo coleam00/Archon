@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  PR_PUSH_HOST_TIMEOUT_MS,
   forgeAuditResponse,
   forgeOperationAuditSchema,
   forgeRequestSchema,
@@ -717,7 +718,8 @@ async function runOperation(
     token,
     remote: request.op === 'resolve' ? request.remote : null,
     readCacheDir: options.readCacheDir && join(options.readCacheDir, plugin.metadata.name),
-    timeoutMs: options.timeoutMs,
+    timeoutMs:
+      options.timeoutMs ?? (request.op === 'pr.push' ? PR_PUSH_HOST_TIMEOUT_MS : undefined),
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
   });

@@ -319,7 +319,7 @@ test('an unreadable member part prints under an open work order too, naming the 
 
 test('an item read prints its runs, open questions and answers', () => {
   const lines = itemReadLines(read, SERVED);
-  const runLine = lines.find(line => line.includes('run-done'));
+  const runLine = lines.find(line => line.startsWith('  run-done-1  '));
   expect(runLine).toContain('deliver');
   expect(runLine).toContain('completed');
   expect(runLine).toContain('succeeded');

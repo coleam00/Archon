@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   CHECKS_COMMIT_SINCE,
   PR_VIEW_ANY_HEAD_REPO,
@@ -85,6 +86,7 @@ export const githubPluginMetadata = {
     'pr.ready',
     'pr.draft',
     'pr.close',
+    'pr.push',
     'comment.upsert',
     'pr.merge',
     'checks.rerun',
@@ -127,6 +129,8 @@ export interface GitHubOperationOptions {
   readonly cacheDir?: string;
   /** The wait between a write's repeated reads; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
+  /** Ends a `pr.push`; tests replace the real deadline to end one at a known moment. */
+  readonly pushDeadline?: AbortSignal;
 }
 
 function failure(operationId: string, error: ForgeError): ForgeResponse {
@@ -218,9 +222,9 @@ export async function handleGithubOperation(
     }
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const token = options.token;
-    const sleep = options.sleep ?? Bun.sleep;
+    const sleep = options.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
     if (isMutationRequest(request))
-      return await handleGithubMutation(request, fetchImpl, token, sleep);
+      return await handleGithubMutation(request, fetchImpl, token, sleep, options.pushDeadline);
     // Keyed by the request's own op, the handler takes that request; TypeScript cannot
     // correlate the table's members with the request union on its own.
     const read = readHandlers[request.op] as ReadHandler<ReadOp>;

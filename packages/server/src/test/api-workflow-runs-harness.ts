@@ -592,6 +592,7 @@ mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
+  assessChildWorktrees: mock(),
 }));
 mock.module('@archon/core/services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,
