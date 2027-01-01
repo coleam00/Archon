@@ -25,11 +25,20 @@ import { type CliOperations, operationSpec, operationUsage } from '../routes/ope
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
-import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
+import {
+  OPERATOR_TEXT,
+  runOperationCommand,
+  type OperationCommandDeps,
+  type OperationTexts,
+} from './operator-operations';
 import { cliSurface } from '../test-support/operation-surface';
 import { operationTextStore } from '../test-support/operation-text-store';
 
 const track = trackTempRoots();
+
+const ECHO_TEXT: OperationTexts<typeof echoOperations> = {
+  testEcho: { text: async ({ value }) => value },
+};
 
 /** The fixture table, served over a CLI workflow host as the operator table is. */
 const echoCli: CliOperations<typeof echoOperations> = {
@@ -37,6 +46,7 @@ const echoCli: CliOperations<typeof echoOperations> = {
   run: async (route, name) =>
     runOperationCommand(
       echoOperations,
+      ECHO_TEXT,
       { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
@@ -157,7 +167,7 @@ test('an operation whose every input is optional runs with no input', async () =
     capacity: { store: { listResourceSlots: async () => [] } },
   };
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-    runOperationCommand(table, deps, 'capacityList', {}, true)
+    runOperationCommand(table, OPERATOR_TEXT, deps, 'capacityList', {}, true)
   );
   expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [], attempts: [] });
   expect(status).toBe(0);
@@ -225,7 +235,7 @@ test('a choice names the flags that complete the half given, and refuses both ha
   const deps = {} as OperationCommandDeps<typeof table>;
   const resume = async (flags: Record<string, string>) => {
     const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-      runOperationCommand(table, deps, 'runResume', flags, true)
+      runOperationCommand(table, OPERATOR_TEXT, deps, 'runResume', flags, true)
     );
     return { status, printed: JSON.parse(stdout) as unknown };
   };
@@ -251,9 +261,9 @@ test('every choice of an operator command names the flags left out, and refuses 
   const home = track(await mkdtemp(join(tmpdir(), 'archon-choice-cli-')));
   // No input here reaches an operation, so its deps are never read.
   const deps = {} as OperationCommandDeps<typeof operatorOperations>;
-  const call = async (name: keyof typeof operatorOperations, flags: Record<string, unknown>) => {
+  const call = async (name: keyof typeof OPERATOR_TEXT, flags: Record<string, unknown>) => {
     const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-      runOperationCommand(operatorOperations, deps, name, flags, true)
+      runOperationCommand(operatorOperations, OPERATOR_TEXT, deps, name, flags, true)
     );
     return { status, printed: JSON.parse(stdout) as unknown };
   };
@@ -345,12 +355,18 @@ test('at every operator operation, a call that leaves a flag out names flags tha
   expect(unnamed).toEqual([]);
 });
 
+const TALLY_TEXT: OperationTexts<typeof tallyOperations> = {
+  testTally: { text: async ({ atMost }) => String(atMost) },
+  testTallyEvery: { text: async ({ includeHidden }) => String(includeHidden) },
+};
+
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
   run: async (route, name) =>
     runOperationCommand(
       tallyOperations,
+      TALLY_TEXT,
       { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
@@ -449,12 +465,17 @@ test("a flag only the command's other operation reads is refused with the usage"
   expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
 });
 
+const WORD_TEXT: OperationTexts<typeof wordOperations> = {
+  testShow: { text: async ({ value }) => value },
+};
+
 /** `test show <value>`, whose one input is the word after the command. */
 const wordCli: CliOperations<typeof wordOperations> = {
   declarations: wordOperations,
   run: async (route, name) =>
     runOperationCommand(
       wordOperations,
+      WORD_TEXT,
       { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
@@ -495,7 +516,13 @@ test('an input an address takes as its word is given by exactly one word, and by
 
 test('a conformance call made while another still runs gets its own result', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-turns-')));
-  const { call } = cliSurface(echoOperations, { store: operationTextStore() }, home, track);
+  const { call } = cliSurface(
+    echoOperations,
+    ECHO_TEXT,
+    { store: operationTextStore() },
+    home,
+    track
+  );
   // As when the runner stops a test at its time limit: its call is still running.
   const [left, next] = await Promise.all([
     call('testEcho', { value: 'left' }),
