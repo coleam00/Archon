@@ -563,8 +563,9 @@ const queuedRestart = {
   withdrawCommand: 'archon start withdraw --start run-2',
 } as const;
 
-const repairedBy = (repair: DetailRun['repair']): Response =>
-  Response.json({ ...detailFixture, run: { ...detailFixture.run, status: 'failed', repair } });
+/** The failed run as a read answers it, without events: the page reads provider events from here too. */
+const repairedBy = (repair: DetailRun['repair'], metadata: DetailRun['metadata'] = {}): Response =>
+  Response.json({ run: detailRun({ status: 'failed', repair, metadata }), events: [] });
 
 test.each([
   [
@@ -626,11 +627,17 @@ test('Resume starts nothing when the console cannot check what does its work aga
 });
 
 test.each([
-  ['its restart', { by: 'restart', of: 'run-1', restart: admittedRestart }],
-  ['a superseding run', { by: 'run', runId: 'run-3' }],
+  [
+    'its restart is cancelled',
+    { by: 'restart', of: 'run-1', restart: admittedRestart },
+    { run_failed: true },
+  ],
+  ['a superseding run is cancelled', { by: 'run', runId: 'run-3' }, { run_failed: true }],
+  // The failure is the superseding run's from then on, so this run's own is closed.
+  ['a superseding run fails', { by: 'run', runId: 'run-3' }, { run_failed: false }],
 ] as const)(
-  "a failed run's page offers Resume again by itself once %s no longer does its work",
-  async (_case, repair) => {
+  "a failed run's page offers Resume again by itself once %s",
+  async (_case, repair, metadata) => {
     // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
     const beats: (() => void)[] = [];
     const original = globalThis.setInterval;
@@ -642,7 +649,7 @@ test.each([
       const root = await page({ status: 'failed', repair }, []);
       expect(actions(root)).toEqual(['Abandon']);
       await askedWith(
-        () => repairedBy(null),
+        () => repairedBy(null, metadata),
         async () => {
           await act(async () => beats.forEach(beat => beat()));
           await settle();
