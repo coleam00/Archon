@@ -134,9 +134,14 @@ export interface RunInputs {
   /**
    * Whether a retried agent attempt may have its checkout put back; absent means
    * `not_made_for_run`. Computed once per run pass by `executeWorkflow` and narrowed to `shared`
-   * for a node that runs beside another.
+   * for a fan-out instance.
    */
   checkoutHold?: CheckoutHold;
+  /**
+   * Whether another node of this one's phase, or of a phase around it, ran or may still run.
+   * Asked when the answer is needed: it turns false once every other one was skipped.
+   */
+  besideOthers?: () => boolean;
   /**
    * `$STATE_DIR` — the per-PROJECT cross-run state directory (#2200), shared by
    * every workflow in the project and pre-created by the executor. A run-level

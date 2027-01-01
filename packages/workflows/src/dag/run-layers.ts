@@ -39,7 +39,6 @@ import {
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { sharedHold } from './attempt-checkout';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
@@ -142,9 +141,9 @@ async function runLayerPhase(
       : undefined;
   // Mixed checkout guards still require sequential execution within each phase.
   const sequential = serializeLayer && layer.some(isCheckoutGuarded);
-  const mayRun = sequential ? undefined : new Set(layer.map(node => node.id));
-  const checkoutHold =
-    layer.length > 1 && !sequential ? sharedHold(ctx.checkoutHold) : ctx.checkoutHold;
+  // The nodes that were dispatched or whose admission has not settled: a skipped one leaves.
+  const mayRun = new Set(sequential ? [] : layer.map(node => node.id));
+  const besideOthers = (id: string): boolean => [...mayRun].some(other => other !== id);
   let stopped = false; // a node failed over an unknown outcome: nothing queued starts
   const nodeThunks = layer.map(
     (node, index): (() => Promise<LayerNodeResult>) =>
@@ -155,13 +154,14 @@ async function runLayerPhase(
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
           guardedLayerSnapshots,
-          checkoutHold,
+          // A body's node also runs beside whatever its loop group runs beside.
+          besideOthers: () => ctx.besideOthers?.() === true || besideOthers(node.id),
           nodeInvocation: invocation,
         };
         let settled: LayerNodeResult;
         try {
           const admitted = await admitNode(nodeCtx, node);
-          if (admitted !== undefined) mayRun?.delete(node.id);
+          if (admitted !== undefined) mayRun.delete(node.id);
           if (admitted !== undefined) {
             await releaseAdmittedScratch(
               nodeCtx,
@@ -180,7 +180,7 @@ async function runLayerPhase(
               )
             ));
           if (admitted === undefined)
-            await observeReturnsCheckout(nodeCtx, node.id, result.output, mayRun);
+            await observeReturnsCheckout(nodeCtx, node.id, result.output, besideOthers(node.id));
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);
           settled = result;
         } catch (error) {

@@ -73,7 +73,7 @@ The checkout stays as the interrupted try left it, and the same places say why, 
 
 - Archon did not make the worktree for this run: a run in place, in a container, or in a worktree of an earlier run
 - another step or run may work in the same folder
-- a process of the try still runs, or Archon cannot tell
+- a process of this or an earlier try still runs, or Archon cannot tell
 - the try pushed commits, or a remote cannot be asked
 - Git is in the middle of a merge or rebase, or the checkout has a changed submodule, unmerged files or a sparse checkout
 - the work cannot be saved, or the checkout does not come back exactly as it was

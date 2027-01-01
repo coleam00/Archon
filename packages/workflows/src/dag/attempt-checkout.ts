@@ -25,10 +25,10 @@ import { getLog } from './log';
 import type { RunLayersContext } from './run-context';
 
 /**
- * Whether a step's checkout may be put back. `own`: the run made this worktree, holds it alone,
- * and the step runs beside no other. `shared`: something else may work in it. Anything else,
- * such as a checkout in place, a worktree another run made or a container, is
- * `not_made_for_run`.
+ * Whether a step's checkout may be put back. `own`: the run made this worktree and holds it
+ * alone, so only a step beside this one (`besideOthers`) can still be in the way. `shared`:
+ * something else may work in it. Anything else, such as a checkout in place, a worktree another
+ * run made or a container, is `not_made_for_run`.
  */
 export type CheckoutHold = 'own' | 'shared' | 'not_made_for_run';
 
@@ -46,7 +46,7 @@ export function runCheckoutHold(
   return exclusive ? 'own' : 'shared';
 }
 
-/** The hold of a step that runs beside others: only ever narrower. */
+/** The hold of a step that always runs beside others: only ever narrower. */
 export function sharedHold(hold: CheckoutHold | undefined): CheckoutHold | undefined {
   return hold === 'own' ? 'shared' : hold;
 }
@@ -72,16 +72,25 @@ const kept = (reason: string, detail: string, branch?: string): Kept => ({
   detail,
   ...(branch === undefined ? {} : { branch }),
 });
+const shared = kept('shared', 'another step or run may work in the same folder');
 const gitFailed = (error: unknown): Kept =>
   kept('git_failed', `Git could not read it (${failureReason(error)})`);
 const MAX_STEP_IN_BRANCH = 60;
 
 type CheckoutContext = Pick<
   RunLayersContext,
-  'artifactsDir' | 'checkoutHold' | 'config' | 'cwd' | 'logDir' | 'stateDir' | 'workflowRun'
+  | 'artifactsDir'
+  | 'besideOthers'
+  | 'checkoutHold'
+  | 'config'
+  | 'cwd'
+  | 'logDir'
+  | 'stateDir'
+  | 'workflowRun'
 >;
 
 export class AttemptCheckout {
+  /** Of every attempt whose processes were not yet seen to be gone. */
   private processes: TurnProcesses[] = [];
   private readonly branches: string[] = [];
   private last: CheckoutRecovery | undefined;
@@ -99,8 +108,7 @@ export class AttemptCheckout {
     const path = toWorktreePath(ctx.cwd);
     const noted = (first: CheckoutRead | Kept): AttemptCheckout =>
       new AttemptCheckout(ctx, step, path, first);
-    if (ctx.checkoutHold === 'shared')
-      return noted(kept('shared', 'another step or run may work in the same folder'));
+    if (ctx.checkoutHold === 'shared') return noted(shared);
     if (ctx.checkoutHold !== 'own')
       return noted(kept('not_made_for_run', 'Archon did not make this folder for this run'));
     try {
@@ -121,7 +129,6 @@ export class AttemptCheckout {
    */
   async recover(): Promise<CheckoutRecovery> {
     const recovery = await this.decide();
-    this.release();
     this.last = recovery;
     const { workflowRun, logDir } = this.ctx;
     getLog().info({ step: this.step, ...recovery }, 'dag.attempt_checkout_recovery');
@@ -148,16 +155,18 @@ export class AttemptCheckout {
     ].join('\n');
   }
 
-  /** The step ended, or asks no more about its last attempt's processes. */
+  /** The step ended and asks no more about its attempts' processes. */
   release(): void {
     for (const processes of this.processes.splice(0)) processes.release();
   }
 
   private async decide(): Promise<CheckoutRecovery> {
-    const { first, path, processes } = this;
+    const { first, path } = this;
     if ('outcome' in first) return first;
+    if (this.ctx.besideOthers?.() === true) return shared;
     if (first.kind === 'unrestorable')
       return kept(first.code, `before the step started, ${first.detail}`);
+    const reported = this.processes.length > 0;
     const busy = await this.stillRunning();
     if (busy !== undefined) return busy;
     let now: CheckoutRead;
@@ -165,7 +174,7 @@ export class AttemptCheckout {
       now = await readCheckoutState(path, { exclude: excludes(this.ctx), since: first.state });
       if (now.kind === 'unrestorable') return kept(now.code, now.detail);
       if (sameCheckout(now.state, first.state)) return { outcome: 'unchanged' };
-      if (processes.length === 0)
+      if (!reported)
         return kept('processes_unknown', 'the provider does not say which processes it started');
       const pushed = await this.pushed(first.state, now.state);
       if (pushed !== undefined) return pushed;
@@ -175,23 +184,35 @@ export class AttemptCheckout {
     return this.saveAndPutBack(first.state, now.state);
   }
 
-  /** Why the attempt's own processes may still work in the folder; undefined when none does. */
+  /**
+   * Why a process of this or an earlier attempt may still work in the folder; undefined when
+   * none does. An attempt is asked about again at the next retry until its processes are gone.
+   */
   private async stillRunning(): Promise<Kept | undefined> {
-    try {
-      const pids = (await Promise.all(this.processes.map(one => one.running()))).flat();
-      return pids.length === 0
-        ? undefined
-        : kept(
-            'processes_running',
-            `the attempt left processes running (${[...new Set(pids)].join(', ')})`
-          );
-    } catch (error) {
-      getLog().warn({ err: error, step: this.step }, 'dag.attempt_processes_unknown');
-      return kept(
-        'processes_unknown',
-        'Archon could not tell whether the attempt left processes running'
-      );
+    const asked = this.processes.splice(0);
+    const answers = await Promise.allSettled(asked.map(one => one.running()));
+    const pids = new Set<number>();
+    let unknown = false;
+    for (const [i, answer] of answers.entries()) {
+      if (answer.status === 'fulfilled' && answer.value.length === 0) {
+        asked[i].release();
+        continue;
+      }
+      this.processes.push(asked[i]);
+      if (answer.status === 'fulfilled') for (const pid of answer.value) pids.add(pid);
+      else {
+        unknown = true;
+        getLog().warn({ err: answer.reason, step: this.step }, 'dag.attempt_processes_unknown');
+      }
     }
+    if (pids.size > 0)
+      return kept(
+        'processes_running',
+        `an attempt left processes running (${[...pids].join(', ')})`
+      );
+    return unknown
+      ? kept('processes_unknown', 'Archon could not tell whether an attempt left processes running')
+      : undefined;
   }
 
   private async pushed(first: CheckoutState, now: CheckoutState): Promise<Kept | undefined> {

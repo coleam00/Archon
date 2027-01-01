@@ -211,7 +211,7 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('the environment of an owned command', () => {
-  test('keeps a variable whose name no shell can hold', async () => {
+  test('keeps a variable whose name no shell can hold, and never as an argument', async () => {
     const tree = spawnOwnedTree('/usr/bin/env', [], {
       env: { 'npm_config_@scope:registry': 'a b', PLAIN: '1' },
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -220,6 +220,7 @@ describe.skipIf(process.platform === 'win32')('the environment of an owned comma
       '\n'
     );
     tree.release();
+    expect(tree.child.spawnargs.join('\n')).not.toContain('a b');
     expect(lines).toContain('npm_config_@scope:registry=a b');
     expect(lines).toContain('PLAIN=1');
   });

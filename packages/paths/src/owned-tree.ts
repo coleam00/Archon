@@ -3,6 +3,7 @@ import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { envPath } from './env-path';
+import { createLogger } from './logger';
 import { stopOwnedGroup, terminateTree } from './plugin-process';
 import { WindowsJob } from './windows-job';
 import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-process-tree';
@@ -146,14 +147,21 @@ function holdInJob(pid: number): WindowsJob | Error {
 }
 
 /**
- * The command with the variables a POSIX shell would drop: dash keeps only names that are
- * shell identifiers, so one such as `npm_config_@scope:registry` is given back through `env`.
+ * The shell that becomes the command, as argv. Some `/bin/sh`, such as dash, drop a variable
+ * whose name is no shell identifier, for example `npm_config_@scope:registry`. Bash passes it
+ * on, and with `--posix` reads no startup file. Never hand such a variable over as an argument:
+ * every user of the machine can read those, and its value may be a credential.
  */
-function withUnshellableEnv(command: readonly string[], env: NodeJS.ProcessEnv): readonly string[] {
-  const dropped = Object.entries(env).flatMap(([name, value]) =>
-    value === undefined || /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? [] : [`${name}=${value}`]
+function leaderShell(env: NodeJS.ProcessEnv): readonly [string, ...string[]] {
+  const names = Object.keys(env).filter(
+    name => env[name] !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
   );
-  return dropped.length === 0 ? command : ['/usr/bin/env', ...dropped, ...command];
+  if (names.length === 0) return ['/bin/sh'];
+  const bash = Bun.which('bash');
+  if (bash !== null) return [bash, '--posix'];
+  // Without bash the command still runs, as it does for every other variable.
+  createLogger('paths.owned-tree').warn({ names }, 'owned_tree.env_names_may_be_dropped');
+  return ['/bin/sh'];
 }
 
 export function spawnOwnedTree(
@@ -202,8 +210,9 @@ export function spawnOwnedTree(
     };
   }
 
-  const started = withUnshellableEnv([command, ...args], options.env ?? process.env);
-  const child = spawn('/bin/sh', ['-c', LEADER, 'archon-tree', KEEPER, ...started], {
+  const [shell, ...flags] = leaderShell(options.env ?? process.env);
+  const leader = [...flags, '-c', LEADER, 'archon-tree', KEEPER, command, ...args];
+  const child = spawn(shell, leader, {
     ...base,
     detached: true,
     stdio: [...options.stdio, 'pipe'],

@@ -79,14 +79,16 @@ const recovered = (): string[] =>
     .filter(Boolean);
 
 /** An interrupted repair: a commit, then a staged, an unstaged and a new file. */
-function interruptedWork(): void {
+function interruptedWork(): string {
   write('done.txt', 'committed\n');
   git('add', 'done.txt');
   git('commit', '-qm', 'attempt', '--', 'done.txt');
+  const commit = git('rev-parse', 'HEAD').trim();
   write('both.txt', 'attempt staged\n');
   git('add', 'both.txt');
   write('both.txt', 'attempt open\n');
   write('new.txt', 'attempt new\n');
+  return commit;
 }
 
 /**
@@ -94,12 +96,13 @@ function interruptedWork(): void {
  * the one after them succeeds.
  */
 async function run(
-  attempts: (() => void)[],
+  attempts: (() => unknown)[],
   options: {
     node?: DagNode;
     nodes?: DagNode[];
     hold?: CheckoutHold;
-    processes?: TurnProcesses;
+    /** Of every attempt, or of each in turn. */
+    processes?: TurnProcesses | TurnProcesses[];
   } = {}
 ) {
   const seen: { prompt: string; checkout: ReturnType<typeof look> }[] = [];
@@ -110,7 +113,9 @@ async function run(
     query: SendQueryOptions
   ) {
     if ('processes' in options) {
-      if (options.processes) query.onProcesses?.(options.processes);
+      const given = options.processes;
+      const processes = Array.isArray(given) ? given[seen.length] : given;
+      if (processes) query.onProcesses?.(processes);
     } else query.onProcesses?.(ended);
     const attempt = attempts[seen.length];
     seen.push({ prompt, checkout: look() });
@@ -176,8 +181,9 @@ describe('a retried attempt', () => {
     'of %s starts from the first checkout, and each interrupted one is on its own branch',
     async (_, node) => {
       const before = look();
+      let commit = '';
       const { seen, recoveries, messages, notices } = await run(
-        [interruptedWork, () => write('new.txt', 'second attempt\n')],
+        [() => (commit = interruptedWork()), () => write('new.txt', 'second attempt\n')],
         { node }
       );
 
@@ -193,7 +199,8 @@ describe('a retried attempt', () => {
       expect(saved(`${branches[0]}^`, 'both.txt')).toBe('attempt staged\n');
       expect(saved(branches[0], 'new.txt')).toBe('attempt new\n');
       expect(saved(branches[0], 'notes.txt')).toBe('notes before\n');
-      expect(git('log', '--format=%s', branches[0])).toContain('attempt\n');
+      // Exits 1, and so throws, when the interrupted commit is not on the branch.
+      git('merge-base', '--is-ancestor', commit, branches[0]);
       expect(saved(branches[1], 'new.txt')).toBe('second attempt\n');
 
       // The next attempt, the operator and the transcript are told the same branch.
@@ -215,6 +222,20 @@ describe('a retried attempt', () => {
     expect(seen[1].prompt).toContain('did not finish');
   });
 
+  test('whose layer neighbour was skipped is put back', async () => {
+    const review = { id: 'review', kind: 'exec', runtime: 'sh', script: 'echo approve' };
+    const after = { ...agent, depends_on: ['review'] };
+    const nodes = [
+      review,
+      { ...after, when: "$review.output == 'approve'" },
+      { ...after, id: 'stop', when: "$review.output == 'reject'" },
+    ] as unknown as DagNode[];
+    const before = look();
+    const { seen, recoveries } = await run([interruptedWork], { nodes });
+    expect(recoveries.map(recovery => recovery?.outcome)).toEqual(['put_back']);
+    expect(seen[1].checkout).toEqual(before);
+  });
+
   test('inside a loop group that runs alone is put back', async () => {
     const group = {
       id: 'group',
@@ -229,6 +250,23 @@ describe('a retried attempt', () => {
 });
 
 describe('the checkout stays as the attempt left it', () => {
+  test('while a process of an earlier attempt still runs', async () => {
+    let alive = true;
+    const survivor = { ...ended, running: async () => (alive ? [4242] : []) };
+    const { recoveries } = await run(
+      [interruptedWork, () => write('new.txt', 'second attempt\n'), () => (alive = false)],
+      {
+        node: { ...agent, retry: { ...retry, max_attempts: 3 } } as DagNode,
+        processes: [survivor, ended, ended, ended],
+      }
+    );
+    expect(recoveries.map(one => one?.reason ?? one?.outcome)).toEqual([
+      'processes_running',
+      'processes_running',
+      'put_back',
+    ]);
+  });
+
   const pushed = (): void => {
     const upstream = join(home, 'upstream.git');
     gitIn(home, 'init', '-q', '--bare', upstream);
@@ -249,7 +287,7 @@ describe('the checkout stays as the attempt left it', () => {
     },
   };
   const cases: [string, () => void, RunOptions][] = [
-    ['not_made_for_run', interruptedWork, { hold: undefined }],
+    ['not_made_for_run', interruptedWork, { hold: 'not_made_for_run' }],
     ['shared', interruptedWork, { hold: 'shared' }],
     ['processes_running', interruptedWork, { processes: still }],
     ['processes_unknown', interruptedWork, { processes: unknown }],
