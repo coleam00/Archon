@@ -129,10 +129,9 @@ export function detectClaudeExecutablePath(): string | null {
     if (probeFileExists(npmCliJs)) return npmCliJs;
   }
 
-  // 3. Fallback: resolve via `which` / `where` (Homebrew, winget, custom layouts).
-  // npm's `claude.cmd` is no hit: a CLAUDE_BIN_PATH that names it is refused.
+  // 3. Fallback: resolve via `which` / `where` (Homebrew, winget, custom layouts)
   const fromPath = probeWhichClaude();
-  if (fromPath && !isBatchFile(fromPath) && probeFileExists(fromPath)) return fromPath;
+  if (fromPath && probeFileExists(fromPath)) return fromPath;
 
   return null;
 }

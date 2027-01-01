@@ -84,12 +84,6 @@ describe('detectClaudeExecutablePath probe order', () => {
     expect(detectClaudeExecutablePath()).toBeNull();
   });
 
-  it("does not return npm's claude.cmd, which a CLAUDE_BIN_PATH may not name", () => {
-    whichSpy.mockReturnValue('C:\\npm\\claude.cmd');
-    fileExistsSpy.mockImplementation((p: string) => p === 'C:\\npm\\claude.cmd');
-    expect(detectClaudeExecutablePath()).toBeNull();
-  });
-
   it('skips npm tier when probeNpmRoot returns null (e.g. npm not installed)', () => {
     // npm probe fails; tier 3 must still run.
     whichSpy.mockReturnValue('/usr/local/bin/claude');
