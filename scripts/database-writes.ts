@@ -133,7 +133,7 @@ function readOnlyParameters({ node, checker }: Declaration): number[] {
 export function databaseWrites(root: string, files: readonly CheckedFile[]): Set<string> {
   const declarations = files.flatMap(declarationsOf);
   const ids = new Set(declarations.map(({ id }) => id));
-  // Resolving every identifier takes most of a minute, so only one with such a name is resolved.
+  // Resolving every identifier is slow, so only one with such a name is resolved.
   const names = new Set([
     ...declarations.map(({ name }) => name),
     ...files.flatMap(({ source }) => renamedImports(source)),
