@@ -698,22 +698,20 @@ function resolveAttentionArtifacts(
   nodeOutputs: ReadonlyMap<string, NodeOutput>,
   render: (text: string) => string
 ): ArtifactPointer[] | undefined {
-  const pointers =
-    typeof artifacts === 'string'
-      ? resolveAttentionField(
-          nodeId,
-          'artifacts',
-          artifacts,
-          z.array(artifactPointerSchema),
-          'are not a valid list of artifact pointers (an array of { type, run_id, path })',
-          nodeOutputs
-        )
-      : artifacts?.map(({ type, run_id, path }) => ({
-          type,
-          run_id: render(run_id),
-          path: render(path),
-        }));
-  return pointers === undefined || pointers.length === 0 ? undefined : pointers;
+  if (typeof artifacts !== 'string')
+    return artifacts?.map(file => ({
+      ...file,
+      run_id: render(file.run_id),
+      path: render(file.path),
+    }));
+  return resolveAttentionField(
+    nodeId,
+    'artifacts',
+    artifacts,
+    z.array(artifactPointerSchema),
+    'are not a valid list of artifact pointers (an array of { type, run_id, path })',
+    nodeOutputs
+  );
 }
 
 /**
