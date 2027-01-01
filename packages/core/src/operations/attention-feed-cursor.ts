@@ -84,8 +84,21 @@ export function cursorInPlaceOf(text: string): FeedCursor {
  */
 export function feedEntry(item: AttentionQueueItem): FeedEntry {
   const digest = digestOf(JSON.stringify(attentionQueueItemSchema.parse(item)));
+  return { ref: item.ref, digest, ...readFromRun(item) };
+}
+
+/** The run `item` reads from, as an entry that remembers the item holds it (`isHeldOpen`). */
+export function readFromRun(item: AttentionQueueItem): { runId?: string } {
   const runId = heldRunOf(item)?.id ?? leftByRun(item)?.runId;
-  return { ref: item.ref, digest, ...(runId === undefined ? {} : { runId }) };
+  return runId === undefined ? {} : { runId };
+}
+
+/** Whether a remembered entry that `list` lacks is not closed by that: its run did not read. */
+export function isHeldOpen(
+  { runId }: { runId?: string },
+  list: Pick<AttentionList, 'unreadableRunIds'>
+): boolean {
+  return runId !== undefined && list.unreadableRunIds.has(runId);
 }
 
 /** The key cursors are signed with on this install. Never log it. */
@@ -173,14 +186,14 @@ export interface FeedBatch {
 export function feedBatch(list: AttentionList, cursor: FeedCursor | undefined): FeedBatch {
   const read = list.items.map(item => ({ item, entry: feedEntry(item) }));
   const listed = new Set(read.map(({ entry }) => entry.ref));
-  const isHeld = ({ runId }: FeedEntry): boolean =>
-    runId !== undefined && list.unreadableRunIds.has(runId);
   const before = cursor?.entries ?? [];
   const missing = before.filter(entry => !listed.has(entry.ref));
-  const held = missing.filter(isHeld);
+  const held = missing.filter(entry => isHeldOpen(entry, list));
   const known = new Map(before.map(entry => [entry.ref, entry.digest]));
   const changes: FeedChange[] = [
-    ...missing.filter(entry => !isHeld(entry)).map(entry => ({ change: 'closed' as const, entry })),
+    ...missing
+      .filter(entry => !isHeldOpen(entry, list))
+      .map(entry => ({ change: 'closed' as const, entry })),
     ...read
       .filter(({ entry }) => known.get(entry.ref) !== entry.digest)
       .map(({ item, entry }) => ({

@@ -79,13 +79,13 @@ export const OUTLASTED_BY_METADATA_KEY = 'outlasted_by';
 
 /**
  * The timer whose work a run is, set by the store when it creates the run (`newRunMetadata`) and
- * never changed: a timer's tick or clock time started the run, or it restarts or supersedes a run with one.
+ * never changed: a timer, a clock rule or an attention rule started the run, or it restarts or supersedes a run with one.
  * Absent on a run anything else started, on a sub-run, and on one an older binary created. On no
  * item, a timer's failures are one attention entry, and its next run that completes ends them all.
  */
 export const RUN_TIMER_METADATA_KEY = 'timer';
 
-/** A timer or a clock rule, by the pair that names it: unique in the install. */
+/** A timer, a clock rule or an attention rule, by the pair that names it: unique in the install. */
 export const runTimerSchema = z.object({
   sourceInstanceId: z.string().min(1),
   bindingId: z.string().min(1),

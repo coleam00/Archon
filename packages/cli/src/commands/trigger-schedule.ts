@@ -103,7 +103,7 @@ async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest):
   return removed;
 }
 
-/** The binding needs no timer: it has a clock, or no schedule. */
+/** The binding needs no timer: it has a clock or attention, or no schedule. */
 class NotSchedulableError extends Error {}
 
 /**
@@ -111,9 +111,14 @@ class NotSchedulableError extends Error {}
  * none, saying what starts it instead.
  */
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
-  if (config.clock)
+  const watched = config.clock
+    ? { has: 'a clock', shows: 'its next time' }
+    : config.attention
+      ? { has: 'attention', shows: 'its last start' }
+      : undefined;
+  if (watched)
     throw new NotSchedulableError(
-      `Binding '${config.binding.bindingId}' has a clock, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows its next time.`
+      `Binding '${config.binding.bindingId}' has ${watched.has}, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows ${watched.shows}.`
     );
   if (!config.schedule)
     throw new NotSchedulableError(

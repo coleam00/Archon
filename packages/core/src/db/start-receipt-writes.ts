@@ -14,6 +14,7 @@ import {
   type KeptSourceMessage,
   ObservationMetNoWaitError,
 } from '@archon/workflows/webhook-source-plugin';
+import type { AttentionStartGuard } from '@archon/workflows/schemas/attention-rule';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
   type ResourceStartBindingIntent,
@@ -49,6 +50,7 @@ import { closeRefusalsReplacedByStart } from './replaced-starts';
 import { firstReceiptOf, retryingReceiptSql } from './retry-chain';
 import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
+import { moveAttentionRule } from './attention-rules';
 import { takeTurn } from './take-turn';
 import { getLog } from './workflow-run-shared';
 
@@ -70,7 +72,8 @@ import { getLog } from './workflow-run-shared';
  * (`IResourceStartStore.acceptGrantedRetry`), and the grant is recorded in the same write
  * (`recordStartGrant`); a replay records none and throws, rolling back.
  * With `startsSeen`, it is recorded only while its item still has that many receipts
- * (`assertItemUnmoved`).
+ * (`assertItemUnmoved`). With `attentionRule`, it is recorded only while its rule's memory has not
+ * moved, and becomes that rule's latest start (`moveAttentionRule`).
  * A restart of a run whose earlier restart is open is a replay of that one (`replayedRestart`).
  * A retry is recorded only while the refused start it names was neither withdrawn nor replaced
  * (`assertRefusalOpen`).
@@ -85,8 +88,14 @@ export async function acceptStartReceipt(
   {
     grant,
     startsSeen,
+    attentionRule,
     keep,
-  }: { grant?: StartGrant; startsSeen?: number; keep?: KeptSourceMessage } = {}
+  }: {
+    grant?: StartGrant;
+    startsSeen?: number;
+    attentionRule?: AttentionStartGuard;
+    keep?: KeptSourceMessage;
+  } = {}
 ): Promise<{ receiptId: string; replay: boolean }> {
   const projectAt = oncePerCheckout(projectOf);
   const prepared = new Map<string, PreparedWake>();
@@ -114,6 +123,7 @@ export async function acceptStartReceipt(
   const retried = retriedRefusals(input);
   return getDatabase().withTransaction(async query => {
     await assertItemUnmoved(query, input, startsSeen);
+    if (attentionRule !== undefined) await moveAttentionRule(query, input.receipt, attentionRule);
     for (const refused of retried) await assertRefusalOpen(query, refused);
     const accepted =
       (await replayedRestart(query, cause)) ??

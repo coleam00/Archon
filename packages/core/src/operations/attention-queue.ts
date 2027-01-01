@@ -83,10 +83,10 @@ import type { IWorkflowHostStore } from '../workflows/host-store';
 import { overdueClockRules } from '../workflows/clock-rules';
 import {
   boundEnd,
-  type ClockBinding,
   getTriggersPath,
-  readClockBindings,
   readOnBindings,
+  readWatchedBindings,
+  type WatchedBindings,
 } from '../workflows/trigger-files';
 import { readObservedRules } from '../workflows/event-files';
 import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watchers';
@@ -269,14 +269,14 @@ export function hostOwnerObserver(
 }
 
 /**
- * The install's trigger files with `on` or `clock` that do not read, for its `unread_trigger_files`
+ * The install's trigger files with `on`, `clock` or `attention` that do not read, for its `unread_trigger_files`
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
 export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
-    return [await readOnBindings(directory), await readClockBindings(directory)]
+    return [await readOnBindings(directory), await readWatchedBindings(directory)]
       .flatMap(({ unread }) => unread)
       .map(({ file, reason, fix }) => ({ file, reason, fix }));
   } catch (error) {
@@ -290,14 +290,14 @@ export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   }
 }
 
-/** The clock rules that read; none when the directory cannot be listed, which `unreadTriggerFiles` lists. */
-const clockFiles = (): Promise<ClockBinding[]> =>
-  readClockBindings(getTriggersPath()).then(
-    ({ bindings }) => bindings,
-    () => []
-  );
+/**
+ * The clock and attention rules that read; none when the directory cannot be listed, which
+ * `unreadTriggerFiles` lists.
+ */
+const watchedFiles = (): Promise<WatchedBindings> =>
+  readWatchedBindings(getTriggersPath()).catch(() => ({ clock: [], attention: [], unread: [] }));
 
-/** Whether a process that watches events runs on this install; it starts clock times too. */
+/** Whether a process that watches events runs on this install; it starts clock and attention rules too. */
 const eventsWatched = async (now: Date): Promise<boolean> =>
   (await readEventWatchers()).some(
     ({ watcher }) => eventWatcherStanding(watcher, now) === 'running'
@@ -315,7 +315,7 @@ export async function installOverdueClockItems(
   store: OverdueClockStore,
   now = new Date()
 ): Promise<OverdueClockQueueItem[]> {
-  const overdue = await overdueClockRules(store, await clockFiles(), now);
+  const overdue = await overdueClockRules(store, (await watchedFiles()).clock, now);
   return overdueClockItems(
     overdue.map(({ file: { file, sourceInstanceId, binding, clock }, last }) => ({
       bindingId: binding.bindingId,
@@ -408,8 +408,8 @@ async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart
 /**
  * The install's `no_waker` item, when it has one: the due continuations a wake pass would
  * take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
- * that watches events runs either, the event and clock rules nothing runs and the starts nothing
- * drains. The two facts differ: a server started with `--no-wake` is no waker, and yet it runs
+ * that watches events runs either, the event, clock and attention rules nothing runs and the starts
+ * nothing drains. The two facts differ: a server started with `--no-wake` is no waker, and yet it runs
  * the rules and drains the starts.
  */
 export function installNoWakerItems(
@@ -424,14 +424,17 @@ export function installNoWakerItems(
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
     eventsWatched,
-    rules: async () => [
-      ...(await readObservedRules()),
-      ...(await clockFiles()).map(({ file, sourceInstanceId, binding }) => ({
-        sourceInstanceId,
-        bindingId: binding.bindingId,
-        file,
-      })),
-    ],
+    rules: async () => {
+      const { clock, attention } = await watchedFiles();
+      return [
+        ...(await readObservedRules()),
+        ...[...clock, ...attention].map(({ file, sourceInstanceId, binding }) => ({
+          sourceInstanceId,
+          bindingId: binding.bindingId,
+          file,
+        })),
+      ];
+    },
     starts: () => undrainedInstallStarts(store),
     // Loaded only once no waker passes, so an ordinary read pays nothing for it.
     wakeWith: () => installWakerCommands(hostWaking),

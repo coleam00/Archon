@@ -7,14 +7,15 @@ import { mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { clockPass, startOwedClockTimes } from './clock-pass';
+import { startOwedClockTimes } from './clock-pass';
 import { clockRules } from './clock-rules';
 import { clockFileText, minutesPastEight, placeClockFile } from './clock-rules.test-fixture';
 import { readEvents } from './events-read';
 import { createFileWorkflowHost } from './file-host';
 import { fireBinding } from './fire-binding';
 import type { WorkflowHost } from './host-store';
-import { readClockBindings, readFireOnlyBindings, readOnBindings } from './trigger-files';
+import { readFireOnlyBindings, readOnBindings, readWatchedBindings } from './trigger-files';
+import { watchedRules } from './watched-rules';
 
 const track = trackTempRoots();
 const saved = { ARCHON_HOME: process.env.ARCHON_HOME, DATABASE_URL: process.env.DATABASE_URL };
@@ -40,8 +41,9 @@ afterEach(() => {
 });
 
 const everyHost = () => true;
-const passAt = (now: Date) => startOwedClockTimes(host, everyHost, now);
-const since = async () => (await readClockBindings(triggers)).bindings[0]?.since.getTime() ?? 0;
+const passAt = async (now: Date) =>
+  startOwedClockTimes(host, everyHost, (await readWatchedBindings(triggers)).clock, now);
+const since = async () => (await readWatchedBindings(triggers)).clock[0]?.since.getTime() ?? 0;
 /** Longer than any filesystem's change-time step, so a later change reads as later. */
 const settle = () => Bun.sleep(50);
 
@@ -92,7 +94,7 @@ test('a rule on a host the caller does not drain stays owed, and one that cannot
   await placeClockFile(home, { runAsUserId, name: 'elsewhere', hostId: 'other' });
   await placeClockFile(home, { runAsUserId });
   const now = minutesPastEight(2, 1);
-  const pass = clockPass(host, hostId => hostId !== 'other');
+  const { tick: pass } = await watchedRules(host, hostId => hostId !== 'other', undefined);
   const first = await pass(now);
   expect(first.started.map(({ bindingId }) => bindingId)).toEqual(['report']);
   expect(first.news).toMatchObject([
@@ -109,7 +111,7 @@ test('the event list names the start of the last time by its id', async () => {
   const file = await placeClockFile(home, { runAsUserId });
   const [rule] = await clockRules(
     host.deps.store,
-    (await readClockBindings(triggers)).bindings,
+    (await readWatchedBindings(triggers)).clock,
     new Date()
   );
   if (rule === undefined) throw new Error('Expected a rule');
@@ -145,14 +147,14 @@ test('a file with clock that does not read is reported by itself, and by no othe
   await placeClockFile(home, { runAsUserId, name: 'one', sourceInstanceId: 'same' });
   await placeClockFile(home, { runAsUserId, name: 'two', sourceInstanceId: 'same' });
   await placeClockFile(home, { runAsUserId });
-  const { bindings, unread } = await readClockBindings(triggers);
+  const { clock: bindings, unread } = await readWatchedBindings(triggers);
   expect(bindings.map(({ binding }) => binding.bindingId)).toEqual(['report']);
   expect(Object.fromEntries(unread.map(({ loose, reason }) => [loose.bindingId, reason]))).toEqual({
     zone: expect.stringContaining('clock.timeZone: must be an IANA time zone name'),
     time: expect.stringContaining('clock.at: must be a time as "HH:MM"'),
     relative: expect.stringContaining('binding.launch.cwd must be absolute'),
-    one: expect.stringContaining('two.json; each binding with clock needs its own'),
-    two: expect.stringContaining('one.json; each binding with clock needs its own'),
+    one: expect.stringContaining('two.json; each binding with clock or attention needs its own'),
+    two: expect.stringContaining('one.json; each binding with clock or attention needs its own'),
   });
   expect(unread.map(({ fix }) => fix)).toContain('archon trigger remove zone');
   // A run's hand-off reads these, and a rule about no run must not leave it incomplete.

@@ -1,7 +1,7 @@
 /**
  * Firing a binding: the one way a trigger file's start is recorded by itself, because somebody
- * asked for it (`archon trigger fire`), an operation found the file (`itemOrder`), or its clock
- * time came (`clock-pass`).
+ * asked for it (`archon trigger fire`), an operation found the file (`itemOrder`), its clock
+ * time came (`clock-pass`), or something new needs someone (`attention-rules`).
  * It checks the file's binding, settles the item the start is on, and accepts the receipt;
  * draining the host the receipt names is the caller's.
  */
@@ -28,6 +28,7 @@ import {
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import type { AttentionStartGuard } from '@archon/workflows/schemas/attention-rule';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import {
   registeredProjectKeyForPath,
@@ -94,13 +95,18 @@ export interface BindingFire {
    */
   startsSeen?: number;
   /**
+   * Record the start in one write with what its attention rule then remembers
+   * (`acceptAttentionStart`); `AttentionRuleMovedError` when another look was first.
+   */
+  attentionRule?: AttentionStartGuard;
+  /**
    * The time of the file's `clock` the fire is for. It names the delivery, and the input
    * `clock.input` names receives it; `eventInputs` and `deliveryId` are not read.
    */
   clockTime?: ClockTime;
   /**
    * What fires it: the run and node it comes from, known to this store; the binding's timer, as
-   * for each time of its `clock`; or null for anyone else outside a run.
+   * for each time of its `clock` and each start of its `attention`; or null for anyone else outside a run.
    */
   caller: { kind: 'run'; runId: string; nodePath: string } | { kind: 'timer' } | null;
 }
@@ -380,6 +386,18 @@ function firedBy(
     : { source: RUN_SOURCE_ACTOR, id: caller.runId, display: caller.nodePath };
 }
 
+/** Write the acceptance under the guard its caller decided it with, when it names one. */
+function acceptFire(
+  store: FireHost['deps']['store'],
+  acceptance: SourceReceiptAcceptance,
+  { startsSeen, attentionRule }: BindingFire
+): Promise<{ receiptId: string; replay: boolean }> {
+  if (attentionRule !== undefined) return store.acceptAttentionStart(acceptance, attentionRule);
+  return startsSeen === undefined
+    ? store.acceptStartReceipt(acceptance)
+    : store.acceptStartReceiptIfUnmoved(acceptance, startsSeen);
+}
+
 /**
  * Record the fire's start as a receipt, or replay the one its delivery already has.
  * @throws FireRefusedError when it cannot be recorded as asked.
@@ -388,7 +406,7 @@ export async function fireBinding(
   host: FireHost,
   fire: BindingFire
 ): Promise<{ receiptId: string; replay: boolean; acceptance: SourceReceiptAcceptance }> {
-  const { file, config, caller, startsSeen } = fire;
+  const { file, config, caller } = fire;
   const { receipt: occurrence, eventInputs } = occurrenceOf(fire);
   const { deliveryId } = occurrence;
   const { store } = host.deps;
@@ -437,11 +455,7 @@ export async function fireBinding(
     ],
   };
   try {
-    const accepted =
-      startsSeen === undefined
-        ? await store.acceptStartReceipt(acceptance)
-        : await store.acceptStartReceiptIfUnmoved(acceptance, startsSeen);
-    return { ...accepted, acceptance };
+    return { ...(await acceptFire(store, acceptance, fire)), acceptance };
   } catch (error) {
     if (error instanceof SourceReceiptDigestConflictError)
       throw new FireRefusedError(

@@ -9,7 +9,7 @@ sidebar:
   order: 3
 ---
 
-A start is one piece of work that is owed. Archon records it before anything runs, whether an operator, a timer, a GitHub event or a finished run asked for it. This page says what a start waits for, how to find out why one has not run, and how to keep work back.
+A start is one piece of work that is owed. Archon records it before anything runs, whether an operator, a timer, a GitHub event, a finished run or [something that needs someone](/guides/triggers/#when-something-needs-someone) asked for it. This page says what a start waits for, how to find out why one has not run, and how to keep work back.
 
 ## The words
 

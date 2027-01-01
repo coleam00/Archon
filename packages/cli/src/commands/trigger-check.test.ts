@@ -887,6 +887,36 @@ test('a clock rule must give every required input but the scheduled one', async 
   ]);
 });
 
+test('an attention rule must name its gap, stand alone, be of a project and give every other input', async () => {
+  const { root, archonHome, host, config, check } = await fixture();
+  const path = join(archonHome, 'triggers', 'look.json');
+  const place = (attention: object, beside: object = {}) =>
+    writeFile(path, JSON.stringify({ ...config({}, false), attention, ...beside }));
+  const unread = async () => (await check()) as unknown as { unread: { reason: string }[] };
+  const gap = { minIntervalSeconds: 3600 };
+
+  await place(gap);
+  const project = join(root, 'project');
+  expect((await check()).bindings[0]).toMatchObject({
+    attention: gap,
+    problems: [expect.stringContaining('is not a registered project')],
+    fix: `archon project add --path ${project}`,
+  });
+  await host.records.codebases.createCodebase({ name: 'p', default_cwd: project, kind: 'folder' });
+  expect((await check()).bindings[0]?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  await place({ ...gap, input: 'a' });
+  expect((await check()).bindings[0]?.problems).toEqual([]);
+
+  await place({});
+  expect((await unread()).unread).toMatchObject([
+    { reason: expect.stringContaining('attention.minIntervalSeconds: must be the shortest time') },
+  ]);
+  await place(gap, { clock: { at: '08:00', days: 'daily', timeZone: 'UTC' } });
+  expect((await unread()).unread).toMatchObject([
+    { reason: expect.stringContaining('attention: A trigger has either a clock or attention') },
+  ]);
+});
+
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
   const { root, archonHome, config, check } = await fixture();
   await writeFile(

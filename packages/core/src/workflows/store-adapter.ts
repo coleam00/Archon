@@ -46,6 +46,7 @@ import * as itemChangesDb from '../db/item-changes';
 import * as itemPrioritiesDb from '../db/item-priorities';
 import * as itemAsksDb from '../db/item-asks';
 import * as attentionClaimsDb from '../db/attention-claims';
+import { readAttentionRule, saveAttentionRule } from '../db/attention-rules';
 import * as itemWaitsDb from '../db/item-waits';
 import * as workflowDb from '../db/workflows';
 import {
@@ -410,6 +411,10 @@ export function createWorkflowStore(): IWorkflowStore {
     countItemStartReceipts,
     acceptStartReceiptIfUnmoved: (input, startsSeen) =>
       acceptStartReceipt(input, launchStartProject, wakes, { startsSeen }),
+    readAttentionRule,
+    saveAttentionRule,
+    acceptAttentionStart: (input, attentionRule) =>
+      acceptStartReceipt(input, launchStartProject, wakes, { attentionRule }),
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,

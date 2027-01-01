@@ -134,7 +134,9 @@ test('event bindings show their labels, and one that does not load is never read
   const html = (read: Partial<EventList>): string =>
     renderToStaticMarkup(<EventRows projects={[]} faults={[]} oldSources={[]} {...read} />);
 
-  const listed = html({ projects: [{ project, events: [binding], clocks: [], fires: [] }] });
+  const listed = html({
+    projects: [{ project, events: [binding], clocks: [], attention: [], fires: [] }],
+  });
   expect(listed).toContain('label factory, added by octo');
   expect(listed).toContain('label closed, added by nobody');
   expect(html({})).toContain('None is registered');
@@ -148,6 +150,7 @@ test('event bindings show their labels, and one that does not load is never read
         project: null,
         events: [{ ...binding, ...unloaded, labels: [], reason: kept, fault }],
         clocks: [],
+        attention: [],
         fires: [],
       },
     ],

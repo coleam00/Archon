@@ -1,10 +1,10 @@
 /**
- * Reading the trigger files that hold run-ended, run-failed, asks-settled, clock and order
- * bindings, from `ARCHON_HOME/triggers`, and the rule files of packs, which installed timers also
+ * Reading the trigger files that hold run-ended, run-failed, asks-settled, clock, attention and
+ * order bindings, from `ARCHON_HOME/triggers`, and the rule files of packs, which installed timers also
  * hold elsewhere (`readRuleFiles`). Every file is read on its own (`readTriggerFiles`), so a file
  * that does not read never stops a reader of the others: it is reported as an
  * `UnreadTriggerFile`, naming the file, why, and the command that fixes it. Readers are views
- * of that one read: the `on` bindings (`readOnBindings`), the clock rules (`readClockBindings`),
+ * of that one read: the `on` bindings (`readOnBindings`), the clock and attention rules (`readWatchedBindings`),
  * the bindings an operator orders items through (`readOrderBindings`), and the files by start and
  * host (`readStartFiles`).
  */
@@ -22,6 +22,7 @@ import {
   type RunEndedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import type { AttentionTrigger } from '@archon/workflows/schemas/attention-trigger';
 import type { ClockTrigger } from '@archon/workflows/schemas/clock-trigger';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { shellWord } from '@archon/paths/shell-word';
@@ -70,17 +71,26 @@ export type RunFailedBinding = OnBindingOf<'runFailed'>;
 /** A trigger file whose binding the settling of a run's asks starts (see `asks-settled`). */
 export type AsksSettledBinding = OnBindingOf<'asksSettled'>;
 
-/** A trigger file whose binding starts at times of day (see `clock-rules`). */
-export interface ClockBinding extends OnBindingFile {
+/** A rule the process that watches events starts by itself: what its forms share. */
+interface WatchedBinding extends OnBindingFile {
   /** The whole file, which a fire of it takes. */
   config: TriggerConfig;
-  clock: ClockTrigger;
   /**
    * Since when the rule counts: when the file last changed (`ctime`). An add, a replacement, an
    * edit and a move into the directory all set it, where a move keeps an old `mtime`; a restart
    * does not.
    */
   since: Date;
+}
+
+/** A trigger file whose binding starts at times of day (see `clock-rules`). */
+export interface ClockBinding extends WatchedBinding {
+  clock: ClockTrigger;
+}
+
+/** A trigger file whose binding starts when something new needs someone (see `attention-rules`). */
+export interface AttentionBinding extends WatchedBinding {
+  attention: AttentionTrigger;
 }
 
 /**
@@ -120,8 +130,8 @@ export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boole
   }
 }
 
-/** What starts a file, by the key it names; `unknown` when it is not JSON and names nothing. */
-type TriggerForm = 'on' | 'clock' | 'other' | 'unknown';
+/** What starts a file, by the key it names: `watched` is `clock` or `attention`; `unknown` when it is not JSON and names nothing. */
+type TriggerForm = 'on' | 'watched' | 'other' | 'unknown';
 
 /** One file of the directory as read: its config and `on` binding, or why it does not read. */
 type TriggerFileRead = { file: string; value: unknown } & (
@@ -191,11 +201,11 @@ async function readTriggerFile(file: string): Promise<TriggerFileRead | undefine
   }
 }
 
-/** A file that names both `on` and `clock` does not read, and is reported once, as one with `on`. */
+/** A file that names `on` and `clock` or `attention` does not read, and is reported once, as one with `on`. */
 function formOf(value: unknown): TriggerForm {
   if (!isRecord(value)) return 'other';
   if ('on' in value) return 'on';
-  return 'clock' in value ? 'clock' : 'other';
+  return 'clock' in value || 'attention' in value ? 'watched' : 'other';
 }
 
 function unreadFile(
@@ -336,7 +346,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * settled asks and `trigger check` read them: `exists` is false only for a missing directory.
  * `bindings` are the files that read, in file-name order. `unread` are the files that do not:
  * every one with `on`, and one that is not JSON, which names no form. A JSON object without `on`
- * is a clock, schedule or fire-only file, whose own readers report it. Two files
+ * is a clock, attention, schedule or fire-only file, whose own readers report it. Two files
  * that share a `sourceInstanceId` are both unread, each naming the other.
  */
 export interface OnBindings {
@@ -363,30 +373,46 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
   };
 }
 
+/** The rules the process that watches events starts, by form, and the files that do not read. */
+export interface WatchedBindings {
+  clock: ClockBinding[];
+  attention: AttentionBinding[];
+  unread: UnreadTriggerFile[];
+}
+
 /**
- * Every clock rule in `directory`, in file-name order, and the files with `clock` that do not
- * read: broken, or two that share a `sourceInstanceId`. A file that is not JSON names no form, so
- * `readOnBindings` alone reports it. Errors listing the directory throw as `readTriggerFiles` says.
+ * Every clock and attention rule in `directory`, in file-name order, and the files with either key
+ * that do not read: broken, or two that share a `sourceInstanceId`, whatever their form, as an
+ * attention rule is remembered by it. A file that is not JSON names no form, so `readOnBindings`
+ * alone reports it. Errors listing the directory throw as `readTriggerFiles` says.
  */
-export async function readClockBindings(
-  directory: string
-): Promise<{ bindings: ClockBinding[]; unread: UnreadTriggerFile[] }> {
-  const read: (ClockBinding | UnreadTriggerFile)[] = [];
+export async function readWatchedBindings(directory: string): Promise<WatchedBindings> {
+  const read: (ClockBinding | AttentionBinding | UnreadTriggerFile)[] = [];
   for (const entry of (await readTriggerFiles(directory)) ?? []) {
-    if ('unread' in entry) {
-      if (entry.form === 'clock') read.push(entry.unread);
-      continue;
-    }
-    const { file, config } = entry;
-    const { clock, sourceInstanceId, binding, pack } = config;
-    if (clock === undefined) continue;
-    // After the text: a file replaced in between then counts from too late, never from too early.
-    const since = await changedAt(file);
-    if (since === undefined) continue;
-    const own = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
-    read.push({ ...own, config, clock, since });
+    if (!('unread' in entry)) read.push(...(await watchedBinding(entry.file, entry.config)));
+    else if (entry.form === 'watched') read.push(entry.unread);
   }
-  return withOwnSources('clock', read, () => ({}));
+  const { bindings, unread } = withOwnSources('clock or attention', read, () => ({}));
+  return {
+    clock: bindings.filter(binding => 'clock' in binding),
+    attention: bindings.filter(binding => 'attention' in binding),
+    unread,
+  };
+}
+
+/** The clock or attention rule a file that reads holds; none for another form, or once it is gone. */
+async function watchedBinding(
+  file: string,
+  config: TriggerConfig
+): Promise<(ClockBinding | AttentionBinding)[]> {
+  const { clock, attention, sourceInstanceId, binding, pack } = config;
+  if (clock === undefined && attention === undefined) return [];
+  // After the text: a file replaced in between then counts from too late, never from too early.
+  const since = await changedAt(file);
+  if (since === undefined) return [];
+  const rule = { file, sourceInstanceId, binding, ...(pack && { pack }), config, since };
+  if (clock !== undefined) return [{ ...rule, clock }];
+  return attention === undefined ? [] : [{ ...rule, attention }];
 }
 
 /** When a listed file last changed, or undefined when it is gone, as `readListedFile` reads it. */
@@ -402,11 +428,11 @@ async function changedAt(file: string): Promise<Date | undefined> {
 /**
  * `read` with each binding that shares its `sourceInstanceId` with another as an unread file,
  * naming the other. The files of one form (`key`) make a receipt's delivery id from the run or
- * the time, without the file, so two with one source would collide on it and the second start
- * would replay as the first. Which one was meant cannot be known.
+ * the time, without the file, or remember what a rule was told by its source alone, so two with one
+ * source would take each other's starts. Which one was meant cannot be known.
  */
 function withOwnSources<B extends OnBindingFile>(
-  key: 'on' | 'clock',
+  key: 'on' | 'clock or attention',
   read: readonly (B | UnreadTriggerFile)[],
   loose: (binding: B) => Pick<UnreadTriggerFile['loose'], 'on'>
 ): { bindings: B[]; unread: UnreadTriggerFile[] } {
@@ -501,16 +527,18 @@ export async function readOrderBindings(
 }
 
 /**
- * The files in `directory` nothing starts by itself: no `on`, no schedule, no clock. They are fired by an
- * operator, a run or an order. A file that does not read is `trigger check`'s to report.
+ * The files in `directory` nothing starts by itself: no `on`, `schedule`, `clock` or `attention`. They are fired
+ * by an operator, a run or an order. A file that does not read is `trigger check`'s to report.
  */
 export async function readFireOnlyBindings(
   directory: string
 ): Promise<{ file: string; config: TriggerConfig }[]> {
   return ((await readTriggerFiles(directory)) ?? []).flatMap(entry => {
     if ('unread' in entry) return [];
-    const { on, schedule, clock } = entry.config;
-    return (on ?? schedule ?? clock) ? [] : [{ file: entry.file, config: entry.config }];
+    const { on, schedule, clock, attention } = entry.config;
+    return (on ?? schedule ?? clock ?? attention)
+      ? []
+      : [{ file: entry.file, config: entry.config }];
   });
 }
 
@@ -561,7 +589,7 @@ export async function readAsksSettledBindings(
 
 /**
  * The hosts the trigger files name now: every distinct `binding.hostId` named by a trigger
- * file in `directory`, whatever its form (`on`, `clock`, `schedule` or fire-only), in file-name order.
+ * file in `directory`, whatever its form (`on`, `clock`, `attention`, `schedule` or fire-only), in file-name order.
  * Which hosts this install drains, these, the ones event bindings name and the ones a removed
  * file named, is `installHosts`'s decision. A host known only from queued work in a shared
  * store is another machine's, so it is never read from the store. A file that does not read is

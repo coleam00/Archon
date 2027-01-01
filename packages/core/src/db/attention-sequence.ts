@@ -40,7 +40,7 @@ export interface AttentionSequenceConnection {
 const DEADLINE_RETRY_MS = 5000;
 
 /** The longest delay `setTimeout` keeps; a longer one fires at once. */
-const MAX_TIMER_MS = 2_147_483_647;
+export const MAX_TIMER_MS = 2_147_483_647;
 
 /** How the watcher reads and wakes; `now` and `setTimer` are a test's to replace. */
 export interface AttentionWatcherOptions {

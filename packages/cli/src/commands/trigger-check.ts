@@ -5,8 +5,8 @@ import { triggerChecks } from '@archon/core/workflows/on-binding-checks';
 import {
   bindingFix,
   fileOn,
-  readClockBindings,
   readUnknownTriggerKeys,
+  readWatchedBindings,
 } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { type BindingCheck, knownUserIn } from '@archon/core/workflows/binding-acceptance';
@@ -35,8 +35,8 @@ import type { PlainExit } from '../utils/exit-codes';
  * removes or reconciles it, or, when a problem has a remedy of its own (its base's remote could
  * not be read, or this install does not know its run-as user, `bindingRefusal`), that remedy.
  * It also reports a missing `launch.cwd`, a run-ended binding that starts the workflow that
- * ended, and two files that start the same stage. Each file with `on` or `clock` that does not
- * read (or that shares its source with another of its form) is listed under `unread`, with why
+ * ended, and two files that start the same stage. Each file with `on`, `clock` or `attention`
+ * that does not read (or that shares its source with another) is listed under `unread`, with why
  * and the command that fixes it, and fails
  * the check. Every other binding, including installed timers' config files
  * wherever they live, is listed under `bindings` (`checkFireBindings`), and so is each installed
@@ -64,17 +64,18 @@ export async function checkTriggers(
   const triggersPath = getTriggersPath();
   const directory = await readOnBindings(triggersPath);
   const { bindings } = directory;
-  const clock = await readClockBindings(triggersPath);
-  const unread = [...directory.unread, ...clock.unread].map(({ file, reason, fix }) => ({
+  const watched = await readWatchedBindings(triggersPath);
+  const unread = [...directory.unread, ...watched.unread].map(({ file, reason, fix }) => ({
     file,
     reason,
     fix,
   }));
-  // The file store has no items, so a binding with `on` can never start anything there.
-  if (host.deps.credentialStore === 'files' && bindings.length > 0)
-    throw new FileStoreUnsupportedError(
-      `Run-ended, run-failed and asks-settled triggers (${bindings.map(entry => entry.file).join(', ')})`
-    );
+  // The file store has no items, and remembers nothing for an attention rule, so none of these can
+  // ever start anything there.
+  if (host.deps.credentialStore === 'files') {
+    refuseOnFileStore('Run-ended, run-failed and asks-settled triggers', bindings);
+    refuseOnFileStore('Attention triggers', watched.attention);
+  }
   // One read of each base and project for the whole check, not one per binding.
   const deps = withOneDefinitionsRead({
     ...host.deps,
@@ -178,6 +179,11 @@ export async function checkTriggers(
   if (failures.length === 0) return 0;
   await writeStderr(`${failures.join(' ')}\n`);
   return 1;
+}
+
+function refuseOnFileStore(form: string, files: readonly { file: string }[]): void {
+  if (files.length > 0)
+    throw new FileStoreUnsupportedError(`${form} (${files.map(({ file }) => file).join(', ')})`);
 }
 
 /** Says that nothing hands an item on, telling an empty directory from a missing one. */

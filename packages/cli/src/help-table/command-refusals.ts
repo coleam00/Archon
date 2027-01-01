@@ -145,7 +145,7 @@ export const commandRefusals = {
   'trigger remove': { unknown_binding, binding_ambiguous },
   'trigger schedule': {
     not_schedulable: {
-      meaning: 'The binding has a clock or no schedule, so it needs no timer.',
+      meaning: 'The binding has a clock, attention or no schedule, so it needs no timer.',
     },
     fire_refused: {
       meaning:

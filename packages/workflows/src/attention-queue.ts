@@ -272,7 +272,7 @@ export async function runProject(
 }
 
 /** `store` with a row that does not read as missing: that row's own queue entry reports it. */
-function readableRuns(
+export function readableRuns(
   store: Pick<IWorkflowStore, 'getWorkflowRunForAttention'>
 ): RunAttentionReadStore {
   return {

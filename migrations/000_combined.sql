@@ -1521,6 +1521,21 @@ CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (
   observed TEXT
 );
 
+-- Attention rules (#9108): one row per trigger file with `attention`, by its sourceInstanceId.
+-- entries is a JSON array of the open attention entries the rule knows, each with whether a start
+-- is still owed for it. Every write names the revision it read, and a start is recorded in the
+-- transaction that writes it here, so two processes that see one change record one start. since is
+-- the file's change time at the rule's last look. No attention reader reads this table, so no
+-- trigger counts it: counted, a rule would wake itself.
+CREATE TABLE IF NOT EXISTS remote_agent_attention_rules (
+  source_instance_id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  since TIMESTAMP WITH TIME ZONE NOT NULL,
+  entries TEXT NOT NULL,
+  last_receipt_id TEXT,
+  last_started_at TIMESTAMP WITH TIME ZONE
+);
+
 -- Start-limit resets (#6109): a run completed on an item that has a start limit or a grant,
 -- recorded under the admission lock in the write that completes it. A limit whose resetOn
 -- names the workflow counts only the starts after it: requests with a queue_position above

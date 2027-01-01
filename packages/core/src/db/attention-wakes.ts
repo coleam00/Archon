@@ -57,5 +57,10 @@ type KindWokenBy<W extends Wake> = {
 
 /** The kinds the host's observer probes. */
 export type ProbedKind = KindWokenBy<'probe'>;
+/** Whether only the machine that probes can tell that an entry of `kind` opened or closed. */
+export function isProbedKind(kind: AttentionQueueItem['kind']): kind is ProbedKind {
+  const wakes: readonly Wake[] = ATTENTION_WAKES[kind];
+  return wakes.includes('probe');
+}
 /** The kinds `nextAttentionDeadline` has a deadline for. */
 export type DeadlineKind = KindWokenBy<'deadline'>;

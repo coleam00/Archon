@@ -7,6 +7,7 @@ import {
   withdrawCommand,
 } from '../start-commands';
 import type { KeptSourceMessage } from '../webhook-source-plugin';
+import type { IAttentionRuleStore } from './attention-rule';
 import type { SourceReceiptAcceptance } from './resource-start';
 import { startIdSchema } from './start-id';
 
@@ -105,7 +106,7 @@ export class RefusedStartReplacedError extends Error {
 }
 
 /** Recording a start as a receipt (`IResourceStartStore`). */
-export interface IStartAcceptanceStore {
+export interface IStartAcceptanceStore extends IAttentionRuleStore {
   /**
    * Record a receipt and the starts its bindings make. A binding with `wake` is resolved
    * here, in the same transaction, against the open waits (see `wake` on the binding

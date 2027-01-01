@@ -2,7 +2,7 @@
  * The one read of an install's events, behind `archon event list`, its API route and
  * `archon trigger check`: every owned source and event binding by project, with the workflow
  * it starts, how it is served, when it was last read and what is wrong with it; the clock rules with
- * their next and last time; the fire-only
+ * their next and last time; the attention rules with their last start and what waits for the next; the fire-only
  * trigger files with the command that starts each; and the watchers that run them. It loads
  * each source's plugin to ask what its bindings are, and starts and records nothing.
  */
@@ -13,7 +13,7 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
-import { recordedStart } from '@archon/workflows/recorded-starts';
+import { readRecordedStart, recordedStart } from '@archon/workflows/recorded-starts';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { shellWord } from '@archon/paths/shell-word';
@@ -50,7 +50,12 @@ import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
 import { oldSourcesNotices, oldSourcesUses, type OldSourcesUse } from './old-event-sources';
 import { deliveryReceiptId } from './seen-markers';
-import { getTriggersPath, readClockBindings, readFireOnlyBindings } from './trigger-files';
+import {
+  type AttentionBinding,
+  getTriggersPath,
+  readFireOnlyBindings,
+  readWatchedBindings,
+} from './trigger-files';
 import { readWakeLastPass, wakerPassPath } from './wake-last-pass';
 
 const repoSchema = z.object({ host: z.string(), path: z.string() });
@@ -123,6 +128,23 @@ const listedClockRuleSchema = z.object({
 });
 export type ListedClockRule = z.infer<typeof listedClockRuleSchema>;
 
+const listedAttentionRuleSchema = z.object({
+  bindingId: z.string(),
+  file: z.string(),
+  workflow: z.string(),
+  cwd: z.string(),
+  pack: triggerProvenanceSchema.nullable(),
+  /** The shortest time between two starts of the rule. */
+  minIntervalSeconds: z.number(),
+  /** The rule's latest start: when it was recorded, its id and its receipt; null before its first. */
+  last: z
+    .object({ recordedAt: z.string(), startId: startIdSchema, receiptId: z.string() })
+    .nullable(),
+  /** How many open attention entries wait for the next start, as the last look left them. */
+  waiting: z.number(),
+});
+export type ListedAttentionRule = z.infer<typeof listedAttentionRuleSchema>;
+
 export const eventsReadSchema = z.object({
   directory: z.string(),
   sources: z.array(
@@ -145,6 +167,8 @@ export const eventsReadSchema = z.object({
       events: z.array(listedEventBindingSchema),
       /** The trigger files with `clock` that read; one that does not is in attention. */
       clocks: z.array(listedClockRuleSchema),
+      /** The trigger files with `attention` that read; one that does not is in attention. */
+      attention: z.array(listedAttentionRuleSchema),
       fires: z.array(fireBindingSchema),
     })
   ),
@@ -173,8 +197,11 @@ export interface EventsReadDeps {
   /** What an `archon:` module names on this host. */
   bundled: BundledSourcePlugins;
   codebases: Parameters<typeof resolveCodebaseForPath>[1];
-  /** Where a clock rule's start is looked up. */
-  store: Pick<IWorkflowStore, 'hasStartReceiptForDelivery' | 'getStartReceipt'>;
+  /** Where the starts of clock and attention rules are looked up. */
+  store: Pick<
+    IWorkflowStore,
+    'hasStartReceiptForDelivery' | 'getStartReceipt' | 'readAttentionRule'
+  >;
 }
 
 const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
@@ -386,10 +413,31 @@ async function listedClockRule(
   };
 }
 
+/** An attention rule as it is listed, from what it remembers. */
+async function listedAttentionRule(
+  { file, sourceInstanceId, binding, pack, attention }: AttentionBinding,
+  store: EventsReadDeps['store']
+): Promise<ListedAttentionRule> {
+  const memory = await store.readAttentionRule(sourceInstanceId);
+  const { bindingId, launch } = binding;
+  const last = memory?.lastStart ?? null;
+  return {
+    ...{ bindingId, file, workflow: launch.workflowName, cwd: launch.cwd, pack: pack ?? null },
+    minIntervalSeconds: attention.minIntervalSeconds,
+    last: last && {
+      recordedAt: last.at,
+      startId: (await readRecordedStart(store, last.receiptId, bindingId)).startId,
+      receiptId: last.receiptId,
+    },
+    waiting: memory?.entries.filter(({ standing }) => standing === 'waiting').length ?? 0,
+  };
+}
+
 /** `entries` by the project registered at each one's checkout, unregistered ones last. */
 async function byProject(
   events: readonly ListedEventBinding[],
   clocks: readonly ListedClockRule[],
+  attention: readonly ListedAttentionRule[],
   fires: EventsRead['projects'][number]['fires'],
   codebases: EventsReadDeps['codebases']
 ): Promise<EventsRead['projects']> {
@@ -413,6 +461,7 @@ async function byProject(
       project,
       events: [],
       clocks: [],
+      attention: [],
       fires: [],
     };
     groups.set(project?.id ?? null, group);
@@ -420,6 +469,7 @@ async function byProject(
   };
   for (const event of events) (await groupOf(event.cwd)).events.push(event);
   for (const clock of clocks) (await groupOf(clock.cwd)).clocks.push(clock);
+  for (const rule of attention) (await groupOf(rule.cwd)).attention.push(rule);
   for (const fire of fires) (await groupOf(fire.cwd)).fires.push(fire);
   return [...groups.values()].sort((a, b) =>
     a.project === null || b.project === null
@@ -437,11 +487,14 @@ export async function readEvents(
   const files = await readEventFiles();
   const watchers = await readEventWatchers();
   const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
-  const { bindings: clockFiles } = await readClockBindings(getTriggersPath());
+  const watched = await readWatchedBindings(getTriggersPath());
   const clocks = await Promise.all(
-    (await clockRules(deps.store, clockFiles, new Date())).map(rule =>
+    (await clockRules(deps.store, watched.clock, new Date())).map(rule =>
       listedClockRule(rule, deps.store)
     )
+  );
+  const attention = await Promise.all(
+    watched.attention.map(rule => listedAttentionRule(rule, deps.store))
   );
   const fires = (await readFireOnlyBindings(getTriggersPath())).map(({ file, config }) => ({
     bindingId: config.binding.bindingId,
@@ -469,6 +522,7 @@ export async function readEvents(
     projects: await byProject(
       files.bindings.map(file => listedBinding(file, set, reads, watchers)),
       clocks,
+      attention,
       fires,
       deps.codebases
     ),

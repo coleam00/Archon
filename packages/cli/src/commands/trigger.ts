@@ -6,7 +6,7 @@ import {
 } from '@archon/core/workflows/fire-binding';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { clockTimes } from '@archon/core/workflows/clock-times';
-import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
+import { getTriggersPath, readWatchedBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
 import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
@@ -332,18 +332,26 @@ async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   if (file === undefined || rest.length > 0) throw new WrongUse();
   const added = await addTriggerFile(host.deps.store, file);
   await recordByHand(file);
-  await writeJsonLine({ added, ...(await addedClock(added)) });
+  await writeJsonLine({ added, ...(await addedRule(added)) });
 }
 
-/** When a file just added starts next, if it is a clock rule; one that does not read says why. */
-async function addedClock(added: string): Promise<{ clock?: { next: string; timeZone: string } }> {
-  const { bindings, unread } = await readClockBindings(getTriggersPath());
+/** When a file just added starts, if it is a clock or attention rule; one that does not read says why. */
+async function addedRule(added: string): Promise<{
+  clock?: { next: string; timeZone: string };
+  attention?: { minIntervalSeconds: number };
+}> {
+  const { clock, attention, unread } = await readWatchedBindings(getTriggersPath());
   for (const { file, reason, fix } of unread)
     if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
-  const rule = bindings.find(({ file }) => file === added);
-  if (rule === undefined) return {};
-  const { next } = clockTimes(rule.clock, new Date());
-  return { clock: { next: next.scheduledFor, timeZone: rule.clock.timeZone } };
+  const timed = clock.find(({ file }) => file === added);
+  if (timed !== undefined) {
+    const { next } = clockTimes(timed.clock, new Date());
+    return { clock: { next: next.scheduledFor, timeZone: timed.clock.timeZone } };
+  }
+  const watching = attention.find(({ file }) => file === added);
+  return watching === undefined
+    ? {}
+    : { attention: { minIntervalSeconds: watching.attention.minIntervalSeconds } };
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
