@@ -16913,6 +16913,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -16943,6 +16944,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -16969,6 +16971,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -16992,6 +16995,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
