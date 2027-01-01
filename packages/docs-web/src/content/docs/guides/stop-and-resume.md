@@ -40,6 +40,8 @@ Read the error with `workflow get`. Fix the cause, then `resume`. The nodes that
 
 Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`.
 
+Use `restart` too when the run failed because one of its sub-runs was cancelled. A resume takes that sub-run as it ended and fails again, and `archon workflow attention` says so.
+
 A failed run on a held item or project cannot be resumed until the [hold](/guides/starts/#hold-new-work) is gone. [When a node fails](/guides/failure-and-resume/) covers retries and what counts as completed.
 
 ## The run waits for an answer
@@ -84,7 +86,7 @@ A `workflow:` child whose process may still run, or ran on another machine, is n
 When machines share a database, only the machine that ran a child can tell whether its process is gone. The others can say when it was last seen: a process that executes a run records every minute that it is there. A child that was not seen for 5 minutes, while a paused parent waits for it, is an `owner_elsewhere` item in `archon workflow attention` on every other machine. It names both runs, the host, when the process was last seen and the last activity. The process may still run, so Archon ends nothing and starts nothing.
 
 - **On the machine that the item names**, run `archon workflow resume --run <child>`. It is refused while the process lives. The parent goes on once the child has ended.
-- **If that machine is gone for good**, run `archon workflow abandon --run <child>` here, then `archon workflow resume --run <parent>`. The parent reads the child as cancelled, and can fail because of it. Do not do this while the machine may still work on the child: Archon cannot stop a process there.
+- **If that machine is gone for good**, run `archon workflow abandon --run <child>` here, then `archon workflow resume --run <parent>`. The parent reads the child as cancelled, and can fail because of it. If it does, `restart` it. Do not do this while the machine may still work on the child: Archon cannot stop a process there.
 
 `archon workflow get <parent>` lists every unfinished child by its full id, with its host if that is another machine. `archon workflow resume --run <parent>` prints each child on another machine that the parent waits for, with the same commands when it was not seen for a while. `archon workflow wait <parent>` returns with the same text, and does not wait for ever. A child that is seen every minute is no item, however long it runs.
 
