@@ -929,7 +929,7 @@ describe("a queued start's worktree base", () => {
       workflow_name: 'build',
       codebase_id: null,
       parent_run_id: null,
-      metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
+      metadata: { workflow_source: preparedWorkflowSourceRecord(source, {}) },
     };
     const codebase = { default_cwd: checkout, default_branch: null };
 

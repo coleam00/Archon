@@ -2,7 +2,8 @@
  * The pack a run's workflow came from, as the item read reports it on each run.
  */
 import { z } from 'zod';
-import { readRunDispatchMetadata } from './schemas/run-metadata';
+import type { InstalledPackRecord } from './schemas/installed-pack-record';
+import { readRunDispatchMetadata, readWorkflowSourceState } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /**
@@ -33,4 +34,12 @@ export function runPack(run: Pick<WorkflowRun, 'metadata'>): RunPack | null {
  */
 export function runPackKey(run: Pick<WorkflowRun, 'metadata'>): string | null {
   return readRunDispatchMetadata(run.metadata)?.pack ?? null;
+}
+
+/** The installed pack the run recorded its workflow came from; undefined when it recorded none. */
+export function readInstalledPack(
+  run: Pick<WorkflowRun, 'metadata'>
+): InstalledPackRecord | undefined {
+  const state = readWorkflowSourceState(run.metadata);
+  return state.kind === 'recorded' ? state.record.installed_pack : undefined;
 }

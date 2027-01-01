@@ -57,6 +57,7 @@ import { readListedProject } from '@archon/core/operations/listed-projects';
 import { readWaitingStart, waitingStartDocument } from '@archon/core/workflows/waiting-start-read';
 import { startLabel, waitingStartLines } from './queued-start-text';
 import { capacityWaitLines } from './capacity-wait-text';
+import { archonLines } from './workflow-archon-text';
 import { definitionLines } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
@@ -477,6 +478,7 @@ export function runDetailLines(
     `  Path:   ${run.working_path ?? '(none)'}`,
     `  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`,
     ...definitionLines(run),
+    ...archonLines(run),
     `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
     `  Status: ${runStatusText(run)}`,
     ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),

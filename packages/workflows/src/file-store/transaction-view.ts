@@ -29,6 +29,7 @@ import {
 } from '../schemas/workflow-run';
 import { replaceStreamToolCallAttention } from '../schemas/run-attention';
 import { randomUUID } from 'node:crypto';
+import { archonBuild } from '@archon/git/archon-build';
 import {
   WorkflowNotResumableError,
   ResumeOutcomeUnknownError,
@@ -59,15 +60,13 @@ import {
   cancellationMetadata,
   runEndUsageWrite,
   executionClaim,
-  currentExecutionOwner,
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
   cancellationApplies,
   runStopRequestWrite,
 } from '../store';
-import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
-import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
+import { claimMetadata } from '../resume-transition';
 import {
   isResumableRunStatus,
   isTerminalRunStatus,
@@ -400,11 +399,11 @@ export function createTransactionView(
       id,
       workingPath
     ): ReturnType<IWorkflowStore['claimPendingWorkflowRun']> => {
+      const build = await archonBuild();
       const run = runs.get(id);
       if (run?.status !== 'pending') return null;
       run.status = 'running';
-      run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
-      delete run.metadata[START_WAIT_METADATA_KEY];
+      run.metadata = mergeRunMetadata(run.metadata, claimMetadata(build));
       run.working_path ??= workingPath ?? null;
       run.last_activity_at = new Date();
       return structuredClone(run);
@@ -510,8 +509,10 @@ export function createTransactionView(
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);
     },
-    resumeWorkflowRun: async (id, cursor, use) =>
-      resumeRun(resumableRun(id, cursor), record, use?.workingPath),
+    resumeWorkflowRun: async (id, cursor, use) => {
+      const build = await archonBuild();
+      return resumeRun(resumableRun(id, cursor), build, record, use?.workingPath);
+    },
     setToolCallAttention: async (id, streamId, calls) => {
       const snapshot = toolCallAttentionArraySchema.parse(calls);
       if (snapshot.some(call => call.streamId !== streamId))
@@ -657,6 +658,7 @@ export function createTransactionView(
       return { cancelled: true };
     },
     recoverCancelledFanOutRun: async id => {
+      const build = await archonBuild();
       const run = row(id);
       if (!isRecoverableFanOutCancel(run))
         throw new WorkflowRunStateError(id, 'Not an engine-cancelled fan-out child');
@@ -670,7 +672,7 @@ export function createTransactionView(
         )
           events.splice(index, 1);
       }
-      return resumeRun(run, record);
+      return resumeRun(run, build, record);
     },
     releaseRunForUnreadableSource: async (id, release, beforePublish) => {
       const run = row(id);

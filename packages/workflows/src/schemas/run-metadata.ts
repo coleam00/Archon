@@ -16,6 +16,8 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { installedPackRecordSchema } from './installed-pack-record';
+import { readEntries } from './read-entries';
 import { runDefinitionsSchema, runPackSettingsSchema } from './run-definitions';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import { recordedRouteSchema } from './refusal-route';
@@ -400,14 +402,6 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   };
 }
 
-/** The entries of `value` that read as `schema`; anything else is dropped. */
-function readEntries<T>(value: unknown, schema: z.ZodType<T>): T[] {
-  return (Array.isArray(value) ? value : []).flatMap(entry => {
-    const read = schema.safeParse(entry);
-    return read.success ? [read.data] : [];
-  });
-}
-
 export const CANCELLED_REASON_METADATA_KEY = 'cancelled_reason';
 
 export const ISOLATION_ENV_ID_METADATA_KEY = 'isolation_env_id';
@@ -765,6 +759,11 @@ export const workflowSourceMetadataSchema = z.object({
    * of a folder project, and one prepared before settings were captured.
    */
   pack_settings: runPackSettingsSchema.optional(),
+  /**
+   * The installed pack the run's workflow came from; absent for any other, and on older runs.
+   * One this build cannot read is dropped: an unreadable source record refuses a resume.
+   */
+  installed_pack: installedPackRecordSchema.optional().catch(undefined),
 });
 
 export type WorkflowSourceMetadata = z.infer<typeof workflowSourceMetadataSchema>;

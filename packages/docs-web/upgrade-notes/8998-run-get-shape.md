@@ -54,6 +54,8 @@ Each run has the fields that `workflow runs --json` gives it, under the same nam
 | `parseWarnings`, with `--verbose` | `ignoredKeys`: always a list |
 | `loop_rounds`, with `--verbose` | `loopRounds`: always a list. Each round has its `path`, `[{ groupId, iteration }]`, and its `nodes` |
 | `nodes`, with `--verbose` | The same details, added to `nodes`. `outputPreview` is gone: `output` has it all |
+| | `archonBuilds`: each Archon that ran the run, in order: `{ version, commit, at, on }`, `on` being `start` or `resume`. Empty for a run that has not started or that only older versions ran |
+| | `installedPack`: the installed pack its workflow came from: `{ id, commit, tag }`, `{ id, digest }` for one installed from a folder, or null |
 | `throughput`, with `--throughput` | The same |
 | | `unread`: the fields that could not be read this time, such as `checkout.branch` or `refusedResume`. Each of them is null, whatever it would say. Normally `[]` |
 | The rest of `metadata` | Gone: it is internal |

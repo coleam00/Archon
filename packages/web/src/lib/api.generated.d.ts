@@ -20523,6 +20523,26 @@ export interface components {
         at: string;
       }[];
       ignoredKeys: string[];
+      /** @description Every Archon that ran the run, in order, each as `archon version` names it. Empty when none is recorded: the run has not started, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
+      archonBuilds: {
+        version: string;
+        commit: string | null;
+        at: string;
+        /** @enum {string} */
+        on: 'start' | 'resume';
+      }[];
+      /** @description The installed pack its workflow came from: the `commit` and `tag` of one from GitHub, or the `digest` of one installed from a folder. Null when it came from elsewhere or the pack is not recorded */
+      installedPack:
+        | {
+            id: string;
+            commit: string;
+            tag: string | null;
+          }
+        | {
+            id: string;
+            digest: string;
+          }
+        | null;
       /** @description Only when throughput was asked for */
       throughput?: {
         runId: string;

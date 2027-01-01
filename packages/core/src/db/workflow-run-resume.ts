@@ -3,6 +3,7 @@
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
+import { archonBuild, type ArchonBuild } from '@archon/git/archon-build';
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
 import { toHydratedTimestamp } from './timestamps';
@@ -305,15 +306,19 @@ async function casResumeRun(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
+  build: ArchonBuild,
   from: ResumeClaimCursor | 'fan_out_cancel' | undefined,
   workingPath: string | null = null
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
-  const { metadataPatch, events } = resumeTransition({
-    id,
-    status: prior.status,
-    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
-  });
+  const { metadataPatch, events } = resumeTransition(
+    {
+      id,
+      status: prior.status,
+      metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
+    },
+    build
+  );
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
   // The status the resume sets, and the one an ownerless resume claims the run in.
@@ -415,6 +420,8 @@ export async function resumeWorkflowRun(
   use: CheckoutUse = {}
 ): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
+  // Before the transaction, which a first read of git would hold open.
+  const build = await archonBuild();
   let updateResult:
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
@@ -439,7 +446,7 @@ export async function resumeWorkflowRun(
       if (refused) return { refused };
       const decided = await admitResume(query, id, prior, cursor, use);
       if (!('checkout' in decided)) return decided;
-      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath);
+      const admitted = await casResumeRun(query, id, prior, build, cursor, use.workingPath);
       return admitted ? { admitted: { ...admitted, ...decided.checkout } } : { rowCount: 0 };
     });
   } catch (error) {
@@ -495,6 +502,7 @@ export async function recoverCancelledFanOutRun(
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun> {
   const eventReason = getDialect().jsonText('data', 'reason');
+  const build = await archonBuild();
 
   try {
     return await getDatabase().withTransaction(async query => {
@@ -513,7 +521,7 @@ export async function recoverCancelledFanOutRun(
         runLimit: await runLimitFact(query, config, id),
       });
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
-      const recovered = prior && (await casResumeRun(query, id, prior, 'fan_out_cancel'));
+      const recovered = prior && (await casResumeRun(query, id, prior, build, 'fan_out_cancel'));
       if (!recovered) {
         const retired = prior && priorRetired(id, prior);
         if (retired) throw retired;

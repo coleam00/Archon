@@ -4,12 +4,12 @@
  * durable events. Re-exported from the `./workflows` entry.
  */
 
+import { archonBuild } from '@archon/git/archon-build';
 import {
   CANCELLED_REASON_METADATA_KEY,
-  EXECUTION_OWNER_METADATA_KEY,
   mutableRunMetadata,
 } from '@archon/workflows/schemas/run-metadata';
-import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
+import { claimMetadata } from '@archon/workflows/resume-transition';
 import { type IWorkflowStore, cancellationMetadata } from '@archon/workflows/store';
 import {
   cancellationApplies,
@@ -17,7 +17,6 @@ import {
   sourceReleaseMetadata,
   DETACHED_LAUNCH_METADATA_KEY,
   EXECUTION_CLAIM_METADATA_KEY,
-  currentExecutionOwner,
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
@@ -248,13 +247,15 @@ function claimAdmissionHeld(): string {
  * `workingPath` is stamped by the claim itself on a row created without one
  * (an admitted start, whose executor resolves the checkout), so the check and the claimant lookup see the checkout the
  * run is about to use. An existing path is never replaced. The same update records
- * this process as the run's execution owner (`currentExecutionOwner`).
+ * this process as the run's execution owner, and the Archon it runs (`claimMetadata`).
  */
 export async function claimPendingWorkflowRun(
   id: string,
   workingPath?: string,
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun | null> {
+  // Before the transaction, which a first read of git would hold open.
+  const build = await archonBuild();
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'admission.claim');
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
@@ -271,14 +272,7 @@ export async function claimPendingWorkflowRun(
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
           AND ${admissionHeld}`,
-      [
-        id,
-        workingPath ?? null,
-        JSON.stringify({
-          [START_WAIT_METADATA_KEY]: null,
-          [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
-        }),
-      ],
+      [id, workingPath ?? null, JSON.stringify(claimMetadata(build))],
       { query, prior: locked ? [{ id, metadata: locked.metadata }] : undefined }
     );
     if (claimed.rowCount !== 1) {
