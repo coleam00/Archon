@@ -995,7 +995,17 @@ describe('validateWorkflowsCommand', () => {
     );
   });
 
-  test('names manifest keys this Archon ignores as warnings, and still exits 0', async () => {
+  /** The exit code of a JSON check of the project, run in `folder` of it. */
+  const validateFrom = (folder: string) =>
+    validateWorkflowsCommand(
+      validationCwd,
+      undefined,
+      true,
+      process.env,
+      join(validationCwd, folder)
+    );
+
+  test.each(['.', 'review'])('from %s, warns about unknown manifest keys', async folder => {
     const manifest = {
       schemaVersion: 1,
       kind: 'workflow-pack',
@@ -1008,7 +1018,7 @@ describe('validateWorkflowsCommand', () => {
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
       await writeFile(manifestFile, JSON.stringify(manifest));
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([]);
 
       await writeFile(
@@ -1016,7 +1026,7 @@ describe('validateWorkflowsCommand', () => {
         JSON.stringify({ ...manifest, skils: [], compatibility: { archon: '>=0.1.0', min: 1 } })
       );
       write.mockClear();
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       const warning = (key: string) => ({
         level: 'warning',
         field: 'manifest_unknown_key',
@@ -1036,7 +1046,7 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('refuses a declared pack skill folder without SKILL.md', async () => {
+  test.each(['.', 'review'])('from %s, refuses a skill without SKILL.md', async folder => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
     await writeFile(
       join(validationCwd, 'archon-plugin.json'),
@@ -1052,7 +1062,7 @@ describe('validateWorkflowsCommand', () => {
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
       await mkdir(join(validationCwd, 'skill'));
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(1);
+      expect(await validateFrom(folder)).toBe(1);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([
         {
           workflowName: 'archon-plugin.json',
@@ -1071,7 +1081,7 @@ describe('validateWorkflowsCommand', () => {
 
       await writeFile(join(validationCwd, 'skill', 'SKILL.md'), '# Review kit\n');
       write.mockClear();
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([]);
     } finally {
       write.mockRestore();

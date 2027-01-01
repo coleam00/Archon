@@ -15,10 +15,15 @@ import {
   MAX_FILE_MB,
   isAcceptedFileType,
 } from '../primitives/file';
+import type { ChatDraft, PickedFile } from '../lib/chat-drafts';
 import { FileChip } from './FileChip';
 
 interface ChatComposerProps {
-  onSend: (message: string, files?: File[]) => void;
+  /** The open chat's unsent message. The page owns it, because it learns whether a send worked. */
+  draft: Pick<ChatDraft, 'text' | 'files'>;
+  onDraftChange: (change: (draft: ChatDraft) => ChatDraft) => void;
+  /** Sends the draft. */
+  onSend: () => void;
   disabled: boolean;
   disabledReason?: string;
   /** Stops the reply in flight. While set and `disabled`, Stop takes Send's place. */
@@ -27,24 +32,20 @@ interface ChatComposerProps {
 
 const MAX_HEIGHT = 200;
 
-interface PickedFile {
-  file: File;
-  id: string;
-}
-
 /**
  * Auto-growing console chat composer. Enter sends, Shift+Enter inserts a
  * newline, Escape blurs. Files attach for multipart upload from the paperclip, a
  * drop on the composer or a paste into the textarea; all three go through `addFiles`.
  */
 export function ChatComposer({
+  draft,
+  onDraftChange,
   onSend,
   disabled,
   disabledReason,
   onStop,
 }: ChatComposerProps): ReactElement {
-  const [value, setValue] = useState('');
-  const [files, setFiles] = useState<PickedFile[]>([]);
+  const { text, files } = draft;
   const [fileError, setFileError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -65,15 +66,15 @@ export function ChatComposer({
     return () => {
       observer.disconnect();
     };
-  }, [value, disabled, disabledReason]);
+  }, [text, disabled, disabledReason]);
 
   const addFiles = (incoming: File[]): void => {
-    const next = [...files];
+    const added: PickedFile[] = [];
     // Accumulate every rejection reason (not just the last) so a mixed pick
     // surfaces all of them.
     const skipped: string[] = [];
     for (const file of incoming) {
-      if (next.length >= MAX_FILES) {
+      if (files.length + added.length >= MAX_FILES) {
         skipped.push(`${file.name}: over the ${String(MAX_FILES)}-file limit`);
         continue;
       }
@@ -85,9 +86,9 @@ export function ChatComposer({
         skipped.push(`${file.name}: unsupported type`);
         continue;
       }
-      next.push({ file, id: String(idRef.current++) });
+      added.push({ file, id: String(idRef.current++) });
     }
-    setFiles(next);
+    onDraftChange(d => ({ ...d, files: [...d.files, ...added] }));
     setFileError(
       skipped.length > 0
         ? `Skipped ${String(skipped.length)} file(s) — ${skipped.join('; ')}`
@@ -117,16 +118,13 @@ export function ChatComposer({
   };
 
   const removeFile = (id: string): void => {
-    setFiles(prev => prev.filter(f => f.id !== id));
+    onDraftChange(d => ({ ...d, files: d.files.filter(f => f.id !== id) }));
     setFileError(null);
   };
 
   const submit = (): void => {
-    const trimmed = value.trim();
-    if (trimmed.length === 0 || disabled) return;
-    onSend(trimmed, files.length > 0 ? files.map(f => f.file) : undefined);
-    setValue('');
-    setFiles([]);
+    if (text.trim().length === 0 || disabled) return;
+    onSend();
     setFileError(null);
     if (fileInputRef.current !== null) fileInputRef.current.value = '';
     if (textareaRef.current !== null) {
@@ -219,9 +217,10 @@ export function ChatComposer({
           </div>
           <textarea
             ref={textareaRef}
-            value={value}
+            value={text}
             onChange={e => {
-              setValue(e.target.value);
+              const typed = e.target.value;
+              onDraftChange(d => ({ ...d, text: typed }));
             }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
@@ -246,7 +245,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={submit}
-              disabled={disabled || value.trim().length === 0}
+              disabled={disabled || text.trim().length === 0}
               title="Send · Enter"
               className="brand-bar flex h-9 shrink-0 items-center gap-1.75 rounded-lg px-3.75 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_30%)] transition-[filter,transform] hover:brightness-110 active:translate-y-px disabled:opacity-45 disabled:shadow-none disabled:hover:brightness-100"
             >

@@ -14,7 +14,7 @@ import { readNamedRun } from '@archon/core/workflows/start-state';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { CliReaders } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
-import type { OperationHost } from './operator-operations';
+import type { OperationCallText, OperationHost } from './operator-operations';
 import { waitingStartLines } from './queued-start-text';
 import { fullRunId, missingRunLines } from './run-target';
 import { readLeftArtifacts, runDetailLines } from './workflow-inspect';
@@ -56,13 +56,11 @@ async function textFact<T>(
   }
 }
 
-/** The CLI host's part in `runGet`, over the reader the operation reads through. */
-export const runGetHost = (
+/** How `runGet` reads as text: the run its operation read through `reads`, with what `host` keeps of it. */
+export const runGetText = (
   host: WorkflowHost,
-  cwd: string,
   reads: KeptRunReader
-): OperationHost<RunGet, 'runGet'> => ({
-  input: async input => ({ ...input, run: await fullRunId(host, 'workflow get', input.run, cwd) }),
+): OperationCallText<RunGet, 'runGet'> => ({
   text: async (_result, _store, { input }) => {
     const { read } = reads.last();
     if (read.kind === 'missing') throw new Error('A missing run has no text');
@@ -80,6 +78,15 @@ export const runGetHost = (
       verbose: input.verbose,
     }).join('\n');
   },
+});
+
+/** The CLI host's part in `runGet`, over the reader the operation reads through. */
+export const runGetHost = (
+  host: WorkflowHost,
+  cwd: string,
+  reads: KeptRunReader
+): OperationHost<RunGet, 'runGet'> => ({
+  input: async input => ({ ...input, run: await fullRunId(host, 'workflow get', input.run, cwd) }),
   // The run is shown with what could be read; the command still fails with what could not. The
   // document says it in `unread` instead.
   follow: async (_result, _flags, json) => {

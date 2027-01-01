@@ -30,6 +30,7 @@ import {
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import { readContinuationRetryAt } from '@archon/workflows/schemas/continuation-retry';
 import { readCapacityWait } from '@archon/workflows/schemas/run-metadata';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
@@ -106,9 +107,11 @@ function sayProblems(): (state: StartState) => void {
   return state => {
     if (state.status !== 'pending' || state.problem === null || state.problem === said) return;
     said = state.problem;
-    console.error(
-      `The start did not begin; still following it until a drain of its host prepares it again. The cause: ${state.problem}`
-    );
+    const again =
+      state.retry === null
+        ? 'still following it until a drain of its host prepares it again'
+        : `it is ${preparationRetryText(state.retry)}, and this command still follows it`;
+    console.error(`The start did not begin; ${again}. The cause: ${state.problem}`);
   };
 }
 

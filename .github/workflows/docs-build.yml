@@ -51,6 +51,11 @@ jobs:
       - name: Docs package tests
         run: bun run --cwd packages/docs-web test
 
+      # Checks the `archon` commands the pages name. A CLI change runs it in the Test Suite,
+      # which skips ordinary docs prose.
+      - name: Documented commands
+        run: bun run --cwd packages/cli test src/documented-commands.docs.test.ts
+
       # A declared exclusion from `bun run validate` (scripts/validate-ci-parity.test.ts):
       # the gate must run on a Bun-only checkout, and this build needs the Node setup above.
       - name: Build docs

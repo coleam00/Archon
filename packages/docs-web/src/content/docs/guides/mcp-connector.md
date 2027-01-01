@@ -24,7 +24,7 @@ sidebar:
 | `operate_read` | Runs any other operation that only reads |
 | `operate_write` | Runs any other operation that changes something |
 
-The server also serves a skill, `archon-attention`, that teaches the order of work and lists the input of every operation. Clients that support skills over MCP load it by themselves.
+The server also serves a skill, `archon-attention`, that teaches the order of work and lists the input and the result of every operation that `operate_read` and `operate_write` run. Clients that support skills over MCP load it by themselves.
 
 Five reads find what the agent asks about:
 

@@ -7,7 +7,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runFilesReader } from '@archon/core/workflows/run-files-read';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { runOperationCommand } from './operator-operations';
-import { runArtifactsHost, runLogHost } from './run-files-text';
+import { RUN_FILES_TEXT } from './run-files-text';
 
 const RUN_ID = '11111111-2222-3333-4444-555555555555';
 const originalHome = process.env.ARCHON_HOME;
@@ -63,13 +63,13 @@ test('a file and the log are printed as the exact bytes they hold', async () => 
     stdout = [];
     const exit = await runOperationCommand(
       runFilesOperationEntries,
+      RUN_FILES_TEXT,
       { runFiles: runFilesReader({ store, codebases: host.records.codebases }), store },
       name,
       input,
       false,
       process.env,
       {},
-      { runArtifacts: runArtifactsHost(host, home), runLog: runLogHost(host, home) },
       home
     );
     expect(Number(exit)).toBe(0);

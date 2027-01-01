@@ -272,6 +272,7 @@ describe('trigger durable execution', () => {
       holds: [],
       startedRuns: [{ runId: follow.id, hostId: fixture.hostId }],
       refusedStarts: [],
+      retryingStarts: [],
     });
     expect(runs().map(run => run.status)).toEqual(['completed', 'completed']);
     expect(runs().map(run => run.id)).toContain(follow.id);
@@ -372,10 +373,34 @@ describe('trigger durable execution', () => {
     expect(JSON.parse(failed.metadata).error).toContain("'feat/missing' is not on remote 'origin'");
     expect(readFileSync(out, 'utf8')).toBe('untouched');
 
-    // An in-place stage cannot be cut from the landing branch, so it is refused too.
+    // A stage its workflow pins in place cannot be cut from the landing branch. One that
+    // declares it does not mutate the checkout runs there, and is told the branch.
     fixture.editConfig(config => {
-      config.binding.launch.isolation = { kind: 'in-place' };
+      config.binding.launch.isolation = { kind: 'default' };
     });
+    writeFileSync(
+      fixture.workflowPath,
+      `name: landing-proof
+description: landing proof.
+mutates_checkout: false
+worktree: { enabled: false }
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { item } from 'archon:script';
+      const files = existsSync('on-feat') ? 'from-feat' : 'from-base';
+      writeFileSync(${JSON.stringify(out)}, [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
+`
+    );
+    expect((await fireAndRun('member')).value).toBe(true);
+    expect(readFileSync(out, 'utf8')).toBe('feat/order feat/order from-base');
+
+    // One that may mutate it is refused.
+    const declared = readFileSync(fixture.workflowPath, 'utf8');
+    writeFileSync(fixture.workflowPath, declared.replace('mutates_checkout: false\n', ''));
+    writeFileSync(out, 'untouched');
     expect((await fireAndRun('member')).value).toBe(false);
     const inPlace = fixture
       .runs()

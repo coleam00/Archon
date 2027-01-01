@@ -227,7 +227,7 @@ export interface CliAddress<Input = FlaggedInput> {
   /**
    * Switches the CLI reads around the call and never sends as input, each with its help:
    * how the command waits on what the operation did (`--no-follow`), not what it does.
-   * The CLI host part of the operation reads them (`OperationHost`).
+   * The CLI host part of the operation (`OperationHost`) or its text reads them.
    */
   switches?: Readonly<Record<string, string>>;
   /**

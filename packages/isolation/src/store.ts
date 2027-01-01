@@ -179,8 +179,8 @@ export async function registerWorktree(
  * Logs and returns false on any failure instead of throwing.
  *
  * The creation id proves only that the caller created the checkout, not the branch:
- * a same-repo PR or a reused branch name checks out a local branch that may already
- * exist and hold unpushed work. Callers pass `branchName` only when the provider
+ * a reused branch name checks out a local branch that may already exist and hold
+ * unpushed work. Callers pass `branchName` only when the provider
  * reports `branchCreated`.
  */
 export async function removeCreatedWorktree(

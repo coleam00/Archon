@@ -135,6 +135,26 @@ export function rejectFlags(
 }
 
 /**
+ * Detect a request for version output. Treats `--version`, `-V`, and the
+ * single-dash typo `-version` as version flags anywhere in argv. `-v` keeps
+ * its role as the short alias for `--verbose`, except when used alone — then
+ * it falls back to version output to match the convention used by node, npm,
+ * bun, and most other CLIs.
+ */
+export function isVersionRequest(args: readonly string[]): boolean {
+  if (args.length === 1 && args[0] === '-v') return true;
+  return args.some(arg => arg === '--version' || arg === '-V' || arg === '-version');
+}
+
+/**
+ * The refusal of a version request (`isVersionRequest`). It never reaches the parser or the flag
+ * check, so the one flag it reads is checked here as `archon version` checks it.
+ */
+export function rejectVersionFlags(args: readonly string[]): string | undefined {
+  return args.includes('--json') ? rejectFlags(['version'], { json: true }) : undefined;
+}
+
+/**
  * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
  * change the install (`openToDryRun`).
  */
