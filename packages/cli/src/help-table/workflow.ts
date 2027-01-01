@@ -378,7 +378,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
+      "Record the branch an item's change lands on. Fresh runs on the item, and on an item\npart_of it that records none, get it as $BASE_BRANCH, and their worktrees are cut from it.\nA run in the project's own checkout is refused, unless its workflow declares\nmutates_checkout: false; the files it reads are then that checkout's, not the branch's.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',
