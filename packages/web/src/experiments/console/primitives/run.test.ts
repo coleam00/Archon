@@ -448,6 +448,7 @@ describe('a run read from the server — durable wait', () => {
       },
       expected: {
         nodeId: 'recover-ci.pause',
+        loopPath: [{ groupId: 'recover-ci', iteration: 14 }],
         kind: 'attention',
         waitingSince,
         message: 'Re-run CI, then resume.',

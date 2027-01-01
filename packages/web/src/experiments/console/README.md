@@ -20,6 +20,11 @@ name remains in place to avoid a mechanical move.
   when the forge plugin that claims the project's remote declares `repo.overview`
 - `/console/p/:projectId/r/:runId` → project-scoped run detail
 
+The run detail keeps its selection in the URL: `view`, `node` (empty for all nodes) and the
+chosen round of a loop, as one `loop` and one `round` parameter per loop, outermost first
+(`loop=outer&round=2&loop=inner&round=1`). The graph and the log both show that round; without
+it each loop shows its current round and the log shows the whole run.
+
 ## Ownership
 
 - Console API calls live in `skills/`.

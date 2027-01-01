@@ -16,6 +16,7 @@ import {
   type DetailRun,
 } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
+import type { getRun } from '../skills/runs';
 import { K } from '../store/keys';
 
 const { dom, mount, settle } = await installDom();
@@ -47,7 +48,13 @@ function cacheRun(raw: Partial<DetailRun>): void {
       ...raw,
     })
   );
-  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
+  set(K.run(run.id), {
+    run,
+    events: [],
+    nodes: [],
+    loopRounds: [],
+    knownPaths: [],
+  } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
 
@@ -311,8 +318,9 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
     ),
     events: [],
     nodes: [],
+    loopRounds: [],
     knownPaths: [],
-  });
+  } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.artifacts('child-one'), { files: [], unreadable: [] });
   const root = await page(
     {

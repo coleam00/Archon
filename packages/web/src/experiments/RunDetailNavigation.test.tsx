@@ -6,11 +6,12 @@ import { set, invalidate } from './console/store/cache';
 import { K } from './console/store/keys';
 import { detailFixture } from './console/primitives/run.test-fixtures';
 import { toDetailRun } from './console/primitives/run';
-import { toRunEvent } from './console/primitives/event';
+import { toRunEvent, type LoopRound, type RunEvent } from './console/primitives/event';
 import type { Project } from './console/primitives/project';
 import type { WorkflowGraphNode } from './console/primitives/workflow-graph';
 import type { KnownPath } from './console/lib/run-paths';
 import { DETAIL_VIEWS, DETAIL_VIEW_LABELS } from './console/components/StreamToolbar';
+import type { getRun } from './console/skills/runs';
 import { RunDetailPage } from './console/routes/RunDetailPage';
 
 const dom = new Window({ url: 'http://localhost' });
@@ -35,6 +36,12 @@ const container = document.createElement('div');
 const base = '/console/r/run-1';
 /** The fixture run records its workflow source, which is where the page reads its graph from. */
 const knownPaths: KnownPath[] = [{ kind: 'workflow_source', path: '/captures/run-1' }];
+/** An agent step the workflow itself authored, at the top. */
+const promptNode: Omit<WorkflowGraphNode, 'id' | 'dependsOn'> = {
+  kind: 'prompt',
+  loopGroup: null,
+  blocks: [],
+};
 const graphKey = K.runGraph('run-1', '/captures/run-1');
 const viewKey = 'archon.console.detailView';
 const nodeKey = 'archon.console.runNodeSelection';
@@ -57,8 +64,9 @@ beforeEach(() => {
       }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
+    loopRounds: [],
     knownPaths,
-  });
+  } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.artifacts('run-1'), { files: [], unreadable: [] });
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {
@@ -128,8 +136,9 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
     run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
     events: detailFixture.events.map(toRunEvent),
     nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
+    loopRounds: [],
     knownPaths,
-  });
+  } satisfies Awaited<ReturnType<typeof getRun>>);
   set(K.project('project-1'), {
     id: 'project-1',
     name: 'Project',
@@ -143,8 +152,8 @@ function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void 
     problem: null,
   } satisfies Project);
   set(graphKey, [
-    { id: 'outcome', kind: 'prompt', dependsOn: [] },
-    { id: 'verify', kind: 'prompt', dependsOn: ['outcome'] },
+    { ...promptNode, id: 'outcome', dependsOn: [] },
+    { ...promptNode, id: 'verify', dependsOn: ['outcome'] },
   ] satisfies WorkflowGraphNode[]);
 }
 
@@ -161,7 +170,7 @@ const retryReads = {
     key: graphKey,
     path: '/api/workflows/runs/run-1/graph',
     success: {
-      nodes: [{ id: 'outcome', kind: 'prompt', dependsOn: [], loopGroup: null }],
+      nodes: [{ ...promptNode, id: 'outcome', dependsOn: [] }],
     },
   },
 };
@@ -189,12 +198,12 @@ for (const [name, { key, path, success }] of Object.entries(retryReads)) {
       await open(`${base}?view=graph&node=`);
       if (state === 'cached') await act(async () => invalidate(key));
 
-      const graphNode = (): Element | null => container.querySelector('button[title^="outcome ·"]');
+      const drawn = (): Element | null => container.querySelector('button[title^="outcome ·"]');
       const alert = container.querySelector<HTMLElement>('[role="alert"]');
       expect(alert?.textContent).toContain(`${name} unavailable`);
       if (state === 'cached' || name !== 'run')
         expect(container.querySelector('header')).not.toBeNull();
-      if (state === 'cached') expect(graphNode()).not.toBeNull();
+      if (state === 'cached') expect(drawn()).not.toBeNull();
       const retry = alert?.querySelector('button');
       expect(retry?.textContent).toBe('Retry');
       await act(async () => retry?.click());
@@ -204,7 +213,7 @@ for (const [name, { key, path, success }] of Object.entries(retryReads)) {
       );
       await act(async () => pending.resolve(Response.json(success)));
       expect(container.querySelector('[role="alert"]')).toBeNull();
-      expect(graphNode()).not.toBeNull();
+      expect(drawn()).not.toBeNull();
       activeTab('Graph');
     }
   );
@@ -406,8 +415,9 @@ test.each(['link', 'graph click'])(
           }),
         ],
         nodes: [...detailFixture.run.nodes, { node_id: 'verify', state: 'completed' }],
+        loopRounds: [],
         knownPaths,
-      });
+      } satisfies Awaited<ReturnType<typeof getRun>>);
     });
     expect(query().get('node')).toBe('verify');
     expect(container.querySelector('#node-transition-verify')).not.toBeNull();
@@ -431,8 +441,8 @@ test('an obsolete stored node is validated after a delayed run load', async () =
 test('the node named all is distinct from all nodes across graph, log, history and preferences', async () => {
   seedGraph();
   set(graphKey, [
-    { id: 'all', kind: 'prompt', dependsOn: [] },
-    { id: 'outcome', kind: 'prompt', dependsOn: ['all'] },
+    { ...promptNode, id: 'all', dependsOn: [] },
+    { ...promptNode, id: 'outcome', dependsOn: ['all'] },
   ] satisfies WorkflowGraphNode[]);
   set(K.run('run-1'), {
     run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
@@ -441,8 +451,9 @@ test('the node named all is distinct from all nodes across graph, log, history a
       toRunEvent({ ...detailFixture.events[0], id: 'all-event', step_name: 'all' }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'all', state: 'completed' }],
+    loopRounds: [],
     knownPaths,
-  });
+  } satisfies Awaited<ReturnType<typeof getRun>>);
   localStorage.setItem(viewKey, 'graph');
   await open(base);
   expect(query().get('node')).toBe('');
@@ -491,4 +502,58 @@ test('the node named all is distinct from all nodes across graph, log, history a
   await tab('Log');
   expect(container.querySelector('#node-transition-all')).not.toBeNull();
   expect(container.querySelector('#node-transition-outcome')).toBeNull();
+});
+
+test('a click inside a loop selects Log, the step and the round shown in one history entry, and the link opens them', async () => {
+  seedGraph();
+  set(graphKey, [
+    { ...promptNode, id: 'rounds', kind: 'loop_group', dependsOn: [], maxIterations: 3 },
+    { ...promptNode, id: 'rounds.fix', loopGroup: 'rounds', dependsOn: [] },
+  ] satisfies WorkflowGraphNode[]);
+  const round = (iteration: number, state: 'completed' | 'failed'): LoopRound => ({
+    loop_group_path: [{ groupId: 'rounds', iteration }],
+    nodes: [
+      { node_id: 'rounds.fix', state, started_at: `2026-10-05T10:0${String(iteration)}:00Z` },
+    ],
+  });
+  const fix = (iteration: number, type: 'completed' | 'failed', text: string): RunEvent =>
+    toRunEvent({
+      ...detailFixture.events[0],
+      id: `fix-${String(iteration)}`,
+      event_type: `node_${type}`,
+      step_name: 'rounds.fix',
+      data: {
+        type: 'bash',
+        node_output: text,
+        invocation: { loopPath: [{ groupId: 'rounds', iteration }] },
+      },
+      created_at: `2026-10-05T10:0${String(iteration)}:30Z`,
+    });
+  set(K.run('run-1'), {
+    run: { ...toDetailRun(detailFixture.run), projectId: 'project-1' },
+    events: [fix(1, 'failed', 'broken'), fix(2, 'completed', 'mended')],
+    nodes: [{ node_id: 'rounds.fix', state: 'completed' }],
+    loopRounds: [round(1, 'failed'), round(2, 'completed')],
+    knownPaths,
+  } satisfies Awaited<ReturnType<typeof getRun>>);
+  const fixStep = () => container.querySelector<HTMLButtonElement>('button[title^="rounds.fix ·"]');
+
+  // A link with a round opens its loop at that round.
+  await open(`${base}?view=graph&node=&loop=rounds&round=1`);
+  expect(fixStep()?.title).toBe('rounds.fix · prompt · failed');
+  await act(async () => fixStep()?.click());
+  activeTab('Log');
+  expect(query().toString()).toBe('view=log&node=rounds.fix&loop=rounds&round=1');
+  // The log section holds what the step printed in that round, though it failed there.
+  expect(container.textContent).toContain('broken');
+  expect(container.textContent).not.toContain('mended');
+  await act(async () => router.navigate(-1));
+  activeTab('Graph');
+
+  // Clearing the round follows the current one again; a round the run never had is dropped.
+  const clear = container.querySelector<HTMLButtonElement>('[aria-label="Show every round"]');
+  await act(async () => clear?.click());
+  expect(query().has('round')).toBe(false);
+  await act(async () => router.navigate(`${base}?view=graph&node=&loop=rounds&round=9`));
+  expect(query().has('round')).toBe(false);
 });

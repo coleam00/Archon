@@ -22,9 +22,10 @@ import { buildRunLog, LOG_FILTERS } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { projectPath, runMessageConversationId } from '../primitives/run';
+import { projectPath, runMessageConversationId, type WaitingStep } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
+import { isWithin } from '../lib/loop-rounds';
 import type { Message } from '../primitives/message';
 import type { Project } from '../primitives/project';
 import type { RunArtifacts } from '../skills/runs';
@@ -56,6 +57,9 @@ const TOGGLE = ['1', '0'] as const;
 const LOG_FILTER_KEY = 'archon.console.logFilter';
 
 const NEAR_BOTTOM_PX = 120;
+
+/** One array while the run is not read, so that nothing built from it is built again. */
+const NO_ROUNDS: RunDetailView['loopRounds'] = [];
 
 interface RunDetailKeymap {
   goBack: () => void;
@@ -251,6 +255,11 @@ function AttentionGate({ run }: { run: RunDetailView['run'] }): ReactElement | n
   );
 }
 
+/** Where a paused run waits; null for a run that does not. */
+function waitingStepOf(run: RunDetailView['run'] | undefined): WaitingStep | null {
+  return run?.status === 'paused' ? (run.wait ?? null) : null;
+}
+
 export function RunDetailPage(): ReactElement {
   const { runId } = useParams<{ projectId: string; runId: string }>();
   const navigate = useNavigate();
@@ -307,39 +316,60 @@ export function RunDetailPage(): ReactElement {
     for (const node of nodeOptions) providerEventStore.load(runId, node.id);
   }, [runId, nodeOptions]);
 
-  const { view, selectedNodeId, select } = useRunDetailSelection(
+  const loopRounds = detail?.loopRounds ?? NO_ROUNDS;
+  const { view, selectedNodeId, round, select } = useRunDetailSelection(
     nodeOptions,
+    loopRounds,
     detail !== undefined && detail !== null
   );
 
   // One build feeds both the stream and the toolbar counts, so they cannot disagree.
-  const runStatus = detail?.run.status;
-  const waitingNodeId = runStatus === 'paused' ? (detail?.run.wait?.nodeId ?? null) : null;
+  const waitingStep = waitingStepOf(detail?.run);
   const log = useMemo(
     () =>
       buildRunLog({
         messages: messages ?? [],
         events: detail?.events ?? [],
         nodes: detail?.nodes ?? [],
+        loopRounds,
+        round,
         providerEvents,
         knownPaths: detail?.knownPaths ?? [],
         selectedNodeId,
         filter: logFilter,
         showSystem,
-        waitingNodeId,
+        waitingNodeId: waitingStep?.nodeId ?? null,
       }),
     [
       messages,
       detail?.events,
       detail?.nodes,
       detail?.knownPaths,
+      loopRounds,
+      round,
       providerEvents,
       selectedNodeId,
       logFilter,
       showSystem,
-      waitingNodeId,
+      waitingStep,
     ]
   );
+
+  // With a round chosen the log has only its steps, so the filter offers no others.
+  const shownNodes = useMemo(
+    () =>
+      round === null
+        ? nodeOptions
+        : nodeOptions.filter(option =>
+            loopRounds.some(
+              r => isWithin(r.loop_group_path, round) && r.nodes.some(n => n.node_id === option.id)
+            )
+          ),
+    [nodeOptions, loopRounds, round]
+  );
+
+  // Kept here, so that the graph opens as it was left after a look at another tab.
+  const [openBoxes, setOpenBoxes] = useState<ReadonlyMap<string, boolean>>(new Map());
 
   // Follow intent belongs to user navigation, not post-render geometry. Content
   // growth can make a pinned viewport look detached before an effect measures it.
@@ -416,10 +446,7 @@ export function RunDetailPage(): ReactElement {
     if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
-  const selectView = useCallback(
-    (next: DetailView): void => select(next, selectedNodeId),
-    [select, selectedNodeId]
-  );
+  const selectView = useCallback((next: DetailView): void => select({ view: next }), [select]);
   const cycleLogFilter = useCallback((): void => {
     setLogFilter(LOG_FILTERS[(LOG_FILTERS.indexOf(logFilter) + 1) % LOG_FILTERS.length]);
   }, [logFilter, setLogFilter]);
@@ -472,9 +499,11 @@ export function RunDetailPage(): ReactElement {
       toolCallCount={log.toolCallCount}
       messageCount={log.messageCount}
       artifactCount={artifacts?.files.length ?? null}
-      nodeOptions={nodeOptions}
+      nodeOptions={shownNodes}
       selectedNodeId={selectedNodeId}
-      onSelectNode={next => select(view, next)}
+      onSelectNode={node => select({ node })}
+      round={round}
+      onClearRound={() => select({ round: null })}
     />
   );
 
@@ -533,11 +562,17 @@ export function RunDetailPage(): ReactElement {
             runId={runId}
             knownPaths={detail.knownPaths}
             nodes={nodes}
+            loopRounds={loopRounds}
+            round={round}
+            onRoundChange={next => select({ round: next, node: null })}
+            waitingStep={waitingStep}
+            openBoxes={openBoxes}
+            onToggleBox={(key, open) => setOpenBoxes(boxes => new Map(boxes).set(key, open))}
             live={isRunLive(run)}
             selectedNodeId={selectedNodeId}
-            onNodeSelect={(nodeId): void => {
+            onNodeSelect={(nodeId, inRound): void => {
               pendingNodeIdRef.current = nodeId;
-              select('log', nodeId);
+              select({ view: 'log', node: nodeId, round: inRound });
             }}
           />
         )}
