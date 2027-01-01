@@ -20,19 +20,13 @@ All factories throw `Error` on empty input. Always use these — never pass raw 
 
 ---
 
-## Isolation Request Types (`packages/isolation/src/types.ts`)
+## Isolation Request (`packages/isolation/src/types.ts`)
 
-Five request types, all extending `IsolationRequestBase` (which carries `codebaseId`, `canonicalRepoPath: RepoPath`, optional `description`):
+There is one request type, `IsolationRequest`. The start lanes (`packages/core/src/workflows/resource-start-lanes.ts`) and child runs (`child-isolation-resolver.ts`) build it, and both create the worktree through `createRegisteredWorktree` (`registered-worktree.ts`).
 
-| Type | `workflowType` | Branch Pattern | Usage |
-|------|---------------|---------------|-------|
-| `IssueIsolationRequest` | `'issue'` | `issue-{identifier}` | GitHub issue |
-| `PRIsolationRequest` | `'pr'` | actual PR branch (same-repo) or `pr-{N}-review` (fork) | GitHub PR |
-| `ReviewIsolationRequest` | `'review'` | `review-{identifier}` | PR review workflow |
-| `ThreadIsolationRequest` | `'thread'` | `thread-{8-hex-hash}` | Slack or another chat plugin |
-| `TaskIsolationRequest` | `'task'` | `task-{slugified}` (max 50 chars) | CLI or manual task |
+The branch is the one `taskBranch` names. With none named, it is `archon/task-{slug of the identifier}`, where a slug over 50 characters is cut and ends in a digest (`generatedTaskBranch`).
 
-Every start goes through the operator table's `runStart` and the start drain, which builds only `task` requests (`createRegisteredWorktree` in `packages/core/src/workflows/registered-worktree.ts`). The other request types have no producer left; existing `issue`, `pr` and `thread` rows are still read and cleaned up.
+`createRegisteredWorktree` records every new worktree with `workflow_type` `task`. Records from older versions may carry `issue`, `pr`, `review` or `thread` (`ISOLATION_WORKFLOW_TYPES`); they are still read and cleaned up.
 
 ---
 
@@ -57,9 +51,9 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 `WorktreeProvider.create(request)` delegates to `createWorktreeEnvironment()`:
 
 **1. Generate names + check adoption**
-- `generateBranchName(request)` → branch name based on request type
+- `generateBranchName(request)` → the branch the request names, or one made from its identifier
 - `getWorktreePath(request, branchName)` → filesystem path
-- `findExisting()` → checks if path already exists or PR branch already has a worktree
+- `findExisting()` → checks if path already exists or, for a task that continues an existing branch, whether any worktree has that branch checked out
 
 **2. Sync workspace**
 - Calls `syncWorkspace` for a clone Archon manages and `fetchBaseBranch` for any other repository, both in `packages/git/src/repo.ts`
@@ -68,9 +62,9 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 - With no base named, uses the default branch the remote advertises as its `HEAD` (`getDefaultBranch`)
 
 **3. Create worktree**
-- For PRs (same-repo): `git fetch origin prBranch` → `git worktree add path -b prBranch origin/prBranch`
-- For PRs (fork): fetch `refs/pull/{N}/head` → create at SHA → checkout branch
-- For all others: `git worktree add path -b branchName origin/{baseBranch}`
+- A task that continues an existing local branch checks it out as it is, with no fetch or sync (step 2 is skipped)
+- A new branch: `git branch --no-track <branch> <start commit>`, then `git worktree add --lock <path> <branch>`. The start is the request's `fromBranch`, else its `startCommit`, else the base on the remote. A branch that already exists, here or on the remote, is checked out at its head instead
+- A task with `prHead` first fetches the pull request's head when it is not here (`fetchPrHead`), cuts its branch there, and is left detached at the head
 - Before creation: `cleanOrphanDirectoryIfExists()` removes stale non-worktree directories
 
 **4. Copy and link configured files**
@@ -134,7 +128,7 @@ Two entry points for reusing a worktree that already exists:
 
 **Path-based adoption** (inside `WorktreeProvider.create()`):
 - Before any git operations, checks if the expected worktree path already exists
-- Also checks `findWorktreeByBranch()` for PR branch matches
+- For a task that continues an existing branch, also looks for that exact branch among the worktrees git lists (`findRegisteredWorktree`)
 - Returns adopted environment with `metadata: { adopted: true }`
 
 **Named-branch reuse** (in the start drain's `reusableBranchWorktree`):
@@ -208,7 +202,7 @@ A tip past the proving PR head stays: run branch names get reused, and a detache
 | Low-level worktree ops | `packages/git/src/worktree.ts` |
 | Branch ops | `packages/git/src/branch.ts` |
 | Repo ops (sync, clone) | `packages/git/src/repo.ts` |
-| Isolation request types | `packages/isolation/src/types.ts` |
+| Isolation request type | `packages/isolation/src/types.ts` |
 | `IIsolationStore` interface | `packages/isolation/src/store.ts` |
 | Factory / singleton | `packages/isolation/src/factory.ts` |
 | Start lanes | `packages/core/src/workflows/resource-start-lanes.ts` |

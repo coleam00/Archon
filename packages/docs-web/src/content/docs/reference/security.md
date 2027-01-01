@@ -34,6 +34,12 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+The [webhook address](/deployment/public-url/#the-webhook-address) of the wake watcher is built to be open to the internet. A delivery there can only make Archon read GitHub. It is off until you set `ARCHON_WEBHOOK_PORT`.
+
+- Each source's signature is checked. That is the protection.
+- `ARCHON_WEBHOOK_KEY` in the path only keeps strangers cheap: without it, no body is read. Change it when it leaks.
+- With the key, a body may be 2 MiB and take 5 seconds, and 64 are read at once. One more ends the oldest. So someone who has the key can delay deliveries with a flood. Polling still finds the change.
+
 With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
 
 ## Requests from other websites

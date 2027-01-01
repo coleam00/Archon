@@ -21,6 +21,7 @@ import { dirname, join } from 'path';
 import { createLogger } from '@archon/paths';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { withoutRepositorySelectors } from './archon-commit';
+import { GitFailure } from './errors';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath } from './types';
@@ -118,9 +119,10 @@ async function nearestExistingAncestor(path: string): Promise<string> {
  * process will create the path's first missing component in. So every platform
  * gets git's own rule: the owner uid (and SUDO_UID for root) on POSIX, the owner
  * SID or the Administrators group for its members on Windows, and a refusal on a
- * filesystem that records no owner. When git cannot be asked, as for an existing
- * path that is not a repository or an ancestor this user cannot write, the answer
- * is no, so the caller keeps its grant.
+ * filesystem that records no owner. When git fails or cannot be asked, as for an
+ * existing path that is not a repository or an ancestor this user cannot write, the
+ * answer is no, so the caller keeps its grant. A timeout is no answer: it throws, so
+ * a slow git is reported as that and never as a reason to write the global config.
  */
 async function gitAcceptsOwnership(path: string): Promise<boolean> {
   let scratch: string | undefined;
@@ -148,6 +150,13 @@ async function gitAcceptsOwnership(path: string): Promise<boolean> {
     });
     return true;
   } catch (err) {
+    if (err instanceof GitFailure && err.kind === 'timeout') {
+      const timedOut = new Error(`Git's ownership check of '${path}' timed out: ${err.message}`, {
+        cause: err,
+      });
+      getLog().error({ err: timedOut, path }, 'safe_directory_ownership_check_timed_out');
+      throw timedOut;
+    }
     getLog().debug({ err, path }, 'safe_directory_ownership_unconfirmed');
     return false;
   } finally {
@@ -208,6 +217,7 @@ async function readGlobalSafeDirectories(
  * meet (another owner, a filesystem without owners), a setup waits out the other
  * writer's config lock, bounded, and never removes it; each attempt reads the
  * config again, so a grant another writer published is seen and kept.
+ * An ownership check that times out throws before the global config is read or written.
  * Grants persist after setup failure: revocation could remove trust that a
  * concurrent setup accepted for the same path.
  *

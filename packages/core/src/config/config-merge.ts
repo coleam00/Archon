@@ -1,6 +1,10 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
 import { tellOperator } from '@archon/paths/operator-warning';
-import { knownMissingProviderMessage, missingProviderMessage } from '@archon/provider-contract';
+import {
+  knownMissingProviderMessage,
+  missingProviderMessage,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '@archon/providers';
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
@@ -217,7 +221,9 @@ function applyEnvAssistant(
     if (isRegisteredProvider(envAssistant)) {
       config.assistant = envAssistant;
     } else {
-      throw new Error(
+      throw new UnknownProviderError(
+        envAssistant,
+        getRegisteredProviderNames(),
         `DEFAULT_AI_ASSISTANT='${envAssistant}': ${missingProviderMessage(providerRegistry, envAssistant)}`
       );
     }

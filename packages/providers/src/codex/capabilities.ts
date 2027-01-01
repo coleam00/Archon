@@ -19,11 +19,16 @@ export const CODEX_CAPABILITIES: ProviderCapabilities = {
   requiresAllPropertiesRequired: true, // OpenAI strict-mode: every key in properties must appear in required
   envInjection: true,
   costControl: false,
-  costReporting: false, // turn usage carries token axes only
+  // The three `false` reporting flags below were checked against the 0.180.0 protocol.
+  // Usage carries tokens only. The one amount per response (`usageMetadata.amount` on the
+  // internal-only `rawResponse/completed`) names no currency.
+  costReporting: false,
   tokenReporting: true,
+  // A turn ends only completed, interrupted or failed. A reply cut off at the output limit
+  // is a failed turn.
   stopReasonReporting: false,
-  turnCountReporting: false,
-  resolvedModelReporting: false,
+  turnCountReporting: false, // the protocol has no number of turns
+  resolvedModelReporting: true,
   // Codex reads the node-level `effort:` field like every other effort-capable
   // provider and translates it to the turn's reasoning `effort` internally
   // (#2556). Before that it was `false` — which was read as "Codex cannot do

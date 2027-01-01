@@ -64,6 +64,7 @@ function inspectionOf(
       status,
       ownerId: null,
       error: null,
+      retry: null,
       forgeRefusal: null,
       intent,
       requestId: null,

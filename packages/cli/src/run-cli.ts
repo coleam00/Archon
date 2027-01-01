@@ -5,7 +5,14 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './dispatch-guards';
+import {
+  availableWords,
+  isVersionRequest,
+  rejectFlags,
+  rejectInDryRun,
+  rejectVersionFlags,
+  rejectWords,
+} from './dispatch-guards';
 import { declaredCommand, MEMBER_OPEN_READS, modeOf, openToMember } from './accepted-flags';
 import type { CallerRefusal } from './help-table/command-refusals';
 import { CommandRefused, printRefusal } from './utils/print-refusal';
@@ -88,18 +95,6 @@ function printUpdateNotice(): void {
   }
 }
 
-/**
- * Detect a request for version output. Treats `--version`, `-V`, and the
- * single-dash typo `-version` as version flags anywhere in argv. `-v` keeps
- * its role as the short alias for `--verbose`, except when used alone — then
- * it falls back to version output to match the convention used by node, npm,
- * bun, and most other CLIs.
- */
-function isVersionRequest(args: string[]): boolean {
-  if (args.length === 1 && args[0] === '-v') return true;
-  return args.some(arg => arg === '--version' || arg === '-V' || arg === '-version');
-}
-
 interface ParsedCliArgs {
   values: Record<string, unknown>;
   positionals: string[];
@@ -129,7 +124,7 @@ export async function runCli(
 
   // Version flag aliases bypass option parsing and the git-repo check so
   // `archon --version` works the same as `archon version` from any directory.
-  if (isVersionRequest(args)) return await runVersionRequest(args.includes('--json'));
+  if (isVersionRequest(args)) return await runVersionRequest(args);
 
   const parsed = await parseCliArgs(args, operations);
   if (typeof parsed === 'number') return parsed;
@@ -144,11 +139,10 @@ async function printIndexHelp(): Promise<PlainExit> {
   return 0;
 }
 
-async function runVersionRequest(json: boolean): Promise<PlainExit> {
+async function runVersionRequest(args: readonly string[]): Promise<PlainExit> {
   try {
-    // These spellings never reach the flag check, so it is asked here for `archon version`.
-    const refusal = json ? rejectFlags(['version'], { json }) : undefined;
-    if (refusal !== undefined) return await fail(json, refusal);
+    const refusal = rejectVersionFlags(args);
+    if (refusal !== undefined) return await fail(args.includes('--json'), refusal);
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
     const { versionCommand } = await import('./commands/version');
     await versionCommand();

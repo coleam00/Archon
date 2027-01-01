@@ -52,7 +52,9 @@ The exit code says what happened:
 - Keep stderr apart. Without `--json`, errors and warnings go there, one plain line each. A command writes log records there only with `--verbose` or `LOG_LEVEL`; a watch always does, and `workflow signal` and `workflow wake` do while they execute a run themselves. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
 
-**One refusal means "not yet": `start_not_prepared`.** The start is recorded, so do not start it again. `retry` in the refusal says who tries it again, and the command that does it now.
+**One refusal means "not yet": `start_not_prepared`.** The start is recorded, so do not start it again. `retry` in the refusal says who tries it again and the command that does. With `retry.notBefore`, nothing does before that time.
+
+**A start can take minutes to begin.** When its [preparation fails](/guides/starts/#a-start-whose-preparation-failed) without a known reason, `workflow run`, `workflow restart`, `item order`, `start retry` and `trigger fire` wait and prepare it again, also with `--json` or `--no-follow`. That takes a little over four minutes at most, plus the preparations, and stderr says so. Stopping the command does not lose the start.
 
 If a call that starts work was cut off, look before you repeat it: `archon workflow runs --all --json`. A second `workflow run` is a second run, and it is paid for again.
 
