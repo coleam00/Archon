@@ -197,7 +197,7 @@ describe('workflow run API operator pause', () => {
       names: ['web'],
     },
   ] as const)(
-    'every serializer serves who asked for a $state pause as the engine describes it',
+    'the run API serves who asked for a $state pause as the engine describes it',
     ({ state, run, names }) => {
       const pause = operatorPause(run);
       if (pause === null) throw new Error('the fixture is not in an operator pause');
