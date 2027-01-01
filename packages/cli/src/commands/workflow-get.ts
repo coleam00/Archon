@@ -49,7 +49,7 @@ export function keptRunReader(reader: RunReader): KeptRunReader {
   };
 }
 
-/** The full id of `runId`, which may be the short one `workflow runs` prints for a run in `cwd`'s project. */
+/** The full id of `runId`, which may be a short one: the start of the id of a run in `cwd`'s project. */
 async function fullRunId(host: CliReaders, runId: string, cwd: string): Promise<string> {
   if (isFullRunId(runId)) return runId;
   const project = (await runsProject(host, cwd)) ?? undefined;

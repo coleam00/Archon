@@ -3,12 +3,15 @@
  * content key, and one directory link per run pointing at the entry it captured.
  *
  * The link is a run's only reference to its entry. Publication creates a link under the
- * store's lock, then marks the entry as linked. Reclamation reads the links without the lock,
- * since starts wait on it and the links grow with every run, and holds it only to withdraw the
- * unlinked entries whose mark has not moved since before that read. So cleanup never removes an
- * entry a publication has chosen, and an entry whose last link is gone can be reclaimed at once
- * rather than after an age margin. The lock is the file store's cross-process lock, whose
- * holder is a recorded process, not a timer.
+ * store's lock, then marks the entry as linked. Only then, with the lock released, does it
+ * verify an entry that was already stored: the link keeps the entry in the store meanwhile.
+ * Reclamation reads the links without the lock, since starts wait on it and the links grow with
+ * every run, and holds it only to withdraw the unlinked entries whose mark has not moved since
+ * before that read. So cleanup never removes an entry a publication has chosen, and an entry
+ * whose last link is gone can be reclaimed at once rather than after an age margin. The lock is
+ * the file store's cross-process lock, whose holder is a recorded process, not a timer. Work
+ * under it is synchronous and never reads an entry's files, so neither a large source nor a
+ * holder busy with other work keeps other starts waiting.
  *
  * An entry is read-only from publication until it is withdrawn: every write bit is stripped
  * from its files and directories. Every run on an entry reaches it through its own link, so a
@@ -18,24 +21,20 @@
  * directory still accepts new files; there the integrity check remains the only guard.
  */
 import { randomUUID } from 'crypto';
-import { constants } from 'fs';
 import {
-  access,
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readlink,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  utimes,
-} from 'fs/promises';
+  chmodSync,
+  constants,
+  lstatSync,
+  renameSync,
+  symlinkSync,
+  utimesSync,
+  type Stats,
+} from 'fs';
+import { access, chmod, lstat, mkdir, readdir, readlink, realpath, rm } from 'fs/promises';
 import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
-import { withFileStoreLock } from '../file-store/lock';
+import { withFileStoreLockSync } from '../file-store/lock';
 import {
   WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
@@ -44,7 +43,7 @@ import {
 } from './integrity';
 import { loadWorkflowSource } from './load';
 import { getLog } from './log';
-import { entryKey, readManifest } from './manifest';
+import { entryKey, readManifest, type WorkflowSourceManifest } from './manifest';
 
 /** An entry's name: a content key. */
 const ENTRY_NAME = /^[0-9a-f]{64}$/;
@@ -58,11 +57,12 @@ const WITHDRAWN_PREFIX = '.removing-';
  * derived from the logical `runRoot`, as {@link assertRecordedEntry} derives it on resume, so
  * publication and resume address the same store even when the runs directory is a link.
  *
- * An existing entry is verified against the staged capture's digest and key before the run
- * links to it, so a damaged entry refuses a new run rather than serving it. `runRoot` stays
+ * An existing entry is verified against the staged capture's digest and key after the run
+ * links to it and outside the lock. A damaged entry refuses the run and takes its link back,
+ * and nothing reads `runRoot` before this returns, so it never serves one. `runRoot` stays
  * the path every reader, container mount and run record uses; removing it (cleanup, a
  * released queued launch, an owner's reclaim) removes only the link. `staging` is consumed:
- * it becomes the entry, or is removed once the run links to an existing one. Linking marks the
+ * it becomes the entry, or is removed once an existing one is verified. Linking marks the
  * entry, so a sweep already reading the run links keeps it. A publication
  * that fails leaves `staging` writable, as it found it, for the caller to remove.
  *
@@ -76,7 +76,7 @@ export async function publishCapture(opts: { staging: string; runRoot: string })
   const storeDir = getWorkflowSourceStoreDirForRunDir(runRoot);
   const manifest = await readManifest(staging);
   let key: string;
-  let stored: boolean;
+  let moved: boolean;
   try {
     await sealContents(staging);
     key = await entryKey(staging, manifest);
@@ -86,18 +86,20 @@ export async function publishCapture(opts: { staging: string; runRoot: string })
     // into place always did.
     await rm(runRoot, { recursive: true, force: true });
     await mkdir(dirname(runRoot), { recursive: true });
-    stored = await withFileStoreLock(storeDir, async () => {
-      const moved = !(await isStoredEntry(entry));
-      if (moved) {
-        await rename(staging, entry);
-        await seal(entry);
-      } else await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
+    const target = await linkTarget(runRoot, storeDir, key);
+    moved = await withFileStoreLockSync(storeDir, () => {
+      const absent = !isStoredEntry(entry);
+      if (absent) {
+        renameSync(staging, entry);
+        chmodSync(entry, withoutWrite(lstatSync(entry).mode));
+      }
       // Link, then mark. A sweep reads marks without the lock, before it reads the links: one
       // that already sees this mark must be sure to find this link.
-      await linkEntry(runRoot, entry);
-      await markLinked(entry);
-      return moved;
+      symlinkSync(target, runRoot, process.platform === 'win32' ? 'junction' : 'dir');
+      markLinked(entry);
+      return absent;
     });
+    if (!moved) await verifyLinked(runRoot, entry, manifest, key);
   } catch (error) {
     // Once moved, `staging` is gone and this is a no-op: the entry stays sealed.
     await restoreWrite(staging).catch((restoreError: unknown) => {
@@ -105,11 +107,28 @@ export async function publishCapture(opts: { staging: string; runRoot: string })
     });
     throw error;
   }
-  if (!stored) {
+  if (!moved) {
     await restoreWrite(staging);
     await rm(staging, { recursive: true, force: true });
   }
   return key;
+}
+
+/** Verify the stored `entry` that `runRoot` now links to; a run it refuses keeps no link. */
+async function verifyLinked(
+  runRoot: string,
+  entry: string,
+  manifest: WorkflowSourceManifest,
+  key: string
+): Promise<void> {
+  try {
+    await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
+  } catch (error) {
+    await rm(runRoot, { recursive: true, force: true }).catch((unlinkError: unknown) => {
+      getLog().warn({ runRoot, err: unlinkError }, 'workflow.source_refused_link_remove_failed');
+    });
+    throw error;
+  }
 }
 
 /**
@@ -121,12 +140,13 @@ async function sealContents(dir: string): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) await sealContents(path);
-    if (entry.isDirectory() || entry.isFile()) await seal(path);
+    if (entry.isDirectory() || entry.isFile())
+      await chmod(path, withoutWrite((await lstat(path)).mode));
   }
 }
 
-async function seal(path: string): Promise<void> {
-  await chmod(path, (await lstat(path)).mode & ~0o222);
+function withoutWrite(mode: number): number {
+  return mode & ~0o222;
 }
 
 /**
@@ -145,10 +165,10 @@ export async function assertWithdrawable(entry: string): Promise<void> {
  * following a link. A link or junction placed at the key is not the entry, whatever it points
  * at, so publication and resume both refuse it rather than adopt bytes outside the store.
  */
-async function isStoredEntry(entry: string): Promise<boolean> {
-  let info;
+function isStoredEntry(entry: string): boolean {
+  let info: Stats;
   try {
-    info = await lstat(entry);
+    info = lstatSync(entry);
   } catch (error) {
     if (isSystemError(error) && error.code === 'ENOENT') return false;
     throw sourceReadError(entry, error);
@@ -172,7 +192,7 @@ async function isStoredEntry(entry: string): Promise<boolean> {
  */
 export async function assertRecordedEntry(root: string, key: string): Promise<void> {
   const entry = join(getWorkflowSourceStoreDirForRunDir(root), key);
-  if (!(await isStoredEntry(entry))) {
+  if (!isStoredEntry(entry)) {
     throw new WorkflowSourceGoneError(
       `This run's stored workflow source ${entry} is missing.`,
       entry,
@@ -208,25 +228,27 @@ export async function assertRecordedEntry(root: string, key: string): Promise<vo
 }
 
 /**
- * Link `runRoot` to `entry`. A POSIX symlink's target is relative to where both really are
- * on disk, so a moved Archon home keeps its links and a relocated runs directory (itself a
- * link) still reaches the store. A Windows junction gets the entry's absolute physical path:
- * Bun anchors a relative junction target to the lexical parent of the link, which a
- * relocated runs directory would send elsewhere. A junction needs no symlink privilege.
+ * What `runRoot`'s link to the entry `key` points at. A POSIX symlink's target is relative to
+ * where both really are on disk, so a moved Archon home keeps its links and a relocated runs
+ * directory (itself a link) still reaches the store. A Windows junction gets the entry's
+ * absolute physical path: Bun anchors a relative junction target to the lexical parent of the
+ * link, which a relocated runs directory would send elsewhere. A junction needs no symlink
+ * privilege. An entry is a real directory in the store, so its physical path is known before
+ * it is stored.
  */
-async function linkEntry(runRoot: string, entry: string): Promise<void> {
-  const physical = await realpath(entry);
-  if (process.platform === 'win32') await symlink(physical, runRoot, 'junction');
-  else await symlink(relative(await realpath(dirname(runRoot)), physical), runRoot, 'dir');
+async function linkTarget(runRoot: string, storeDir: string, key: string): Promise<string> {
+  const physical = join(await realpath(storeDir), key);
+  if (process.platform === 'win32') return physical;
+  return relative(await realpath(dirname(runRoot)), physical);
 }
 
 /**
  * When a run was last linked to `entry`: its directory's modification time, which nothing
  * else changes once the entry is stored. Null when the entry is gone.
  */
-async function entryMark(entry: string): Promise<bigint | null> {
+function entryMark(entry: string): bigint | null {
   try {
-    return (await lstat(entry, { bigint: true })).mtimeNs;
+    return lstatSync(entry, { bigint: true }).mtimeNs;
   } catch (error) {
     if (isSystemError(error) && error.code === 'ENOENT') return null;
     throw error;
@@ -238,10 +260,10 @@ async function entryMark(entry: string): Promise<bigint | null> {
  * publications in one clock tick, or on a filesystem that keeps whole seconds, must still
  * leave different marks. Called under the store lock.
  */
-async function markLinked(entry: string): Promise<void> {
-  const { mtimeMs } = await lstat(entry, { bigint: true });
+function markLinked(entry: string): void {
+  const { mtimeMs } = lstatSync(entry, { bigint: true });
   const mark = new Date(Math.max(Date.now(), Number(mtimeMs) + 1000));
-  await utimes(entry, mark, mark);
+  utimesSync(entry, mark, mark);
 }
 
 /**
@@ -291,16 +313,16 @@ export async function withdrawUnreferencedEntries(opts: {
   for (const name of await names(storeDir)) {
     if (!ENTRY_NAME.test(name)) continue;
     const entry = join(storeDir, name);
-    const mark = await entryMark(entry);
+    const mark = entryMark(entry);
     if (mark !== null) marks.set(entry, mark);
   }
   const candidates = (await unreferencedEntries(opts)).filter(path => marks.has(path));
   if (candidates.length > 0) {
-    await withFileStoreLock(storeDir, async () => {
+    await withFileStoreLockSync(storeDir, () => {
       for (const entry of candidates) {
         // Moved: a run linked it. Gone: another sweep withdrew it.
-        if ((await entryMark(entry)) !== marks.get(entry)) continue;
-        await rename(entry, join(storeDir, `${WITHDRAWN_PREFIX}${randomUUID()}`));
+        if (entryMark(entry) !== marks.get(entry)) continue;
+        renameSync(entry, join(storeDir, `${WITHDRAWN_PREFIX}${randomUUID()}`));
       }
     });
   }

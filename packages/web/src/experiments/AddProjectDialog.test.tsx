@@ -55,6 +55,7 @@ mock.module('./console/skills', () => ({
   endTurnRequest: mock(),
   pauseRun: mock(),
   restartRun: mock(),
+  readStart: mock(),
   cancelConversation: mock(),
   checkAgentCredential: mock(),
   listProviderModels: mock(),

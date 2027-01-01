@@ -18,6 +18,7 @@ import {
   waitAboutText,
 } from '@archon/workflows/schemas/item-wait';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import type { StartIds } from '@archon/workflows/start-ids';
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   sourceReceiptAcceptanceSchema,
@@ -46,6 +47,7 @@ interface WaitRow {
   /** See `waitAboutOf`: `commit` on rows written before the column existed. */
   about_kind: string;
   since_commit: string | null;
+  cannot_end_reason: string | null;
   subject_kind: string | null;
   subject_number: number | string | null;
   created_at: string | Date;
@@ -105,6 +107,7 @@ function readWait(row: WaitRow): StoredItemWait {
     sinceCommit: row.since_commit,
     openedAt: toIsoTimestamp(row.created_at),
     deadlineAt: toIsoTimestamp(row.deadline_at),
+    cannotEndReason: row.closed_as === null ? row.cannot_end_reason : null,
     closed: closure(row),
   };
 }
@@ -178,6 +181,13 @@ export async function listOpenItemWaits(itemId?: string): Promise<StoredItemWait
   return result.rows.map(readWait);
 }
 
+export async function recordItemWaitReason(waitId: string, reason: string | null): Promise<void> {
+  await pool.query(
+    'UPDATE remote_agent_item_waits SET cannot_end_reason = $2 WHERE id = $1 AND closed_as IS NULL',
+    [waitId, reason]
+  );
+}
+
 export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult> {
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE' : '';
   return getDatabase().withTransaction(async query => {
@@ -203,9 +213,6 @@ export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdra
     return { kind: 'withdrawn', waits: [closed, ...others] };
   });
 }
-
-/** The id of the start each binding of a receipt makes, the same at every call. */
-export type StartIds = (bindingId: string) => string;
 
 type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
 

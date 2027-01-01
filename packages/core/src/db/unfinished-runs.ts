@@ -14,7 +14,7 @@ export function unfinishedRunsSql(params: unknown[], runIds?: readonly string[])
   const from =
     runIds === undefined
       ? 'remote_agent_workflow_runs r WHERE'
-      : `${scopedRuns([runsById(params, runIds)])} WHERE r.id = scoped.scoped_id AND`;
+      : `${scopedRuns([runsById(params, runIds)])} WHERE`;
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from} ${liveRunCondition('r')}
      ORDER BY r.started_at, r.id`;

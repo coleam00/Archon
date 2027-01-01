@@ -5,6 +5,8 @@ import {
   ownerlessResumeCursor,
   WorkflowNotResumableError,
 } from '../store';
+import { archonBuild } from '@archon/git/archon-build';
+import { readArchonBuilds } from '../schemas/archon-builds';
 import { readExecutionOwner } from '../schemas/run-metadata';
 import { readRunStopRequest } from '../schemas/run-stop-request';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -61,6 +63,48 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
     await store.recoverCancelledFanOutRun(run.id);
     expect(await owner()).toEqual(currentExecutionOwner());
     expect(readRunStopRequest((await store.getWorkflowRun(run.id))?.metadata)).toBeUndefined();
+  });
+
+  test('a run names each Archon that ran it, in order, and one that resumes its own run once', async () => {
+    const { store } = getHarness();
+    const { version, commit } = await archonBuild();
+    const here = { version, commit: commit?.sha };
+    const other = { version: '0.0.1', commit: 'abc1234', at: '2026-01-01T00:00:00.000Z' };
+    const { id } = await store.createWorkflowRun({ workflow_name: 'built', user_message: '' });
+    const builds = async () =>
+      readArchonBuilds((await store.getWorkflowRun(id))?.metadata ?? {}).map(
+        ({ version, commit, on }) => ({ version, commit, on })
+      );
+    const resume = async () => {
+      await store.failWorkflowRun(id, 'failed');
+      await store.resumeWorkflowRun(id);
+    };
+    expect(await builds()).toEqual([]);
+    await store.claimPendingWorkflowRun(id);
+    expect(await builds()).toEqual([{ ...here, on: 'start' }]);
+
+    await store.updateWorkflowRun(id, { metadata: { archon_builds: [{ ...other, on: 'start' }] } });
+    await resume();
+    await resume();
+    expect(await builds()).toEqual([
+      { version: other.version, commit: other.commit, on: 'start' },
+      { ...here, on: 'resume' },
+    ]);
+
+    // As an older Archon, which records nothing, leaves the run it started.
+    await store.updateWorkflowRun(id, { metadata: { archon_builds: null } });
+    await resume();
+    expect(await builds()).toEqual([{ ...here, on: 'resume' }]);
+  });
+
+  test('a run that fails before it is claimed names the Archon that failed it', async () => {
+    const { store } = getHarness();
+    const { version, commit } = await archonBuild();
+    const { id } = await store.createWorkflowRun({ workflow_name: 'unclaimed', user_message: '' });
+    await store.failWorkflowRun(id, 'no usable login', { pendingOnly: true });
+    expect(readArchonBuilds((await store.getWorkflowRun(id))?.metadata ?? {})).toEqual([
+      { version, commit: commit?.sha, at: expect.any(String), on: 'start' },
+    ]);
   });
 
   test('a resume starts a new active phase and keeps the creation time that listings order by', async () => {

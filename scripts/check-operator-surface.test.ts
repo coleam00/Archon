@@ -24,10 +24,10 @@ const RUNS = 'packages/core/src/operations/run-operations.ts';
 /** What `runCancel` runs through its deps. */
 const CANCEL = 'packages/core/src/operations/run-cancel.ts';
 
-/** Two reader surfaces: server routes, and CLI modules with one engine-host module. */
+/** Three reader surfaces: the server's routes and Web hosting, CLI modules with one engine-host module, and chat. */
 const SERVER: ReaderSurface = {
   surface: 'server',
-  readers: ['packages/server/src/routes/'],
+  readers: ['packages/server/src/routes/', 'packages/server/src/adapters/web'],
   engineHost: [],
   writers: [{ file: WRITERS, export: 'routeWriters' }],
   fullStore: new Set([ADAPTER]),
@@ -40,6 +40,14 @@ const CLI: ReaderSurface = {
   writers: [{ file: CLI_WRITERS, export: 'cliHostWriters' }],
   fullStore: new Set([ADAPTER, CLI_HOST]),
   instead: 'take the command host',
+};
+const CHAT: ReaderSurface = {
+  surface: 'chat',
+  readers: ['packages/core/src/orchestrator/'],
+  engineHost: [],
+  writers: [],
+  fullStore: new Set([ADAPTER]),
+  instead: 'read through the db readers',
 };
 
 /**
@@ -93,7 +101,25 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   write(ADAPTER, 'export const createWorkflowStore = () => ({});');
   write(
     'packages/core/src/index.ts',
-    "export { createWorkflowStore } from './workflows/store-adapter';"
+    "export { createWorkflowStore } from './workflows/store-adapter'; export * as notesDb from './db/notes';"
+  );
+  // Writes and reads no writer wraps and no list names.
+  write(
+    'packages/core/src/db/notes.ts',
+    [
+      'type Query = (sql: string) => unknown;',
+      'declare function getDatabase(): { query: Query; withTransaction(run: (query: Query) => unknown, options?: { readOnly: boolean }): unknown };',
+      'const TABLE = "notes";',
+      "export const addNote = () => getDatabase().query('INSERT INTO notes (id) VALUES (1)');",
+      'export const removeNote = () => getDatabase().query(`DELETE FROM ${TABLE}`);',
+      'function saveNote(query: Query) { return query(`UPDATE ${TABLE} SET seen = 1`); }',
+      'export const markNote = () => getDatabase().withTransaction(saveNote);',
+      '/** Waits for a concurrent UPDATE of the row. */',
+      "export const lockNote = (query: Query) => query('SELECT id FROM notes FOR UPDATE');",
+      'function notes(query: Query, options?: { readOnly: true }) { return options ? query("SELECT id FROM notes") : saveNote(query); }',
+      'function snapshot(read: (query: Query) => unknown) { return getDatabase().withTransaction(query => read(query), { readOnly: true }); }',
+      'export const listNotes = () => snapshot(query => notes(query, { readOnly: true }));',
+    ].join('\n')
   );
   write(
     'packages/core/src/db/codebases.ts',
@@ -125,12 +151,13 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   for (const [path, content] of Object.entries(surfaces)) write(path, content);
   return {
     root,
-    layout: { table: TABLE, surfaces: Object.keys(surfaces), readerSurfaces: [SERVER, CLI] },
+    layout: { table: TABLE, surfaces: Object.keys(surfaces), readerSurfaces: [SERVER, CLI, CHAT] },
   };
 }
 
 const HOLDS = '../../../core/src/operations/hold-operations';
 const DB = '../../../core/src/db/codebases';
+const NOTES = '../../../core/src/db/notes';
 
 describe('surface sites', () => {
   test('a runtime import of a module the table takes entries from is a site; a type-only one is not', () => {
@@ -198,6 +225,47 @@ describe('surface sites', () => {
     ).toEqual([
       `packages/server/src/routes/cancel.ts:1:10 reaches cancelRun in ${CANCEL}, which ${RUNS} runs through its deps; go through operatorOperations.`,
     ]);
+  });
+
+  test('a database write no writer wraps fails on every surface; a read does not', () => {
+    const reach = (from: string) =>
+      `import { addNote, removeNote, markNote, lockNote, listNotes } from '${from}'; export const x = [addNote, removeNote, markNote, lockNote, listNotes];`;
+    const files = {
+      'packages/cli/src/commands/notes.ts': reach(NOTES),
+      'packages/core/src/orchestrator/notes.ts': reach('../db/notes'),
+      'packages/server/src/adapters/web.ts': reach('../../../core/src/db/notes'),
+      'packages/server/src/routes/notes.ts': reach(NOTES),
+    };
+    const { root, layout } = fixture(files);
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.file, site.rule, site.names]).sort()).toEqual(
+      Object.keys(files).map(file => [file, 'write', ['addNote', 'removeNote', 'markNote']])
+    );
+  });
+
+  test('a write is found however a module is loaded', () => {
+    const core = '../../../core/src/index';
+    const bodies = {
+      variable: `const db = await import('${NOTES}'); return db.removeNote();`,
+      inline: `return (await import('${NOTES}')).removeNote();`,
+      all: `const [{ removeNote }] = await Promise.all([import('${NOTES}')]); return removeNote();`,
+      namespace: 'const { removeNote } = ns; return removeNote();',
+      barrel: 'return notesDb.removeNote();',
+      'barrel-dynamic': `const { notesDb: db } = await import('${core}'); return db.removeNote();`,
+    };
+    const files = Object.fromEntries(
+      Object.entries(bodies).map(([name, body]) => [
+        `packages/cli/src/commands/${name}.ts`,
+        `import * as ns from '${NOTES}'; import { notesDb } from '${core}'; export async function x() { ${body} }`,
+      ])
+    );
+    const { root, layout } = fixture(files);
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.file, site.names]).sort()).toEqual(
+      Object.keys(files)
+        .sort()
+        .map(file => [file, ['removeNote']])
+    );
   });
 
   test('every write a module reaches in one module is named, with its writer', () => {

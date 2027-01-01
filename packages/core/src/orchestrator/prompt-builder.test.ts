@@ -87,6 +87,16 @@ describe('buildRoutingRulesWithProject', () => {
   );
 });
 
+test('a repository is added by its address, never cloned in the shell, which may have no access', () => {
+  for (const project of [undefined, 'p']) {
+    const tools = buildRoutingRulesWithProject('tools', OPERATOR, project);
+    expect(tools).toContain('projectAdd(url: "https://github.com/{owner}/{repo}")');
+    const cli = buildRoutingRulesWithProject('cli', OPERATOR, project);
+    expect(cli).toContain('archon project add --url "{repository-url}"');
+    for (const rules of [tools, cli]) expect(rules).not.toContain('git clone');
+  }
+});
+
 describe('formatWorkflowContextSection', () => {
   test('returns empty string for empty results array', () => {
     expect(formatWorkflowContextSection([])).toBe('');
@@ -491,8 +501,6 @@ describe('workspaces root in the prompt', () => {
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
-      // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
-      // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
       env: { ARCHON_HOME: resolve('/srv', 'archon data') },
       root: join(resolve('/srv', 'archon data'), 'workspaces'),
@@ -510,21 +518,7 @@ describe('workspaces root in the prompt', () => {
     }
     for (const prompt of [...commandPrompts, ...toolPrompts]) {
       expect(prompt).toContain(`Your working directory is ${root}/`);
-      expect(prompt).toContain('choose an unoccupied source path');
       expect(prompt).toContain('Use the name returned by registration');
-      expect(prompt).toContain(
-        `git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"`
-      );
-    }
-    for (const prompt of commandPrompts) {
-      expect(prompt).toContain(
-        `archon project add --path "${root}/user/my-new-app/source" --name "my-new-app"`
-      );
-    }
-    for (const prompt of toolPrompts) {
-      expect(prompt).toContain(
-        `projectAdd(path: "${root}/user/my-new-app/source", name: "my-new-app")`
-      );
     }
   });
 });

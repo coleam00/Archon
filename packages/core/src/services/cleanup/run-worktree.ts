@@ -1,5 +1,5 @@
-// The worktree a workflow run created: assessed and released when the run completes,
-// reclaimed when it is abandoned.
+// The worktree a workflow run created: assessed and released when the run completes, once
+// more when the run that started it completes, and reclaimed when it is abandoned.
 import { lstat } from 'node:fs/promises';
 import {
   isContainerRun,
@@ -8,7 +8,11 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeDisposition } from '@archon/workflows/schemas/terminal-record';
-import { claimedOrThrow, retireMissingCheckout } from '@archon/isolation/types';
+import {
+  claimedOrThrow,
+  retireMissingCheckout,
+  WORKTREE_BRANCH_REMOVED_AT,
+} from '@archon/isolation/types';
 import {
   getIsolationProvider,
   isGeneratedTaskBranch,
@@ -18,7 +22,10 @@ import {
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import {
+  commitOf,
+  getCurrentBranchStrict,
   isWorktreeRegistered,
+  localBranchExists,
   readRemovalWork,
   removalWorkReason,
   toBranchName,
@@ -34,7 +41,11 @@ import * as codebaseDb from '../../db/codebases';
 import type * as envUsersDb from '../../db/isolation-env-users';
 import { countUnpushedCommits, listRemoteTips } from './run-lock';
 import { getLog } from './log';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import {
+  CLI_WORKFLOW_SURFACE,
+  spellRunCommand,
+  type CompletedWorktree,
+} from '@archon/workflows/deps';
 
 export interface ReleasedWorktree {
   path: string;
@@ -92,10 +103,47 @@ async function resolveOwnedWorktree(
   return { env, repo: toRepoPath(codebase.default_cwd) };
 }
 
+/** The places besides a worktree's own branch that may hold its commits. */
+interface CommitHolders {
+  /** The commits they are at. The remote's are read once, so this is safe in a claim. */
+  tips(): Promise<readonly string[]>;
+  /** Where a commit that none of them holds is missing from, in words. */
+  none: string;
+}
+
+/** Network: never call in a claim. */
+type ReadHolders = (repo: RepoPath) => Promise<CommitHolders>;
+
+/** At a run's own end only the remote counts. */
+const remoteHolders: ReadHolders = async repo => {
+  const tips = await listRemoteTips(repo);
+  return { tips: async () => tips, none: 'on no remote' };
+};
+
+/**
+ * At its parent's end a child's commits are also held by the branch the parent's checkout is
+ * on. That tip is read anew each time: a branch reset in between no longer counts. A detached
+ * HEAD holds nothing, because its commit is lost with the checkout.
+ */
+async function parentHolders(parent: WorkflowRun, repo: RepoPath): Promise<CommitHolders> {
+  const remote = await remoteHolders(repo);
+  const branch = parent.working_path
+    ? await getCurrentBranchStrict(toWorktreePath(parent.working_path))
+    : null;
+  if (!branch) return remote;
+  return {
+    tips: async () => {
+      const tip = await commitOf(repo, `refs/heads/${branch}`);
+      return tip ? [...(await remote.tips()), tip] : remote.tips();
+    },
+    none: `${remote.none} and not on the parent run's branch ${branch}`,
+  };
+}
+
 async function judgeLocalCompletedWorktree(
   env: IsolationEnvironmentRow,
   repo: RepoPath,
-  liveTips: readonly string[]
+  holders: CommitHolders
 ): Promise<WorktreeDisposition> {
   const path = toWorktreePath(env.working_path);
   const work = (await worktreeExists(path)) ? await readRemovalWork(path) : 'none';
@@ -106,12 +154,12 @@ async function judgeLocalCompletedWorktree(
       detail: removalWorkReason(work),
     };
   }
-  const commits = await countUnpushedCommits(env, repo, liveTips);
+  const commits = await countUnpushedCommits(env, repo, await holders.tips());
   if (commits > 0) {
     return {
       disposition: 'retained',
       reason: 'unpushed_commits',
-      detail: `${String(commits)} commit(s) on no remote`,
+      detail: `${String(commits)} commit(s) ${holders.none}`,
     };
   }
   return { disposition: 'release' };
@@ -133,41 +181,151 @@ export async function assessCompletedRunWorktree(
   if (!proof || isContainerRun(run)) return null;
   try {
     const { env, repo } = await resolveOwnedWorktree(run, proof, store, readers.getCodebase);
-    if (!isGeneratedTaskBranch(env) || (await readers.isConversationCheckout(env.id))) return null;
-    if (retainsWorkspace(env.created_by_platform)) {
-      return { disposition: 'retained', reason: 'workspace_retained' };
-    }
-    // The completing run is still claimable here, and its own hand-off is written with its
-    // completion, after this: keepHandedOff in the engine keeps what that hand-off takes.
-    const holder = await store.readCheckoutHolder(env.id, { excludeRunId: run.id });
-    if (holder) {
-      return {
-        disposition: 'retained',
-        reason: 'in_use',
-        detail: holder.display,
-      };
-    }
-    return await judgeLocalCompletedWorktree(env, repo, await listRemoteTips(repo));
+    return await judgeCompletedRun(run, env, repo, store, readers, remoteHolders);
   } catch (err) {
-    getLog().warn({ err, workflowRunId: run.id }, 'completed_worktree_assess_failed');
-    return { disposition: 'retained', reason: 'check_failed', detail: (err as Error).message };
+    return checkFailed(run, err);
+  }
+}
+
+function checkFailed(run: WorkflowRun, err: unknown): WorktreeDisposition {
+  getLog().warn({ err, workflowRunId: run.id }, 'completed_worktree_assess_failed');
+  return { disposition: 'retained', reason: 'check_failed', detail: (err as Error).message };
+}
+
+async function judgeCompletedRun(
+  run: WorkflowRun,
+  env: IsolationEnvironmentRow,
+  repo: RepoPath,
+  store: IIsolationStore,
+  readers: WorktreeOwnershipReaders,
+  readHolders: ReadHolders
+): Promise<WorktreeDisposition | null> {
+  if (!isGeneratedTaskBranch(env) || (await readers.isConversationCheckout(env.id))) return null;
+  if (retainsWorkspace(env.created_by_platform)) {
+    return { disposition: 'retained', reason: 'workspace_retained' };
+  }
+  // A completing run is still claimable here, and its own hand-off is written with its
+  // completion, after this: keepHandedOff in the engine keeps what that hand-off takes.
+  const holder = await store.readCheckoutHolder(env.id, { excludeRunId: run.id });
+  if (holder) {
+    return {
+      disposition: 'retained',
+      reason: 'in_use',
+      detail: holder.display,
+    };
+  }
+  return judgeLocalCompletedWorktree(env, repo, await readHolders(repo));
+}
+
+/**
+ * Judge the completed children of a completing run once more, now that the run's own branch
+ * may hold their commits. Lists each child with something left to remove or to report: a
+ * worktree, or the local branch of one already removed. The remote is read once for all, and
+ * only when a child needs it. A failed check is that child's retention, never thrown.
+ */
+export async function assessChildWorktrees(
+  parent: WorkflowRun,
+  children: readonly WorkflowRun[],
+  store: IIsolationStore,
+  readers: WorktreeOwnershipReaders
+): Promise<CompletedWorktree[]> {
+  let holders: Promise<CommitHolders> | undefined;
+  const readHolders: ReadHolders = repo => (holders ??= parentHolders(parent, repo));
+  const assessed: CompletedWorktree[] = [];
+  for (const child of children) {
+    const worktree = await assessChildWorktree(child, store, readers, readHolders);
+    if (worktree) assessed.push(worktree);
+  }
+  return assessed;
+}
+
+async function assessChildWorktree(
+  child: WorkflowRun,
+  store: IIsolationStore,
+  readers: WorktreeOwnershipReaders,
+  readHolders: ReadHolders
+): Promise<CompletedWorktree | null> {
+  const proof = readOwnedWorktree(child.metadata);
+  const path = child.working_path;
+  if (!proof || !path || isContainerRun(child)) return null;
+  let present = true;
+  try {
+    present = await pathExists(toWorktreePath(path));
+    const { env, repo } = await resolveOwnedWorktree(child, proof, store, readers.getCodebase);
+    // An active record without a checkout here may be another host's: not this run's to settle.
+    if (present !== (env.status === 'active')) return null;
+    if (!present && !(await localBranchExists(repo, toBranchName(env.branch_name)))) return null;
+    const disposition = await judgeCompletedRun(child, env, repo, store, readers, readHolders);
+    if (!disposition) return null;
+    if (!present && disposition.disposition === 'retained') {
+      getLog().info({ workflowRunId: child.id, disposition }, 'child_branch_kept');
+      return null;
+    }
+    return {
+      path,
+      disposition,
+      release: async () => {
+        if (present) await releaseCompletedRunWorktree(child, store, readers, readHolders);
+        await removeHeldBranch(env, repo, store, readHolders);
+      },
+    };
+  } catch (err) {
+    const disposition = checkFailed(child, err);
+    // Without a checkout only a branch is left, and no worktree to report as kept.
+    if (!present) return null;
+    const release = (): Promise<void> => Promise.reject(err as Error);
+    return { path, disposition, release };
+  }
+}
+
+/**
+ * Delete the local branch of a removed worktree when other refs hold all its commits. The tip
+ * is read before the count and the delete names it, so a commit that lands in between makes
+ * Git refuse. It is recorded before the delete, so an interrupted one leaves no branch missing
+ * without the commit that brings it back. The worktree is gone by then: a failure is logged,
+ * never thrown.
+ */
+async function removeHeldBranch(
+  env: IsolationEnvironmentRow,
+  repo: RepoPath,
+  store: IIsolationStore,
+  readHolders: ReadHolders
+): Promise<void> {
+  const branch = createdBranch(env);
+  if (!branch) return;
+  try {
+    const tip = await commitOf(repo, `refs/heads/${branch}`);
+    if (!tip) return;
+    const holders = await readHolders(repo);
+    const commits = await countUnpushedCommits(env, repo, await holders.tips());
+    if (commits > 0) {
+      getLog().info({ envId: env.id, branch, commits }, 'held_branch_kept');
+      return;
+    }
+    await store.updateMetadata(env.id, { [WORKTREE_BRANCH_REMOVED_AT]: tip });
+    const result = await deleteBranchAt(repo, branch, tip);
+    if (result !== 'deleted') getLog().info({ envId: env.id, branch, result }, 'held_branch_kept');
+  } catch (err) {
+    getLog().warn({ err, envId: env.id, branch }, 'held_branch_delete_failed');
   }
 }
 
 /**
  * Remove a completed run's worktree. Its branch goes too when it holds no commit of its
- * own (see `unusedBranch`); a branch with work is kept. Remote tips are read before
- * the claim; local checks rerun under the lock against them.
+ * own (see `unusedBranch`); a branch with work is kept here, and a child's goes at its parent's
+ * end once its commits are held elsewhere (see `removeHeldBranch`). Remote tips are read
+ * before the claim; local checks rerun under the lock against them.
  */
 export async function releaseCompletedRunWorktree(
   run: WorkflowRun,
   store: IIsolationStore,
-  readers: RemovalReaders
+  readers: RemovalReaders,
+  readHolders: ReadHolders = remoteHolders
 ): Promise<void> {
   const result = await reclaimOwnedWorktree(run, store, readers, async (env, repo) => {
-    const liveTips = await listRemoteTips(repo);
+    const holders = await readHolders(repo);
     return async () => {
-      const disposition = await judgeLocalCompletedWorktree(env, repo, liveTips);
+      const disposition = await judgeLocalCompletedWorktree(env, repo, holders);
       if (disposition.disposition !== 'release') {
         throw new Error(`worktree is no longer releasable: ${disposition.reason}`);
       }
@@ -229,6 +387,13 @@ async function reclaimOwnedWorktree(
   return claimedOrThrow(removal);
 }
 
+/** The record's branch when it is Archon's to delete: generated for the run and made by it. */
+function createdBranch(env: IsolationEnvironmentRow): BranchName | null {
+  return isGeneratedTaskBranch(env) && readWorktreeBranchCreated(env.metadata)
+    ? toBranchName(env.branch_name)
+    : null;
+}
+
 /**
  * The run's branch when deleting it at its start point is safe to try: the engine
  * generated it for the run, this creation made it, and the run recorded the commit it
@@ -242,8 +407,8 @@ function unusedBranch(
   const cutFrom =
     run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.cutFromCommit : undefined;
   if (cutFrom === undefined) return null;
-  if (!isGeneratedTaskBranch(env) || !readWorktreeBranchCreated(env.metadata)) return null;
-  return { branch: toBranchName(env.branch_name), cutFrom };
+  const branch = createdBranch(env);
+  return branch && { branch, cutFrom };
 }
 
 function refuse(reason: string): never {

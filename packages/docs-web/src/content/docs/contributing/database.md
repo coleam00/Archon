@@ -36,6 +36,10 @@ The engine-written records read this way:
 - the run's `origin`;
 - the `checkout_handoff`, `asks_checkout`, `resource_start` and `owned_worktree` keys of
   run `metadata`, and the hand-off in `remote_agent_start_receipt_bindings.checkout_from`;
+- each entry of the `archon_builds` key of run `metadata`, which a resume keeps as stored when
+  it adds its own. An older binary that resumes the run adds no entry;
+- the `installed_pack` of run `metadata.workflow_source`. One the reader cannot read counts
+  as not recorded, and does not refuse a resume as the rest of that record does;
 - the `ai_configuration` key of run `metadata`, version 1 at every level. Its provider
   defaults under `assistants` drop only the keys that provider's `run` validator reports
   as unknown; anything else the validator refuses, such as a new key inside an `anyOf` or
