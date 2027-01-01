@@ -259,8 +259,9 @@ export class InMemoryStore {
   // without items refuses start receipts. Async so a refusal the decision throws rejects.
   failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
     if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
+    const build = await archonBuild();
     const current = this.runs.get(id);
-    const failed = prepareWorkflowRunFailure(id, current, error, options);
+    const failed = prepareWorkflowRunFailure(id, current, build, error, options);
     if (!current || !failed) return { failed: false };
     const spent = runEndUsageWrite(current, options?.usage, 'failed');
     failed.metadata = mergeRunMetadata(failed.metadata, spent?.metadata);

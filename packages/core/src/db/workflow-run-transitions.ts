@@ -50,7 +50,11 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { firstFailedNodeState, observeTerminalArtifacts } from '@archon/workflows/terminal-record';
 import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
-import { failureEventData, failureReasonMetadata } from '@archon/workflows/workflow-run-failure';
+import {
+  failureEventData,
+  failureReasonMetadata,
+  unclaimedFailureMetadata,
+} from '@archon/workflows/workflow-run-failure';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
@@ -494,6 +498,7 @@ export async function failWorkflowRun(
     changeSize,
     startReceipts = [],
   } = options;
+  const build = await archonBuild();
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
   // Clear the previous failure and pause fields with top-level nulls in the patch.
@@ -533,6 +538,7 @@ export async function failWorkflowRun(
             [CHANGE_SIZE_METADATA_KEY]: null,
             error,
             ...(locked && runFailedMetadata(locked)),
+            ...(locked && unclaimedFailureMetadata(locked, build)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...failureReasonMetadata(options),
           }),

@@ -484,8 +484,9 @@ export function createTransactionView(
     failWorkflowRun: async (id, error, options): ReturnType<IWorkflowStore['failWorkflowRun']> => {
       // A start receipt names an item, and items are refused before a run starts.
       if ((options?.startReceipts?.length ?? 0) > 0) throw new FileStoreUnsupportedError('items');
+      const build = await archonBuild();
       const current = runs.get(id);
-      const run = prepareWorkflowRunFailure(id, current, error, options);
+      const run = prepareWorkflowRunFailure(id, current, build, error, options);
       if (!current || !run) return { failed: false };
       const spent = runEndUsageWrite(current, options?.usage, 'failed');
       run.metadata = mergeRunMetadata(run.metadata, spent?.metadata);

@@ -97,6 +97,16 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
     expect(await builds()).toEqual([{ ...here, on: 'resume' }]);
   });
 
+  test('a run that fails before it is claimed names the Archon that failed it', async () => {
+    const { store } = getHarness();
+    const { version, commit } = await archonBuild();
+    const { id } = await store.createWorkflowRun({ workflow_name: 'unclaimed', user_message: '' });
+    await store.failWorkflowRun(id, 'no usable login', { pendingOnly: true });
+    expect(readArchonBuilds((await store.getWorkflowRun(id))?.metadata ?? {})).toEqual([
+      { version, commit: commit?.sha, at: expect.any(String), on: 'start' },
+    ]);
+  });
+
   test('a resume starts a new active phase and keeps the creation time that listings order by', async () => {
     const { store, backdate } = getHarness();
     const create = (workflow_name: string) =>

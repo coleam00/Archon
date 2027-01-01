@@ -632,7 +632,13 @@ nodes:
         resumeWorkflowRun: async () => resumed,
         getWorkflowRunStatus: async () => durableRun.status,
         failWorkflowRun: async (id, message, options) => {
-          const failed = prepareWorkflowRunFailure(id, durableRun, message, options);
+          const failed = prepareWorkflowRunFailure(
+            id,
+            durableRun,
+            { version: 'test' },
+            message,
+            options
+          );
           if (!failed) return { failed: false };
           durableRun = failed;
           failures.push({ id, message });

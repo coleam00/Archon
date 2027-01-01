@@ -478,7 +478,7 @@ export function runDetailLines(
     `  Path:   ${run.working_path ?? '(none)'}`,
     `  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`,
     ...definitionLines(run),
-    ...archonLines(run),
+    ...archonLines(run, events),
     `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
     `  Status: ${runStatusText(run)}`,
     ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),
