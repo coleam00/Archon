@@ -265,7 +265,7 @@ export function scheduledJob(
  * job's environment from it, so what a job runs with is declared once.
  */
 export function scheduledJobEnvironment(
-  job: Pick<NativeScheduleConfig, 'archonHome' | 'path'> & { key?: string }
+  job: Pick<ScheduledJob, 'archonHome' | 'path' | 'key'>
 ): Record<string, string> {
   return {
     ARCHON_HOME: job.archonHome,
