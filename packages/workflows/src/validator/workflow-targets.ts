@@ -1,6 +1,13 @@
 import type { ProviderRegistry } from '@archon/provider-contract';
-import type { DagNode, ResolvedWorkflow, WorkflowDefinition, WorkflowNode } from '../schemas';
+import type {
+  DagNode,
+  ResolvedWorkflow,
+  WorkflowDefinition,
+  WorkflowLoadError,
+  WorkflowNode,
+} from '../schemas';
 import { isWorkflowNode } from '../schemas';
+import { findWorkflowLoadError } from '../schemas/workflow';
 import { BUNDLED_WORKFLOWS, BUNDLED_WORKFLOW_OWNERS } from '../defaults/bundled-defaults';
 import { parseBundledWorkflow } from '../workflow-discovery/scopes';
 import { resolveWorkflowName } from '../router';
@@ -70,20 +77,21 @@ export function validateBundledWorkflowTarget(validation: ResourceValidation, no
 
 /**
  * What is wrong with the `workflow:` nodes of each of `workflows`, by the workflow's name: a
- * node that leads back to its own workflow (`cycleIssue`), and one whose child would refuse
- * the start it is written with (`childStartIssue`). `workflows` is the whole discovered
- * catalog, because a target or a way back can be in any scope. A target that is not in it is
- * not reported: a run may write its child first.
+ * node that leads back to its own workflow (`cycleIssue`), and one whose child does not load or
+ * would refuse the start it is written with (`childStartIssue`). `workflows` and `loadErrors` are
+ * all that discovery found, because a target or a way back can be in any scope. A target in
+ * neither is not reported: a run may write its child first.
  */
 export function workflowTargetIssues(
-  workflows: readonly ResolvedWorkflow[]
+  workflows: readonly ResolvedWorkflow[],
+  loadErrors: readonly WorkflowLoadError[]
 ): Map<string, ValidationIssue[]> {
   const targetsOf = new Map(workflows.map(workflow => [workflow.name, workflowNodes(workflow)]));
   const issues = new Map<string, ValidationIssue[]>();
   for (const [name, targets] of targetsOf) {
     const found = targets.flatMap(node => [
       ...cycleIssue(targetsOf, name, node),
-      ...childStartIssue(node, workflows),
+      ...childStartIssue(node, workflows, loadErrors),
     ]);
     if (found.length > 0) issues.set(name, found);
   }
@@ -167,17 +175,30 @@ export async function childSettingsIssues(
 }
 
 /**
- * Why the child `node` starts would refuse the inputs and message the node authors, by the
- * contract the start itself runs. A warning, because the target is resolved when the node
- * runs, and the run may have rewritten it by then. A reference is a value here: only text that
- * is blank as written counts as missing.
+ * Why `node` could not start its child as the child is now: the child does not load, or it would
+ * refuse the inputs and message the node authors, by the contract the start itself runs. A
+ * warning, because the target is resolved when the node runs, and the run may have rewritten it
+ * by then. A reference is a value here: only text that is blank as written counts as missing.
  */
 function childStartIssue(
   node: WorkflowNode,
-  workflows: readonly ResolvedWorkflow[]
+  workflows: readonly ResolvedWorkflow[],
+  loadErrors: readonly WorkflowLoadError[]
 ): ValidationIssue[] {
   const child = resolveWorkflowName(node.workflow, workflows);
-  if (child === undefined) return [];
+  if (child === undefined) {
+    const loadError = findWorkflowLoadError(loadErrors, node.workflow);
+    if (loadError === undefined) return [];
+    return [
+      {
+        level: 'warning',
+        nodeId: node.id,
+        field: 'workflow',
+        message: `sub-run workflow '${node.workflow}' failed to load from ${loadError.filename}: ${loadError.error}`,
+        hint: 'The run fails at this node unless it repairs that workflow first.',
+      },
+    ];
+  }
   const { inputs, message } = authoredStart(node);
   try {
     resolveCallerInputs(

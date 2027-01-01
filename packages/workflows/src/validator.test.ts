@@ -262,7 +262,7 @@ describe('workflowTargetIssues', () => {
     });
   const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
     Object.fromEntries(
-      [...workflowTargetIssues(workflows)].map(([name, issues]) => [
+      [...workflowTargetIssues(workflows, [])].map(([name, issues]) => [
         name,
         issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
       ])
@@ -1009,7 +1009,7 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
   ])('a child that needs a message, started with %p, is a warning: %p', (fields, warned) => {
     const node = dagNodeSchema.parse({ id: 'sub', workflow: 'fix', ...fields });
     const issues =
-      workflowTargetIssues([makeWorkflow('parent', [node]), child]).get('parent') ?? [];
+      workflowTargetIssues([makeWorkflow('parent', [node]), child], []).get('parent') ?? [];
     expect(issues).toEqual(
       warned
         ? [
@@ -1017,6 +1017,32 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
               level: 'warning',
               nodeId: 'sub',
               message: expect.stringContaining("Workflow 'fix' needs a message."),
+            }),
+          ]
+        : []
+    );
+  });
+
+  const loadError = {
+    filename: 'fix.yaml',
+    workflowName: 'fix',
+    error: "Node 'a' depends_on unknown node 'nope'",
+    errorType: 'validation_error' as const,
+  };
+  test.each([
+    ['did not load', 'fix', [], true],
+    ['no file provides', 'not-found', [], false],
+    ['loads beside a broken copy', 'fix', [makeTestResolvedWorkflow({ name: 'fix' })], false],
+  ])('a child that %s', (_case, target, loaded, warned) => {
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: target });
+    const issues = workflowTargetIssues([makeWorkflow('parent', [node]), ...loaded], [loadError]);
+    expect(issues.get('parent') ?? []).toEqual(
+      warned
+        ? [
+            expect.objectContaining({
+              level: 'warning',
+              nodeId: 'sub',
+              message: expect.stringContaining(loadError.error),
             }),
           ]
         : []
