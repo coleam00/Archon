@@ -11,6 +11,7 @@ import { backupRefusals } from '@archon/core/operations/home-backup-refusal';
 import type { DeclaredRefusal, Refusal } from '@archon/core/operations/operation';
 import { notPermittedRefusals } from '@archon/core/operations/run-authorization';
 import { projectTargetRefusals, runTargetRefusals } from '@archon/core/operations/run-target';
+import { workflowValidateRefusals } from '@archon/core/operations/workflow-validate-refusal';
 import { formatSpecLine, type HelpCommand, type HelpSection } from '../help';
 import type { RefusingPath } from '../utils/exit-codes';
 
@@ -154,10 +155,7 @@ export const commandRefusals = {
     schedule_differs,
   },
   'validate workflows': {
-    unknown_workflow: {
-      meaning:
-        'No workflow has this name. suggestions lists those that come close, available all of them.',
-    },
+    unknown_workflow: workflowValidateRefusals.byCode.unknown_workflow,
     no_workflows: { meaning: 'The --workflow-source holds no workflows.' },
   },
   'workflow artifacts': {
