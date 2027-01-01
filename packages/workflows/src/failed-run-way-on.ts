@@ -1,7 +1,7 @@
 /**
  * How the work of one failed run goes on, read for that run alone, by the rules attention lists
  * and words failures by. It also answers for a run attention does not list: a sub-run, one whose
- * work is already being done again, one that resumes by itself, or one whose failure is closed.
+ * work is already being done again, or one whose failure is closed.
  * `failedRunWayOnLines` words it.
  */
 import { z } from 'zod';
@@ -14,7 +14,6 @@ import {
 import { isRunFailureHidden, type RunFailureVisibilityStore } from './run-failure-visibility';
 import { runFailureEnded } from './schemas/item-role';
 import { restartFrom } from './schemas/restart-from';
-import { pendingScheduledResume } from './schemas/run-wait';
 import { isSubrun, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { isOutcomeUnknownRun } from './unknown-outcome';
@@ -27,21 +26,15 @@ export async function readFailedRunWayOn(
   run: WorkflowRun,
   resume: FailedResume
 ): Promise<FailedRunWayOn | null> {
-  return run.status === 'failed' ? { resume, on: await wayOf(store, run, resume) } : null;
+  return run.status === 'failed' ? { resume, on: await wayOf(store, run) } : null;
 }
 
-async function wayOf(
-  store: FailedRunWayOnStore,
-  run: WorkflowRun,
-  { resumeRefusal }: FailedResume
-): Promise<FailedRunWay> {
+async function wayOf(store: FailedRunWayOnStore, run: WorkflowRun): Promise<FailedRunWay> {
   // First: attention lists an unknown outcome whatever else holds, a sub-run's included.
   if (isOutcomeUnknownRun(run)) return { way: 'unknown_outcome' };
   if (isSubrun(run)) return { way: 'sub_run', parentRunId: run.parent_run_id };
   const repair = await store.readRunRepair(run.id);
   if (repair !== null) return { way: 'repaired', repair };
-  const scheduled = resumeRefusal === null ? pendingScheduledResume(run) : undefined;
-  if (scheduled !== undefined) return { way: 'scheduled', resumeAt: scheduled.resumeAt };
   if (runFailureEnded(run) || (await isRunFailureHidden(store, run))) return { way: 'closed' };
   return { way: 'start_again', restart: restartFrom(run), separate: run.item_id === null };
 }

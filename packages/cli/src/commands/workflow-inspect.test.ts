@@ -32,6 +32,8 @@ import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { answered } from '../test-support/answered';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { RUN_FAILED_METADATA_KEY } from '@archon/workflows/schemas/item-role';
+import type { RunRepair } from '@archon/workflows/schemas/start-acceptance';
 import type { QueuedStart } from '@archon/core/workflows/waiting-start-read';
 import { queuedStartLines } from './queued-start-text';
 import { getRun } from '../test-support/get-run';
@@ -1744,20 +1746,22 @@ describe('workflow get', () => {
     expect(consoleSpy).toHaveBeenCalledWith('  Start:  (not recorded)');
   });
 
+  /** The `Next:` block `workflow get` prints of a run; empty when it prints none. */
+  const next = async (
+    run: Partial<WorkflowRun>,
+    host = createTestWorkflowHost()
+  ): Promise<string[]> => {
+    consoleSpy.mockClear();
+    await queueRun({ id: 'run-next', workflow_name: 'build', started_at: new Date(), ...run });
+    expect(await getRun(host, 'run-next')).toBe(0);
+    const lines: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    const at = lines.findIndex(line => line.startsWith('  Next:'));
+    const rest = at === -1 ? [] : lines.slice(at);
+    const end = rest.findIndex((line, index) => index > 0 && !line.startsWith('    '));
+    return end === -1 ? rest : rest.slice(0, end);
+  };
+
   it('says under Next how a failed run goes on, and nothing of a completed one', async () => {
-    const next = async (
-      run: Partial<WorkflowRun>,
-      host = createTestWorkflowHost()
-    ): Promise<string[]> => {
-      consoleSpy.mockClear();
-      await queueRun({ id: 'run-next', workflow_name: 'build', started_at: new Date(), ...run });
-      expect(await getRun(host, 'run-next')).toBe(0);
-      const lines: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
-      const at = lines.findIndex(line => line.startsWith('  Next:'));
-      const rest = at === -1 ? [] : lines.slice(at);
-      const end = rest.findIndex((line, index) => index > 0 && !line.startsWith('    '));
-      return end === -1 ? rest : rest.slice(0, end);
-    };
     const failed = { status: 'failed', metadata: {} } as const;
     expect(await next({ ...failed, working_path: null })).toEqual([
       '  Next:',
@@ -1780,6 +1784,39 @@ describe('workflow get', () => {
     expect(await next({ ...failed, working_path: tmpdir() }, host)).toEqual([
       '  Next: (unavailable)',
     ]);
+  });
+
+  it.each<[string, Partial<WorkflowRun>, RunRepair | null, string]>([
+    [
+      'a sub-run sends to its parent',
+      { parent_run_id: 'run-parent' },
+      null,
+      'go on from the run that started it, since a sub-run is not restarted alone: archon workflow get run-parent',
+    ],
+    [
+      'a run whose work is being done again names the run that does it',
+      {},
+      { by: 'run', runId: 'run-later' },
+      'run run-later is already doing its work again: archon workflow get run-later',
+    ],
+    [
+      'a closed failure leaves nothing to do',
+      { metadata: { [RUN_FAILED_METADATA_KEY]: false } },
+      null,
+      'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
+    ],
+    [
+      'an unknown outcome is checked first',
+      { metadata: { stop_reason: { reason: 'outcome_unknown' } } },
+      null,
+      'check what it did, then resume it with archon workflow resume --run run-next, or abandon it with archon workflow abandon --run run-next',
+    ],
+  ])('names no restart under Next: %s', async (_case, run, repair, line) => {
+    const host = createTestWorkflowHost();
+    host.deps.store.readRunRepair = async () => repair;
+    expect(
+      await next({ status: 'failed', metadata: {}, working_path: tmpdir(), ...run }, host)
+    ).toEqual(['  Next:', `    ${line}`]);
   });
 
   const stops: [string, WorkflowRun['status'], Record<string, unknown>, string | null][] = [

@@ -230,20 +230,24 @@ describe('what a failed run says where the console shows nothing beside it', () 
     expect(lines[2]).toBe(ABANDON);
   });
 
-  test('a sub-run that can be resumed goes on from its parent, or alone, and names no restart', async () => {
-    const lines = await whole(failedRun({ parent_run_id: 'run-1' }), { resume: resumable });
-    expect(lines[0]).toBe(
-      'to clear this, go on from the run that started it: archon workflow get run-1'
-    );
-    expect(lines[1]).toStartWith('or fix what its error names, then resume it alone;');
-    expect(lines[1]).toEndWith(RESUME);
-    expect(lines.slice(2)).toEqual([ABANDON]);
+  test('a sub-run that can be resumed only sends to its parent, and is resumed itself once that was deleted', async () => {
+    // A limit below it is raised where the parent's read says, which a resume reads.
+    const childLimits = [{ workflow: 'review', limit: 'max_iterations' as const }];
+    const child = failedRun({ parent_run_id: 'run-1' });
+    const toParent =
+      'go on from the run that started it, since a sub-run is not restarted alone: archon workflow get run-1';
+    expect(await whole(child, { resume: resumable })).toEqual([toParent]);
+    expect(await whole(child, { resume: { ...resumable, childLimits } })).toEqual([
+      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      toParent,
+    ]);
 
     const orphan = await whole(failedRun({ metadata: { parent_node_id: 'hand-off' } }), {
       resume: resumable,
     });
     expect(orphan).toHaveLength(2);
-    expect(orphan[0]).toStartWith('to clear this, fix what its error names, then resume it alone;');
+    expect(orphan[0]).toStartWith('to clear this, fix what its error names, then resume it;');
+    expect(orphan[0]).toEndWith(RESUME);
     expect(orphan[1]).toBe(ABANDON);
   });
 
@@ -255,24 +259,6 @@ describe('what a failed run says where the console shows nothing beside it', () 
     expect(await whole(failedRun(), { resume, merged: true })).toEqual([
       'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
     ]);
-  });
-
-  test('one that resumes by itself says when, unless a resume is refused', async () => {
-    const resumeAt = '2026-12-02T10:00:00.000Z';
-    const scheduled_resume = {
-      reason: 'quota',
-      resumeAt,
-      deadlineAt: '2026-12-03T10:00:00.000Z',
-      attempt: 1,
-      maxAttempts: 3,
-    };
-    const run = failedRun({ metadata: { scheduled_resume } });
-    expect(await whole(run, { resume: resumable })).toEqual([
-      `it resumes by itself at ${resumeAt}`,
-      `to go on sooner, resume it: ${RESUME}`,
-      ABANDON,
-    ]);
-    expect((await whole(run)).join('\n')).toContain(RESTART);
   });
 
   test('an unknown outcome that can be resumed is checked first, and names no restart', async () => {

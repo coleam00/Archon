@@ -191,8 +191,6 @@ export type FailedRunWay =
   | { way: 'sub_run'; parentRunId: string | null }
   /** Something does its work again now. */
   | { way: 'repaired'; repair: RunRepair }
-  /** It resumes by itself at `resumeAt`, which only an older version recorded. */
-  | { way: 'scheduled'; resumeAt: string }
   /** Its failure ended, or its item is done. */
   | { way: 'closed' }
   /** `separate` as `failedRunAdvice` takes it. */
@@ -212,18 +210,21 @@ function repairLine(runId: string, repair: RunRepair): string {
   return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
 }
 
-/** A sub-run goes on from its parent, and is never restarted alone. */
+/**
+ * A sub-run goes on from its parent, whose own read says whether the work is done, under way or to
+ * be resumed. A resume of the sub-run could repeat what the parent's restart did, and abandoning
+ * it makes the parent's resume fail, so only one whose parent was deleted names them.
+ */
 function subRunLines(runId: string, resume: FailedResume, parentRunId: string | null): string[] {
+  const resumable = resume.resumeRefusal === null;
+  if (resumable && parentRunId === null)
+    return waysToClear([resumeText(runId, resume, 'it'), abandonFailedText(runId)]);
+  // Where a limit is raised for a resume, the parent's read says: it may be in its checkout.
+  const first = resumable ? '' : raiseFirst(resume);
   const parent = parentRunId === null ? '' : `: ${command(`get ${parentRunId}`)}`;
-  if (resume.resumeRefusal !== null)
-    return [
-      `${raiseFirst(resume)}go on from the run that started it, since a sub-run is not restarted alone${parent}`,
-    ];
-  return waysToClear([
-    ...(parentRunId === null ? [] : [`go on from the run that started it${parent}`]),
-    resumeText(runId, resume, 'it alone'),
-    abandonFailedText(runId),
-  ]);
+  return [
+    `${first}go on from the run that started it, since a sub-run is not restarted alone${parent}`,
+  ];
 }
 
 /**
@@ -246,13 +247,6 @@ export function failedRunWayOnLines(
       const shown = page && on.repair.by === 'restart' && on.repair.of === runId;
       return shown ? why : [...why, repairLine(runId, on.repair)];
     }
-    case 'scheduled':
-      return [
-        ...why,
-        `it resumes by itself at ${on.resumeAt}`,
-        `to go on sooner, resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
-        `or ${abandonFailedText(runId)}`,
-      ];
     case 'closed':
       return [
         ...why,
