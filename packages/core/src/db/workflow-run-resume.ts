@@ -66,6 +66,7 @@ import { insertWorkflowEvent } from './workflow-events';
 import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
+import { takeItemTurnsOf } from './take-turn';
 import {
   isAutomaticClaim,
   liveUnknownOutcomes,
@@ -423,6 +424,7 @@ export async function resumeWorkflowRun(
   try {
     updateResult = await getDatabase().withTransaction(async query => {
       nameTransaction(query, 'admission.resume');
+      await takeItemTurnsOf(query, 'id = $1', [id]);
       const prior = await lockPriorRun(query, id);
       if (!prior) return { rowCount: 0 };
       // Refused before any admission write: its frozen source is gone. The row lock holds
