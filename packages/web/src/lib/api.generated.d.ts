@@ -23286,7 +23286,7 @@ export interface components {
       item: string;
       /** @description The branch the item's change lands on */
       branch: string;
-      /** @description Create the branch on the project's remote from this commit or branch (origin/main for that remote's tip) before recording it; a branch the remote already has is left where it is */
+      /** @description Create the branch on the project's remote from this commit or branch (the remote's name and a branch, such as origin/main, for that remote's tip) before recording it; a branch the remote already has is left where it is */
       from?: string;
     };
     LinkRecordResult: {

@@ -61,20 +61,6 @@ export const orderedFlags: FlagHelp[] = [
     owners: [],
   },
   {
-    spec: '--base-branch <name>',
-    description:
-      "The branch the project's worktrees start from; omit at registration to follow the remote\ndefault. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
-    owners: [
-      { command: 'project', subcommand: 'add' },
-      { command: 'project', subcommand: 'set' },
-    ],
-  },
-  {
-    spec: '--folder',
-    description: 'Register the directory --path names, with or without git, as a folder project',
-    owners: [{ command: 'project', subcommand: 'add' }],
-  },
-  {
     spec: '--input <name>=<value>',
     description: 'Supply a declared workflow input; repeat per input',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],

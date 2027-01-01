@@ -76,6 +76,7 @@ export const runDeclarations = declareOperations({
         },
         container: {
           kind: 'boolean',
+          onCli: 'The flag only turns it on: for false, pass container: false with --data-file',
         },
         adopt: {
           kind: 'string',
