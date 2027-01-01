@@ -331,7 +331,8 @@ export function buildFullPrompt(
       ? '\n\n---\n\n## Attached Files\n\nThe user has uploaded the following files. Use your file reading tools (Read, View) to access them:\n\n' +
         attachedFiles
           .map(f => `- ${f.name} (${f.mimeType}, ${String(f.size)} bytes): ${f.path}`)
-          .join('\n')
+          .join('\n') +
+        '\n\nThese copies are deleted when your reply ends, so do not pass their paths to a run. A run you start with the `runStart` tool gets its own copies and is told where they are. A run started any other way gets none.'
       : '';
 
   const workflowContextSuffix = workflowContext ? '\n\n---\n\n' + workflowContext : '';

@@ -29,6 +29,7 @@ import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
+import type { ResolveTurnGithubAccess, TurnGithubAccess } from '../github-auth/turn-github-access';
 import { projectKeyOfCodebase, selectCredential } from '../credentials/selection';
 import { readCredential, storedCredentialReader } from '../db/named-credentials';
 import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
@@ -358,6 +359,8 @@ interface ChatTurnRequestInput {
    * the prompt a member's.
    */
   turnCredential: string | undefined;
+  /** The turn's GitHub access (`withTurnGithubAccess`). */
+  githubAccess: ResolveTurnGithubAccess;
   /**
    * Whether the message's sender may use `admin` operations (`adminMay`), whoever the
    * assistant's shell acts as; becomes the prompt's `PromptAudience.mayAdmin`.
@@ -446,7 +449,13 @@ export async function prepareChatTurnRequest(
     },
     delivery.providers[providerKey]
   );
-  withTurnCredentialEnv(requestOptions, providerKey, caps, input.turnCredential);
+  carryTurnIdentity(
+    requestOptions,
+    providerKey,
+    caps,
+    input.turnCredential,
+    await input.githubAccess(configuredEnv)
+  );
   // Warn if provider doesn't support env injection but env vars are configured
   const envVarCount = Object.keys({
     ...configuredEnv,
@@ -481,22 +490,32 @@ export async function prepareChatTurnRequest(
 }
 
 /**
- * Set the member's turn credential last in the turn's env, so neither project env nor a
- * delivered credential replaces or blanks it. A provider that takes no env would give the
- * member's assistant a shell acting as the operator, so that turn fails before it runs.
+ * Set who the turn acts as last in its env: the member's turn credential and the turn's GitHub
+ * access, so neither project env nor a delivered credential replaces or blanks them. A provider
+ * that takes no env would give the assistant a shell acting as the install instead, so that turn
+ * fails before it runs.
  */
-function withTurnCredentialEnv(
+function carryTurnIdentity(
   requestOptions: SendQueryOptions,
   providerKey: string,
   caps: ProviderCapabilities,
-  turnCredential: string | undefined
+  turnCredential: string | undefined,
+  github: TurnGithubAccess
 ): void {
-  if (turnCredential === undefined) return;
+  const identity = {
+    ...github.env,
+    ...(turnCredential === undefined ? {} : { [TURN_CREDENTIAL_ENV]: turnCredential }),
+  };
+  if (Object.keys(identity).length === 0) return;
   if (!caps.envInjection)
     throw new Error(
-      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`
+      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act with the install's own access. Ask an admin to choose an assistant that takes environment variables for this install.`
     );
-  requestOptions.env = { ...(requestOptions.env ?? {}), [TURN_CREDENTIAL_ENV]: turnCredential };
+  requestOptions.env = { ...(requestOptions.env ?? {}), ...identity };
+  if (github.protectedKeys.length > 0)
+    requestOptions.protectedEnvKeys = [
+      ...new Set([...(requestOptions.protectedEnvKeys ?? []), ...github.protectedKeys]),
+    ];
 }
 
 function resolveChatExecutionUser(

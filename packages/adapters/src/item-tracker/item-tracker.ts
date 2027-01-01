@@ -47,6 +47,7 @@ import {
   listTrackerLedger,
   listTrackerResultsOwed,
   runEndStageOwed,
+  settleTrackerRuns,
   TRACKER_RESULT_KEY,
   trackerAskKey,
   trackerRulingKey,
@@ -384,9 +385,10 @@ export class ItemTracker {
     for (const run of candidates)
       if (!run.shown) owed.set(run.itemKey, [...(owed.get(run.itemKey) ?? []), run]);
     const owingComments = await listTrackerItemsOwingComments(projectKey, tracked.destination);
-    const owingResults = (await listTrackerResultsOwed(projectKey, tracked.destination)).map(
-      owing => owing.itemKey
-    );
+    const results = await listTrackerResultsOwed(projectKey, tracked.destination);
+    // Before this pass writes, so what it judges settled is what these reads saw.
+    await settleTrackerRuns(tracked.destination, candidates, results);
+    const owingResults = results.filter(owed => !owed.waits).map(owed => owed.itemKey);
     const live = candidates.filter(run => !run.terminal).map(run => run.itemKey);
     for (const itemKey of new Set([...owed.keys(), ...owingComments, ...owingResults, ...live])) {
       const subject = trackerSubject(tracked.project, repo, itemKey);
@@ -425,12 +427,12 @@ export class ItemTracker {
   }
 
   private async resultOwed(tracked: Tracked, itemKey: string): Promise<string | undefined> {
-    const [owed] = await listTrackerResultsOwed(
+    const results = await listTrackerResultsOwed(
       tracked.project.project,
       tracked.destination,
       itemKey
     );
-    return owed?.runId;
+    return results.find(owed => !owed.waits)?.runId;
   }
 
   /**

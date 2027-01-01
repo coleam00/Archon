@@ -3,9 +3,9 @@
  * (`readCapacityWaitNow`): `workflow get`, the follow of `workflow run` and `workflow runs --item`
  * all take it from here, so they say the same.
  */
+import { fullSlotLines, namedId, runHoldLines } from '@archon/core/workflows/waiting-start-text';
 import type { CapacityWait } from '@archon/workflows/capacity-wait';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { fullSlotLines, namedId, runHoldLines } from './queued-start-text';
 
 /** The earlier waiting run that keeps a run out of a slot its holders do not fill. */
 const aheadLines = (

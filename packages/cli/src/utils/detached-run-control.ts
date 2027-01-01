@@ -1,5 +1,6 @@
 import { getArchonHome } from '@archon/paths/archon-paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
+import { withoutHandedOnGitHubIdentity } from '@archon/paths/github-token-env';
 import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from '@archon/paths/run-job-broker';
 
 export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
@@ -7,13 +8,16 @@ export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
 /**
  * The env of an Archon child spawned detached: this process's env with the engine's home,
  * which is absolute, so a child launched from an agent's shell (ARCHON_HOME blank, the home
- * in ARCHON_INSTALL_HOME) or into another cwd opens the same home and store. `ownsRun` marks
+ * in ARCHON_INSTALL_HOME) or into another cwd opens the same home and store. The child may
+ * outlive the chat turn or run whose GitHub identity was handed to this process with the
+ * handoff marker, so it gets none of that identity (`withoutHandedOnGitHubIdentity`); a run's
+ * node has no marker and passes its run's on. A caller adds the new run's own. `ownsRun` marks
  * the child as a run's owner; otherwise the marker is `''` rather than deleted, so `.env`
  * loading cannot restore it.
  */
 export function detachedChildEnv(ownsRun: boolean): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...withoutHandedOnGitHubIdentity(process.env),
     ARCHON_HOME: getArchonHome(),
     [DETACHED_RUN_OWNER_ENV]: ownsRun ? '1' : '',
   };

@@ -1,7 +1,15 @@
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { NodeRun } from '../primitives/event';
-import { formatElapsed, formatRelativeToBaseline, formatClock } from '../lib/format';
+import type { StepBinding } from '../primitives/node-execution';
+import {
+  formatElapsed,
+  formatExactTokens,
+  formatRelativeToBaseline,
+  formatClock,
+  formatTokens,
+} from '../lib/format';
+import { stepModelDetail } from '../lib/step-model';
 import { useStreamContext } from '../lib/stream-context';
 import type { CostScope } from '../primitives/event';
 import { runDetailPath } from '../primitives/run';
@@ -14,11 +22,13 @@ interface NodeDividerProps {
   status: NodeRun['status'];
   durationMs: number | null;
   timestamp: string;
+  /** What the node's attempt ran on. */
+  binding?: NodeRun['binding'];
   /** From `node_completed` — surfaced inline so per-node spend is visible. */
-  costUsd?: number | null;
+  costUsd?: NodeRun['costUsd'];
   costPartial?: NodeRun['costPartial'];
   costScope?: CostScope | null;
-  numTurns?: number | null;
+  numTurns?: NodeRun['numTurns'];
   tokens?: NodeRun['tokens'];
   /** From `node_completed` — surfaced under the System detail toggle. */
   stopReason?: string | null;
@@ -104,8 +114,6 @@ function FanOutQualifier({ outcome }: { outcome: NodeRun['fanOutOutcome'] }): Re
   );
 }
 
-const tokenCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-
 const STATUS_LABEL: Record<NodeDividerProps['status'], string> = {
   pending: 'pending',
   running: 'running',
@@ -131,6 +139,7 @@ function formatNodeCost(
   costScope: NodeDividerProps['costScope'],
   costPartial: NodeDividerProps['costPartial']
 ): string {
+  if (costUsd === 'not_reported') return ' · cost not reported';
   if (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd < 0) return '';
   const digits = costUsd >= 0.01 ? 2 : 4;
   let amount = costUsd.toFixed(digits);
@@ -138,6 +147,39 @@ function formatNodeCost(
     amount = (Number(amount) - 10 ** -digits).toFixed(digits);
   }
   return ` · ${costScope === 'total' ? 'total ' : ''}${costPartial ? 'at least ' : ''}$${amount}`;
+}
+
+function formatTurns(numTurns: NodeDividerProps['numTurns']): string {
+  if (numTurns === 'not_reported') return ' · turns not reported';
+  return typeof numTurns === 'number' && numTurns > 0 ? ` · ${numTurns.toString()}t` : '';
+}
+
+function NodeTokens({ tokens }: Pick<NodeDividerProps, 'tokens'>): ReactElement | null {
+  if (tokens === null || tokens === undefined) return null;
+  if (tokens === 'not_reported') return <> · tokens not reported</>;
+  return <span title={formatExactTokens(tokens)}>{` · tokens ${formatTokens(tokens)}`}</span>;
+}
+
+/**
+ * The provider, model and effort the node ran on. A provider can answer with another model than
+ * the one requested, so both show when they differ.
+ */
+function NodeModel({ binding }: { binding: StepBinding }): ReactElement {
+  const { model, resolvedModel } = binding;
+  let title = `Requested model: ${model ?? "the provider's default"}`;
+  let ran = '';
+  if (resolvedModel === 'not_reported') {
+    title += '; resolved model not reported';
+    if (model === undefined) ran = ' · model not reported';
+  } else if (resolvedModel !== null) {
+    title += `; resolved model: ${resolvedModel}`;
+    if (resolvedModel !== model) ran = ` · ran ${resolvedModel}`;
+  }
+  return (
+    <span className="text-text-tertiary" title={title}>
+      {` · ${stepModelDetail(binding)}${ran}`}
+    </span>
+  );
 }
 
 function formatToolCallCount(count: number): string {
@@ -228,7 +270,7 @@ function ResultChips({ value }: { value: unknown }): ReactElement | null {
  * Thin divider heading one DAG node — exactly one per node.
  *   left gutter:  relative timestamp (mono)
  *   left label:   node name in mono
- *   right label:  status + duration (when terminal)
+ *   right label:  status, duration, cost, model, turns and tokens, as recorded
  *
  * The id targets a scrollIntoView from the graph panel.
  */
@@ -245,6 +287,7 @@ export function NodeDivider({
   status,
   durationMs,
   timestamp,
+  binding = null,
   costUsd,
   costPartial,
   costScope,
@@ -271,8 +314,6 @@ export function NodeDivider({
       ? ` · ${formatElapsed(Math.floor(durationMs / 1000))}`
       : '';
   const cost = formatNodeCost(costUsd, costScope, costPartial);
-  const turns =
-    numTurns !== null && numTurns !== undefined && numTurns > 0 ? ` · ${numTurns}t` : '';
 
   const hasStopDetail =
     status !== 'skipped' &&
@@ -321,14 +362,9 @@ export function NodeDivider({
           {statusLabel(status, waiting, slotWait)}
           {dur}
           {cost}
-          {turns}
-          {tokens ? (
-            <span
-              title={`${tokens.input.toLocaleString('en')} input tokens / ${tokens.output.toLocaleString('en')} output tokens`}
-            >
-              {` · tokens ${tokenCount.format(tokens.input)} in / ${tokenCount.format(tokens.output)} out`}
-            </span>
-          ) : null}
+          {binding !== null ? <NodeModel binding={binding} /> : null}
+          {formatTurns(numTurns)}
+          <NodeTokens tokens={tokens} />
           {formatToolCallCount(toolCallCount)}
         </span>
       </div>
