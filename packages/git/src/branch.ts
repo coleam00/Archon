@@ -575,7 +575,7 @@ export async function countCommitsNotReachedBy(
       // `^<tip>` exclusion syntax works across all supported Git versions with `--ignore-missing`.
       {
         timeout: 10000,
-        input: [...revs, ...tips.map(tip => (tip.startsWith('^') ? tip : `^${tip}`))].join('\n'),
+        input: [...revs, ...tips.map(tip => `^${tip}`)].join('\n'),
       }
     );
     return parseInt(stdout.trim(), 10);
