@@ -418,7 +418,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continuation: await runContinuation(deps, result.item.run.id, result.continues),
+          continuation: await runContinuation(deps, result.run, result.continues),
         },
       };
     case 'unknown':

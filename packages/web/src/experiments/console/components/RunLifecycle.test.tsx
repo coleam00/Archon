@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { costReport, detailFixture, withTokens } from '../primitives/run.test-fixtures';
 import { toDetailRun } from '../primitives/run';
 import { RunFinishedLine } from './RunLifecycle';
 
@@ -10,6 +10,18 @@ test('a completed execution with a failed authored outcome shows its explanation
   expect(html).toContain('Completed');
   expect(html).toContain('Outcome: failed');
   expect(html).toContain('An open PR already implements this fix.');
+});
+
+test('the finished line shows the tokens of a run whose cost was not reported', () => {
+  const usage = withTokens(
+    costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]),
+    { input: 1_200_000, output: 30_000 },
+    'complete'
+  );
+  const html = renderToStaticMarkup(
+    <RunFinishedLine run={toDetailRun({ ...detailFixture.run, usage })} />
+  );
+  expect(html).toContain('1.2M in / 30K out');
 });
 
 test('a run that failed at launch shows the reason; a failed node leaves it to the node row', () => {

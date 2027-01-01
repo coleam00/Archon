@@ -14,6 +14,7 @@ import {
   detailRun,
   listedRun,
   type ListedRun,
+  withTokens,
 } from './run.test-fixtures';
 import { operatorPauseHint, runStatusLabel } from '../lib/run-status';
 
@@ -243,6 +244,22 @@ describe('a run read from the server — cost', () => {
       usd: null,
       state: 'unknown',
       gaps: [{ reason: 'total_unavailable' }],
+      cost: 'not_reported',
+    },
+    {
+      name: 'a run cancelled before any step ran',
+      status: 'cancelled',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'total_unavailable' }],
+      cost: null,
+    },
+    {
+      name: 'a run that still runs and has no cost yet',
+      status: 'running',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'run_not_ended' }],
       cost: null,
     },
   ] as const)(
@@ -253,6 +270,42 @@ describe('a run read from the server — cost', () => {
       ).toEqual(cost);
     }
   );
+});
+
+describe('a run read from the server — tokens', () => {
+  const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
+  const counts = { input: 1_200_000, output: 30_000 };
+  const notEnded = [{ reason: 'run_not_ended' }] as const;
+
+  test.each([
+    {
+      name: 'an ended run that knows its tokens and no cost',
+      status: 'completed',
+      usage: withTokens(noCost, counts, 'complete'),
+      cost: 'not_reported',
+      tokens: { ...counts, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run without a token total',
+      status: 'completed',
+      usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      cost: 'not_reported',
+      tokens: 'not_reported',
+    },
+    {
+      name: 'a run that still runs and has no figures yet',
+      status: 'running',
+      usage: withTokens(costReport(null, 'unknown', notEnded), null, 'unknown', notEnded),
+      cost: null,
+      tokens: null,
+    },
+  ] as const)('$name', ({ status, usage, cost, tokens }) => {
+    expect(toDetailRun(detailRun({ status, usage }))).toMatchObject({ cost, tokens });
+  });
+
+  test('a list row has none, and says nothing of a cost it does not store', () => {
+    expect(toListedRun(listedRun())).toMatchObject({ cost: null, tokens: null });
+  });
 });
 
 describe('a run read from the server — operator pause', () => {

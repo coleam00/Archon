@@ -134,11 +134,24 @@ describe('loosePackFiles', () => {
     expect(found).toHaveLength(1);
   });
 
-  it('leaves a grouping folder, a pack with a manifest and a reserved folder alone', async () => {
+  it('leaves a grouping folder and a reserved folder alone', async () => {
     const declared = { '.pack/pack.yaml': '', 'hello.yaml': '' };
     expect((await loose({ 'hello.yaml': '' })).found).toEqual([]);
-    expect((await loose({ ...declared, 'archon-plugin.json': '{}' })).found).toEqual([]);
     expect((await loose(declared, 'defaults')).found).toEqual([]);
+  });
+
+  it('names only workflows in a folder with a manifest, which may be a whole repository', async () => {
+    const { root, found } = await loose({
+      'archon-plugin.json': '{}',
+      // No description: a workflow with a mistake in it is still one.
+      'hello.yaml': 'name: greet\nnodes:\n  - id: a\n    bash: echo hi\n',
+      'docker-compose.yaml': 'services:\n  db:\n    image: postgres\n',
+      'kind.yaml': 'kind: Cluster\nnodes:\n  - role: control-plane\n',
+      'broken.yaml': 'nodes: [\n',
+    });
+    expect(found.map(file => file.unloadedName)).toEqual(['greet']);
+    expect(found[0]?.message).toContain(join(root, 'hello.yaml'));
+    expect(found[0]?.hint).toContain(join(root, 'hello', 'hello.yaml'));
   });
 });
 

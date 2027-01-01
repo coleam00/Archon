@@ -25,7 +25,7 @@ import {
   runTone,
   statusTextClass,
 } from '../lib/run-status';
-import { ReportedCost } from './ReportedCost';
+import { ReportedCost, ReportedTokens } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { StartWaitNote } from './StartWaitNote';
 
@@ -114,10 +114,14 @@ export function RunDetailHeader({
       {/* Origin */}
       <OriginBadge origin={run.origin} />
 
-      {/* Timing, cost and IDE */}
+      {/* Timing, cost, tokens and IDE */}
       <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
         <ReportedCost
           cost={run.cost}
+          className="font-mono text-console-12 tabular-nums text-text-secondary"
+        />
+        <ReportedTokens
+          tokens={run.tokens}
           className="font-mono text-console-12 tabular-nums text-text-secondary"
         />
         <span className="font-mono text-console-12 tabular-nums text-text-tertiary">

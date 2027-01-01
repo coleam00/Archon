@@ -113,10 +113,10 @@ const workflowValidate = operationOver<WorkflowCheckDeps>()(operatorDeclarations
         }
       );
       if (check.kind === 'checked') return { ok: true, result: check.report };
-      const { suggestions, available } = check;
+      const { suggestions, available, unloaded } = check;
       return refuse({
         code: 'unknown_workflow',
-        message: `Workflow '${String(input.workflow)}' not found.`,
+        message: [`Workflow '${String(input.workflow)}' not found.`, ...unloaded].join('\n'),
         suggestions,
         available,
       });

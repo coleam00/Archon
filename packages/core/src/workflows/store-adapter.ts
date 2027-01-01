@@ -76,7 +76,7 @@ import {
 } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
-import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { canBeShared, getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import { expireAttentionWait } from '../db/workflow-run-waits';
 import * as installHold from '../db/install-hold';
@@ -184,8 +184,8 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
 /**
  * Every start on item `itemId` that has no run yet (`ItemStart`): its queued requests, and
  * its unprepared bindings, those naming its key in its project, matched as
- * `listHeldItemStarts` matches them. The one reader of an item's starts for the end rule,
- * `item end`, the stop rule, and the starts a ruling does not reach (`unreachedBy`).
+ * `listHeldItemStarts` matches them. The one reader of an item's starts for the stop rule and
+ * the starts a ruling does not reach (`unreachedBy`).
  *
  * Unprepared bindings are read before queued requests: a start moves forward from
  * unprepared to queued to run, each move in one transaction, so a start that moves forward
@@ -537,8 +537,9 @@ export function createWorkflowStore(): IWorkflowStore {
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    listDueWorkflowContinuations: (now, limit = 25) =>
-      workflowDb.listDueWorkflowContinuations(now, limit),
+    canBeShared,
+    listDueWorkflowContinuations: (now, limit = 25, takes) =>
+      workflowDb.listDueWorkflowContinuations(now, limit, takes),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
