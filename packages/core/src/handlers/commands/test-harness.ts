@@ -383,6 +383,7 @@ export const mockIsolationDestroy = mock(
 const {
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -390,6 +391,7 @@ const {
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
+  MissingLocalBaseError,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
@@ -478,6 +480,7 @@ mock.module('../../services/cleanup/run-worktree', () => ({
   readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
+  assessChildWorktrees: mock(),
 }));
 mock.module('../../services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,

@@ -23,6 +23,8 @@ function feed(runs: Run[], view: RunsFeedProps['view']): string {
       <MemoryRouter>
         <RunsFeed
           runs={runs}
+          waiting={[]}
+          refused={[]}
           showProject={false}
           draftProject={null}
           selectedRunId={null}
@@ -78,6 +80,8 @@ describe('a run a binding started with no message', () => {
         <MemoryRouter>
           <RunsFeed
             runs={[titled]}
+            waiting={[]}
+            refused={[]}
             showProject={false}
             draftProject={null}
             selectedRunId={null}

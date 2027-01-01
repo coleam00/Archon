@@ -24,6 +24,7 @@ import type { WebAdapter } from '../adapters/web';
 import { messagesStoredSseEventSchema } from '../adapters/web/conversation-event.schemas';
 import {
   dagNodeSseEventSchema,
+  startsChangedSseEventSchema,
   workflowStepSseEventSchema,
 } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
@@ -116,6 +117,7 @@ export function registerApiRoutes(
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowStepSseEvent', workflowStepSseEventSchema);
+  app.openAPIRegistry.register('StartsChangedSseEvent', startsChangedSseEventSchema);
   app.openAPIRegistry.register('MessagesStoredSseEvent', messagesStoredSseEventSchema);
   app.openAPIRegistry.register('MessageAttachments', messageAttachmentsSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);

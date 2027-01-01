@@ -3,13 +3,16 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
 import { triggerChecks } from '@archon/core/workflows/on-binding-checks';
 import {
-  bindingFix,
   fileOn,
   readUnknownTriggerKeys,
   readWatchedBindings,
 } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
-import { type BindingCheck, knownUserIn } from '@archon/core/workflows/binding-acceptance';
+import {
+  type BindingRefusal,
+  checkReport,
+  knownUserIn,
+} from '@archon/core/workflows/binding-acceptance';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
@@ -31,9 +34,8 @@ import type { PlainExit } from '../utils/exit-codes';
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
- * A binding with a problem refuses only its own starts, and is listed with its `fix`: what
- * removes or reconciles it, or, when a problem has a remedy of its own (its base's remote could
- * not be read, or this install does not know its run-as user, `bindingRefusal`), that remedy.
+ * A binding with a problem refuses only its own starts, and is listed with its `fix`: the
+ * remedy each problem carries (`BindingRefusal`), one per line when they differ.
  * It also reports a missing `launch.cwd`, a run-ended binding that starts the workflow that
  * ended, and two files that start the same stage. Each file with `on`, `clock` or `attention`
  * that does not read (or that shares its source with another) is listed under `unread`, with why
@@ -85,7 +87,7 @@ export async function checkTriggers(
     githubDeps: () => host.deps,
   });
   const checks = await triggerChecks(bindings, deps);
-  const listed = (entry: OnBinding, { problems, fix }: BindingCheck) => ({
+  const listed = (entry: OnBinding, refusals: readonly BindingRefusal[]) => ({
     file: entry.file,
     sourceInstanceId: entry.sourceInstanceId,
     bindingId: entry.binding.bindingId,
@@ -93,10 +95,7 @@ export async function checkTriggers(
     ...fileOn(entry),
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
-    problems,
-    // What fixes a binding that cannot start, such as one whose started workflow is gone,
-    // unless the check says the binding is not what is broken.
-    ...(problems.length > 0 ? { fix: fix ?? bindingFix(entry) } : {}),
+    ...checkReport(refusals),
   });
   const listedOf = (kind: OnKind) =>
     bindings.flatMap((entry, index) => (entry.kind === kind ? [listed(entry, checks[index])] : []));

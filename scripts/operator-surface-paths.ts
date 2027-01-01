@@ -128,6 +128,12 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'chat', name: 'updateSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'transitionSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'deactivateSession', reason: CHAT_TRANSPORT },
+  // The credential a member's turn acts by, minted as it starts and revoked as it ends.
+  { kind: 'writer', surface: 'chat', name: 'mintTurnCredential', reason: INTERNAL_ENGINE },
+  { kind: 'writer', surface: 'chat', name: 'revokeTurnCredential', reason: INTERNAL_ENGINE },
+  // Reading the AI credential a turn spends, which saves a refreshed login.
+  { kind: 'writer', surface: 'chat', name: 'readCredential', reason: INTERNAL_ENGINE },
+  { kind: 'writer', surface: 'chat', name: 'storedCredentialReader', reason: INTERNAL_ENGINE },
 
   // Web client calls, by route.
   { kind: 'web', method: 'post', path: '/api/conversations', reason: CHAT_TRANSPORT },

@@ -142,6 +142,7 @@ async function acceptContinuation(
   on?: { item: string; cwd: string }
 ): Promise<SourceReceiptAcceptance> {
   const accepted = operatorStart({
+    startId: crypto.randomUUID(),
     hostId: 'host',
     runAsUserId: 'operator',
     cwd: on?.cwd ?? '/conformance',

@@ -1129,6 +1129,15 @@ ALTER TABLE remote_agent_workflow_runs
 ALTER TABLE remote_agent_workflow_runs
   ADD COLUMN IF NOT EXISTS owner_seen_at TIMESTAMP WITH TIME ZONE;
 
+-- The end of the run that the item tracker, and push notices, are finished with: each holds the
+-- completed_at of that end, so a run that resumed and ended again is not finished with, whichever
+-- binary wrote it. Only a mark derived from the attention_notice_sent ledger, which stays the
+-- record of what was told; NULL costs one more look at it. Declared as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS tracker_settled_end TIMESTAMP WITH TIME ZONE;
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS push_settled_end TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.
@@ -1610,6 +1619,10 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT
 -- only a green head does, as for a wait that names none and rows written before the column. An
 -- older binary ignores the column and waits for a green head, which is later, never wrong.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS since_commit TEXT;
+-- Why the wait cannot end at the moment, as the event sources last read it. NULL when it can,
+-- when no source has read it yet, and on rows written before the column. It means something only
+-- while the wait is open.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS cannot_end_reason TEXT;
 
 -- Bells: what a verified delivery says may have changed, for the source's observer, in
 -- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
@@ -1934,6 +1947,19 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_open_failures_no_item
   ON remote_agent_workflow_runs((metadata->'timer'->>'sourceInstanceId'), (metadata->'timer'->>'bindingId'))
   WHERE item_id IS NULL AND status = 'failed' AND parent_run_id IS NULL
     AND (metadata->>'run_failed') IS DISTINCT FROM 'false';
+-- The runs that failed with an unknown outcome, each listed until it is resumed or abandoned.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_outcome_unknown
+  ON remote_agent_workflow_runs(id)
+  WHERE status = 'failed' AND (metadata->'stop_reason'->>'reason') = 'outcome_unknown';
+-- The runs the item tracker, and push notices, are not finished with (`unsettledEnd` in
+-- settled-ends.ts), so their passes never read settled history; each predicate is that read's own.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_tracker_unsettled
+  ON remote_agent_workflow_runs(item_id)
+  WHERE item_id IS NOT NULL
+    AND (tracker_settled_end IS NULL OR tracker_settled_end IS DISTINCT FROM completed_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_push_unsettled
+  ON remote_agent_workflow_runs(completed_at)
+  WHERE (push_settled_end IS NULL OR push_settled_end IS DISTINCT FROM completed_at);
 -- The ended-run list: the runs that failed, and those that completed with a named outcome, by
 -- when each ended. Expression and predicates are spelled as the read spells them. The first
 -- index serves the run list's `endedAfter`, which takes every ending.
