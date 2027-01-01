@@ -118,6 +118,7 @@ function resolveSimulatedAttentionAsk(
         ? { options: ask.options.map(({ id, label, does }) => ({ id, label, does })) }
         : {}),
       ...(ask.recommendation !== undefined ? { recommendation: ask.recommendation } : {}),
+      ...(ask.artifacts !== undefined ? { artifacts: ask.artifacts } : {}),
       ...(ask.labels !== undefined ? { labels: ask.labels } : {}),
       ...(condition.other === true ? { other: true as const } : {}),
     },
