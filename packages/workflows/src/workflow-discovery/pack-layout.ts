@@ -22,7 +22,7 @@ import {
 } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
-import type { WorkflowFiles } from './files';
+import { fileExists, type WorkflowFiles } from './files';
 import { getLog } from './log';
 
 export function isYamlFile(entry: string): boolean {
@@ -141,14 +141,8 @@ export function isReservedScopeDirName(name: string): boolean {
  * Whether a directory holds a pack manifest. Such a pack is read only by the pack loader, so
  * a copied pack loads the same tree the same way as when it was installed.
  */
-export async function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
-  try {
-    await files.access(join(dirPath, PLUGIN_MANIFEST_FILE));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
+export function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
+  return fileExists(files, join(dirPath, PLUGIN_MANIFEST_FILE));
 }
 
 /** A YAML file directly in a pack's folder, and where it belongs. */

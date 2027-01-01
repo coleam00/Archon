@@ -6,7 +6,11 @@
 
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  explicitSourceRoots,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
 import { suggestWorkflowNames } from '@archon/workflows/router';
 import {
   workflowLoadErrorName,
@@ -136,7 +140,8 @@ function reportedSources({ name, source, all }: ValidateRequest): readonly Workf
  *
  * `source` is an explicit `--workflow-source`. It is read live, as a fresh
  * `workflow try --source` discovers it: workflows, commands, scripts, the manifest
- * and the source's command settings come from the source; config, `.archon/.env` names,
+ * and the source's command settings come from the source, and a pack folder's workflows and
+ * scripts only from the files a run copies (`explicitSourceRoots`); config, `.archon/.env` names,
  * MCP configs, skills and pack settings come from the project at `cwd`. Only the source's
  * own workflows are reported: a bundled, global or installed one stays available to resolve
  * against, but must not pass in the source's place.
@@ -257,10 +262,10 @@ async function discoverForValidation(
   const { source } = request;
   const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
-  const sourceRoots = liveSourceRoots(
-    source ?? cwd,
-    workflowSourceConfigFrom(source === undefined ? projectConfig : await loadConfig(source))
-  );
+  const sourceRoots =
+    source === undefined
+      ? liveSourceRoots(cwd, workflowSourceConfigFrom(projectConfig))
+      : await explicitSourceRoots(source, loadConfig);
   const config = workflowValidationConfig(projectConfig, sourceRoots, userAiPrefs);
   const catalog = await discoverWorkflowsWithConfig(cwd, loadConfig, sourceRoots);
   const { workflows, errors } = catalog;
@@ -699,7 +704,7 @@ export async function validateCommandsCommand(
 
   const allScripts = await discoverAvailableScripts(cwd);
   const host = { cwd, envVars: config.envVars };
-  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
+  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, roots, host)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;
   const totalScriptErrors = scriptResults.filter(r => !r.valid).length;

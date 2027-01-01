@@ -45,6 +45,7 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  explicitSourceRoots,
   liveSourceRoots,
   looseFilesOfPack,
 } from '@archon/workflows/workflow-source';
@@ -64,6 +65,7 @@ type GraphDeps = BindingDefinitionsDeps &
     /**
      * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
      * result while the files discovery reads are unchanged; without it every read discovers.
+     * Not used for a `workflowSource` that is a pack folder.
      */
     discover?: (root: string) => Promise<WorkflowLoadResult>;
   };
@@ -266,9 +268,15 @@ export async function readPackGraph(
   options: { workflowSource?: string } = {}
 ): Promise<PackGraph> {
   const source = options.workflowSource ?? cwd;
-  const discovered = await (deps.discover?.(source) ??
-    discoverWorkflowsWithConfig(source, deps.loadConfig));
-  const roots = liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const explicit =
+    options.workflowSource === undefined
+      ? undefined
+      : await explicitSourceRoots(source, deps.loadConfig);
+  // `deps.discover` takes no roots, so it cannot read a pack folder as a run copies it.
+  const discovered = await (explicit?.packCopy === undefined && deps.discover !== undefined
+    ? deps.discover(source)
+    : discoverWorkflowsWithConfig(source, deps.loadConfig, explicit));
+  const roots = explicit ?? liveSourceRoots(source, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   const looseFiles = await looseFilesOfPack(roots, packKey);
   const workflows = packWorkflows(discovered, packKey, source, looseFiles);
   const stages = workflows.map(entry => entry.workflow);
