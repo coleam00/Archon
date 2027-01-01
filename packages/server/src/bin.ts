@@ -32,6 +32,9 @@ export async function runServerEntry(
   const { startServer } = await loadServer();
   // Application env loading must not replace the launcher-owned CLI command.
   env.ARCHON_CLI_COMMAND = cliCommand;
+  // The launcher's argument set the server's level. Left here, LOG_LEVEL would reach every command
+  // its runs call, whether the shell or one of the env files just loaded set it.
+  Reflect.deleteProperty(env, 'LOG_LEVEL');
   await startServer(launch);
 }
 

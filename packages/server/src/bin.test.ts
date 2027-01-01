@@ -96,8 +96,8 @@ test.each([
   expect(loadServer).not.toHaveBeenCalled();
 });
 
-test('launcher log level applies during application boot, over a LOG_LEVEL in the environment', async () => {
-  const launchEnv = { ARCHON_CLI_COMMAND: '["archon"]', LOG_LEVEL: 'error' };
+test('the launcher sets the log level, and LOG_LEVEL is gone before the server starts work', async () => {
+  const launchEnv: NodeJS.ProcessEnv = { ARCHON_CLI_COMMAND: '["archon"]', LOG_LEVEL: 'error' };
   const { getLogLevel, setLogLevel } = await import('@archon/paths/logger');
   const previous = getLogLevel();
   try {
@@ -109,6 +109,7 @@ test('launcher log level applies during application boot, over a LOG_LEVEL in th
       return {
         startServer: async () => {
           expect(getLogLevel()).toBe('debug');
+          expect(launchEnv).not.toHaveProperty('LOG_LEVEL');
         },
       };
     });
