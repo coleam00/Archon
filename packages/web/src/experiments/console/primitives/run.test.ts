@@ -376,7 +376,7 @@ describe('a run read from the server — durable wait', () => {
         message: 'Re-run CI, then resume.',
         answer: { decision: 'a', text: '' },
       },
-      label: 'Answered, continuing',
+      label: 'Answered',
     },
     {
       // Kept after a bare resume or a source release: nothing asks, and nothing was answered.

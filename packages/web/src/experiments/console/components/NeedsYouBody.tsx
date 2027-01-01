@@ -7,14 +7,20 @@
  * It also holds the results of the cards' run actions (`useRunActions`). When an action with a
  * result to show closes its card, the result is shown above the list, until it is dismissed or
  * the page is left. An abandon has one only when it left something behind.
+ *
+ * A run answered in this tab that something else must continue is not listed any more, so what
+ * continues it is shown above the list too, until the run moves on.
  */
 import type { ReactElement } from 'react';
-import { useKeptResults } from '../lib/action-results';
+import { runCard, useKeptResults } from '../lib/action-results';
+import { type AnsweredRun, isHeldAtAnswer, useAnsweredRuns } from '../lib/answered-runs';
 import { inItemFilter } from '../lib/item-key';
 import { waitingCount } from '../lib/pending-input';
 import type { RunsAttention } from '../primitives/run';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import * as skill from '../skills';
+import { invalidate, useEntity } from '../store/cache';
+import { ALL_SCOPE, K } from '../store/keys';
+import { AnsweredRunList } from './AnsweredRunNotice';
 import { ClosedCardResults } from './ClosedCardResults';
 import { EmptyState } from './EmptyState';
 import { listedCardKeys, PendingInputList, type PendingInputListProps } from './PendingInputList';
@@ -49,11 +55,38 @@ function LoadingRows(): ReactElement {
 
 const NONE_LISTED: ReadonlySet<string> = new Set();
 
+/** The runs of the page's scope answered in this tab that still wait for something to continue them. */
+function useHeldAnswers(
+  projectId: string | undefined,
+  stuck: RunsAttention['stuck']
+): readonly AnsweredRun[] {
+  const answered = useAnsweredRuns().filter(
+    ({ run }) =>
+      (projectId === undefined || run.projectId === projectId) &&
+      // Its stuck card says why nothing moves it and what does.
+      !stuck.some(({ runId }) => runId === run.id)
+  );
+  const { data, error } = useEntity(
+    K.activeRuns(projectId ?? ALL_SCOPE),
+    () => skill.listActiveRuns(projectId),
+    { enabled: answered.length > 0 }
+  );
+  // When the runs cannot be read, every answer shows: a notice that outlasts its run costs less
+  // than a run that stands still unsaid.
+  if (data === undefined) return error === undefined ? [] : answered;
+  return answered.flatMap(entry => {
+    const run = data.runs.find(({ id }) => id === entry.run.id);
+    // The run as listed, which has the item and project that the run page's read lacks.
+    return run !== undefined && isHeldAtAnswer(run, entry.occurrence) ? [{ ...entry, run }] : [];
+  });
+}
+
 export function NeedsYouBody({
   attention,
   error,
   emptyTitle,
   itemFilter = [],
+  projectId,
   ...list
 }: {
   attention: RunsAttention | undefined;
@@ -61,9 +94,14 @@ export function NeedsYouBody({
   emptyTitle: string;
   /** The items `attention` was narrowed to (`waitingOn`), none for all of them. */
   itemFilter?: readonly string[];
+  /** The project `attention` was read for, none for the whole install. */
+  projectId?: string;
 } & Omit<PendingInputListProps, 'waiting' | 'keep'>): ReactElement | null {
   const listed = attention === undefined ? NONE_LISTED : listedCardKeys(attention);
   const { closed, keep, dismiss } = useKeptResults(listed, attention?.askedAt);
+  const held = useHeldAnswers(projectId, attention?.stuck ?? []).filter(({ run }) =>
+    inItemFilter(runCard(run), itemFilter)
+  );
   const incomplete = error !== undefined || (attention?.degraded.length ?? 0) > 0;
   if (attention === undefined && !incomplete) return <LoadingRows />;
   const empty =
@@ -80,8 +118,9 @@ export function NeedsYouBody({
         onDismiss={dismiss}
         className="sticky -top-4"
       />
+      <AnsweredRunList answered={held} showProject={list.showProject} />
       {/* An empty list is the answer only when everything was read. */}
-      {empty && !incomplete ? <EmptyState title={emptyTitle} /> : null}
+      {empty && !incomplete && held.length === 0 ? <EmptyState title={emptyTitle} /> : null}
       {incomplete ? <IncompleteRead error={error} unread={attention?.degraded ?? []} /> : null}
       {empty ? null : <PendingInputList waiting={attention} keep={keep} {...list} />}
     </>

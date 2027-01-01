@@ -225,13 +225,14 @@ export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise
 /**
  * Answer an attention item by its ref, through the answer operation the CLI's
  * `workflow answer --ref` uses: a gate, an attention wait, or an ask a completed run left.
+ * For a run, the reply says who continues it.
  */
 export async function answerAttentionItem(
   ref: string,
   choose: string[],
   text?: string
-): Promise<void> {
-  await requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
+): Promise<components['schemas']['AttentionAnswerResult']> {
+  return requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
 }
 
 /** Asks the server to resume a run; resolves once it continues, to what the console tells the operator. */
