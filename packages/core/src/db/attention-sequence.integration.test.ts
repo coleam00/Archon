@@ -216,6 +216,8 @@ test('a host giving up on a run ends an open wait on it at once', async () => {
     { owner: 'node', kind: 'time', waitingSince: new Date().toISOString(), ...cursor },
     { kind: 'started', stepName: 'hold' }
   );
+  // Only the give-up below may wake this wait, not the observer's first record.
+  await observed(store);
   let attached = (): void => undefined;
   const open = new Promise<void>(resolve => {
     attached = resolve;
