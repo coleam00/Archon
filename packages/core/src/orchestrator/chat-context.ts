@@ -18,9 +18,7 @@ import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
 import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
-import { listEventsForRuns } from '../db/workflow-events';
-import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { readRunNeeds, type RunNeedsSource } from '@archon/workflows/run-needs';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
 import { getLog } from './agent-log';
@@ -289,7 +287,9 @@ export async function loadWorkflowResultContext(
 export async function loadPausedGateContext(
   platform: IPlatformAdapter,
   conversation: Conversation,
-  conversationId: string
+  conversationId: string,
+  /** The attention queue the host's operator tools read, which says what the run needs. */
+  host: { readonly queue: RunNeedsSource }
 ): Promise<string | undefined> {
   const pausedGateRun = await workflowDb.getPausedWorkflowRun(
     conversation.id,
@@ -299,7 +299,7 @@ export async function loadPausedGateContext(
     ? formatPausedGateSection({
         run: pausedGateRun,
         surface: platform,
-        limit: await readPausedGateLimit(pausedGateRun, conversationId),
+        needs: await readRunNeeds(host.queue, pausedGateRun),
       }) || undefined
     : undefined;
   if (pausedGateContext !== undefined) {
@@ -313,25 +313,6 @@ export async function loadPausedGateContext(
     );
   }
   return pausedGateContext;
-}
-
-/**
- * What a paused run's usage-limit wait waits for. Best-effort like the rest of the context: a
- * failed read is logged and the section names no credential, which offers no switch.
- */
-async function readPausedGateLimit(
-  run: WorkflowRun,
-  conversationId: string
-): Promise<LimitFailure | undefined> {
-  try {
-    return await readRunLimit({ listEventsForRuns }, run);
-  } catch (error) {
-    getLog().warn(
-      { err: error as Error, conversationId, workflowRunId: run.id },
-      'orchestrator.paused_gate_limit_read_failed'
-    );
-    return undefined;
-  }
 }
 
 /** Build the user-facing prompt with message and optional contexts */

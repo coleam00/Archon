@@ -15,13 +15,18 @@ import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import { sessionInputNames } from '@archon/workflows/workflow-inputs';
-import { LIVE_WORKFLOW_STATUSES, runAttention } from '@archon/workflows/schemas/workflow-run';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
-import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import {
+  CLI_WORKFLOW_SURFACE,
+  spellRunCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { childBlockLines, runAttentionLines } from '@archon/workflows/attention-text';
-import { unreadableRunLines } from '@archon/workflows/stuck-run';
-import type { LimitFailure } from '@archon/workflows/node-record-reader';
+import type { RunNeeds } from '@archon/workflows/run-needs';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
+import { readChildBlock } from '@archon/workflows/schemas/child-block';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -119,22 +124,14 @@ export function formatWorkflowContextSection(results: readonly WorkflowResultCon
 
 /** The paused run a conversation's pause belongs to. */
 export interface PausedGateContext {
-  /**
-   * The paused run itself. The whole row, not a pre-chewed pause: `runAttention`
-   * decides what the run needs from outside, and a hand-copied subset would be a
-   * second place that decision could be made differently.
-   */
-  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'status' | 'metadata'>;
+  run: WorkflowRun;
+  /** What the run needs, by attention's own read (`readRunNeeds`): the section decides none of it. */
+  needs: RunNeeds;
   /**
    * The surface the user reads the agent's answer on. Spells the explicit commands the
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
    */
   surface?: WorkflowCommandSurface;
-  /**
-   * What the run's usage-limit wait waits for (`readRunLimit`): it names the credential that
-   * ran out and how to switch it. Absent when unread or not recorded; nothing is then offered.
-   */
-  limit?: LimitFailure;
 }
 
 const PAUSED_RUN_HEADER = '## Paused run\n\n';
@@ -151,53 +148,61 @@ const PAUSED_RUN_HEADER = '## Paused run\n\n';
  * Returns '' when there is nothing for the agent to decide: an answered wait is
  * awaiting its continuation, not a human.
  */
-export function formatPausedGateSection(gate: PausedGateContext): string {
-  const runId = gate.run.id;
-  const workflowName = gate.run.workflow_name;
-  const attention = runAttention(gate.run);
-  const surface = gate.surface ?? {};
-
-  // Nothing needs a person: an answered wait awaiting continuation, a durable `wait:`, or
-  // a run that already finished. Offering any of those to the agent invites a second
-  // decision the operations reject.
-  switch (attention?.kind) {
+export function formatPausedGateSection({
+  run,
+  needs,
+  surface = CLI_WORKFLOW_SURFACE,
+}: PausedGateContext): string {
+  // Its questions are withdrawn: its executor records the cancel, or an operator abandons it.
+  if (runStopRequest(run) !== undefined) return '';
+  const lead = `Run \`${run.id}\` (**${run.workflow_name}**) is paused`;
+  // A prompt stays one size however many sub-runs the run waits on.
+  const lines = runNeedLines(surface, run, needs, { subRuns: 'when_quiet' }).join('\n');
+  // Only a running run holds several items.
+  const [item] = needs.items;
+  switch (item?.kind) {
     case undefined:
-    case 'terminal':
-    case 'stalled_tool_calls':
+      // Nothing needs a person: an answered wait awaiting continuation, a durable `wait:`, or an
+      // operator's own pause. Offering any of those to the agent invites a second decision the
+      // operations reject.
+      return readChildBlock(run) === undefined
+        ? ''
+        : PAUSED_RUN_HEADER +
+            `${lead} waiting on its sub-runs. This run has ` +
+            'nothing you can answer; each sub-run is its own attention item.\n' +
+            lines;
+    // Only a running run holds these.
+    case 'stalled':
+    case 'stopping':
+    case 'owner_elsewhere':
       return '';
     case 'unreadable':
+    case 'owner_lost':
       return (
         PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused with nothing you can answer. ` +
+        `${lead} with nothing you can answer. ` +
         'Do not resolve it. Tell the user what it needs:\n' +
-        unreadableRunLines(surface, attention).join('\n')
-      );
-    case 'blocked_on_children':
-      return (
-        PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-runs. This run has ` +
-        'nothing you can answer; each sub-run is its own attention item.\n' +
-        childBlockLines(attention).join('\n')
+        lines
       );
     case 'usage_limit':
       // The lines are the run view's own, so chat names the credential and the switch as
       // `workflow get` does; the prose around them says when to use which.
       return (
         PAUSED_RUN_HEADER +
-        `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
+        `${lead} on a provider usage or rate limit and ` +
         'tries again on its own; if the limit persists, it pauses again. It has nothing you can ' +
         'answer. Of the steps below, offer a credential switch, when one is listed, only if the ' +
         'user wants it to go on another account; a resume only if they want to try sooner; and ' +
         'abandon only if they want it stopped:\n' +
-        runAttentionLines(surface, gate.run, gate.limit).join('\n')
+        lines
       );
-    case 'attention':
+    case 'ask':
       return (
         '## Paused, needs attention\n\n' +
-        `Run \`${runId}\` (**${workflowName}**) is paused until it gets an answer in the '${attention.form}' form:\n\n` +
-        `> ${attention.message.replace(/\n/g, '\n> ')}\n\n` +
-        pauseAnswerLines(surface, attention).join('\n') +
-        `\nAbandon it if it should not continue: \`${spellRunCommand(surface, 'abandon', runId)}\`` +
+        `${lead} until it gets an answer in the '${item.form}' form:\n\n` +
+        `> ${item.message.replace(/\n/g, '\n> ')}\n\n` +
+        pauseAnswerLines(surface, queueItemPause(item)).join('\n') +
+        `\nAbandon it if it should not continue: \`${spellRunCommand(surface, 'abandon', run.id)}\`` +
         '\n\nOnly answer what the user actually decided; an undeclared option is refused.'
       );
   }

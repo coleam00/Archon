@@ -3,7 +3,7 @@
  * names its commands. Whoever finds a run's owner gone and says what to do asks here, so none
  * offers a resume that undoes a requested cancel. Archon ends no such run by itself.
  */
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from './deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand, type WorkflowCommandSurface } from './deps';
 import { runStopRequest, type RunStopRequest } from './schemas/run-stop-request';
 import type { WorkflowRun, WorkflowRunStatus } from './schemas/workflow-run';
 import { executeStartCommand } from './start-commands';
@@ -59,10 +59,13 @@ export function ownerLostReason(run: Omit<OwnerLostRun, 'id'>): string {
     : `${run.status} but its owner is gone`;
 }
 
-/** The moves of `run` with their commands, as a clause that starts in lower case. */
-export function ownerLostMovesText(run: OwnerLostRun): string {
+/** The moves of `run` with their commands for `surface`, as a clause that starts in lower case. */
+export function ownerLostMovesText(
+  run: OwnerLostRun,
+  surface: WorkflowCommandSurface = CLI_WORKFLOW_SURFACE
+): string {
   return ownerLostMoves(run)
-    .map(move => moveText(run, move))
+    .map(move => moveText(run, move, surface))
     .join(', or ');
 }
 
@@ -71,15 +74,15 @@ export function waitsOnLostText(lost: Pick<OwnerLostRun, 'id' | 'status'>): stri
   return `waits on its sub-run ${lost.id}, which is ${lost.status}`;
 }
 
-function moveText(run: OwnerLostRun, move: OwnerLostMove): string {
+function moveText(run: OwnerLostRun, move: OwnerLostMove, surface: WorkflowCommandSurface): string {
   switch (move.move) {
     case 'execute':
       return `start it: ${executeStartCommand(move.requestId, move.hostId)}`;
     case 'resume':
-      return `continue it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}`;
+      return `continue it: ${spellRunCommand(surface, 'resume', run.id)}`;
     case 'abandon': {
       const when = run.stopRequested === undefined ? '' : ` ${OWNER_LOST_ABANDON_WHEN}`;
-      return `end it${when}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`;
+      return `end it${when}: ${spellRunCommand(surface, 'abandon', run.id)}`;
     }
   }
 }

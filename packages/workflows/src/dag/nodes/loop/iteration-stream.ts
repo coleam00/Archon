@@ -8,7 +8,7 @@ import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { maskFailureText } from '../../../failure-text';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
-import { resolveRunInputs, nodeTemplateReferences } from '../../references';
+import { nodeTemplateReferences } from '../../references';
 import { runAttemptsWithRetry, type RetriedAttempts } from '../../retry';
 import {
   createAttemptState,
@@ -353,7 +353,7 @@ function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListi
     state.lastOutput,
     {
       stateDir: ctx.stateDir,
-      inputs: resolveRunInputs(ctx.workflowRun),
+      inputs: ctx.inputs,
       ...listings,
       references: nodeTemplateReferences(run.promptTemplate, ctx),
     }

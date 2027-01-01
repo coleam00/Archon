@@ -15,7 +15,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | Variable | What it is |
 |---|---|
 | `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with. Empty when there was none; to [require one](/reference/workflow-language/#require-a-message), declare an input `from: message` |
-| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:`. [In `bash:`](#in-bash) it reads the environment; [in `script:`](#in-script) it is refused |
+| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:`. A name that the workflow's `inputs:` does not declare is refused when it loads, and an input without a value fails the node. [In `bash:`](#in-bash) it reads the environment; [in `script:`](#in-script) it is refused |
 | `$<id>.output` | All of node `<id>`'s output, as text |
 | `$<id>.output.<a>.<b>` | One field of an output that is a JSON object. Fields of objects only, no array index |
 | `$ARTIFACTS_DIR` | This run's own directory for files, outside the repository. It stays until the run's files are cleaned up |

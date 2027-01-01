@@ -13,6 +13,7 @@ import type {
 } from './schemas/workflow';
 import { expandWorkflowIncludes } from './include-expander';
 import { resolveWorkflow } from './graph-plan';
+import type { InputDeclaration, InputScope, JsonValue } from './output-ref';
 import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -28,6 +29,14 @@ type TestWorkflowOverrides = {
   name: string;
   nodes?: unknown[];
 } & Partial<Omit<WorkflowDefinition, 'name' | 'nodes'>>;
+
+/** A run's `$INPUTS`; by default the workflow has no `inputs:`, so any name is accepted. */
+export function makeInputScope(
+  values: Record<string, JsonValue> = {},
+  declaration: InputDeclaration = { names: [], open: true }
+): InputScope {
+  return { values, declaration };
+}
 
 export function makeTestWorkflow(overrides: TestWorkflowOverrides): WorkflowDefinition {
   const workflow = workflowDefinitionSchema.parse({
@@ -255,7 +264,7 @@ export function commandBodies(
 
 type RunState = { status: WorkflowRunStatus; metadata: Record<string, unknown> };
 
-/** Run states whose attention the CLI prints through `runAttentionLines`, by name. */
+/** Run states whose attention the CLI prints through `runNeedLines`, by name. */
 export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
   [
     'a run an older version paused at an approval gate',

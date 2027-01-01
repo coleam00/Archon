@@ -58,7 +58,7 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 
 A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
 
-A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`.
+A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`. If its worktree was removed while it waited, nothing resumes it: `archon workflow get <run-id>` then says so, and how to end it and start it again.
 
 ## The process of a run is gone
 
@@ -67,6 +67,8 @@ After a crash or a reboot, a run can still say `running`. Archon does not end it
 ```bash
 archon workflow status --all --lost
 ```
+
+`archon workflow get <run-id>` says it of one run, with the commands that are left.
 
 Check that the recorded process is gone. Then `resume` the run to go on, or `abandon` it to give up. A run that you had cancelled can only be abandoned: a `resume` of that run drops the cancel and runs the work again. If you abandon a sub-run, its parent stays paused: resume or abandon the parent too.
 

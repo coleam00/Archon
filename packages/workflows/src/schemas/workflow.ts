@@ -608,7 +608,7 @@ export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>
   readonly source?: WorkflowSource;
   /**
    * The per-node problems `error` reports, when the failing check knows its node: node
-   * schema validation and an empty command file. Other load errors name no node.
+   * schema validation, an undeclared input and an empty command file. Other load errors name no node.
    */
   readonly problems?: readonly NodeLoadProblem[];
 };

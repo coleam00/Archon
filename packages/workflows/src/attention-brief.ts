@@ -1,6 +1,6 @@
 /**
  * What an attention queue item says first, on one line: the lead the CLI's list and single read
- * print over how to act on it (`attention-text.ts`), and all a list of items says of it beside
+ * print over how to act on it (`run-needs-text.ts`), and all a list of items says of it beside
  * its ref (`item-list.ts`).
  */
 import {

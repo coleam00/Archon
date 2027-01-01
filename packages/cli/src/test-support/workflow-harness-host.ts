@@ -109,6 +109,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
+  // No run here is in a registered project, so what it needs names none.
+  host.deps.store.getProjectIdentity = async () => null;
   // No start is queued, so an id with no run names nothing (`queueStart` queues one).
   host.deps.store.getResourceStartRequest = async () => null;
   host.deps.store.findStart = async () => null;

@@ -32,7 +32,7 @@ import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
-import { makeTestResolvedNode } from '../../../test-utils';
+import { makeInputScope, makeTestResolvedNode } from '../../../test-utils';
 
 const body = (() => {
   const parsed = dagNodeSchema.parse({ id: 'work', bash: 'echo work' });
@@ -307,6 +307,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       ctx: {
         ...options,
         workflowPack: undefined,
+        inputs: makeInputScope(),
         providerLimitDeadline: createProviderLimitDeadlineResolver(),
         toolAttention: createRunToolCallAttention({ store, runId: 'run' }),
         ending: new RunEnding(options.deps, 'run'),

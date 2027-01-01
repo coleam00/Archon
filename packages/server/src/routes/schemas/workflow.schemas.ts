@@ -286,6 +286,10 @@ export const workflowRunDetailSchema = z
       parent_platform_id: z.string().optional(),
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
+      attention_items: z.array(attentionQueueItemSchema).openapi({
+        description:
+          'The attention items this run itself holds, as `GET /api/runs/attention` serves them. They say what `attention`, the pause its row records, does not: that no host resumes the run, or that its owner is gone. Empty when it holds none; an item of a sub-run is on the sub-run.',
+      }),
       terminal_record: terminalRecordSchema.nullable(),
       continued_from_run_id: z.string().nullable().openapi({
         description:

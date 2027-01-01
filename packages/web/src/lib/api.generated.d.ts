@@ -26819,6 +26819,8 @@ export interface components {
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
+        /** @description The attention items this run itself holds, as `GET /api/runs/attention` serves them. They say what `attention`, the pause its row records, does not: that no host resumes the run, or that its owner is gone. Empty when it holds none; an item of a sub-run is on the sub-run. */
+        attention_items: components['schemas']['AttentionQueueItem'][];
         terminal_record: {
           run_id: string;
           /** @enum {string} */
