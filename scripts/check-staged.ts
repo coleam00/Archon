@@ -8,6 +8,21 @@
  */
 
 import { Buffer } from 'node:buffer';
+import { extname } from 'node:path';
+
+const BIOME_SOURCE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.json',
+  '.jsonc',
+  '.css',
+]);
 
 const decoder = new TextDecoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -32,7 +47,12 @@ function git(...args: string[]): Uint8Array {
 async function check(path: string): Promise<string | null> {
   const staged = git('show', `:${path}`);
   // Biome fails with `flags/invalid` on non-UTF-8 stdin before --files-ignore-unknown applies.
-  if (!isUtf8(staged)) return null;
+  if (!isUtf8(staged)) {
+    if (BIOME_SOURCE_EXTENSIONS.has(extname(path).toLowerCase())) {
+      return `${path}: file is not valid UTF-8.`;
+    }
+    return null;
+  }
   // With --write and stdin, Biome prints the fixed text and touches no file.
   const biome = Bun.spawn(
     [

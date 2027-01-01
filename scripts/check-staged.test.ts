@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const SCRIPT_PATH = join(REPO_ROOT, 'scripts', 'check-staged.ts');
@@ -9,11 +10,10 @@ const LOGO_PNG = join(REPO_ROOT, 'assets', 'logo.png');
 const BIOME_CONFIG = join(REPO_ROOT, 'biome.jsonc');
 const BIOME_PLUGIN = 'packages/core/src/db/sql-in-list.grit';
 
-const tempDirs: string[] = [];
+const trackTempRoot = trackTempRoots();
 
 function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'archon-check-staged-'));
-  tempDirs.push(dir);
+  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-check-staged-')));
   copyFileSync(BIOME_CONFIG, join(dir, 'biome.jsonc'));
   mkdirSync(dirname(join(dir, BIOME_PLUGIN)), { recursive: true });
   copyFileSync(join(REPO_ROOT, BIOME_PLUGIN), join(dir, BIOME_PLUGIN));
@@ -55,13 +55,6 @@ function runCheckStaged(repo: string): { exitCode: number | null; stdout: string
     stderr: new TextDecoder().decode(result.stderr),
   };
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 describe('check-staged', () => {
   test('passes when a PNG is staged in an included path and in an excluded path', () => {
@@ -116,5 +109,18 @@ describe('check-staged', () => {
     const result = runCheckStaged(repo);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe('');
+  });
+
+  test('fails with a UTF-8 error when a Latin-1 TypeScript file is staged', () => {
+    const repo = makeRepo();
+    const prefix = new TextEncoder().encode("export const cafe = 'caf");
+    const suffix = new TextEncoder().encode("';\n");
+    const latin1 = new Uint8Array([...prefix, 0xe9, ...suffix]);
+    stage(repo, 'latin1.ts', latin1);
+
+    const result = runCheckStaged(repo);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('latin1.ts');
+    expect(result.stderr).toContain('not valid UTF-8');
   });
 });
