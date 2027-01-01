@@ -60,7 +60,7 @@ A step ends as it does in a run: the same output, skip or error, and the same en
 - **It can read [`$NODE_OUTCOMES_FILE` and `$TYPED_ARTIFACTS_FILE`](/reference/variables/#report-what-other-nodes-did)**, which list what the dry run produced so far, stubs included. A generated placeholder is not listed. After a node that got one, both variables are empty: a body that names them fails, and `outcomes()` throws. The reason of the failed step names the nodes that need a stub.
 - **`retry:` applies, without the wait.** The trace shows how often the step ran, such as `[2 attempts]`, and the last failure.
 - **`mutates_checkout: false` is enforced.** A step that changes the checkout fails. That includes a new untracked file, which a run alone in its worktree moves aside; a dry run moves nothing.
-- **[Artifact pointers](/reference/variables/) are checked.** One that names a missing file fails the step.
+- **[Artifact pointers](/guides/results/#return-a-large-file) are checked.** One that names a missing file fails the step.
 
 With `--exec-code`, the trace shows `[REDACTED]` for each secret Archon knows, also under `--json`. The next step still gets the real value. In the reason of a failure, a secret shorter than 8 characters, or only a part of a secret, can still show.
 

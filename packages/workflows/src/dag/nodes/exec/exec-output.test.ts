@@ -1489,7 +1489,7 @@ describe('exec result contracts (#2453)', () => {
   });
 });
 
-// Both kinds run, fail and complete through one runner (exec-run.ts). Fed the same
+// Both kinds run, fail and complete through one path (exec-attempt.ts, exec-run.ts). Fed the same
 // subprocess result, a bash node and a script node must write the same record.
 describe('bash and script nodes record one subprocess result the same way', () => {
   let testDir: string;
