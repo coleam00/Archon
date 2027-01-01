@@ -1,9 +1,31 @@
 import type { CheckoutClaimedRun, CheckoutUse } from './checkout-claim';
 import type { PauseCursor, ResumeClaimCursor } from './continuation-cursors';
 import type { ResumeCheckoutReleasedError } from './errors';
+import type { WorkflowRun } from '../schemas/workflow-run';
 
-/** Claiming a stopped run to continue it, and giving back what a paused run holds. */
+/** Finding a stopped run that is due, claiming one to continue it, and giving back what a paused run holds. */
 export interface IRunResumeStore {
+  /**
+   * Whether other Archon homes can open this store. In a store that only this home opens, every
+   * run is this home's.
+   */
+  canBeShared(): boolean;
+  /**
+   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
+   * their deadline, usage limits a credential switch released, signaled event waits with a pause
+   * id, due quota resumes, attention waits answered (`answeredPauseContinuation`) or past their
+   * deadline (`overduePause`), and runs with an unreadable source (`readSourceRelease`). Timed
+   * ones earliest first, answered pauses after.
+   * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
+   * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
+   * With `takes`, only the runs it accepts are returned and count toward `limit`, so the runs one
+   * host leaves alone never hide the ones it takes.
+   */
+  listDueWorkflowContinuations(
+    now: Date,
+    limit?: number,
+    takes?: (run: WorkflowRun) => Promise<boolean>
+  ): Promise<WorkflowRun[]>;
   /**
    * Flip a resumable run to `running`, mint a new execution claim and record the calling
    * process as its execution owner in the same update (`currentExecutionOwner`), or throw

@@ -33,6 +33,7 @@ import {
   setLogLevel,
   getLogLevel,
   getFolderProjectRoot,
+  getProjectRoot,
   getProjectSourcePath,
   slugifyFolderName,
 } from '@archon/paths';
@@ -70,6 +71,7 @@ const { removeCheckoutUnlessRegistered } = await import(
   '../services/project-registration-identity'
 );
 const { deleteProject } = await import('../operations/project-delete');
+const { create: createEnvironment } = await import('../db/isolation-environments');
 const { getWorktreeBase, toRepoPath } = await import('@archon/git');
 
 const trackTempRoot = trackTempRoots();
@@ -1800,9 +1802,7 @@ describe('concurrent first clones of one remote', () => {
         await symlink(held, source, 'dir');
       }
 
-      await expect(cloneRepository(codebases, url)).rejects.toThrow(
-        `Directory already exists: ${source}`
-      );
+      await expect(cloneRepository(codebases, url)).rejects.toThrow(source);
 
       expect(await readFile(join(source, 'operator-work.txt'), 'utf8')).toBe('keep my work');
       expect(await listCodebaseClaims()).toHaveLength(0);
@@ -2045,13 +2045,17 @@ describe('removing a project', () => {
       const folder = await registerFolder(dirname(folderFile));
       expect(await remove(folder.codebaseId, options)).toEqual({
         keptCheckout: dirname(folderFile),
+        keptStorage: getFolderProjectRoot('notes'),
       });
       expect(await readFile(folderFile, 'utf8')).toBe('keep');
 
       const repo = await gitCheckout(join(mine, 'repo'));
       const untracked = await note(repo);
       const repository = await registerRepository(repo);
-      expect(await remove(repository.codebaseId, options)).toEqual({ keptCheckout: repo });
+      expect(await remove(repository.codebaseId, options)).toEqual({
+        keptCheckout: repo,
+        keptStorage: getProjectRoot('_local', 'repo'),
+      });
       expect(await readFile(untracked, 'utf8')).toBe('keep');
       await access(join(repo, '.git'));
     }
@@ -2072,7 +2076,9 @@ describe('removing a project', () => {
     const clone = await addByUrl(root);
     expect(clone.defaultCwd).toBe(getProjectSourcePath('acme', 'widget'));
     await access(join(clone.defaultCwd, '.git'));
-    expect(await remove(clone.codebaseId, {})).toEqual({});
+    expect(await remove(clone.codebaseId, {})).toEqual({
+      keptStorage: getProjectRoot('acme', 'widget'),
+    });
     await expect(access(clone.defaultCwd)).rejects.toThrow('ENOENT');
   });
 
@@ -2096,11 +2102,101 @@ describe('removing a project', () => {
           alreadyExisted: true,
         });
         await access(join(source, '.git'));
-        expect(await remove(clone.codebaseId, {})).toEqual({});
+        await remove(clone.codebaseId, {});
         await expect(access(source)).rejects.toThrow('ENOENT');
       }
     }
   );
+
+  /** A project registered by path whose repository has one worktree Archon recorded. */
+  const withWorktree = async (root: string) => {
+    const repo = await gitCheckout(join(root, 'repo'));
+    await writeFile(join(repo, '.gitignore'), 'cache/\n');
+    execFileSync('git', ['-C', repo, 'add', '.gitignore']);
+    commitEmpty(repo);
+    const { codebaseId } = await registerRepository(repo);
+    const worktree = join(root, 'worktree');
+    execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'task', worktree]);
+    await createEnvironment({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'task',
+      working_path: worktree,
+      branch_name: git.toBranchName('task'),
+    });
+    return { repo, worktree, codebaseId };
+  };
+
+  test('removes a project whose own folder is gone, and names the worktree folder it keeps', async () => {
+    const root = await makeHome();
+    const { repo, worktree, codebaseId } = await withWorktree(root);
+    const file = await note(worktree);
+    await fsPromises.rename(repo, `${repo}.away`);
+    expect(await remove(codebaseId, {})).toEqual({
+      keptStorage: getProjectRoot('_local', 'repo'),
+      keptWorktrees: { reason: expect.any(String), paths: [worktree] },
+    });
+    expect(await readFile(file, 'utf8')).toBe('keep');
+  });
+
+  test('a removed project can be added again from another checkout, with its artifacts in place', async () => {
+    const root = await makeHome();
+    const url = 'https://github.com/acme/widget.git';
+    const first = await gitCheckout(join(root, 'a', 'widget'), url);
+    const storage = getProjectRoot('acme', 'widget');
+    const { codebaseId } = await registerRepository(first);
+    const artifact = await note(join(storage, 'artifacts'));
+    expect(await remove(codebaseId, {})).toEqual({ keptCheckout: first, keptStorage: storage });
+    await access(join(first, '.git'));
+
+    const second = await registerRepository(await gitCheckout(join(root, 'b', 'widget'), url));
+    expect(second).toMatchObject({ name: 'acme/widget', alreadyExisted: false });
+    await remove(second.codebaseId, {});
+    expect(await addByUrl(root, url)).toMatchObject({ name: 'acme/widget', alreadyExisted: false });
+    expect(await readFile(artifact, 'utf8')).toBe('keep');
+  });
+
+  // The layout of webhook clones in v0.3.12 and earlier: the link is inside the checkout it names.
+  test('a kept checkout that is the storage folder itself loses only the source link', async () => {
+    const root = await makeHome();
+    const url = 'https://github.com/acme/widget.git';
+    const checkout = await gitCheckout(getProjectRoot('acme', 'widget'), url);
+    const file = await note(checkout);
+    const { codebaseId } = await registerRepository(checkout);
+    expect((await fsPromises.lstat(join(checkout, 'source'))).isSymbolicLink()).toBe(true);
+    await remove(codebaseId, {});
+    expect(await fsPromises.readdir(checkout)).not.toContain('source');
+    await access(join(checkout, '.git'));
+    expect(await readFile(file, 'utf8')).toBe('keep');
+    expect(await addByUrl(root, url)).toMatchObject({ alreadyExisted: false });
+  });
+
+  // Windows deletes a file in a read-only folder, and so does root.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'removes a worktree that holds a read-only folder in one call',
+    async () => {
+      const { worktree, codebaseId } = await withWorktree(await makeHome());
+      const locked = dirname(await note(join(worktree, 'cache', 'mod')));
+      await fsPromises.chmod(locked, 0o555);
+      await remove(codebaseId, {});
+      expect(existsSync(worktree)).toBe(false);
+    }
+  );
+
+  test('refuses a worktree folder Git no longer lists, and goes on once it is deleted', async () => {
+    const { repo, worktree, codebaseId } = await withWorktree(await makeHome());
+    // What a removal by an older version that stopped partway left.
+    execFileSync('git', ['-C', repo, 'worktree', 'remove', worktree]);
+    const file = await note(worktree);
+    for (const force of [false, true]) {
+      const refusal = await remove(codebaseId, { force }).catch((error: unknown) => String(error));
+      expect(refusal).toContain(worktree);
+      expect(refusal).not.toContain('Nothing was removed');
+    }
+    expect(await readFile(file, 'utf8')).toBe('keep');
+    await rm(worktree, { recursive: true });
+    await remove(codebaseId, {});
+  });
 });
 
 describe('clone sources the remote parser does not read', () => {

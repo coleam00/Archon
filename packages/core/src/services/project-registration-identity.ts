@@ -10,6 +10,7 @@ import {
   resolveProjectStorageKey,
   parseOwnerRepo,
   toSafeNameSegment,
+  type ProjectStorageIdentity,
 } from '@archon/paths';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
@@ -18,7 +19,7 @@ import type { IWorkflowHostStore } from '../workflows/host-store';
 export type ProjectIdentity = Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'> &
   Partial<Pick<Codebase, 'repository_url'>>;
 
-export function storageRoot(project: ProjectIdentity): string {
+export function storageRoot(project: ProjectStorageIdentity): string {
   return getProjectStoragePaths(resolveProjectStorageKey(project, project.default_cwd)).root;
 }
 
@@ -161,6 +162,14 @@ function candidateName(kind: Codebase['kind'], derived: string, n: number): stri
   return `${owner}/${toSafeNameSegment(repo)}-${n}`;
 }
 
+/** The registered project whose storage is `root`, compared as a case-insensitive filesystem does. */
+export function projectAtStorageRoot<T extends ProjectStorageIdentity>(
+  root: string,
+  registered: readonly T[]
+): T | undefined {
+  return registered.find(project => storageRoot(project).toLowerCase() === root.toLowerCase());
+}
+
 /** A project not registered yet: registration records its storage identity. */
 export type NewProject = Omit<ProjectIdentity, 'storage_key'>;
 
@@ -168,14 +177,12 @@ export function allocateProjectName(
   project: NewProject,
   registered: readonly ProjectIdentity[]
 ): string {
-  // Workspace storage may live on a case-insensitive filesystem.
   const names = new Set(registered.map(codebase => codebase.name.toLowerCase()));
-  const roots = new Set(registered.map(project => storageRoot(project).toLowerCase()));
   for (let n = 1; ; n++) {
     const name = candidateName(project.kind, project.name, n);
     if (
       !names.has(name.toLowerCase()) &&
-      !roots.has(storageRoot({ ...project, name, storage_key: null }).toLowerCase())
+      !projectAtStorageRoot(storageRoot({ ...project, name, storage_key: null }), registered)
     )
       return name;
   }

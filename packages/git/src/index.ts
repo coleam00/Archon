@@ -25,6 +25,7 @@ export {
   isWorktreePath,
   removeWorktree,
   worktreeRemovalBlocker,
+  type WorktreeRemoval,
   type WorktreeRemovalBlocker,
   unlockWorktree,
   unlockWorktreeCommand,
