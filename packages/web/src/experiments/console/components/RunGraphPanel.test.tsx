@@ -81,7 +81,8 @@ test("the run graph draws each node under the kind the server served, with that 
   expect(drawn).toEqual(
     kinds.map(kind => ({
       id: `n-${kind}`,
-      title: `n-${kind} · ${kind} · pending`,
+      // The console shows the word the author wrote.
+      title: `n-${kind} · ${kind === 'loop_group' ? 'loop' : kind} · pending`,
       glyph: GLYPHS[kind],
     }))
   );

@@ -650,7 +650,7 @@ describe('a pack graph', () => {
       {
         id: 'rounds',
         depends_on: ['first'],
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'pr', include: 'pr' }],
