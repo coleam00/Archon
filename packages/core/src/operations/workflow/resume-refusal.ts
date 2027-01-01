@@ -116,6 +116,13 @@ export class ResumeRefusedError extends Error {
   }
 }
 
+/** The errors whose refusal is their message and nothing more. */
+const MESSAGE_ONLY_REFUSALS = [
+  [RunLimitError, 'run_limit_full'],
+  [RunFilesRetiredError, 'run_files_retired'],
+  [ResumeCheckoutUnlinkedError, 'checkout_unlinked'],
+] as const;
+
 /**
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
@@ -154,15 +161,12 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     return { kind: 'item_held', message: error.message, holderRunId: error.holderRunId };
   if (error instanceof ResumeCheckoutHeldError)
     return { kind: 'checkout_held', message: error.message, holderRunId: error.holderRunId };
-  if (error instanceof RunLimitError) return { kind: 'run_limit_full', message: error.message };
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
       message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`${withdrawHoldCommand(hold)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
       holds: error.holds,
     };
-  if (error instanceof RunFilesRetiredError)
-    return { kind: 'run_files_retired', message: error.message };
   if (error instanceof ResumeCheckoutReleasedError)
     return {
       kind: 'checkout_released',
@@ -177,8 +181,6 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       message: error.message,
       restartCommand: error.restartCommand,
     };
-  if (error instanceof ResumeCheckoutUnlinkedError)
-    return { kind: 'checkout_unlinked', message: error.message };
   if (error instanceof ResumeRequirementUnmetError)
     return {
       kind: 'requirement_unmet',
@@ -188,7 +190,8 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     };
   if (error instanceof ResumeOutcomeUnknownError)
     return { kind: 'outcome_unknown', outcomes: error.outcomes, message: error.message };
-  return undefined;
+  const plain = MESSAGE_ONLY_REFUSALS.find(([type]) => error instanceof type);
+  return plain && error instanceof Error ? { kind: plain[1], message: error.message } : undefined;
 }
 
 /** The refusal for a run whose claim another process won: the row is `running`. */
