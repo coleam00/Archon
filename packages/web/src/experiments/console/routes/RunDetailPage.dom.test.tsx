@@ -587,6 +587,12 @@ test.each([
     "Not resumed. Run run-3 is already doing this run's work again",
     "Run run-3 is doing this run's work again.",
   ],
+  [
+    'a superseding start was queued',
+    { by: 'start', start: queuedRestart },
+    'Not resumed. A superseding start (run-2) waits to start',
+    'A superseding start (run-2) waits to start.',
+  ],
 ] as const)(
   'Resume on a page read before %s starts nothing, and the page then names it',
   async (_case, repair, refusal, note) => {

@@ -29150,12 +29150,25 @@ export interface components {
           receiptId: string;
           withdrawCommand?: string;
         };
-        /** @description What does a failed run's work again now, by the rule that holds the run back from attention: a live run (`by: run`), or the open restart (`by: restart`) of run `of`, which is this run or another run of the same failure. Null when nothing does, and for a run that is not failed. */
+        /** @description What does a failed run's work again, or waits to, by the rule that holds the run back from attention: a live run (`by: run`), a start that supersedes a run of the same failure and has no run yet (`by: start`; its `withdrawCommand` drops it), or the open restart (`by: restart`) of run `of`, which is this run or another run of the same failure. Null when nothing does, and for a run that is not failed. */
         repair:
           | {
               /** @enum {string} */
               by: 'run';
               runId: string;
+            }
+          | {
+              /** @enum {string} */
+              by: 'start';
+              start: {
+                /** @description The start's id, which its run has too; null for one an older version recorded */
+                startId: string | null;
+                /** @enum {string} */
+                status: 'queued' | 'pending';
+                runId: string | null;
+                receiptId: string;
+                withdrawCommand: string;
+              };
             }
           | {
               /** @enum {string} */

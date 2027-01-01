@@ -11,6 +11,7 @@ import {
   type ScheduleBackend,
   type ScheduledJob,
   SCHEDULE_KEY_ENV,
+  scheduledJobEnvironment,
 } from './native-schedule';
 
 const LAUNCHCTL = '/bin/launchctl';
@@ -53,6 +54,9 @@ export function renderMacosLaunchAgent(job: ScheduledJob): string {
   const programArguments = [...(job.withoutLauncher ? [] : LAUNCHER), ...job.programArguments]
     .map(argument => `      ${xmlString(argument)}`)
     .join('\n');
+  const environment = Object.entries(scheduledJobEnvironment(job))
+    .map(([name, value]) => `      <key>${escapeXml(name)}</key>\n      ${xmlString(value)}`)
+    .join('\n');
   // launchd creates and appends to these files; without them it discards the output.
   const output =
     job.output === 'log'
@@ -77,17 +81,8 @@ ${programArguments}
     ${xmlString(job.workingDirectory)}
     <key>EnvironmentVariables</key>
     <dict>
-      <key>ARCHON_HOME</key>
-      ${xmlString(job.archonHome)}
-      <key>PATH</key>
-      ${xmlString(job.path)}
-${
-  job.key === undefined
-    ? ''
-    : `      <key>${SCHEDULE_KEY_ENV}</key>
-      ${xmlString(job.key)}
-`
-}    </dict>
+${environment}
+    </dict>
     <key>StartInterval</key>
     <integer>${String(job.schedule.intervalSeconds)}</integer>
     <key>RunAtLoad</key>

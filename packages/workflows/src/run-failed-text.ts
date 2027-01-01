@@ -189,7 +189,7 @@ export type FailedRunWay =
   | { way: 'unknown_outcome' }
   /** A `workflow:` sub-run; `parentRunId` is null once its parent was deleted. */
   | { way: 'sub_run'; parentRunId: string | null }
-  /** Something does its work again now. */
+  /** Something does its work again, or waits to. */
   | { way: 'repaired'; repair: RunRepair }
   /** Nothing is left to do: its work was done later, a person closed it, or its item is done. */
   | { way: 'closed' }
@@ -201,7 +201,7 @@ export type FailedRunWay =
 /** Whether a failed run can be resumed, and how its work goes on. */
 export interface FailedRunWayOn {
   resume: FailedResume;
-  /** What does the run's work again now, whatever the way on is; null when nothing does. */
+  /** What does the run's work again, or waits to, whatever the way on is; null when nothing does. */
   repair: RunRepair | null;
   on: FailedRunWay;
 }
@@ -210,12 +210,20 @@ export interface FailedRunWayOn {
 export const FAILURE_CLOSED_TEXT =
   'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done';
 
-/** What does the work of failed run `runId` again. */
+/** What does the work of failed run `runId` again, or waits to. */
 function repairLine(runId: string, repair: RunRepair): string {
-  if (repair.by === 'run')
-    return `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`;
-  const { standing, inspect } = describeOpenRestart(repair.restart);
-  return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
+  switch (repair.by) {
+    case 'run':
+      return `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`;
+    case 'start': {
+      const { standing, inspect } = describeOpenStart(repair.start);
+      return `a superseding start will do its work again, and is ${standing}: ${inspect}`;
+    }
+    case 'restart': {
+      const { standing, inspect } = describeOpenStart(repair.restart);
+      return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
+    }
+  }
 }
 
 /**
@@ -323,16 +331,19 @@ function whereListed({ item, timer }: RunFailedQueueItem): string {
     : `timer ${timer.bindingId} started it on no item, so nothing else shows this failure; the timer's next run that completes clears it`;
 }
 
-/** Where an open restart stands, to follow "is", and the command that inspects it there. */
-export function describeOpenRestart(restart: OpenRestart): {
+/**
+ * Where an open restart or a waiting superseding start stands, to follow "is", and the command
+ * that inspects it there.
+ */
+export function describeOpenStart(start: OpenRestart): {
   standing: string;
   inspect: string;
 } {
-  const { status, runId, startId, receiptId } = restart;
+  const { status, runId, startId, receiptId } = start;
   if (runId === null)
     return {
       standing: `recorded as ${startText({ startId, receiptId })} and waits for its host to prepare it`,
-      inspect: inspectStartCommand(restart),
+      inspect: inspectStartCommand(start),
     };
   return {
     standing: `${status === 'admitted' ? 'running' : 'queued'} as ${runId}`,
