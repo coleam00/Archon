@@ -76,8 +76,10 @@ function useHeldAnswers(
   if (data === undefined) return error === undefined ? [] : answered;
   return answered.flatMap(entry => {
     const run = data.runs.find(({ id }) => id === entry.run.id);
-    // The run as listed, which has the item and project that the run page's read lacks.
-    return run !== undefined && isHeldAtAnswer(run, entry.occurrence) ? [{ ...entry, run }] : [];
+    if (run === undefined || !isHeldAtAnswer(run, entry.occurrence)) return [];
+    // The run as listed names the project and its item, which the run page's read lacks. A
+    // sub-run's row names no item, so it keeps the one it was listed under when it was answered.
+    return [{ ...entry, run: { ...run, itemKey: run.itemKey ?? entry.run.itemKey } }];
   });
 }
 

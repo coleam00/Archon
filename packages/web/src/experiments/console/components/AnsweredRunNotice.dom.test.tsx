@@ -15,7 +15,7 @@ import {
   type DetailRun,
 } from '../primitives/run.test-fixtures';
 import { serveRuns } from '../routes/runs-api.test-helpers';
-import { invalidate, useEntity } from '../store/cache';
+import { invalidate, set, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 
@@ -28,6 +28,7 @@ globalThis.ResizeObserver ??= class {
 // Loaded after the window exists: react-dom reads it when it loads.
 const { RunDetailPage } = await import('../routes/RunDetailPage');
 const { NeedsYouPage } = await import('../routes/NeedsYouPage');
+const { ProjectNeedsYouPage } = await import('../routes/ProjectNeedsYouPage');
 const { RunAttention } = await import('./RunAttention');
 
 const RESUME = 'archon workflow resume --run run-1';
@@ -61,6 +62,13 @@ const ASKING: RunState = {
   },
   metadata: { wait },
 };
+// A sub-run: the queue lists it under its root run's item, which its own rows do not name.
+const QUEUED = {
+  kind: 'ask',
+  ref: 'run-1:p-1',
+  run: { id: 'run-1' },
+  item: { id: 'item-198', projectKey: 'acme/web', key: 'issue-198' },
+};
 const answeredWait = { ...wait, answer: { decision: 'go', text: '' } };
 const ANSWERED: RunState = {
   status: 'paused',
@@ -78,13 +86,24 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   for (const restore of restores.splice(0).reverse()) restore();
-  for (const key of ['run', 'runs', 'artifacts', 'attention', 'messages', K.answeredRuns])
+  for (const key of [
+    'run',
+    'runs',
+    'artifacts',
+    'attention',
+    'messages',
+    'projects',
+    'board',
+    K.answeredRuns,
+  ])
     invalidate(key);
 });
 
 /** Serves the run in `state`, and answers its question with `continuation`. */
 function serve(continuation: object): void {
   state = ASKING;
+  set(K.projects, []);
+  set(K.boardOrders('p1'), []);
   const before = globalThis.fetch;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> => {
@@ -93,13 +112,15 @@ function serve(continuation: object): void {
         state = ANSWERED;
         return Response.json({ answered: 'run', runId: 'run-1', continuation });
       }
-      if (path === '/api/runs/attention')
+      if (path.startsWith('/api/runs/attention')) {
+        const asking = state.attention !== null;
         return Response.json({
-          runs: state.attention === null ? [] : [attentionRun(state)],
-          items: [],
+          runs: asking ? [attentionRun({ ...state, codebase_id: 'p1' })] : [],
+          items: asking ? [QUEUED] : [],
           answerRefusals: {},
           lines: {},
         });
+      }
       if (path === '/api/workflows/runs/run-1')
         return Response.json({ ...detailFixture, run: detailRun(state), events: [] });
       if (path.startsWith('/api/artifacts/')) return Response.json({ files: [], unreadable: [] });
@@ -110,7 +131,7 @@ function serve(continuation: object): void {
   restores.push(() => {
     globalThis.fetch = before;
   });
-  restores.push(serveRuns(() => [listedRun(state)]).restore);
+  restores.push(serveRuns(() => [listedRun({ ...state, codebase_id: 'p1' })]).restore);
 }
 
 /** The runs list's card content, over the same read of the runs as the page makes. */
@@ -126,6 +147,7 @@ async function open(path: string): Promise<HTMLElement> {
       <Routes>
         <Route path="/run/:runId" element={<RunDetailPage />} />
         <Route path="/needs-you" element={<NeedsYouPage />} />
+        <Route path="/console/p/:projectId/needs-you" element={<ProjectNeedsYouPage />} />
         <Route path="/list" element={<ListedRunAttention />} />
       </Routes>
     </MemoryRouter>
@@ -154,7 +176,7 @@ async function answer(root: HTMLElement): Promise<void> {
   expect(answerButton(root)).toBeUndefined();
 }
 
-test.each(['/run/run-1', '/needs-you', '/list'])(
+test.each(['/run/run-1', '/needs-you', '/console/p/p1/needs-you?item=198', '/list'])(
   'on %s the command that continues an answered run outlives its form, until the run moves on',
   async path => {
     serve(NOT_SCHEDULED);
