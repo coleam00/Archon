@@ -29,7 +29,7 @@ Three more doors to close:
 
 - **Slack and GitHub:** without `SLACK_ALLOWED_USER_IDS` or `GITHUB_ALLOWED_USERS`, or with an empty one, everyone who can write there may use the bot. Set both. Others are ignored without an answer.
 - **The identity header:** if you set `ARCHON_WEB_AUTH_HEADER`, Archon believes that header, with or without web login. Your proxy must remove it from what clients send, on every route.
-- **Labels:** a rule that starts work on a label lets everyone who may set that label start runs. Name the people with `--labellers` when you install the rule. A label does not freeze the text: the author can edit the issue afterwards, anyone who may comment can add to it, and the agent reads it as it is when the run starts. Read it again before you label it a second time or lift a hold.
+- **Labels:** a rule that starts work on a label lets everyone who may set that label start runs. Name the people with `--labellers` when you install the rule. A label does not freeze the text: the author can edit the issue afterwards, anyone who may comment can add to it, and an agent reads what is there at the moment it looks, also after the run has started. Read it again before you label it a second time or lift a hold.
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
