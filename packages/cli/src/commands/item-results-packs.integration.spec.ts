@@ -8,6 +8,10 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import {
+  readRunDispatchMetadata,
+  readSubrunMetadata,
+} from '@archon/workflows/schemas/run-metadata';
 import { installPack } from '../test-support/installed-pack';
 import {
   AGAIN,
@@ -103,4 +107,40 @@ test('a reader with no item starts when its project pack settings supply the val
   expect((await detail(fixture, started?.id)).result.value).toEqual({
     read: 'from-project',
   });
+});
+
+test('each run of a superseding chain keeps what the first was given, and no setting or default', async () => {
+  const fixture = await makeFixture(track, 'supersede-chain', {});
+  const pack = join(fixture.projectRoot, '.archon', 'workflows', 'kit');
+  const settings = join(fixture.projectRoot, '.archon', 'packs');
+  for (const dir of [join(pack, 'kit-build'), join(pack, '.pack'), settings])
+    mkdirSync(dir, { recursive: true });
+  writeFileSync(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  strict: { type: bool }\n');
+  const setUp = (strict: boolean, ...defaulted: string[]): void => {
+    writeFileSync(join(settings, 'kit.yaml'), `settings:\n  strict: ${String(strict)}\n`);
+    writeFileSync(
+      join(pack, 'kit-build', 'kit-build.yaml'),
+      STAGE_B.replace('stage-b', 'kit-build').replace(
+        'returns:',
+        ['inputs:', '  issue: { required: true }', ...defaulted, 'returns:'].join('\n')
+      )
+    );
+  };
+  const metadata = () =>
+    fixture.rows().map(row => JSON.parse(row.metadata) as Record<string, unknown>);
+
+  setUp(false, '  target: { default: staging }');
+  await fixture.start(run('kit-build', 'issue=7'));
+  for (const strict of [true, false]) {
+    setUp(strict);
+    await fixture.start([...run('kit-build'), '--supersedes', String(fixture.rows().at(-1)?.id)]);
+  }
+  expect(metadata().map(row => readSubrunMetadata(row).inputs)).toEqual([
+    { issue: '7', strict: 'false', target: 'staging' },
+    { issue: '7', strict: 'true' },
+    { issue: '7', strict: 'false' },
+  ]);
+  expect(metadata().map(row => readRunDispatchMetadata(row)?.supplied_inputs)).toEqual(
+    Array(3).fill(['issue'])
+  );
 });

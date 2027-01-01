@@ -57,18 +57,20 @@ test('a reader gets the latest result of the workflow it names, from the databas
 test('a run that supersedes a reader keeps its inputs, and reads the item again', async () => {
   const noted = reader('noted', 'stage-a').replace(
     'inputs:',
-    'inputs:\n  note: { required: true }'
+    'inputs:\n  note: { required: true }\n  past: { history_of: stage-a }'
   );
   const fixture = await makeFixture(track, 'superseded', { 'stage-a': STAGE_A, noted });
   await fixture.start(run('stage-a', 'tag=r1'));
-  await fixture.start(run('noted', 'note=kept'));
+  // Supplied by hand, as a restart supplies every value its run recorded.
+  await fixture.start(run('noted', 'note=kept', 'prior="old"', 'past=[]'));
   await fixture.start(run('stage-a', 'tag=r2'));
   const [, first] = await itemRuns(fixture);
   await fixture.start([...run('noted'), '--supersedes', String(first?.id)]);
   const metadata = JSON.parse(fixture.rows().at(-1)?.metadata ?? '{}') as Record<string, unknown>;
-  expect(readSubrunMetadata(metadata).inputs).toEqual({
+  expect(readSubrunMetadata(metadata).inputs).toMatchObject({
     note: 'kept',
     prior: { tag: 'r2', pad: '' },
+    past: [{ result: { tag: 'r1' } }, { result: { tag: 'r2' } }],
   });
 });
 

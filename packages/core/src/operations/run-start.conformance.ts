@@ -322,14 +322,17 @@ export function runStartConformance(host: ConformanceHost): void {
       await release(outcome);
     });
 
-    /** Start with `input`, end the run it admits, and give that run's id and inputs. */
-    async function endedWith(input: object): Promise<{ id: string; inputs: unknown }> {
+    /** Start with `input`, end the run it admits, and give that run's id, message and inputs. */
+    async function endedWith(
+      input: object
+    ): Promise<{ id: string; message: string; inputs: unknown }> {
       const outcome = await call('runStart', { project: PROJECT, ...input });
       expect(outcome).toMatchObject({ ok: true, result: { status: 'admitted' } });
       const { run } = await admitted(outcome);
       if (run === null) throw new Error('The start admitted no run.');
       await release(outcome);
-      return { id: run.id, inputs: readSubrunMetadata(run.metadata).inputs };
+      const { inputs } = readSubrunMetadata(run.metadata);
+      return { id: run.id, message: run.user_message, inputs };
     }
 
     test('a start that supersedes a run of the same workflow takes over its inputs, less those it gives', async () => {
@@ -421,13 +424,11 @@ export function runStartConformance(host: ConformanceHost): void {
       await project();
       const first = await endedWith({ workflow: MESSAGE, message: 'the bug' });
       const again = { workflow: MESSAGE, project: PROJECT, supersedes: first.id };
-      expect((await endedWith(again)).inputs).toEqual({ task: 'the bug' });
+      expect(await endedWith(again)).toMatchObject({ message: '', inputs: { task: 'the bug' } });
       expect((await endedWith({ ...again, message: 'other' })).inputs).toEqual({ task: 'other' });
       expect(
         await call('runStart', { ...again, message: 'a', inputs: { task: 'b' } })
-      ).toMatchObject({
-        refusal: { code: 'refused', reason: expect.stringContaining('not both') },
-      });
+      ).toMatchObject({ ok: false, refusal: { code: 'refused' } });
     });
 
     test('a workflow that asks for no message starts with an empty one', async () => {

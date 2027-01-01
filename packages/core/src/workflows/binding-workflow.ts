@@ -18,6 +18,7 @@ import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
 import {
   messageInput,
+  messageText,
   missingInputsText,
   WorkflowInputContractError,
   type StartMessage,
@@ -179,16 +180,33 @@ function startMessage(
 ): StartMessage | undefined {
   return overrides?.message === undefined
     ? undefined
-    : {
-        text: overrides.message,
-        implied: overrides.restart !== undefined,
-        replaces: overrides.takenOverInputs,
-      };
+    : { text: overrides.message, implied: overrides.restart !== undefined };
 }
 
 /**
- * The binding's authored and event inputs, with the start's message in the input that takes
- * it, checked against the workflow's declared inputs and its pack's settings.
+ * The inputs this start takes over from the run it supersedes, without those it reads anew: the
+ * ones its item fills, and the one its own message fills.
+ */
+function inheritedInputs(
+  overrides: ResourceStartBindingIntent['startOverrides'],
+  workflow: Pick<ResolvedWorkflow, 'inputs'>
+): Record<string, JsonValue> {
+  const itemInputs = unsuppliedItemInputs(workflow, undefined);
+  const fromMessage =
+    messageText(startMessage(overrides)) === undefined
+      ? undefined
+      : messageInput(workflow.inputs)?.name;
+  return Object.fromEntries(
+    Object.entries(overrides?.takenOverInputs ?? {}).filter(
+      ([name]) => name !== fromMessage && !itemInputs.has(name)
+    )
+  );
+}
+
+/**
+ * The binding's authored and event inputs, over those it takes over, with the start's message
+ * in the input that takes it, checked against the workflow's declared inputs and its pack's
+ * settings.
  */
 export function resolveBindingInputs(
   intent: Pick<ResourceStartBindingIntent, 'eventInputs' | 'startOverrides'> & {
@@ -212,20 +230,16 @@ export function resolveBindingInputs(
         ". Declare them under 'inputs:' in the workflow."
     );
   }
-  // A taken-over value of an input the item fills is the earlier run's reading: read it again.
-  const { takenOverInputs = [] } = intent.startOverrides ?? {};
-  const itemInputs = unsuppliedItemInputs(workflow, undefined);
-  const launchInputs = Object.fromEntries(
-    Object.entries(intent.launch.inputs ?? {}).filter(
-      ([name]) => !(takenOverInputs.includes(name) && itemInputs.has(name))
-    )
-  );
   try {
     // The same contract `--input` meets: the workflow's own inputs, or its pack's settings
     // checked against their declared types.
     return resolveInvocationInputs(
       workflow,
-      { ...launchInputs, ...intent.eventInputs },
+      {
+        ...inheritedInputs(intent.startOverrides, workflow),
+        ...intent.launch.inputs,
+        ...intent.eventInputs,
+      },
       startMessage(intent.startOverrides)
     );
   } catch (error) {

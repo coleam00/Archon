@@ -20,7 +20,10 @@ import {
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import {
+  readRunDispatchMetadata,
+  readSubrunMetadata,
+} from '@archon/workflows/schemas/run-metadata';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { assertInputNames } from '@archon/workflows/workflow-inputs';
@@ -356,33 +359,37 @@ async function runAsUser(
 }
 
 /**
- * The inputs a start that supersedes a run of the same workflow takes over: the ones that run
- * recorded, with their types, less those this start gives itself. Another workflow declares
- * inputs of its own, and an adoption takes none.
+ * The inputs a start takes over from the run it supersedes: those that run was supplied with,
+ * with their types. A run that did not resolve its inputs, such as one that ended before
+ * dispatch, recorded only what it was supplied. One that did and names none was supplied none,
+ * or predates `supplied_inputs`; the two look alike, so neither passes a default on as given.
  */
-function takenOverInputs(
-  input: RunStartInput,
-  declared: ResolvedRunContinuation | undefined
-): Record<string, JsonValue> {
-  if (declared?.stamp.mode !== 'supersede' || declared.run.workflow_name !== input.workflow)
-    return {};
-  const recorded = readSubrunMetadata(declared.run.metadata).inputs ?? {};
-  return Object.fromEntries(
-    Object.entries(recorded).filter(([name]) => !Object.hasOwn(input.inputs ?? {}, name))
-  );
+export function takenOverInputs(metadata: WorkflowRun['metadata']): Record<string, JsonValue> {
+  const { inputs = {} } = readSubrunMetadata(metadata);
+  const dispatch = readRunDispatchMetadata(metadata);
+  if (dispatch?.inputs_resolved !== true) return inputs;
+  const supplied = dispatch.supplied_inputs ?? [];
+  return Object.fromEntries(Object.entries(inputs).filter(([name]) => supplied.includes(name)));
 }
 
-/** The start's own choices that ride beside its intent (`startOverrides`). */
+/**
+ * The start's own choices that ride beside its intent (`startOverrides`). Superseding a run of
+ * the same workflow takes over its inputs: another workflow declares its own, and an adoption
+ * takes none.
+ */
 function overridesOf(
   input: RunStartInput,
-  takenOver: Record<string, JsonValue>,
-  continuation: StartOverrides['continuation'],
+  declared: ResolvedRunContinuation | undefined,
   configFromRun: WorkflowRun | undefined
 ): StartOverrides {
+  const takesOver =
+    declared?.stamp.mode === 'supersede' && declared.run.workflow_name === input.workflow;
   return {
     message: input.message ?? '',
-    ...(Object.keys(takenOver).length === 0 ? {} : { takenOverInputs: Object.keys(takenOver) }),
-    ...(continuation === undefined ? {} : { continuation }),
+    ...(takesOver ? { takenOverInputs: takenOverInputs(declared.run.metadata) } : {}),
+    ...(declared === undefined
+      ? {}
+      : { continuation: { runId: declared.run.id, mode: declared.stamp.mode } }),
     ...(input.config === undefined ? {} : { configLayer: input.config }),
     ...(configFromRun === undefined ? {} : { configFromRun: { runId: configFromRun.id } }),
     ...(input.model === undefined
@@ -532,18 +539,16 @@ async function resolveStart(
   if (!fromRun.ok) return fromRun;
   const lane = await startLane(runStart, input, declared, codebase);
   if (!lane.ok) return lane;
-  const continuation = declared && { runId: declared.run.id, mode: declared.stamp.mode };
-  const takenOver = takenOverInputs(input, declared);
   const start: OperatorStart = {
     hostId: await runStart.hostId(),
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
     discoveryCwd: runStart.discoveryCwd,
     workflowName: input.workflow,
-    inputs: { ...takenOver, ...input.inputs },
+    inputs: input.inputs ?? {},
     ...lane.value,
     itemKey: item.key,
-    startOverrides: overridesOf(input, takenOver, continuation, fromRun.value),
+    startOverrides: overridesOf(input, declared, fromRun.value),
   };
   return { ok: true, value: { start, projectName: target.project.name } };
 }
