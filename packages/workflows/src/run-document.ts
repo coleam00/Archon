@@ -7,6 +7,8 @@
 import { z } from 'zod';
 import { attentionQueueItemSchema, type RunAttentionQueueItem } from './attention-queue';
 import type { CapacityWait } from './capacity-wait';
+import { refusedResume, refusedResumeSchema } from './failed-run-way-on';
+import type { FailedRunWayOn } from './run-failed-text';
 import type { ListedProject } from './run-fields';
 import { runFailureReason } from './run-failure-reason';
 import type { ListedRunRow } from './run-list';
@@ -42,6 +44,7 @@ const inputsSchema = z.record(z.string(), z.string());
 
 /** The fields a read can leave unread without failing. */
 const unreadFieldSchema = z.enum([
+  'refusedResume',
   'attentionItems',
   'requestedBy',
   'links.continuedBy',
@@ -63,6 +66,11 @@ export const runDocumentSchema = runSummarySchema
     /** The whole recorded error. */
     error: z.string().nullable(),
     firstFailedNode: z.string().nullable(),
+    refusedResume: refusedResumeSchema
+      .nullable()
+      .describe(
+        "What a failed run that cannot be resumed says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`runRestart`). Null for a run that did not fail or can be resumed"
+      ),
     /** What the run returned, or why it has no result. */
     result: runResultReadSchema,
     /** The commit the result holds at; null when it holds at none. */
@@ -133,6 +141,8 @@ export interface RunRead {
   usage: RunUsageReport;
   project: ListedProject | null;
   owner: RunOwnerObservation | null;
+  /** How its work goes on; null for a run that has not failed. */
+  wayOn: FailedRunWayOn | null | undefined;
   requestedBy: RequestingRun | null | undefined;
   attentionItems: readonly RunAttentionQueueItem[] | undefined;
   capacityWait: CapacityWait | null | undefined;
@@ -146,6 +156,7 @@ export interface RunRead {
 export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDocument {
   const { run, events, terminalRecord, usage, checkout } = read;
   const facts: Record<z.infer<typeof unreadFieldSchema>, unknown> = {
+    refusedResume: read.wayOn,
     attentionItems: read.attentionItems,
     requestedBy: read.requestedBy,
     'links.continuedBy': read.continuedBy,
@@ -163,6 +174,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     reason: runFailureReason(run, events),
     error: typeof error === 'string' ? error : (terminalRecord?.error ?? null),
     firstFailedNode: terminalRecord?.first_failed_node ?? null,
+    refusedResume: refusedResume(run.id, read.wayOn ?? null),
     result: runResultOf(run, events).result,
     resultCommit: resultCommitOf(terminalRecord),
     nodes: runNodes(run, events, detail),

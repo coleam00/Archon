@@ -40,6 +40,7 @@ import type {
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
 import type { RunNeeds } from '@archon/workflows/run-needs';
+import { failedRunWayOnLines } from '@archon/workflows/run-failed-text';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import { waitedRunIdNeedsText, type RunNeedsReaders } from './workflow-run-needs';
@@ -477,6 +478,7 @@ export function runDetailLines(
     ...(stopped ? [`  Stopped: ${stopped}`] : []),
     ...(runError ? [`  Error:  ${runError}`] : []),
     ...failedNodeErrorLines(terminalRecord, runError),
+    ...wayOnLines(run.id, read.wayOn),
     ...terminalRecordLines(terminalRecord),
     ...leaveBehindLines(read, artifacts),
     ...(verbose ? verboseLines(run, events) : []),
@@ -495,6 +497,13 @@ function verboseLines(run: WorkflowRun, events: RunRead['events']): string[] {
     ...verboseNodeLines(events),
     ...loopRoundLines(run, events),
   ];
+}
+
+/** How a failed run goes on, in the words attention and the run's document use. */
+function wayOnLines(runId: string, wayOn: RunRead['wayOn']): string[] {
+  if (wayOn === undefined) return ['  Next: (unavailable)'];
+  if (wayOn === null) return [];
+  return ['  Next:', ...failedRunWayOnLines(runId, wayOn).map(line => `    ${line}`)];
 }
 
 /** The run and node that asked for this run's start, when one did and its receipt reads. */

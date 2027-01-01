@@ -11,7 +11,11 @@ import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { readContinuingRuns, readNeedsOf } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
-import { readRefusedResume, type RefusedResume } from '@archon/workflows/refused-resume';
+import {
+  readFailedRunWayOn,
+  refusedResume,
+  type RefusedResume,
+} from '@archon/workflows/failed-run-way-on';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
@@ -197,7 +201,9 @@ async function failedRunFields(
   const resume = await readFailedResume(store, run, events);
   return {
     resume_refusal: resume.resumeRefusal,
-    refused_resume: await readRefusedResume(store, run, resume),
+    refused_resume: refusedResume(run.id, await readFailedRunWayOn(store, run, resume), {
+      page: true,
+    }),
   };
 }
 

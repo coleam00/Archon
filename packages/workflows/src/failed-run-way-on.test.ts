@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { failedRunAdvice, type FailedResume } from './run-failed-text';
-import { readRefusedResume, type RefusedResumeStore } from './refused-resume';
+import {
+  readFailedRunWayOn,
+  refusedResume,
+  type FailedRunWayOnStore,
+  type RefusedResume,
+} from './failed-run-way-on';
+import { abandonFailedText, failedRunAdvice, failedRunWayOnLines } from './run-failed-text';
+import type { FailedResume } from './run-failed-text';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import type { RunRepair } from './schemas/start-acceptance';
 import { PR_HEAD_METADATA_KEY } from './schemas/start-checkout';
@@ -14,7 +20,7 @@ const merge = {
   via: 'engine' as const,
   fromRun: null,
 };
-const storeWith = (merged: boolean, repair: RunRepair | null): RefusedResumeStore => ({
+const storeWith = (merged: boolean, repair: RunRepair | null): FailedRunWayOnStore => ({
   readRunRepair: async () => repair,
   getItemMerge: async () => (merged ? merge : null),
   getHoldingItemEnd: async () => null,
@@ -53,15 +59,25 @@ const failedRun = (over: Partial<WorkflowRun> = {}): WorkflowRun => ({
 const iterations: FailedResume = { resumeRefusal: 'max_iterations' };
 const WHY =
   'it cannot be resumed: a loop_group in it used all its max_iterations, and a resume starts no other round';
-const read = (
+interface Case {
+  resume?: FailedResume;
+  merged?: boolean;
+  repair?: RunRepair | null;
+}
+const wayOnOf = (
   run: WorkflowRun,
-  {
-    resume = iterations,
-    merged = false,
-    repair = null,
-  }: { resume?: FailedResume; merged?: boolean; repair?: RunRepair | null } = {}
-): ReturnType<typeof readRefusedResume> =>
-  readRefusedResume(storeWith(merged, repair), run, resume);
+  { resume = iterations, merged = false, repair = null }: Case = {}
+): ReturnType<typeof readFailedRunWayOn> =>
+  readFailedRunWayOn(storeWith(merged, repair), run, resume);
+/** What the console's page says. */
+const read = async (run: WorkflowRun, about?: Case): Promise<RefusedResume | null> =>
+  refusedResume(run.id, await wayOnOf(run, about), { page: true });
+/** What the run says where nothing stands beside it: `workflow get` and the run's document. */
+const whole = async (run: WorkflowRun, about?: Case): Promise<string[]> => {
+  const wayOn = await wayOnOf(run, about);
+  if (wayOn === null) throw new Error('the run has not failed');
+  return failedRunWayOnLines(run.id, wayOn);
+};
 
 describe('what a failed run that cannot be resumed says on its page', () => {
   test.each(failedResumeRefusalSchema.options)(
@@ -171,5 +187,85 @@ describe('what a failed run that cannot be resumed says on its page', () => {
       ],
       restartable: false,
     });
+  });
+});
+
+const resumable: FailedResume = { resumeRefusal: null };
+const RESUME = 'archon workflow resume --run run-9';
+const RESTART = 'archon workflow restart --run run-9';
+const ABANDON = `or ${abandonFailedText('run-9')}`;
+const ownRestart: RunRepair = {
+  by: 'restart',
+  of: 'run-9',
+  restart: { startId: 's-1', receiptId: 'r-1', status: 'queued', runId: 's-1' },
+};
+
+describe('what a failed run says where the console shows nothing beside it', () => {
+  test('one that starts again also names the abandon, and its own restart while that is open', async () => {
+    const page = (await read(failedRun()))?.lines ?? [];
+    expect(await whole(failedRun())).toEqual([...page, ABANDON]);
+    expect(await whole(failedRun(), { repair: ownRestart })).toEqual([
+      WHY,
+      'its restart does its work again, and is queued as s-1: archon workflow get s-1',
+    ]);
+  });
+
+  test('one that cannot be resumed says in every other case what the page says', async () => {
+    const cases: [WorkflowRun, Case?][] = [
+      [failedRun({ parent_run_id: 'run-1' })],
+      [failedRun(), { repair: { by: 'run', runId: 'run-10' } }],
+      [failedRun(), { merged: true }],
+      [failedRun({ metadata: { stop_reason: { reason: 'outcome_unknown' } } })],
+    ];
+    for (const [run, about] of cases)
+      expect(await whole(run, about)).toEqual((await read(run, about))?.lines ?? []);
+  });
+
+  test('one that can be resumed names the resume, the restart and the abandon', async () => {
+    const lines = await whole(failedRun(), { resume: resumable });
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toStartWith('to clear this, fix what its error names, then resume it;');
+    expect(lines[0]).toEndWith(RESUME);
+    expect(lines[1]).toEndWith(RESTART);
+    expect(lines[2]).toBe(ABANDON);
+  });
+
+  test('a sub-run that can be resumed only sends to its parent, and is resumed itself once that was deleted', async () => {
+    // A limit below it is raised where the parent's read says, which a resume reads.
+    const childLimits = [{ workflow: 'review', limit: 'max_iterations' as const }];
+    const child = failedRun({ parent_run_id: 'run-1' });
+    const toParent =
+      'go on from the run that started it, since a sub-run is not restarted alone: archon workflow get run-1';
+    expect(await whole(child, { resume: resumable })).toEqual([toParent]);
+    expect(await whole(child, { resume: { ...resumable, childLimits } })).toEqual([
+      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      toParent,
+    ]);
+
+    const orphan = await whole(failedRun({ metadata: { parent_node_id: 'hand-off' } }), {
+      resume: resumable,
+    });
+    expect(orphan).toHaveLength(2);
+    expect(orphan[0]).toStartWith('to clear this, fix what its error names, then resume it;');
+    expect(orphan[0]).toEndWith(RESUME);
+    expect(orphan[1]).toBe(ABANDON);
+  });
+
+  test('one that could be resumed names no command of its own once its work is done elsewhere', async () => {
+    const resume = resumable;
+    expect(await whole(failedRun(), { resume, repair: ownRestart })).toEqual([
+      'its restart does its work again, and is queued as s-1: archon workflow get s-1',
+    ]);
+    expect(await whole(failedRun(), { resume, merged: true })).toEqual([
+      'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done',
+    ]);
+  });
+
+  test('an unknown outcome that can be resumed is checked first, and names no restart', async () => {
+    const metadata = { stop_reason: { reason: 'outcome_unknown' } };
+    for (const parent_run_id of [null, 'run-1'])
+      expect(await whole(failedRun({ metadata, parent_run_id }), { resume: resumable })).toEqual([
+        `check what it did, then resume it with ${RESUME}, or abandon it with archon workflow abandon --run run-9`,
+      ]);
   });
 });

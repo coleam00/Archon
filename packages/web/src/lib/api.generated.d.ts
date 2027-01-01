@@ -19027,6 +19027,11 @@ export interface components {
       reason: string[];
       error: string | null;
       firstFailedNode: string | null;
+      /** @description What a failed run that cannot be resumed says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`runRestart`). Null for a run that did not fail or can be resumed */
+      refusedResume: {
+        lines: string[];
+        restartable: boolean;
+      } | null;
       result:
         | {
             /** @enum {string} */
@@ -20350,6 +20355,7 @@ export interface components {
       };
       /** @description The fields that could not be read: each is null here, whatever it would say */
       unread: (
+        | 'refusedResume'
         | 'attentionItems'
         | 'requestedBy'
         | 'links.continuedBy'

@@ -63,7 +63,7 @@ async function paused(wait: WorkflowWaitContext) {
     if (named.kind !== 'run') throw new Error(`read a ${named.kind}`);
     return runDocument(named.read, { verbose: false });
   };
-  return { host, store, read };
+  return { host, store, read, runId: run.id };
 }
 
 test('a fact that does not read is null and named, and the rest of the run is there', async () => {
@@ -115,4 +115,17 @@ test('a run whose events do not read is not shown as one without any', async () 
   const { store, read } = await paused({ ...at, kind: 'time', resumeAt: SINCE });
   store.listWorkflowEvents = fails;
   await expect(read()).rejects.toBeInstanceOf(RunHistoryError);
+});
+
+test('a failed run whose way on does not read is not shown as one that can be resumed', async () => {
+  const { store, read, runId } = await paused({ ...at, kind: 'time', resumeAt: SINCE });
+  await store.resumeWorkflowRun(runId);
+  await store.failWorkflowRun(runId, 'boom');
+  expect((await read()).unread).toEqual([]);
+  store.readRunRepair = fails;
+  expect(await read()).toMatchObject({
+    status: 'failed',
+    refusedResume: null,
+    unread: ['refusedResume'],
+  });
 });

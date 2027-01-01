@@ -107,7 +107,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     },
     operationEntry(
       'runGet',
-      "Read one run at any status: why it failed, what it waits for or needs, its result and what\nit leaves behind; or the start that still waits under the id. In the run's project its\nshort id works too"
+      "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
     ),
     {
       kind: 'command',
