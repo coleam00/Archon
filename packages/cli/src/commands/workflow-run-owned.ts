@@ -148,7 +148,10 @@ export async function executeResumedRun(
       const superseded =
         resumingOwnWait === undefined ? undefined : supersedingRefusal(error, resumingOwnWait);
       if (resumingOwnWait !== undefined && superseded) {
-        reportTakenOver({ id: resumingOwnWait, workflow_name: attempt.workflowName }, superseded);
+        reportTakenOver(
+          { id: resumingOwnWait, workflow_name: attempt.workflowName },
+          superseded.message
+        );
         return;
       }
       throw error;

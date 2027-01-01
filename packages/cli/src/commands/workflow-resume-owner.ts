@@ -43,7 +43,13 @@ export async function ownResumedRun(
   let pending = await first.finish();
   while (pending !== undefined) {
     const { run: waiting, wait } = pending;
-    if ((await awaitDurableWaitDeadline(host, waiting.id, wait)) === 'stop') return;
+    if ((await awaitDurableWaitDeadline(host, waiting.id, wait)) === 'stop') {
+      reportTakenOver(
+        waiting,
+        `Run ${waiting.id} went on from its wait without this process, which stops here.`
+      );
+      return;
+    }
     const made: { attempt?: ResumeAttempt } = {};
     // As a wake pass does it, so a refusal is recorded where attention reads it.
     const outcome = await wakeContinuation(
@@ -62,7 +68,7 @@ export async function ownResumedRun(
     }
     const { admission, finish } = made.attempt;
     if (admission.kind === 'refused' && takenOver(admission.refusal, waiting.id)) {
-      reportTakenOver(waiting, admission.refusal);
+      reportTakenOver(waiting, admission.refusal.message);
       return;
     }
     pending = await finish();

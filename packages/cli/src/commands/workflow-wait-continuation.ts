@@ -181,16 +181,16 @@ export function takenOver(refusal: ResumeRefusal, ownWaitRunId: string): boolean
   );
 }
 
-/** Say that another process took the run; else this one reads as a resume that stopped midway. */
+/** Say why this process leaves the run; else it reads as a resume that stopped midway. */
 export function reportTakenOver(
   run: Pick<WorkflowRun, 'id' | 'workflow_name'>,
-  refusal: ResumeRefusal
+  message: string
 ): void {
   getLog().info(
     { runId: run.id, workflowName: run.workflow_name },
     'cli.wait_continuation_superseded'
   );
-  console.log(refusal.message);
+  console.log(message);
 }
 
 /** The refusal in the cause chain of a container run's attempt that says it was `takenOver`. */

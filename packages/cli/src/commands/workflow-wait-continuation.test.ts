@@ -252,6 +252,8 @@ describe('ownResumedRun — durable wait occurrence ownership', () => {
           try {
             await resumeOwned(host, { ...run, status: 'failed', metadata: {} });
             expect(reads).toBe(replacement === 'first-read' ? 1 : replacement === 'poll' ? 2 : 5);
+            if (replacement === 'poll')
+              expect(output.mock.calls.flat().join('\n')).toContain('without this process');
             if (replacement !== 'none') expect(resume).toHaveBeenCalledTimes(1);
             else {
               expect(output.mock.calls.flat().join('\n')).toContain('  Usage:');
