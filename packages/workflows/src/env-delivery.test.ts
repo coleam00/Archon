@@ -81,6 +81,12 @@ describe('deliverNodeEnvironment', () => {
       '"$(cat "$(jq -r .INPUTS_BIG <<<"$ARCHON_ENV_FILES")")"',
     ],
     [
+      'sh',
+      'echo "$INPUTS.big"',
+      'bash line 1',
+      '"$(cat "$(jq -r .INPUTS_BIG <<<"$ARCHON_ENV_FILES")")"',
+    ],
+    [
       'uv',
       "import os\nprint(len(os.environ['INPUTS_BIG']))",
       'script line 2',

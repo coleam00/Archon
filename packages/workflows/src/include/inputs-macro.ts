@@ -1,9 +1,14 @@
 import type { AuthoredDagNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
 import { inputEnvKey, isBindingDirectiveShape, isLoopGroupNode } from '../schemas';
+import { execInputReferences } from '../exec-input-references';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
 import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
 import { parseWhenExpression } from '../when-atom';
-import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from '../template-walker';
+import {
+  mapNodeTemplateSlots,
+  mapNodeTemplateValueSlots,
+  type TemplateSlot,
+} from '../template-walker';
 import { isNodeContextResume } from '../schemas';
 import { referencedSessionInput } from '../loader/session-inputs';
 import {
@@ -15,7 +20,8 @@ import {
 import { IncludeExpansionError } from './expansion-error';
 
 /**
- * Apply an include node's input mapping to every inline text surface in the cloned node.
+ * Apply an include node's input mapping to every inline text surface in the cloned node,
+ * except shell and script bodies, which read their inputs from the environment.
  * Unlike output-ref rewriting, substitutions also apply inside Markdown code spans because
  * `$INPUTS` has no documentation-only meaning. An inserted value may itself be a
  * `$node.output` reference; it deliberately remains unresolved for the executor's existing
@@ -66,10 +72,7 @@ export function applyInputsMacro(
   const substitute = (
     text: string,
     onDirective: (name: string, match: string) => string,
-    shielded?: ReadonlySet<string>,
-    // Canonical text (#2637): a typed input splices as its one deterministic
-    // representation (strings raw, everything else canonical JSON text).
-    render: (name: string) => string = name => canonicalValueText(args[name])
+    shielded?: ReadonlySet<string>
   ): string =>
     text.replace(INPUTS_REF, (match, name: string) => {
       // A name the node's own `with:` binds is neither the caller's to supply nor the
@@ -86,7 +89,9 @@ export function applyInputsMacro(
         return match;
       }
       if (directiveNames.has(name)) return onDirective(name, match);
-      return render(name);
+      // Canonical text (#2637): a typed input splices as its one deterministic
+      // representation (strings raw, everything else canonical JSON text).
+      return canonicalValueText(args[name]);
     });
 
   // Value-position substitution (#2637): in a `with:` map value, a string that is
@@ -161,21 +166,11 @@ export function applyInputsMacro(
     )
       return slot.value;
     if (slot.surface === 'condition') return substituteWhen(slot.value);
-    // Executable source never receives an input value (#2115): the shell delivers each
-    // input as INPUTS_<UPPER_SNAKE>, so a bash body keeps the author's macro as a quoted
-    // reference to that variable. Inline script languages share no safe quoting form,
-    // so there the macro is refused and the author reads the env var directly. A
-    // directive input rides the same env channel (inputEnvVars resolves it).
-    if (slot.surface === 'shell') {
-      const envRef = (name: string): string => `"\${${inputEnvKey(name)}}"`;
-      return substitute(slot.value, envRef, undefined, envRef);
-    }
-    if (slot.surface === 'script') {
-      const name = slot.value.matchAll(INPUTS_REF).next().value?.[1];
-      if (name !== undefined)
-        throw new IncludeExpansionError(
-          `Node '${includeNode.id}': included node '${slot.owner.id}' script uses '$INPUTS.${name}', which would splice the input value into script source. Read it from the environment as ${inputEnvKey(name)} instead.`
-        );
+    // Executable source never receives an input value (#2115). A shell body keeps its
+    // reference, which is rendered as an environment read when the node runs, directly or
+    // included alike (exec-input-references.ts); a script that names one did not load.
+    if (slot.surface === 'shell' || slot.surface === 'script') {
+      for (const name of unsuppliedShellInputs(slot, args)) missing.add(name);
       return slot.value;
     }
     // Names a command node supplies itself. Only its compiled body reads them: the
@@ -212,6 +207,17 @@ export function applyInputsMacro(
     attachComposedBindings(owner, bindings);
   }
   Object.assign(node, textMapped);
+}
+
+/**
+ * The names a shell slot's `$INPUTS.<name>` references read that the caller leaves out. A node
+ * from a deeper include was checked there, against its own file's inputs.
+ */
+function unsuppliedShellInputs(slot: TemplateSlot, args: Record<string, JsonValue>): string[] {
+  if (slot.surface !== 'shell' || readComposedMeta(slot.owner) !== undefined) return [];
+  return execInputReferences({ text: slot.value, runtime: 'sh' })
+    .map(reference => reference.name)
+    .filter(name => !Object.hasOwn(args, name));
 }
 
 /** Put the caller's source in a `context.resume` that names a session input. */

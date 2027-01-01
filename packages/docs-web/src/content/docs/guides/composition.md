@@ -58,7 +58,7 @@ The nodes are put in when your workflow loads, named `<include>__<node>`, such a
 Give each declared input in `with:`. A value may be a reference such as `$plan.output`, but the included workflow cannot refer to your nodes itself. Inside it:
 
 - In a prompt or command file, use `$INPUTS.plan`.
-- In bash, use `"$INPUTS_PLAN"`. You may also write `$INPUTS.plan`, but then without quotes.
+- In bash, use `"$INPUTS_PLAN"` or `"$INPUTS.plan"`.
 - In a script, use `input('plan')`.
 - In `when:`, an input can only stand on the right: `when: "$probe.output == '$INPUTS.mode'"`. The other way round works in a workflow that runs by itself or as a child, but does not load in an include.
 

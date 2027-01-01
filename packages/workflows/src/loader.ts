@@ -60,7 +60,8 @@ export interface ParseContext {
   /**
    * The workflow is read to continue a run already admitted. Its graph is returned as
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
-   * that is not upstream) is not applied, and the run meets it at the node instead.
+   * that is not upstream, `$INPUTS.<name>` in a script) is not applied, and the run meets it
+   * at the node instead.
    */
   admittedRun?: boolean;
 }
@@ -250,7 +251,7 @@ function parseWorkflowDocument(
   );
   parseWarnings.push(...words.warnings);
   const workflow = words.workflow;
-  const contractError = workflowContractError(workflow, context.configuredEnvNames, parseWarnings);
+  const contractError = workflowContractError(workflow, context, parseWarnings);
   if (contractError !== null) return reject(contractError);
 
   return {
@@ -413,7 +414,7 @@ function runPolicies(fields: WorkflowFields): Partial<WorkflowDefinition> {
 /** The first error in the contracts that span the whole workflow: exec inputs, outcome, budget. */
 function workflowContractError(
   workflow: WorkflowDefinition,
-  configuredEnvNames: ReadonlySet<string> | undefined,
+  context: ParseContext,
   parseWarnings: string[]
 ): string | null {
   // A pack setting is delivered as an input, so it shares the inputs' env-key space. The
@@ -426,7 +427,7 @@ function workflowContractError(
   if (packDirInclude !== undefined) {
     return `Node '${packDirInclude}' passes $PACK_DIR through 'with:'. An included block resolves its text in its own pack, so the value would name the block's pack, not this file's. Reference $PACK_DIR inside the block instead.`;
   }
-  const execInputValidation = validateInlineExecInputs(workflow, configuredEnvNames);
+  const execInputValidation = validateInlineExecInputs(workflow, context);
   parseWarnings.push(...execInputValidation.warnings);
   if (execInputValidation.errors.length > 0) return execInputValidation.errors.join(' ');
   return validateWorkflowResultContract(workflow) ?? validateRunBudgetShape(workflow);

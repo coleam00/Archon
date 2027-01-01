@@ -15,7 +15,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | Variable | What it is |
 |---|---|
 | `$ARGUMENTS`, `$USER_MESSAGE` | The message the run was started with. Empty when there was none; to [require one](/reference/workflow-language/#require-a-message), declare an input `from: message` |
-| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:` |
+| `$INPUTS.<name>` | A declared input of the workflow, or a value bound with `with:`. [In `bash:`](#in-bash) it reads the environment; [in `script:`](#in-script) it is refused |
 | `$<id>.output` | All of node `<id>`'s output, as text |
 | `$<id>.output.<a>.<b>` | One field of an output that is a JSON object. Fields of objects only, no array index |
 | `$ARTIFACTS_DIR` | This run's own directory for files, outside the repository. It stays until the run's files are cleaned up |
@@ -88,7 +88,9 @@ echo "$check.output.verdict"        # wrong: prints 'ok', with the quotes
 
 `archon validate workflows` warns about the wrong form.
 
-**Free text arrives as environment variables:** `$ARGUMENTS` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. An input `base-branch` is `$INPUTS_BASE_BRANCH`: upper case, with `_` for `-`. Archon never puts these texts into the script itself, so a message cannot run as code.
+**Free text arrives as environment variables:** `$ARGUMENTS` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. Archon never puts these texts into the script itself, so a message cannot run as code.
+
+**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value. Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. There `$INPUTS.base-branch` is refused and the workflow does not load. `until_bash` follows the same rules.
 
 ## In `script:`
 
@@ -109,9 +111,10 @@ Bind the value with `with:` and read it by name:
 
 `input()` always returns text: a value that is not text arrives as JSON, so parse it. In Python, read `os.environ['INPUTS_LIMIT']`.
 
-- `$ARGUMENTS` and `$INPUTS.x` are not replaced in a script. Read `process.env.ARGUMENTS`, or `input('x')`.
+- `$INPUTS.x` in a script is refused, in a comment too: the workflow does not load. Read `input('x')`.
+- `$ARGUMENTS` is not replaced in a script. Read `process.env.ARGUMENTS`.
 - A `$node.output` inside an inline script is pasted raw, without quotes. Output with a quote in it breaks the code. Use `with:`.
-- A script in a file is never rewritten, so there only `with:` and the environment work.
+- A script in a file is never rewritten, so there only `with:` and the environment work. `$INPUTS.x` is refused there too.
 
 ## Bind values with `with:`
 
