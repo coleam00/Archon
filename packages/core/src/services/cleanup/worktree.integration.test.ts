@@ -247,7 +247,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  project: { name: 'test/repo', storage_key: null },
+  project: { name: 'test/repo', storage_key: null, repository_url: null },
   workflowType: 'task' as const,
   identifier: 'release',
 });
@@ -352,7 +352,8 @@ beforeAll(async () => {
   template = join(base, 'template');
   await mkdir(root);
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
-  repo = join(root, 'repo');
+  // Named `source` so `asManagedClone` can link the project's storage folder to `root`.
+  repo = join(root, 'source');
   await initRepo(repo);
   await writeFile(join(repo, '.gitignore'), '*.secret\n');
   await writeFile(join(repo, 'file'), 'original');
@@ -2519,6 +2520,16 @@ describe('a checkout someone holds is never removed', () => {
     );
   }
 
+  /** What `deleteProject` reads of the project, registered at `path`. */
+  const project = (path: string) => ({
+    id: codebaseId,
+    name: 'test/repo',
+    default_cwd: path,
+    kind: 'repo' as const,
+    storage_key: null,
+    repository_url: null,
+  });
+
   /** The refusal the assistant reads. */
   function refusalMessage(reply: OperationToolReply): string {
     if (reply.ok || !('refusal' in reply)) throw new Error('The removal was not refused.');
@@ -2536,9 +2547,9 @@ describe('a checkout someone holds is never removed', () => {
     const { deleteProject, ProjectWorktreeCleanupError } = await import(
       '../../operations/project-delete'
     );
-    const project = { id: codebaseId, name: 'test/repo', default_cwd: 'code/repo' };
+    const relative = project('code/repo');
     for (const force of [false, true]) {
-      const refused = await deleteProject(project, { force }).catch((error: unknown) => error);
+      const refused = await deleteProject(relative, { force }).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectWorktreeCleanupError);
       expect((refused as Error).message).toContain('archon project move --project test/repo');
     }
@@ -2555,11 +2566,7 @@ describe('a checkout someone holds is never removed', () => {
     await writeFile(join(env.working_path, 'file'), 'hidden edit');
     expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
 
-    const error = await deleteProject({
-      id: codebaseId,
-      name: 'test/repo',
-      default_cwd: repo,
-    }).catch((e: unknown) => e);
+    const error = await deleteProject(project(repo)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ProjectWorktreeCleanupError);
     expect((error as Error).message).toContain('git ls-files -v');
     expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
@@ -2568,16 +2575,17 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   /**
-   * The project as Archon's own clone: `default_cwd` names it under the workspaces root
-   * (`ARCHON_HOME/workspaces`, a link to the fixture's root here).
+   * The project as Archon's own clone: `default_cwd` names its managed `source/`
+   * (`ARCHON_HOME/workspaces/test/repo` is a link to the fixture's root here).
    */
   async function asManagedClone(): Promise<{ clone: string; restore: () => void }> {
     const home = join(base, `home-${randomUUID()}`);
-    await mkdir(home);
-    await symlink(root, join(home, 'workspaces'));
+    const projectRoot = join(home, 'workspaces', 'test', 'repo');
+    await mkdir(dirname(projectRoot), { recursive: true });
+    await symlink(root, projectRoot);
     const previous = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;
-    const clone = join(home, 'workspaces', 'repo');
+    const clone = join(projectRoot, 'source');
     await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
       clone,
       codebaseId,
@@ -2645,11 +2653,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('idle'),
     });
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCloneHoldsOtherCheckoutsError);
       expect((refused as Error).message).toContain('test/nested');
       expect((refused as Error).message).toContain(foreign.id);
@@ -2659,10 +2663,7 @@ describe('a checkout someone holds is never removed', () => {
       expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
 
       // Force removes the clone with what it holds, as before.
-      await deleteProject(
-        { id: codebaseId, name: 'test/repo', default_cwd: clone },
-        { force: true }
-      );
+      await deleteProject(project(clone), { force: true });
     } finally {
       restore();
     }
@@ -2689,7 +2690,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('loop'),
     });
     try {
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }
@@ -2703,24 +2704,20 @@ describe('a checkout someone holds is never removed', () => {
       '../../operations/project-delete'
     );
     const { clone, restore } = await asManagedClone();
-    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it. The sibling's
+    // Host paths: `source-sibling` shares the clone's prefix but is not inside it. The sibling's
     // run belongs to no project: any live run of the project itself holds it, wherever it works.
     const sibling = await seedRunAt(`${clone}-sibling`, 'running', null);
     await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
       expect((refused as Error).message).toContain(inside.slice(0, 8));
       expect((refused as Error).message).not.toContain(sibling.slice(0, 8));
       await db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [
         inside,
       ]);
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }

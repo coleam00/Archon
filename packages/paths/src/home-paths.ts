@@ -152,8 +152,9 @@ function trimTrailingSep(p: string, pathApi: PathSemantics): string {
 }
 
 /**
- * True when `candidate` is inside this host's Archon workspaces root, the tree
- * Archon clones into and manages. The one answer to "is this path Archon-managed".
+ * True when `candidate` is inside this host's Archon workspaces root. It says where a path is,
+ * not whose it is: an operator can register a directory of their own there. Whether Archon
+ * cloned a project's checkout is `managedCheckoutPath`.
  */
 export function isInsideArchonWorkspaces(candidate: string): boolean {
   return isPathInside(getArchonWorkspacesPath(), candidate);

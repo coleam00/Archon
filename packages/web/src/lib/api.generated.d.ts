@@ -15476,6 +15476,7 @@ export interface components {
         id: string;
         name: string;
       };
+      keptCheckout?: string;
     };
     ProjectRemoveInput: {
       project: string;

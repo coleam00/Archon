@@ -306,7 +306,11 @@ export const removeProjectInputSchema = z.strictObject({
   force: z.literal(true).optional(),
 });
 
-export const removeProjectResultSchema = z.object({ removed: targetProjectSchema });
+export const removeProjectResultSchema = z.object({
+  removed: targetProjectSchema,
+  /** The project's checkout, when it stays on disk because it is not at its managed `source/`. */
+  keptCheckout: z.string().optional(),
+});
 
 /** Remove a project through `deleteProject`, the one owner of removal and its refusals. */
 const projectRemove = operation(operatorDeclarations.projectRemove, {
@@ -321,13 +325,16 @@ const projectRemove = operation(operatorDeclarations.projectRemove, {
     if (!found.ok) return found;
     const { project } = found;
     try {
-      await projects.deleteProject(project, { force: input.force === true });
+      const kept = await projects.deleteProject(project, { force: input.force === true });
+      return {
+        ok: true,
+        result: { removed: { id: project.id, name: project.name }, ...kept },
+      };
     } catch (error) {
       const refusal = projectRemovalRefusalOf(error);
       if (refusal === undefined) throw error;
       return { ok: false, refusal: { code: refusal.kind, message: refusal.message } };
     }
-    return { ok: true, result: { removed: { id: project.id, name: project.name } } };
   },
 });
 
