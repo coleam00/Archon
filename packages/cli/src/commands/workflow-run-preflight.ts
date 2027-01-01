@@ -177,13 +177,13 @@ export function emitParseWarnings(
 }
 
 /**
- * Print the parse warnings of the definition a queued or admitted start froze, the ones its run
- * records. Read from the start's launch: a queued start has no run row yet, and an admitted
- * run's own process may not have written its event.
+ * Print the parse warnings and the removal notice of the definition a queued or admitted start
+ * froze, the ones its run records. Read from the start's launch: a queued start has no run row
+ * yet, and an admitted run's own process may not have written its events.
  *
  * The start is already recorded, so a read that fails is reported and does not fail the command.
  */
-export async function printStartParseWarnings(host: CliReaders, requestId: string): Promise<void> {
+export async function printStartWarnings(host: CliReaders, requestId: string): Promise<void> {
   try {
     const request = await host.deps.store.getResourceStartRequest(requestId);
     if (!request) throw new Error(`Start '${requestId}' has no recorded launch.`);
@@ -196,10 +196,11 @@ export async function printStartParseWarnings(host: CliReaders, requestId: strin
     );
     if (!frozen) throw new Error(`Start '${requestId}' has no frozen workflow source.`);
     emitParseWarnings(frozen.parseWarnings, frozen.workflow.name);
+    emitDeprecationNotice(frozen.workflow);
   } catch (error) {
-    getLog().warn({ err: error as Error, requestId }, 'cli.start_parse_warnings_read_failed');
+    getLog().warn({ err: error as Error, requestId }, 'cli.start_warnings_read_failed');
     console.warn(
-      `Warning: could not read which workflow keys the engine ignores for run ${requestId}: ${(error as Error).message}`
+      `Warning: could not check the workflow of run ${requestId} for ignored keys and a removal notice: ${(error as Error).message}`
     );
   }
 }

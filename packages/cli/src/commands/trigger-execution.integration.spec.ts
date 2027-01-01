@@ -34,7 +34,7 @@ import {
 import { registerFolder } from '@archon/core/handlers/clone';
 import { startCommand } from './start';
 import { triggerCommand } from './trigger';
-import { printStartParseWarnings } from './workflow-run-preflight';
+import { printStartWarnings } from './workflow-run-preflight';
 
 const isolation = await import('@archon/isolation');
 
@@ -508,11 +508,11 @@ test('a triggered run pauses at two attention waits and continues after each ans
   }
 });
 
-test('a triggered run records the keys Archon ignored, and a start prints them also while queued', async () => {
+test('a triggered run records the keys Archon ignored, and a start prints them and its removal notice also while queued', async () => {
   const { host, project, userId, restore } = await fireFixture();
   await writeFile(
     join(project, '.archon/workflows/portable.yaml'),
-    'name: portable\ndescription: Ignored key\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    env: { R: dropped }\n    bash: echo done\n'
+    'name: portable\ndescription: Ignored key\ndeprecated: { message: Use new-flow instead. }\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    env: { R: dropped }\n    bash: echo done\n'
   );
   const warned: string[] = [];
   const warn = spyOn(console, 'warn').mockImplementation((line: unknown) => {
@@ -520,7 +520,7 @@ test('a triggered run records the keys Archon ignored, and a start prints them a
   });
   const printedFor = async (requestId: string): Promise<string> => {
     warned.length = 0;
-    await printStartParseWarnings(host, requestId);
+    await printStartWarnings(host, requestId);
     return warned.join('\n');
   };
   try {
@@ -563,8 +563,13 @@ test('a triggered run records the keys Archon ignored, and a start prints them a
       throw new Error('Expected one admitted and one queued start');
 
     const key = "Node 'result': unknown key 'env' will be ignored.";
-    expect(await printedFor(runId)).toContain(key);
-    expect(await printedFor(queued.requestId)).toContain(key);
+    const notice =
+      '`portable` is deprecated and will be removed in an upcoming release. Use new-flow instead.';
+    for (const requestId of [runId, queued.requestId]) {
+      const printed = await printedFor(requestId);
+      expect(printed).toContain(key);
+      expect(printed.split(notice)).toHaveLength(2);
+    }
 
     const run = await startAdmittedResourceStart({
       host,
