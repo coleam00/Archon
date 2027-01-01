@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { declaredCommand, declaredPaths, UNADVERTISED_PATHS } from './accepted-flags';
 import { cliArgOptions } from './args';
-import { rejectFlags, rejectWords } from './dispatch-guards';
+import { isVersionRequest, rejectFlags, rejectVersionFlags, rejectWords } from './dispatch-guards';
 import { type FenceState, nextFence } from './docs/plain-markdown';
 
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
@@ -33,18 +33,24 @@ const CODE_SPAN = /(?<!`)(`+)(?!`)(?<text>(?:(?!\n\s*\n)[\s\S])*?[^`])\1(?!`)/g;
 /** A command in a code block, with the lines a backslash at the end of one continues it on. */
 const CODE_LINE = /^[ \t>]*(?<text>archon[ \t](?:.*\\\n)*.*)$/gm;
 
+/** The indent, inside any block quote, that makes a line outside a fence a code block's. */
+const INDENTED = /^(?: {0,3}> ?)*(?: {4}| {0,3}\t)/;
+
 /** Every code span, and every line of a code block, that starts with `archon`. */
 function commandsIn(markdown: string): DocumentedCommand[] {
-  // The text outside code blocks and the text inside them, each with an empty line for every line
-  // of the other, so a match in either still counts the page's lines.
+  // The text outside fences and the text of code blocks, each with an empty line for every line it
+  // leaves out, so a match in either still counts the page's lines. An indented line is in both: in
+  // a list it may be prose.
   const prose: string[] = [];
   const code: string[] = [];
   let fence: FenceState;
   for (const line of markdown.replaceAll('\r\n', '\n').split('\n')) {
     const before = fence;
     fence = nextFence(fence, line);
-    prose.push(before === undefined && fence === undefined ? line : '');
-    code.push(before !== undefined && fence !== undefined ? line : '');
+    const outside = before === undefined && fence === undefined;
+    const inside = before !== undefined && fence !== undefined;
+    prose.push(outside ? line : '');
+    code.push(inside || (outside && INDENTED.test(line)) ? line : '');
   }
   const matches = (lines: readonly string[], pattern: RegExp): DocumentedCommand[] => {
     const text = lines.join('\n');
@@ -61,30 +67,31 @@ function commandsIn(markdown: string): DocumentedCommand[] {
 /** One shell word: a quoted text or a `<placeholder>` is part of one, spaces and all. */
 const WORD = /\s*((?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|<[^<>]*>|\\.|[^\s"'|;&<>\\])+)/y;
 
-/**
- * The words after `archon`, up to a comment, a pipe, a redirect or the next command. Quotes stay
- * on their word, so a quoted text is never read as a flag.
- */
+/** What a shell takes off a word: its quotes, and a backslash before a character. A placeholder stays. */
+const QUOTING = /"((?:\\.|[^"\\])*)"?|'([^']*)'?|(<[^<>]*>)|\\(.)/g;
+
+/** The words a shell passes after `archon`, up to a comment, a pipe, a redirect or the next command. */
 function wordsOf(command: string): string[] {
   const words: string[] = [];
   WORD.lastIndex = 0;
   for (let word = WORD.exec(command)?.[1]; word !== undefined; word = WORD.exec(command)?.[1]) {
     if (word.startsWith('#')) break;
-    words.push(word);
+    words.push(word.replace(QUOTING, '$1$2$3$4'));
   }
   return words.slice(1);
 }
 
 /** Why the CLI does not accept `command`, or undefined when it does. */
 function refusal(command: string): string | undefined {
-  // Not strict, because docs name a flag without its value. An unknown flag still lands in
-  // `values`, where the guard refuses it.
-  const { positionals, values } = parseArgs({
-    args: wordsOf(command),
-    options: cliArgOptions,
-    allowPositionals: true,
-    strict: false,
-  });
+  const args = wordsOf(command);
+  if (isVersionRequest(args)) return rejectVersionFlags(args);
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options: cliArgOptions, allowPositionals: true, strict: true });
+  } catch (error) {
+    return (error as Error).message;
+  }
+  const { positionals, values } = parsed;
   const { path, next } = declaredCommand(positionals);
   const named = path.join(' ');
   if (UNADVERTISED_PATHS.includes(named)) return `No operator is told about archon ${named}.`;
@@ -137,6 +144,10 @@ describe('documented commands', () => {
     ['an unknown subcommand of state', '`archon state frob`', [1]],
     ['a flag on a bare group', '`archon trigger --json`', [1]],
     ['a made-up flag after a placeholder', '`archon ai ... --made-up`', [1]],
+    ['a made-up flag after a text flag', '`archon workflow runs --project --made-up`', [1]],
+    ['a text flag without its value', '`archon workflow runs --project`', [1]],
+    ["a made-up flag on a group's help", '`archon item --help --made-up`', [1]],
+    ['an indented code block', 'Text.\n\n    archon doctor\n    archon doctor --watch', [4]],
     ['a span that wraps a line', 'Text.\n\nRun `archon doctor\n--made-up` now.', [3]],
     [
       'a command continued over lines',
@@ -150,7 +161,8 @@ describe('documented commands', () => {
   it.each([
     ['a bare group', '`archon trigger`'],
     ['a placeholder for a command word', '`archon ai ... --scope user` and `archon <command>`'],
-    ['a quoted text that looks like a flag', '`archon workflow run wf "--made-up"`'],
+    ['a quoted value that names a flag', '`archon workflow run wf "explain --made-up"`'],
+    ['a version request', '`archon --version`'],
     ['a comment', '```bash\narchon doctor # not --made-up\n```'],
     ['what follows a pipe', '```bash\narchon workflow status --json | jq --made-up\n```'],
   ])('accepts %s', (_case, markdown) => {
