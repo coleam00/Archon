@@ -273,7 +273,7 @@ test('a restart is refused when the files of its run are gone', async () => {
   expect(await host.deps.store.getWorkflowRun(startId)).toBeNull();
 });
 
-test('a start that supersedes a run takes its files with the input they came with, and not with a new message', async () => {
+test('a start that supersedes a run takes its files with the input they came with, beside its own, and not with a new message', async () => {
   const first = await endedRunWithFile();
   await start({ workflow: 'task', supersedes: first }, []);
   const { startId: second } = await onlyStart();
@@ -285,8 +285,19 @@ test('a start that supersedes a run takes its files with the input they came wit
   expect(task).not.toContain(first);
 
   await end(second);
-  await start({ workflow: 'task', supersedes: second, message: 'do this' }, []);
+  await start({ workflow: 'task', supersedes: second }, [await upload('a.txt', 'second')]);
   const { startId: third } = await onlyStart();
-  expect(await told(third)).toEqual({ message: 'do this', task: 'do this' });
-  expect(existsSync(await filesOf(third))).toBe(false);
+  const both = await filesOf(third);
+  const names = (await readdir(both)).sort();
+  expect(await Promise.all(names.map(name => readFile(join(both, name), 'utf8')))).toEqual([
+    'first',
+    'second',
+  ]);
+  for (const name of names) expect((await told(third)).task).toContain(name);
+
+  await end(third);
+  await start({ workflow: 'task', supersedes: third, message: 'do this' }, []);
+  const { startId: fourth } = await onlyStart();
+  expect(await told(fourth)).toEqual({ message: 'do this', task: 'do this' });
+  expect(existsSync(await filesOf(fourth))).toBe(false);
 });

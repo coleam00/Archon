@@ -644,9 +644,10 @@ const runStart = operation(operatorDeclarations.runStart, {
       { store: codebases },
       codebase,
       start.startId,
+      start.startOverrides.files,
       files,
-      async recorded => {
-        const startOverrides = { ...start.startOverrides, ...(recorded && { files: recorded }) };
+      async needed => {
+        const startOverrides = { ...start.startOverrides, files: needed };
         const written = operatorStart({ ...start, startOverrides });
         await store.acceptStartReceipt(written);
         return written;

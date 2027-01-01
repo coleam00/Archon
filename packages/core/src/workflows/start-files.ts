@@ -49,25 +49,29 @@ async function foldersOf(
 }
 
 /**
- * Copy `attached` into the folder of start `startId`, then `record` the start with them. The
- * copies come first, because any drain may run the start as soon as it is recorded. When a copy
- * or the record fails, the copies are removed and it throws. Each copy's name starts with a
- * number, so two files of one name stay apart and no name leads out of the folder.
+ * Copy `attached` into the folder of start `startId`, then `record` the start with the files it
+ * needs: those and `takenOver`, which it takes over from the run it supersedes. The copies come
+ * first, because any drain may run the start as soon as it is recorded; with nothing attached,
+ * preparation copies those taken over. When a copy or the record fails, the copies are removed and
+ * it throws. Each copy's name starts with a number, which goes on from those taken over, so two
+ * files of one name stay apart and no name leads out of the folder.
  */
 export async function recordWithFiles<T>(
   deps: PathDeps,
   project: Project,
   startId: string,
+  takenOver: RecordedFiles | undefined,
   attached: readonly AttachedFile[],
   record: (files: RecordedFiles | undefined) => Promise<T>
 ): Promise<T> {
-  if (attached.length === 0) return record(undefined);
+  if (attached.length === 0) return record(takenOver);
   const { artifactsDir, folder } = await foldersOf(deps, project, startId);
   try {
     await mkdir(folder, { recursive: true });
-    const names: string[] = [];
-    for (const [index, file] of attached.entries()) {
-      const name = `${String(index + 1)}-${basename(file.name)}`;
+    if (takenOver !== undefined) await readyFiles(deps, project, startId, takenOver);
+    const names = [...(takenOver?.names ?? [])];
+    for (const file of attached) {
+      const name = `${String(names.length + 1)}-${basename(file.name)}`;
       try {
         await copyFile(file.path, join(folder, name));
       } catch (error) {
