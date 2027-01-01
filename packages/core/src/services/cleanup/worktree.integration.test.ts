@@ -1479,6 +1479,18 @@ async function cleanByDays(days: number): Promise<string[]> {
     worktrees.flatMap(tree => (tree.outcome === 'cleaned' ? [] : [tree.reason]))
   );
 }
+/** Commit a new `file` in the fixture's worktree, dated `days` ago. */
+async function commitDaysAgo(file: string, days: number): Promise<void> {
+  await writeFile(join(env.working_path, file), file);
+  await git(env.working_path, 'add', file);
+  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  process.env.GIT_COMMITTER_DATE = date;
+  try {
+    await git(env.working_path, 'commit', '-qm', file, '--date', date);
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+}
 const FORGE_ROWS = [
   {
     row: 'a named branch, pushed and idle for six weeks, by the schedule',
@@ -1524,7 +1536,7 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
     asked.length = 0;
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
     await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    await commitSixWeeksAgo('feature');
+    await commitDaysAgo('feature', 42);
     await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
     if (merged) await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
     await git(repo, 'fetch', '-q', 'origin');
@@ -1541,18 +1553,6 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
     );
   });
   afterEach(() => exec.mockRestore());
-
-  async function commitSixWeeksAgo(file: string): Promise<void> {
-    await writeFile(join(env.working_path, file), file);
-    await git(env.working_path, 'add', file);
-    const date = new Date(Date.now() - 42 * 24 * 60 * 60 * 1000).toISOString();
-    process.env.GIT_COMMITTER_DATE = date;
-    try {
-      await git(env.working_path, 'commit', '-qm', file, '--date', date);
-    } finally {
-      delete process.env.GIT_COMMITTER_DATE;
-    }
-  }
 
   const answers = (answer: BranchPullRequests): void =>
     setBranchPullRequestSource(() => async query => {
@@ -1593,7 +1593,7 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
   });
 
   test('no open pull request does not cover a commit that was never pushed', async () => {
-    await commitSixWeeksAgo('unpushed');
+    await commitDaysAgo('unpushed', 42);
     answers(NONE_OPEN);
     await clean();
     await expectKept(true);
@@ -1602,9 +1602,8 @@ describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, 
 
 test('--days keeps an old worktree whose last commit is recent, and says so', async () => {
   await git(repo, 'remote', 'rename', 'upstream', 'origin');
-  await writeFile(join(env.working_path, 'work'), 'work');
-  await git(env.working_path, 'add', 'work');
-  await git(env.working_path, 'commit', '-qm', 'work');
+  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  await commitDaysAgo('work', 7);
   await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
   await db.query(
     `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-42 days') WHERE id = $1`,
