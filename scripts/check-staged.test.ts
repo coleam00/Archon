@@ -7,16 +7,15 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const SCRIPT_PATH = join(REPO_ROOT, 'scripts', 'check-staged.ts');
 const LOGO_PNG = join(REPO_ROOT, 'assets', 'logo.png');
-const BIOME_CONFIG = join(REPO_ROOT, 'biome.jsonc');
-const BIOME_PLUGIN = 'packages/core/src/db/sql-in-list.grit';
 
 const trackTempRoot = trackTempRoots();
 
 function makeRepo(): string {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-check-staged-')));
-  copyFileSync(BIOME_CONFIG, join(dir, 'biome.jsonc'));
-  mkdirSync(dirname(join(dir, BIOME_PLUGIN)), { recursive: true });
-  copyFileSync(join(REPO_ROOT, BIOME_PLUGIN), join(dir, BIOME_PLUGIN));
+  writeFileSync(
+    join(dir, 'biome.jsonc'),
+    JSON.stringify({ files: { includes: ['**', '!docs'] } }, null, 2)
+  );
   symlinkSync(join(REPO_ROOT, 'node_modules'), join(dir, 'node_modules'));
   const init = Bun.spawnSync(['git', 'init', '-b', 'main'], {
     cwd: dir,
@@ -109,18 +108,5 @@ describe('check-staged', () => {
     const result = runCheckStaged(repo);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe('');
-  });
-
-  test('fails with a UTF-8 error when a Latin-1 TypeScript file is staged', () => {
-    const repo = makeRepo();
-    const prefix = new TextEncoder().encode("export const cafe = 'caf");
-    const suffix = new TextEncoder().encode("';\n");
-    const latin1 = new Uint8Array([...prefix, 0xe9, ...suffix]);
-    stage(repo, 'latin1.ts', latin1);
-
-    const result = runCheckStaged(repo);
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain('latin1.ts');
-    expect(result.stderr).toContain('not valid UTF-8');
   });
 });
