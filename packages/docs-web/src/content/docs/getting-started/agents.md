@@ -46,10 +46,18 @@ Claude Code refuses to work without permission prompts as root, so Archon refuse
 assistants:
   claude:
     model: sonnet                 # sonnet, opus, haiku or a full model id
-    settingSources: [project]     # default: [project, user]
+    settingSources: [project]     # default: [project, user, local]
 ```
 
-`settingSources` says which of Claude's own settings load: `project` is the repository's `.claude/`, `user` is your `~/.claude/`. Leave out `user` when your personal hooks and commands should stay out of runs. A skill that loads from your `~/.claude/` needs `user`. Loading a source does not activate its skills: a node gets only the skills it names.
+`settingSources` says which of Claude's own settings load. All three do by default; a list you write loads only what it names:
+
+- `project`: the repository's `.claude/`.
+- `user`: your `~/.claude/`. A skill that loads from there needs it.
+- `local`: your own settings for this repository, `.claude/settings.local.json` and `CLAUDE.local.md`. In chat, also the MCP servers and plugins you added at Claude's `local` scope; a workflow node gets only the ones it names.
+
+Leave out `user` and `local` when your personal hooks and commands should stay out of runs. Loading a source does not activate its skills: a node gets only the skills it names.
+
+**Local settings in a worktree.** A fresh worktree usually has no `settings.local.json`, because Git ignores it. Claude Code then uses the one in the checkout the worktree was cut from, so your local hooks, environment variables and permission rules also apply to a run in a worktree of your own checkout. So does a `model` in that file, for a step whose model neither the workflow nor Archon's config names. There is no need to copy the file into the worktree: Claude reads both files, and where they differ it runs the hooks of both. `CLAUDE.local.md` is not carried over.
 
 ## Codex
 
