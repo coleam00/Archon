@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { setLogDestination } from '@archon/paths/logger';
 import { forgeRequestSchema, type ForgeResponse } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 
@@ -22,6 +23,8 @@ function invalidRequest(operationId: string, message: string): ForgeResponse {
 }
 
 export async function runGithubPlugin(args: readonly string[]): Promise<number> {
+  // Stdout carries the one answer.
+  setLogDestination('stderr');
   if (args.length === 1 && args[0] === 'metadata') {
     await respond(githubPluginMetadata);
     return 0;
@@ -54,8 +57,11 @@ export async function runGithubPlugin(args: readonly string[]): Promise<number> 
     return 1;
   }
 
+  // No process the plugin starts inherits the token; a push hands it to the one git that needs it.
+  const token = process.env.ARCHON_FORGE_TOKEN;
+  delete process.env.ARCHON_FORGE_TOKEN;
   const response = await handleGithubOperation(request.data, {
-    token: process.env.ARCHON_FORGE_TOKEN,
+    token,
     cacheDir: process.env.ARCHON_FORGE_CACHE_DIR,
   });
   await respond(response);

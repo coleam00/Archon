@@ -71,10 +71,15 @@ export function runStartWait(read: ItemRead, runId: string): StartWait | null {
   const run = read.runs.find(entry => entry.id === runId);
   if (run === undefined || run.status !== 'pending') return null;
   if (run.heldBehind !== null) return behind(run.heldBehind);
-  if (run.awaitingExecution !== null)
+  if (run.awaitingExecution !== null) {
+    const { state, hostId } = run.awaitingExecution;
     return {
-      text: `Admitted; waits for a process on host ${run.awaitingExecution.hostId} to start it`,
+      text:
+        state === 'unowned'
+          ? `Admitted; waits for a process on host ${hostId} to start it`
+          : `Being set up on host ${hostId}`,
     };
+  }
   return read.holds.length === 0 ? null : heldBy(read.holds);
 }
 

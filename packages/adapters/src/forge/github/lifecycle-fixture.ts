@@ -23,7 +23,7 @@ interface PullState {
   closed_at: string | null;
   user?: { id: number; login: string } | null;
   head: { ref: string; sha: string; repo: { full_name: string } | null };
-  base: { ref: string; sha: string };
+  base: { ref: string; sha: string; repo: { full_name: string } };
 }
 
 export function pull(overrides: Partial<PullState> = {}): PullState {
@@ -39,7 +39,7 @@ export function pull(overrides: Partial<PullState> = {}): PullState {
     merged_at: null,
     closed_at: null,
     head: { ref: 'feature', sha: 'headsha', repo: { full_name: 'archon/test' } },
-    base: { ref: 'dev', sha: 'basesha' },
+    base: { ref: 'dev', sha: 'basesha', repo: { full_name: 'archon/test' } },
     ...overrides,
   };
 }

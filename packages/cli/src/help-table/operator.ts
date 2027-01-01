@@ -450,7 +450,11 @@ export const operatorHelp: HelpGroup = {
       deletes:
         'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped and of the name the repository had before a rename, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
-        { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
+        {
+          spec: '--repo <host>/<owner>/<name>',
+          description:
+            'The repository the bindings act on. The host may carry a port, as in nas.example:3864/acme/widgets',
+        },
         {
           spec: '--host <host-id>',
           description:

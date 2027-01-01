@@ -9567,6 +9567,72 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/dashboard/starts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the starts that have no run yet, and the refused ones nothing ended
+     * @description Where each start stands, as `runGet` and `archon start inspect` read it. `waiting` is whole on every page; `limit` and `offset` page `refused`. A start keeps its id when it becomes a run, which `GET /api/dashboard/runs` then lists.
+     */
+    get: {
+      parameters: {
+        query?: {
+          codebaseId?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
+          offset?: number | null;
+          /** @description Keep only the starts whose workflow name, message, project name, item key or item title contains this text, or whose id starts with it. Every character is literal; the case of ASCII letters is ignored. */
+          search?: string;
+          /** @description Keep only the refused starts refused at or after this time, an ISO date. It leaves the waiting ones alone. */
+          refusedAfter?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListedStarts'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/dashboard/conversations': {
     parameters: {
       query?: never;
@@ -11979,6 +12045,12 @@ export interface components {
       error?: string;
       timestamp: number;
     };
+    /** @description A start, a hold or a run row may have changed, in any process: read the lists of runs and starts again. It names nothing, and it also comes for writes that changed neither. */
+    StartsChangedSseEvent: {
+      /** @enum {string} */
+      type: 'starts_changed';
+      timestamp: number;
+    };
     MessagesStoredSseEvent: {
       /** @enum {string} */
       type: 'messages_stored';
@@ -13873,6 +13945,7 @@ export interface components {
               /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
               branch: string;
             };
+        cannotEndReason?: string;
       }[];
       /** Format: date-time */
       deadline: string;
@@ -20550,6 +20623,26 @@ export interface components {
         at: string;
       }[];
       ignoredKeys: string[];
+      /** @description Every Archon that ran the run, in order, each as `archon version` names it. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
+      archonBuilds: {
+        version: string;
+        commit: string | null;
+        at: string;
+        /** @enum {string} */
+        on: 'start' | 'resume';
+      }[];
+      /** @description The installed pack its workflow came from: the `commit` and `tag` of one from GitHub, or the `digest` of one installed from a folder. Null when it came from elsewhere or the pack is not recorded */
+      installedPack:
+        | {
+            id: string;
+            commit: string;
+            tag: string | null;
+          }
+        | {
+            id: string;
+            digest: string;
+          }
+        | null;
       /** @description Only when throughput was asked for */
       throughput?: {
         runId: string;
@@ -20843,6 +20936,7 @@ export interface components {
             key: string | null;
           } | null;
           hostId: string | null;
+          waits: string[];
           /** @enum {string} */
           status: 'queued';
           resource: string;
@@ -21063,12 +21157,96 @@ export interface components {
             key: string | null;
           } | null;
           hostId: string | null;
+          waits: string[];
           /** @enum {string} */
           status: 'pending';
           receiptId: string;
           bindingId: string;
           preparing: boolean;
           problem: string | null;
+          holds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            setId: string | null;
+            until:
+              | {
+                  /** @enum {string} */
+                  kind: 'item_landed';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'pull_request_merged';
+                  pullRequest: string;
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'unreadable';
+                  read: {
+                    /** @enum {string} */
+                    answer: 'not_yet' | 'met' | 'cannot';
+                    why: string;
+                    /** Format: date-time */
+                    at: string;
+                  };
+                }
+              | null;
+          }[];
         };
     RunGetRefusalError: {
       error: string;
@@ -23758,8 +23936,7 @@ export interface components {
               | 'remote_unverified'
               | 'open_pull_request'
               | 'pull_request_unverified'
-              | 'remote_branch_missing'
-              | 'remote_branch_unverified'
+              | 'landing_unverified'
               | 'unpushed_commits'
               | 'unique_commits'
               | 'commits_unverified';
@@ -26839,6 +27016,7 @@ export interface components {
         /** Format: date-time */
         deadline: string;
         overdue: boolean;
+        cannotEndReason?: string;
       }[];
       questions: components['schemas']['AttentionQueueItem'][];
       answers: (
@@ -27969,6 +28147,7 @@ export interface components {
         /** Format: date-time */
         deadline: string;
         overdue: boolean;
+        cannotEndReason?: string;
       }[];
       questions: components['schemas']['AttentionQueueItem'][];
       answers: (
@@ -28692,6 +28871,20 @@ export interface components {
     };
     ListedWorkflowRun: components['schemas']['DashboardWorkflowRunSummary'] & {
       start_origin: components['schemas']['RunStartOrigin'];
+      /** @description Set while a pending run is admitted and its execution has not begun: its worktree and setup are being prepared. `state` is what this server observes of the process that does so: `starting` (it answers), `unowned` (no process does; `archon start execute <requestId> --host <hostId>` runs it once) or `unknown`. Null for any other run. Observed per request; never stored. */
+      awaiting_execution: {
+        requestId: string;
+        hostId: string;
+        /** @enum {string} */
+        state: 'starting' | 'unowned' | 'unknown';
+        executor: {
+          host: string;
+          pid: number;
+          uid?: number;
+        } | null;
+      } | null;
+      /** @description What failed a run that could not launch, such as its worktree setup: the error it recorded, on one line and shortened. Null for a run that launched; `GET /api/workflows/runs/{runId}` says what failed that one. */
+      launch_error: string | null;
     };
     WorkflowRunMetadataSummary: {
       tool_call_attention?: {
@@ -28891,6 +29084,29 @@ export interface components {
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
       progress: components['schemas']['RunProgress'];
+    };
+    ListedStarts: {
+      waiting: components['schemas']['ListedStart'][];
+      refused: {
+        starts: components['schemas']['ListedStart'][];
+        total: number;
+      };
+    };
+    ListedStart: {
+      id: string | null;
+      receiptId: string | null;
+      bindingId: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'preparing' | 'queued' | 'refused' | 'unreadable';
+      workflow: string | null;
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      itemKey: string | null;
+      refusedAt: string | null;
+      lines: string[];
     };
     ConversationProcessingResponse: {
       active: number;
@@ -29253,6 +29469,18 @@ export interface components {
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
+        /** @description Set while a pending run is admitted and its execution has not begun: its worktree and setup are being prepared. `state` is what this server observes of the process that does so: `starting` (it answers), `unowned` (no process does; `archon start execute <requestId> --host <hostId>` runs it once) or `unknown`. Null for any other run. Observed per request; never stored. */
+        awaiting_execution: {
+          requestId: string;
+          hostId: string;
+          /** @enum {string} */
+          state: 'starting' | 'unowned' | 'unknown';
+          executor: {
+            host: string;
+            pid: number;
+            uid?: number;
+          } | null;
+        } | null;
         /** @description The attention items this run itself holds, as `GET /api/runs/attention` serves them. They say what `attention`, the pause its row records, does not: that no host resumes the run, or that its owner is gone. Empty when it holds none; an item of a sub-run is on the sub-run. */
         attention_items: components['schemas']['AttentionQueueItem'][];
         terminal_record: {
@@ -31343,7 +31571,11 @@ export interface components {
               | 'invalid_response'
               | 'duplicate_host'
               | 'process_failed'
-              | 'timeout';
+              | 'timeout'
+              | 'maintainer_edits_disabled'
+              | 'organization_fork'
+              | 'head_moved'
+              | 'head_branch_deleted';
             message: string;
           };
         }
@@ -31521,7 +31753,11 @@ export interface components {
                     | 'invalid_response'
                     | 'duplicate_host'
                     | 'process_failed'
-                    | 'timeout';
+                    | 'timeout'
+                    | 'maintainer_edits_disabled'
+                    | 'organization_fork'
+                    | 'head_moved'
+                    | 'head_branch_deleted';
                   message: string;
                 };
                 remedy?: string;

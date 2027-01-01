@@ -9,7 +9,7 @@
 import { mock, spyOn } from 'bun:test';
 import { join, relative } from 'node:path';
 import * as git from '@archon/git';
-import type { IsolationRequest, PRIsolationRequest } from '../types';
+import type { IsolationRequest } from '../types';
 
 // Fixed test home — path assertions use this constant; no duplication of production isDocker() logic.
 export const TEST_ARCHON_HOME = '/test/.archon';
@@ -85,7 +85,6 @@ export const execSpy = spyOn(git, 'execFileAsync');
 export const mkdirSpy = spyOn(git, 'mkdirAsync');
 export const worktreeExistsSpy = spyOn(git, 'worktreeExists');
 export const listWorktreesSpy = spyOn(git, 'listWorktrees');
-export const findWorktreeByBranchSpy = spyOn(git, 'findWorktreeByBranch');
 export const getCurrentBranchStrictSpy = spyOn(git, 'getCurrentBranchStrict');
 export const getCanonicalRepoPathSpy = spyOn(git, 'getCanonicalRepoPath');
 export const getGitCheckoutIdentitySpy = spyOn(git, 'getGitCheckoutIdentity');
@@ -119,38 +118,18 @@ export const ranGitOn = (token: string, path: string): boolean =>
   );
 
 export const REPO = git.toRepoPath('/workspace/repo');
-export const issueRequest: IsolationRequest = {
+export const taskRequest: IsolationRequest = {
   codebaseId: 'cb-123',
   project: { name: 'repo', storage_key: null, repository_url: null },
   canonicalRepoPath: REPO,
-  workflowType: 'issue',
   identifier: '42',
 };
-/** The head a fork PR request carries; the repository already has it unless a test says otherwise. */
-export const FORK_HEAD = { commit: 'abc123', ref: 'refs/pull/42/head' };
-/** Git's answer to "is the fork head here", for a mock that answers other commands itself. */
-export const forkHeadPresent = (args: string[]): boolean =>
-  args.includes(`${FORK_HEAD.commit}^{commit}`);
 /** The commit every start point names, unless a test answers the read itself. */
 export const START_COMMIT = 'c'.repeat(40);
-/** Git's default answers: a start point and the fork head name a commit, all else prints nothing. */
-export const gitAnswer = (args: string[]): { stdout: string; stderr: string } => {
-  const commit = forkHeadPresent(args) ? FORK_HEAD.commit : START_COMMIT;
-  return { stdout: args.at(-1)?.endsWith('^{commit}') ? `${commit}\n` : '', stderr: '' };
-};
-export const prRequest = (
-  isForkPR: boolean,
-  extra: Partial<PRIsolationRequest> = {}
-): PRIsolationRequest => ({
-  codebaseId: 'cb-123',
-  project: { name: 'repo', storage_key: null, repository_url: null },
-  canonicalRepoPath: REPO,
-  workflowType: 'pr',
-  identifier: '42',
-  prBranch: git.toBranchName('feature/auth'),
-  isForkPR,
-  ...(isForkPR ? { head: FORK_HEAD } : {}),
-  ...extra,
+/** Git's default answers: a start point names a commit, all else prints nothing. */
+export const gitAnswer = (args: string[]): { stdout: string; stderr: string } => ({
+  stdout: args.at(-1)?.endsWith('^{commit}') ? `${START_COMMIT}\n` : '',
+  stderr: '',
 });
 
 /** The checkout this test's `worktree add` created still carries the setup lock it took. */
@@ -186,7 +165,6 @@ export function resetWorktreeMocks(): void {
     mkdirSpy,
     worktreeExistsSpy,
     listWorktreesSpy,
-    findWorktreeByBranchSpy,
     getCurrentBranchStrictSpy,
     getCanonicalRepoPathSpy,
     getGitCheckoutIdentitySpy,
@@ -218,7 +196,6 @@ export function resetWorktreeMocks(): void {
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
   listWorktreesSpy.mockResolvedValue([]);
-  findWorktreeByBranchSpy.mockResolvedValue(null);
   getCurrentBranchStrictSpy.mockResolvedValue(null);
   getCanonicalRepoPathSpy.mockImplementation(async path => git.toRepoPath(path));
   getGitCheckoutIdentitySpy.mockResolvedValue({
