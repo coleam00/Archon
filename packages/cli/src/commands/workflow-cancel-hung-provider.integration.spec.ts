@@ -62,6 +62,7 @@ nodes:
         ...process.env,
         ARCHON_HOME: home,
         ARCHON_TELEMETRY_DISABLED: '1',
+        ARCHON_USER_ID: 'operator',
         ANTHROPIC_API_KEY: 'fixture-key',
         CLAUDE_BIN_PATH: claude,
         DATABASE_URL: '',
