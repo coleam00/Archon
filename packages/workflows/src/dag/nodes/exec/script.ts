@@ -5,7 +5,7 @@ import type { ExecNode } from '../../../schemas';
 import type { ExecInputSource } from '../../../exec-input-validation';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { bindTypedOutputs, runTypedOutputs } from '../../../typed-output-bindings';
-import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
+import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { type RunLayersContext } from '../../run-context';
 import { nodeTemplateReferences } from '../../references';
 import { buildNodeShellEnvironment } from '../../../env-delivery';
@@ -127,7 +127,6 @@ async function scriptEnvironment(
       baseBranch: ctx.baseBranch,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
-      adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,
     })),

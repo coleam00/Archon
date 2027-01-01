@@ -57,6 +57,37 @@ describe('dry-run code execution', () => {
     expect(String(run('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
   });
 
+  test('gives executed code the commit the simulation started from', async () => {
+    const repo = temporaryDirectory();
+    const git = (...args: string[]) =>
+      String(
+        execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
+      );
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const start = git('rev-parse', 'HEAD').trim();
+    const result = await dryRunWorkflow({
+      cwd: repo,
+      execCode: true,
+      workflow: makeTestWorkflow({
+        name: 'start-commit',
+        nodes: [
+          {
+            id: 'change',
+            bash: 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work',
+          },
+          {
+            id: 'later',
+            bash: 'echo "$RUN_START_COMMIT|${RUN_START_COMMIT}"',
+            depends_on: ['change'],
+          },
+        ],
+      }),
+    });
+    expect(git('rev-parse', 'HEAD').trim()).not.toBe(start);
+    expect(result.trace.find(entry => entry.nodeId === 'later')?.output).toBe(`${start}|${start}`);
+  });
+
   test('refuses a stubbed script whose resolved file disagrees with its runtime', async () => {
     const cwd = temporaryDirectory();
     mkdirSync(join(cwd, '.archon', 'scripts'), { recursive: true });

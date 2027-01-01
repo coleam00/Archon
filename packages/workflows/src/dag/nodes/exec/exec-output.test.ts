@@ -29,7 +29,7 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../schemas';
 import { dagNodeSchema } from '../../../schemas';
-import { runWithRunRepository } from '../../../workflow-variables';
+import { runWithRunScope } from '../../../workflow-variables';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
 describe('executeDagWorkflow -- exec timeout outcomes', () => {
@@ -502,7 +502,7 @@ describe('subprocess credential redaction', () => {
 
     try {
       // The executor enters a container run with the unavailable marker.
-      await runWithRunRepository('', () =>
+      await runWithRunScope({ adoptedRunDir: undefined, repository: '', startCommit: null }, () =>
         executeDagWorkflow(
           dagOptions({
             deps: createMockDeps(store),
