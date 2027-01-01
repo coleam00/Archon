@@ -62,10 +62,9 @@ export async function ownResumedRun(
         return made.attempt.admission;
       }
     );
-    if (made.attempt === undefined) {
-      const cause = outcome.kind === 'failed' ? outcome.error : undefined;
-      throw new Error(`Run ${waiting.id} could not be continued from its wait.`, { cause });
-    }
+    // The attempt threw: a fault, which the wake step reports as `failed`.
+    if (made.attempt === undefined)
+      throw 'error' in outcome ? outcome.error : new Error(`Run ${waiting.id} was not continued.`);
     const { admission, finish } = made.attempt;
     if (admission.kind === 'refused' && takenOver(admission.refusal, waiting.id)) {
       reportTakenOver(waiting, admission.refusal.message);
