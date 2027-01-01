@@ -444,7 +444,7 @@ describe('checkAssistantLogin', () => {
       );
       expect(models).toEqual(['google/extension-fixture', 'google/gemini-2.5-pro']);
       expect(results.map(result => [result.status, result.message])).toEqual([
-        ['skip', 'pi (google/extension-fixture): not checked'],
+        ['skip', expect.stringContaining('pi (google/extension-fixture): not checked')],
         [
           'fail',
           'pi (google/gemini-2.5-pro): no native credential. Log in through pi or connect a credential with `archon ai`.',

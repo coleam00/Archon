@@ -117,7 +117,11 @@ async function checkTarget(
       return { label, status: 'pass', message: `${subject}: usable` };
     case 'not_checked':
       // Nothing was verified, so this is not a pass.
-      return { label, status: 'skip', message: `${subject}: not checked` };
+      return {
+        label,
+        status: 'skip',
+        message: `${subject}: not checked. ${status.evidence ? `${status.evidence} ` : ''}If runs fail as \`auth\`, log in through ${deps.assistant} again, set a new token, or connect a credential with \`archon ai\`.`,
+      };
     case 'check_failed':
       return {
         label,

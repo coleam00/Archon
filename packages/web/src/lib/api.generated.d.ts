@@ -31410,6 +31410,7 @@ export interface components {
           state: 'not_checked';
           /** @enum {string} */
           source: 'archon' | 'native';
+          evidence?: string;
         };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];

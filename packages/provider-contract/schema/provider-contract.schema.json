@@ -874,6 +874,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -2136,6 +2140,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [

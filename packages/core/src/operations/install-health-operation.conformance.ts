@@ -13,12 +13,17 @@ export function installHealthConformance(host: ConformanceHost): void {
     let named: typeof import('../db/named-credentials');
     let registered: ReturnType<typeof getRegisteredProviders>;
     let network: { mockRestore(): void };
+    let probed: Record<string, string | undefined>;
 
     beforeEach(async () => {
       named = await import('../db/named-credentials');
       // The maintained providers would start their programs on this machine.
       registered = getRegisteredProviders();
       clearRegistry();
+      // Set in a developer's environment, each would send a probe of its own.
+      const { SLACK_BOT_TOKEN, ARCHON_PUBLIC_URL } = process.env;
+      probed = { SLACK_BOT_TOKEN, ARCHON_PUBLIC_URL };
+      for (const key of Object.keys(probed)) process.env[key] = '';
       // The vendor rejects the grant; any other request is the surface's own.
       const { fetch } = globalThis;
       const rejectsGrant = async (
@@ -39,11 +44,22 @@ export function installHealthConformance(host: ConformanceHost): void {
         kind: 'oauth',
         oauthCreds: { type: 'oauth', access: `access-${SECRET}`, refresh: SECRET, expires: 1 },
       });
+      // The install spends it, so only the rejected refresh can fail the check.
+      await named.setDefault({
+        vendor: 'anthropic',
+        projectKey: null,
+        name: 'expired',
+        setBy: 'operator',
+      });
     });
 
     afterEach(async () => {
       network.mockRestore();
+      await named.clearDefault('anthropic', null);
       await named.removeCredential('anthropic', 'expired');
+      for (const [key, value] of Object.entries(probed))
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
       for (const provider of registered) registerProvider(provider);
     });
 

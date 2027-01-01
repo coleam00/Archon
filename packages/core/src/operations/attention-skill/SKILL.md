@@ -102,6 +102,10 @@ not know, read `installHealth` (through `operate_read`, for the operator or an a
 the version and each check with its status and what to do. `not_checked` is not a pass: nobody
 looked.
 
+One thing it cannot see: that Claude Code's own login, or a Claude setup token, has expired. Only a
+model request shows that, so its row is a `skip` and `healthy` can be true. When runs fail as `auth` on Claude, treat
+the login as expired and tell whoever can log in again or set a new token.
+
 ## Naming a project
 
 An operation that names a project takes its id, its name or its project key. `projectList`

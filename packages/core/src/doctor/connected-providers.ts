@@ -34,7 +34,7 @@ function describeStoredCredential(row: StoredCredentialRow, status: CredentialSt
     case 'not_connected':
       return `${name}: no longer stored`;
     case 'not_checked':
-      return `${name}: not checked`;
+      return `${name}: not checked. ${status.evidence ? `${status.evidence} ` : ''}If runs fail as \`auth\`, store a new one: ${restore}`;
     case 'unusable':
       return `${name}: cannot be used. Store it again: ${restore}. Cause: ${status.evidence}`;
     case 'check_failed':
@@ -59,8 +59,8 @@ function describeSelection(vendor: string, selection: InstallSelection): string 
  * refresh an expired OAuth grant. A rotation is saved only while the original credential
  * remains stored. Then report, per vendor, which one the install spends outside any project.
  * Fails when a credential cannot be used or a vendor's runs refuse, and warns when one could
- * not be verified. Skips when nothing is stored or the database cannot be read, so a DB
- * hiccup does not make `archon doctor` exit non-zero.
+ * not be verified. Skips when Archon cannot check one (a Claude setup token), when nothing is
+ * stored or when the database cannot be read, so a DB hiccup does not make `archon doctor` exit non-zero.
  */
 export async function checkConnectedProviders(
   // Injected so tests can drive every branch without stored credentials.
@@ -101,7 +101,9 @@ export async function checkConnectedProviders(
       ? 'fail'
       : states.includes('check_failed')
         ? 'warn'
-        : 'pass';
+        : states.includes('not_checked')
+          ? 'skip'
+          : 'pass';
   const lines = [
     ...checked.map(c => describeStoredCredential(c.row, c.status)),
     ...selections.map(s => describeSelection(s.vendor, s.selection)),

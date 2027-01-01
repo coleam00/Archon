@@ -354,12 +354,20 @@ async function readCredentialRow(id: string): Promise<StoredCredential> {
  * run would, so the answer is the one the run would meet. A needed refresh saves its
  * rotation only while the original credential remains stored. Exhausted save attempts after
  * changing the refresh token report `unusable`; a superseded rotation reports `check_failed`
- * because the winning stored credential has not been verified.
+ * because the winning stored credential has not been verified. A setup token is `not_checked`:
+ * it carries no expiry and has no refresh to ask the vendor with.
  */
 export async function getCredentialStatus(id: string): Promise<CredentialStatus> {
   const stored = await readCredential(id);
   if (stored.state !== 'usable') return stored;
-  return stored.storedStatus ?? { state: 'usable', source: 'archon' };
+  const { credential, storedStatus } = stored;
+  if (credential.kind === 'oauth' && isLongLivedAccessToken(credential.rawCreds))
+    return {
+      state: 'not_checked',
+      source: 'archon',
+      evidence: 'This is a Claude setup token, and Archon cannot see when it expires.',
+    };
+  return storedStatus ?? { state: 'usable', source: 'archon' };
 }
 
 interface CredentialRef {

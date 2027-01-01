@@ -32,7 +32,7 @@ Six reads find what the agent asks about:
 - `runList`, through `operate_read`: the runs, on an item or not, with the full id that operations such as `runCancel` take.
 - `runGet`, through `operate_read`: one run: why it failed and at which step, how to go on when it cannot be resumed, what it waits for, and what it returned.
 - `itemList`, through `operate_read`: the work in flight on the items of a project.
-- `installHealth`, through `operate_read`: whether the install is healthy, and its version. It makes the checks of [`archon doctor`](/reference/cli/) that need no folder; the others say `not_checked`. Only the operator or an admin may read it.
+- `installHealth`, through `operate_read`: whether the install is healthy, and its version. It makes the checks of [`archon doctor`](/reference/cli/) that need no folder; the others say `not_checked`. It cannot see that Claude Code's own login or a Claude setup token has expired: that row is a `skip`, and runs then fail as `auth`. Only the operator or an admin may read it.
 - `workflowValidate`, through `operate_read`: what is wrong with a project's workflows, or one by name. Use it after you wrote or changed one.
 
 To start work, the agent orders an issue or pull request by its URL with `itemOrder`, through `operate_write`.
