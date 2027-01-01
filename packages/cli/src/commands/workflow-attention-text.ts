@@ -227,7 +227,8 @@ function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): s
     case 'answered':
       return `answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}`;
     case 'withdrawn':
-      return 'no longer needs attention';
+      // Only the entry closed. The run that held it can still need someone: its owner was lost.
+      return 'without an answer';
     case 'replaced':
       return `replaced by the asks of run ${line.replacedByRunId}`;
     case 'no_longer_listed':

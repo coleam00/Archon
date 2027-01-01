@@ -842,6 +842,11 @@ test.each<[string, AttentionStreamLine, string[]]>([
   ],
   ['a withdrawal', { ...closed, reason: 'withdrawn' }, ['nothing', 'ask:1']],
   [
+    'the close of an entry whose run may still need someone',
+    { type: 'resolved', ...run, ref: 'run-1', occurrence: null, reason: 'withdrawn' },
+    ['nothing', 'run-1'],
+  ],
+  [
     'a replacement',
     { ...closed, reason: 'replaced', replacedByRunId: 'run-9' },
     ['nothing', 'ask:1'],
@@ -849,8 +854,8 @@ test.each<[string, AttentionStreamLine, string[]]>([
   ['an entry gone', { ...closed, reason: 'no_longer_listed' }, ['nothing', 'ask:1']],
   [
     'an entry the filter dropped',
-    { ...closed, type: 'unmatched', occurrence: 'occ-7', revision: 2 },
-    ['nothing', 'ask:1'],
+    { type: 'unmatched', ...run, ref: 'run-1:occ-7', occurrence: 'occ-7', revision: 2 },
+    ['nothing', 'run-1:occ-7'],
   ],
   [
     'a failed run with several reasons',
@@ -894,6 +899,8 @@ test.each<[string, AttentionStreamLine, string[]]>([
   // The lead, then one field that says what it is about.
   expect(fields).toHaveLength(lead.length + 1);
   expect(fields.slice(0, lead.length)).toEqual(lead);
+  // A close speaks for its entry only: the run it names can still need someone.
+  expect(text).not.toContain('no longer needs attention');
 });
 
 test('a watch line shows that a question was cut, and never cuts its ref', () => {

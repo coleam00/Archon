@@ -40,7 +40,7 @@ look  stopped:4b7e90aa  issue-9012  check failed: (exec_failed) no pr input give
 nothing  ask:56d0c1f2  closed: answered via cli by operator ana (declared)
 ```
 
-A line has up to four parts, two spaces apart: what to do, the ref of the entry or the id of the run, the work item if it has one, and what it is about. An entry closes under the ref it opened with. A `…` means that text was left out. Read the rest before you act:
+A line has up to four parts, two spaces apart: what to do, the ref of the entry or the id of the run, the work item if it has one, and what it is about. An entry closes under the ref it opened with. That closes only the entry: if its run still needs you, a `look` line of its own says so. A `…` means that text was left out. Read the rest before you act:
 
 ```bash
 archon workflow attention --ref <ref>   # the entry in full, with its options and commands
