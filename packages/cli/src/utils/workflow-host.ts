@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { archonBuild } from '@archon/git/archon-build';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import {
@@ -50,6 +51,8 @@ export async function createCliWorkflowHost(
 ): Promise<WorkflowHost> {
   const executesWorkflow = execution !== undefined;
   recordLoadedEngine();
+  // Before a run can wait here for hours while the checkout moves.
+  if (execution) await archonBuild();
   if (execution && !execution.preparesOnly) await trackerExit.prepare(execution.forgeTrustedEnv);
   // Set once the host exists: what a run's end starts runs through the whole host.
   let host: WorkflowHost | undefined;

@@ -46,7 +46,7 @@ test('a waiting run whose workflow names a variable that is now refused still wa
           inputs: { issue: { input } },
         },
       },
-      { runId: 'run-1', metadata: { workflow_source: preparedWorkflowSourceRecord(source) } }
+      { runId: 'run-1', metadata: { workflow_source: preparedWorkflowSourceRecord(source, {}) } }
     );
   expect(await problems('issue')).toEqual([]);
   expect(await problems('other')).toEqual([

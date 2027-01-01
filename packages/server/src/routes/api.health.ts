@@ -128,7 +128,7 @@ export function registerHealthRoutes(
       router: Pick<AttentionRouter, 'health'>;
       tracker?: Pick<ItemTracker, 'health'>;
     };
-    /** Read once at boot by `readArchonCommit` (`@archon/git/archon-commit`); see there for why not per request. */
+    /** From `archonBuild` (`@archon/git/archon-build`), which reads it once at boot; see there for why not per request. */
     commit?: AppCommit;
   }
 ): void {

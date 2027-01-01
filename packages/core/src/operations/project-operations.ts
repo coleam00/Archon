@@ -73,7 +73,7 @@ export interface ProjectOperationDeps {
     isolation: Pick<IWorkflowHostStore['isolation'], 'listByCodebase'>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
     deleteProject: typeof deleteProject;
-    /** The GitHub App a clone authenticates with, where the host has one (the server). */
+    /** The GitHub App a clone authenticates with, where the host has one: the server, and `archon chat`. */
     githubAppAuth?: CloneOptions['githubAppAuth'];
   };
 }

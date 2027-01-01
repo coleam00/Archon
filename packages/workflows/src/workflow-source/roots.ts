@@ -46,9 +46,23 @@ export interface WorkflowSourceAnchor {
   readonly key?: string;
 }
 
+/**
+ * The files of a source pack folder that a run of it copies. `path` is absolute; a directory
+ * is held when it is the folder itself or holds a copied file.
+ */
+export interface PackCopy {
+  holds(path: string): boolean;
+}
+
 export interface LiveWorkflowSourceRoots extends WorkflowSourceRootPaths {
   readonly kind: 'live';
   readonly config: WorkflowSourceConfig;
+  /**
+   * Set only by `explicitSourceRoots`, when the source is a pack folder: a reader of the
+   * pack's own workflows and scripts leaves out what this does not hold. It does not cover
+   * the folder's `.archon/`, which a run copies whole.
+   */
+  readonly packCopy?: PackCopy;
 }
 
 export interface CapturedWorkflowSourceRoots extends WorkflowSourceRootPaths {
@@ -96,7 +110,8 @@ export function workflowSourceConfigFrom(config: ConfigWithSourceSettings): Work
 }
 
 /**
- * Roots for reading source live off disk, exactly as Archon always has.
+ * Roots for reading source live off disk, exactly as Archon always has. A source an operator
+ * named explicitly is read through `explicitSourceRoots` instead.
  *
  * `config` has no default: the roots are the only carrier of the command folder and the
  * bundled switches, so an omitted config would silently drop the project's settings. A

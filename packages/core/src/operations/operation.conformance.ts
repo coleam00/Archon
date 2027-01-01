@@ -307,6 +307,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: operatorAttentionQueue(store, records.isolation, hostWaking),
         operations: createSqlWorkflowOperations(store, records),
+        turnGithub: createWorkflowDeps(),
         userOf: records.users.getUserById,
         projects: {
           codebases: records.codebases,

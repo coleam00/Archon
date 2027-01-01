@@ -11,7 +11,11 @@
  * Naming note: "adopt" already exists in the executor for capture staging
  * (`withCapturedSource`); these run-level names are deliberately distinct.
  */
-import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
+import {
+  readWorktreeBranchRemovedAt,
+  sameWorktreeRegistration,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation/types';
 import { existsSync } from 'fs';
 import {
   getCurrentBranchStrict,
@@ -135,7 +139,9 @@ async function defaultBranchExists(repoPath: string, branch: string): Promise<bo
  *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is.
  *     Whether another live run works there is the admission decision's to refuse.
  *  3. Else its branch still exists → check out that exact branch in a worktree.
- *  4. Else refuse, naming what is missing.
+ *  4. Else refuse, naming what is missing, or how to bring back a branch removed because its
+ *     commits were held elsewhere. Only a run whose clean worktree was released with nothing
+ *     recorded on its branch gets a fresh worktree.
  */
 export async function resolveWorkflowAdoption(
   args: ResolveWorkflowAdoptionArgs
@@ -186,7 +192,7 @@ async function loadAdoptableRun(
     throw new WorkflowAdoptionError(
       `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. ` +
         `${operatorDeclarations.runList.name} lists each run with its id ` +
-        '(on the CLI: `archon workflow runs --json`).'
+        '(on the CLI: `archon workflow runs`).'
     );
   }
   if (!TERMINAL_WORKFLOW_STATUSES.includes(adoptedRun.status)) {
@@ -267,6 +273,15 @@ async function checkoutBranchLane(
   }
   const branchExists = args.deps.branchExists ?? defaultBranchExists;
   if (!(await branchExists(codebasePath, branch))) {
+    const removedAt = readWorktreeBranchRemovedAt(environment.metadata);
+    if (removedAt) {
+      throw new WorkflowAdoptionError(
+        `Cannot adopt run '${adoptedRunId}': its local branch '${branch}' was removed once its ` +
+          'commits were on the remote or on the branch of the run that started it. Bring it back ' +
+          `in '${codebasePath}' with \`git branch ${branch} ${removedAt}\`, then adopt again. If ` +
+          'Git does not know that commit, fetch the branch that holds it first.'
+      );
+    }
     if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': neither its worktree nor its branch '${branch}' ` +
