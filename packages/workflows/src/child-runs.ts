@@ -36,11 +36,7 @@ import type {
 import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { SUBRUN_METADATA_KEYS } from './schemas';
-import {
-  checksSettings,
-  SETTINGS_CHECKED_METADATA,
-  startInputsMetadata,
-} from './schemas/given-inputs';
+import { checksSettings, startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
@@ -705,8 +701,7 @@ function childRunMetadata(
     // Named inputs (#2470): the CONTRACT-RESOLVED `with:` map (declared defaults
     // applied), stamped at spawn. The child's own run start layers its pack's settings
     // under it and rewrites the row's inputs with the result, which a cold resume reads.
-    ...startInputsMetadata(inputs, given),
-    ...(checksSettings(parentRun) ? SETTINGS_CHECKED_METADATA : {}),
+    ...startInputsMetadata(inputs, given, checksSettings(parentRun)),
     ...(placement.isolationEnv ? childIsolationMetadata(placement.isolationEnv) : {}),
   };
 }

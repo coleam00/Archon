@@ -8,20 +8,20 @@ import { resolveWorkflowValue, type ShellInputContext } from './references';
 /**
  * Hold the values that `node`'s includes give to settings of their blocks' packs, and that load
  * could not know (`ComposedBlockBoundary.settings`), to the settings' types. The executor and the
- * dry run call it once the node is to run, and before its own `when:`, which may read the value; the executor
- * only for a run that `checksSettings`.
+ * dry run call it once the node is to run, and before its own `when:`, which may read the value.
  *
- * @param isReal false for a value the dry run made up, which is not checked.
+ * @param isChecked false for a value that is let through: every one of a run that was accepted
+ *   before this rule (`checksSettings`), and one the dry run made up.
  * @throws when a value has the wrong type, or cannot be resolved.
  */
 export function assertIncludeSettings(
   node: DagNode,
   ctx: ShellInputContext,
-  isReal: (value: JsonValue) => boolean = () => true
+  isChecked: (value: JsonValue) => boolean
 ): void {
   for (const { boundary, settings = {} } of readComposedMeta(node)?.boundaries ?? []) {
     for (const [name, { value, spec }] of Object.entries(settings)) {
-      if (!isReal(value)) continue;
+      if (!isChecked(value)) continue;
       const checked = packSettingValue(
         spec,
         resolveWorkflowValue(node.id, name, value, ctx, false)

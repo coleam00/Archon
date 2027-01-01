@@ -281,7 +281,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
-  if (checksSettings(ctx.workflowRun)) assertIncludeSettings(node, ctx);
+  assertIncludeSettings(node, ctx, () => checksSettings(ctx.workflowRun));
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {
