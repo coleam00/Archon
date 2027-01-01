@@ -209,6 +209,8 @@ An input takes these keys:
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
+An input Archon cannot honour fails the load: an invalid name, a key with a value that does not fit, or `required: true` with a `default`. So does an `inputs:` that is not a mapping. Write an input without keys as `name: {}`.
+
 Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts names it does not declare. With `inputs:`, a `$INPUTS.<name>` anywhere in the workflow or its command files that is neither declared nor bound by the node's own `with:` is refused when the workflow loads. A declared input without a value fails the node that reads it. `--input`, `--input-file`, `trigger fire --inputs` and `runStart` take only a name that starts with a letter or `_` and then has letters, digits, `_` and `-`; any other name is refused before the start is recorded. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
 `returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, [asks](/guides/asks/) `asks`, `names`, `options` and `other`, and [items and stages](/guides/items-and-stages/) the rest.
@@ -233,7 +235,7 @@ A start without a message is refused before anything runs, and the refusal repea
 - **Give the message or the input, not both.** A start with both is refused.
 - **Blank text counts as missing**, whichever way it is given.
 - Without `required: true` the message is optional, and a `default` stands in for a missing one.
-- One input takes the message. A mistake in an input with `from` fails the load.
+- One input takes the message.
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
 

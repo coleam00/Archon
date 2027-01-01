@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
-import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
@@ -237,17 +237,12 @@ interface PackSettingInputs {
 }
 
 /**
- * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
- * an invalid spec, a non-identifier name (env mangling needs identifier names), or
- * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
- * filled from the item (`result_of`, `history_of`) that also declares `required`,
- * `default`, `from` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
- * is a load error: either reading would silently pick one meaning. An input that declares
- * `from` is never dropped: every mistake in it is a load error, since dropping it would let
- * the workflow start without the message it needs. A number default of an input that is also a
- * setting of the workflow's pack becomes its text as written, as in the pack's declaration and
- * the project's file; where that text is not certain it is a load error. The
- * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
+ * Parse optional inputs — the declared signature (#2470). A declaration that cannot be honoured
+ * is a load error: dropping it would let the workflow start without a value its author requires.
+ * Only a run already admitted drops a block that is not a mapping, and the inputs `readInput`
+ * marks, with a warning. A number default of an input that is also a setting of the workflow's
+ * pack becomes its text as written, as in the pack's declaration and the project's file; where
+ * that text is not certain it is a load error. An absent or empty block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
@@ -255,19 +250,23 @@ export function parseInputs(
   filename: string,
   packSettings: PackSettingInputs
 ): ParsedField<Record<string, WorkflowInputSpec>> {
-  if (raw === undefined) return { value: undefined };
+  if (raw === undefined || raw === null) return { value: undefined };
   if (
     typeof raw !== 'object' ||
-    raw === null ||
     Array.isArray(raw) ||
     (Object.getPrototypeOf(raw) !== Object.prototype && Object.getPrototypeOf(raw) !== null)
   ) {
+    if (packSettings.admittedRun !== true)
+      return {
+        error:
+          "'inputs:' must be a mapping of input names to their declarations, such as 'inputs: { areas: { required: true } }'",
+      };
     getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
     return { value: undefined };
   }
   const authored = settingDefaultsAsWritten(raw as Record<string, unknown>, packSettings);
   if ('error' in authored) return authored;
-  const valid = validInputSpecs(authored.inputs, filename);
+  const valid = validInputSpecs(authored.inputs, filename, packSettings.admittedRun);
   if (typeof valid === 'string') return { error: valid };
   const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
@@ -296,58 +295,56 @@ function settingDefaultsAsWritten(
 
 function validInputSpecs(
   rawInputs: Record<string, unknown>,
-  filename: string
+  filename: string,
+  admittedRun: boolean | undefined
 ): Record<string, WorkflowInputSpec> | string {
   const valid: Record<string, WorkflowInputSpec> = {};
-  for (const [name, spec] of Object.entries(rawInputs)) {
-    const mistake = messageInputMistake(name, spec, valid);
-    if (mistake !== null) return mistake;
-    if (!INPUT_NAME_PATTERN.test(name)) {
-      getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
+  for (const [name, authored] of Object.entries(rawInputs)) {
+    const read = readInput(name, authored);
+    if ('error' in read) {
+      if (admittedRun !== true || !read.admittedRunDrops) return read.error;
+      // The run was admitted without this input: a refusal now would strand it.
+      getLog().warn({ filename, name, error: read.error }, 'invalid_workflow_input_ignored');
       continue;
     }
-    const sessionConflict = sessionInputContradiction(name, spec);
-    if (sessionConflict !== null) return sessionConflict;
-    const parsed = workflowInputSpecSchema.safeParse(spec);
-    if (!parsed.success) {
-      getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
-      continue;
-    }
-    const contradiction = itemInputContradiction(name, parsed.data);
-    if (contradiction !== null) return contradiction;
-    if (parsed.data.required === true && parsed.data.default !== undefined) {
-      getLog().warn(
-        { filename, name },
-        'contradictory_workflow_input_required_with_default_ignored'
-      );
-      continue;
-    }
-    valid[name] = parsed.data;
+    const other = read.spec.from === undefined ? undefined : messageInput(valid);
+    if (other !== undefined)
+      return `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+    valid[name] = read.spec;
   }
   return valid;
 }
 
 /**
- * What is wrong with an input that declares `from`, where another input would be dropped
- * with a warning; null for an input without it. `earlier` are the inputs read before it.
+ * One input's declaration, or what is wrong with it. `admittedRunDrops` marks the mistakes that
+ * older versions dropped with a warning, so a run may have been admitted with one; the others
+ * have always refused the workflow.
  */
-function messageInputMistake(
+function readInput(
   name: string,
-  spec: unknown,
-  earlier: Readonly<Record<string, WorkflowInputSpec>>
-): string | null {
-  if (spec === null || typeof spec !== 'object' || !Object.hasOwn(spec, 'from')) return null;
+  authored: unknown
+): { spec: WorkflowInputSpec } | { error: string; admittedRunDrops: boolean } {
   if (!INPUT_NAME_PATTERN.test(name))
-    return `Input '${name}' declares 'from', but its name is invalid: a name must start with a letter or underscore and contain only letters, digits, underscores, and hyphens`;
-  const parsed = workflowInputSpecSchema.safeParse(spec);
+    return {
+      error: `Input '${name}' has an invalid name: ${INPUT_NAME_RULE}`,
+      admittedRunDrops: true,
+    };
+  const sessionConflict = sessionInputContradiction(name, authored);
+  if (sessionConflict !== null) return { error: sessionConflict, admittedRunDrops: false };
+  const parsed = workflowInputSpecSchema.safeParse(authored);
   if (!parsed.success)
-    return `Input '${name}' declares 'from', but is invalid (${z.prettifyError(parsed.error)})`;
+    return {
+      error: `Input '${name}' is invalid (${z.prettifyError(parsed.error)})`,
+      admittedRunDrops: true,
+    };
+  const itemConflict = itemInputContradiction(name, parsed.data);
+  if (itemConflict !== null) return { error: itemConflict, admittedRunDrops: false };
   if (parsed.data.required === true && parsed.data.default !== undefined)
-    return `Input '${name}' declares both 'required' and 'default': with a default the message is optional, so keep one`;
-  const other = messageInput(earlier);
-  return other === undefined
-    ? null
-    : `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+    return {
+      error: `Input '${name}' declares both 'required' and 'default': with a default the input is optional, so keep one`,
+      admittedRunDrops: true,
+    };
+  return { spec: parsed.data };
 }
 
 function sessionInputContradiction(name: string, spec: unknown): string | null {

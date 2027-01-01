@@ -17,6 +17,7 @@ import { composeFanOutNodeSchema } from './include-node';
 import {
   bindingDirectiveSchema,
   INPUT_NAME_PATTERN,
+  INPUT_NAME_RULE,
   inputEnvKey,
   isTypedOutputsDirective,
   typedOutputsDirectiveSchema,
@@ -279,11 +280,7 @@ function validateComposedFanOut(data: DagNodeFields, ctx: z.RefinementCtx): void
   const as = fanOut.as;
   if (as === undefined) return;
   if (!INPUT_NAME_PATTERN.test(as)) {
-    addIssue(
-      ctx,
-      `invalid fan-out input name '${as}'; use letters, numbers, underscores, or hyphens and start with a letter or underscore`,
-      ['fan_out', 'as']
-    );
+    addIssue(ctx, `invalid fan-out input name '${as}': ${INPUT_NAME_RULE}`, ['fan_out', 'as']);
   }
   // `fan_out.as` names the per-item value as `$INPUTS.<as>` inside each child (#2470).
   // The only rejection is a COLLISION with a `with:` key, since both would populate the
@@ -330,11 +327,7 @@ function validateWithShape(
   const map = value as Record<string, unknown>;
   for (const [key, entry] of Object.entries(map)) {
     if (!INPUT_NAME_PATTERN.test(key)) {
-      addIssue(
-        ctx,
-        `invalid ${kind} input name '${key}'; use letters, numbers, underscores, or hyphens and start with a letter or underscore`,
-        ['with']
-      );
+      addIssue(ctx, `invalid ${kind} input name '${key}': ${INPUT_NAME_RULE}`, ['with']);
     }
     if (!jsonValueSchema.safeParse(entry).success) {
       addIssue(
