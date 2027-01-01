@@ -146,6 +146,11 @@ function liveServerRecords(archonHome: string, prune: boolean): ServerRecord[] {
   return live.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
+/** The records of this home's servers that may still run, newest first. Changes nothing. */
+export function readLiveServerRecords(archonHome: string = getArchonHome()): ServerRecord[] {
+  return liveServerRecords(archonHome, false);
+}
+
 /**
  * The server recorded for this home, or null when there is none. The record is advisory:
  * a missing, unreadable or malformed file, or one whose process no longer exists (the

@@ -72,6 +72,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `overdue_clock` | A [time of day](/guides/triggers/#at-a-time-of-day) passed more than five minutes ago and its work has not started | Start a waker: the last time of each rule then starts, late. If one runs, `archon trigger check` says what is wrong |
 | `event_sources` | An event source or binding does not load | Fix or remove the file |
 | `container_leaked` | A container was left behind | Remove it with the command shown |
+| `processes_left` | A run has ended, and [processes its agents started](#processes-a-run-left-running) still run. Or Archon could not look for them | Read the list, then end them with the command shown. If the search failed, fix the cause it names |
 
 [Stop, resume or restart](/guides/stop-and-resume/) helps you choose between the commands for a run. [Starts](/guides/starts/) explains the entries about starts.
 
@@ -93,6 +94,28 @@ A failed run on no item stays listed until the same work completes later, or you
 - **Anything else,** such as a message, a command or another run: only that run. Each failure is an entry of its own, and no other run of the workflow closes it. Its resume, its restart or a run that `--supersedes` it does, once that completes. A run that `--adopt`s it does not.
 
 While a restart or resume waits or runs, the failure it repairs is not listed. If you cancel or withdraw the restart, it is listed again. Deleting old runs brings no closed failure back.
+
+### Processes a run left running
+
+An agent can start a server or a watcher in its shell and leave it running. When a run ends, and about once a minute while a [waker](/guides/starts/#who-starts-the-work) runs, Archon looks for such processes. It never ends one by itself. Attention shows each with its process id, start time, command line and folder.
+
+```bash
+archon workflow end-processes --run <run-id>                  # all that attention lists for the run
+archon workflow end-processes --run <run-id> --process <pid>  # only this one; repeatable
+```
+
+Read the list first. Archon recognises a process by the run id it inherited (`WORKFLOW_ID`), and whatever that process starts inherits it too. If an agent was the first to start a screen server, a window you open later is in the list.
+
+Each process gets a request to stop, and is killed if it still runs after five seconds. A process that is no longer the one that was listed is left alone. Only listed processes are ended, so a child that is not listed can stay. The entry closes once they are gone. They hold neither the run's checkout nor its slot.
+
+Archon does not list what it keeps a record of: a run that has not ended, the process that executes it, the wake job and the server. A `--watch` command that an agent started is listed.
+
+These are not found:
+
+- processes on Windows, and processes of a [container run](/guides/container-isolation/);
+- on macOS, programs whose environment the system hides, such as `/bin/bash` and `/bin/sleep`;
+- processes that were started without the run's environment;
+- processes of a run whose record was deleted.
 
 ## Answer a question
 

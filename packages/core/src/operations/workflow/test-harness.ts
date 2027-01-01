@@ -147,6 +147,7 @@ export const store: WorkflowOperationsDeps['store'] = {
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,
+  listUnfinishedRuns: async () => [],
   findWorkflowRunsByIdPrefix: async () => [],
   cancelWorkflowRun: mockCancelWorkflowRun,
   requestOperatorPause: async () => {

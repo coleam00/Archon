@@ -80,6 +80,7 @@ export function attentionWatchReader(
           case 'overdue_clock':
           case 'event_sources':
           case 'container_leaked':
+          case 'processes_left':
           case 'usage_limit':
           case 'stalled':
           case 'owner_elsewhere':

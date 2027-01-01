@@ -169,6 +169,11 @@ export const HOME_ENTRIES = {
     backup: 'skip',
     reason: 'live watcher records, rewritten by each watcher',
   },
+  'leftover-processes.json': {
+    holds: 'the processes that ended runs left running, as Archon last found them',
+    backup: 'skip',
+    reason: 'a listing of live processes, rewritten by each search',
+  },
   schedules: {
     holds: 'timer definitions on Windows',
     backup: 'skip',

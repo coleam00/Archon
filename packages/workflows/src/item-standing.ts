@@ -236,7 +236,8 @@ type SaysOfItem = 'lost' | 'decision' | 'waits' | 'nothing';
  * - `decision`: it takes no answer but needs someone to act, so it does not make the item wait.
  * - `waits`: the item waits on it.
  * - `nothing`: the run is still running (stalled, being stopped, or its process on another
- *   host), or it failed with no stop listed, which did not move the item.
+ *   host), it failed with no stop listed, which did not move the item, or it ended and left
+ *   processes, which hold nothing.
  */
 const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
   owner_lost: 'lost',
@@ -263,6 +264,7 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
   stopping: 'nothing',
   owner_elsewhere: 'nothing',
   run_failed: 'nothing',
+  processes_left: 'nothing',
 };
 
 /** What `question` says about its item: its kind's placement, but for the reasons that decide. */

@@ -454,6 +454,38 @@ export const runDeclarations = declareOperations({
       failure: "Failed to release the run's container",
     },
   },
+  runEndProcesses: {
+    resource: 'run',
+    action: 'endProcesses',
+    permission: 'runStarter',
+    readOnly: false,
+    deletes: null,
+    cli: {
+      command: ['workflow', 'end-processes'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          required: true,
+          description:
+            'The ended run whose processes to end, by its full id, as attention lists it',
+        },
+        processes: {
+          kind: 'strings',
+          flag: 'process',
+          value: '<pid>',
+          description: 'Only this process of those attention lists for the run; repeatable',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'End the processes an ended run left running, all that attention lists for it or some of them',
+      failure: "Failed to end the run's processes",
+    },
+  },
   // Run cleanup removes run records and files across the install, and a run cleanup has no
   // starter, so each needs an admin. The three modes share one command, as the isolation
   // cleanups do; each lists what it would remove unless `yes` is given.
