@@ -18,4 +18,9 @@ assistants:
 A `settingSources` you already wrote keeps its meaning. One in a repository's
 `.archon/config.yaml` or on a node still wins over this one.
 
+**Third-party provider plugins.** A provider plugin built for an older Archon refuses
+the login check of a step that names `local` in its own `settingSources`. The run
+still starts, with a warning that the login could not be checked. Update the plugin,
+or leave `local` out of that step. Steps that do not name `local` are not affected.
+
 See [Settings](/getting-started/agents/#settings).

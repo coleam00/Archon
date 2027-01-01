@@ -57,7 +57,7 @@ assistants:
 
 Leave out `user` and `local` when your personal hooks and commands should stay out of runs. Loading a source does not activate its skills: a node gets only the skills it names.
 
-**Local settings in a worktree.** A fresh worktree usually has no `settings.local.json`, because Git ignores it. Claude Code then uses the one in the checkout the worktree was cut from, so your local hooks, environment variables and permission rules also apply to a run in a worktree of your own checkout. Do not copy the file into the worktree: Claude would read both, and run the hooks of both. `CLAUDE.local.md` is not carried over.
+**Local settings in a worktree.** A fresh worktree usually has no `settings.local.json`, because Git ignores it. Claude Code then uses the one in the checkout the worktree was cut from, so your local hooks, environment variables and permission rules also apply to a run in a worktree of your own checkout. There is no need to copy the file into the worktree: Claude reads both files, and where they differ it runs the hooks of both. `CLAUDE.local.md` is not carried over.
 
 ## Codex
 
