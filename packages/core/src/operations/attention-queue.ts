@@ -77,9 +77,10 @@ import {
 } from '../services/run-attention-watch';
 import {
   awaitingExecution,
+  type AwaitingExecution,
   type StartExecutorObserver,
 } from '@archon/workflows/resource-start-store';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { overdueClockRules } from '../workflows/clock-rules';
@@ -283,6 +284,19 @@ const laterTime = (a: string | null, b: string | null): string | null =>
   a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a;
 
 /**
+ * The admitted start behind pending run `run` whose execution has not begun, as this process
+ * observes it, or null (`awaitingExecution`).
+ */
+export async function readAwaitingExecution(
+  store: Pick<IWorkflowStore, 'getResourceStartRequest'> & RunExecutorReadStore,
+  run: WorkflowRun
+): Promise<AwaitingExecution | null> {
+  return awaitingExecution(await store.getResourceStartRequest(run.id), run, {
+    observe: pending => observeStartExecutor(store, pending),
+  });
+}
+
+/**
  * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
  * and `owner_elsewhere` items and the host's attention observer (`services/attention-observer.ts`).
  */
@@ -293,10 +307,7 @@ export function hostOwnerObserver(
   return {
     runs: runIds => store.listUnfinishedRuns(runIds),
     observe: run => observeRunOwner(store, run),
-    awaitingExecution: async run =>
-      awaitingExecution(await store.getResourceStartRequest(run.id), run, {
-        observe: pending => observeStartExecutor(store, pending),
-      }),
+    awaitingExecution: run => readAwaitingExecution(store, run),
     elsewhere: (run, now) => waitedOnElsewhere(store, run, now),
   };
 }

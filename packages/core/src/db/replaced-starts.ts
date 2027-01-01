@@ -24,10 +24,11 @@
  * recorded (`refusalRedelivers`) is never closed either, though a run that stands in for it takes
  * it off the list: only the message itself, whose content may be kept, starts it.
  *
- * Reads ask the same two questions of a refusal still open (`refusalStanding`,
- * `listStoredRefusedStarts`), since its end is not always stored: an older binary may have recorded
- * the later work, the refusal may have no recorded project, it may have been retried, or its write
- * and the later work's may have overlapped without seeing each other.
+ * Reads ask the same two questions of a refusal still open (`refusalStanding` and the lists of
+ * refused starts, through `replacedByStart` and `answeredBy`), since its end is not always stored:
+ * an older binary may have recorded the later work, the refusal may have no recorded project, it
+ * may have been retried, or its write and the later work's may have overlapped without seeing each
+ * other.
  */
 import {
   madeByEvent,
@@ -213,10 +214,7 @@ async function laterWorkOn(
  * at one time by insertion. A binding that matched nothing, or an event its source rejected, made
  * no start. A start that was withdrawn still counts: it brings no earlier refusal back.
  */
-export async function laterStartOf(
-  query: TransactionQuery,
-  row: RefusedStartRow
-): Promise<string | null> {
+async function laterStartOf(query: TransactionQuery, row: RefusedStartRow): Promise<string | null> {
   const params: unknown[] = [row.source_instance_id, row.binding_id];
   const same = sameThing(params, row);
   return same === null ? null : nextStart(query, row, params, same);
@@ -225,12 +223,9 @@ export async function laterStartOf(
 /**
  * Whether an older binary refused start `row` on no item and any later start of its binding
  * exists: the rule that binary listed it by, so an update does not list years of old refusals.
- * Only the listing asks: it is no end, and nothing stores it.
+ * Only the lists ask: it is no end, and nothing stores it.
  */
-export async function hiddenByOlderRule(
-  query: TransactionQuery,
-  row: RefusedStartRow
-): Promise<boolean> {
+async function hiddenByOlderRule(query: TransactionQuery, row: RefusedStartRow): Promise<boolean> {
   // Operators' starts share one binding without being starts of one thing.
   if (
     !byOlderBinary(row) ||
@@ -240,6 +235,13 @@ export async function hiddenByOlderRule(
     return false;
   return (await nextStart(query, row, [row.source_instance_id, row.binding_id], '')) !== null;
 }
+
+/** Whether a later start takes open refusal `row` off every list of refused starts. */
+export const replacedByStart = async (
+  query: TransactionQuery,
+  row: RefusedStartRow
+): Promise<boolean> =>
+  (await laterStartOf(query, row)) !== null || (await hiddenByOlderRule(query, row));
 
 /** The first start of `row`'s binding after it that `same` admits (`$1` and `$2` name the binding). */
 async function nextStart(

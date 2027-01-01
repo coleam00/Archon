@@ -37,6 +37,7 @@ import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { listItemPullRequests } from './item-changes';
 import { storedStartCause } from './item-step';
+import { searchCondition } from './run-search';
 import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
@@ -123,20 +124,14 @@ function buildDashboardWhereClauses(
     );
   }
   if (options.search) {
-    values.push(options.search);
-    const text = `$${String(values.length)}`;
-    // A substring function, not LIKE, so `%` and `_` are literal. SQLite's lower() folds ASCII
-    // only; the "C" collation makes PostgreSQL's do the same, whatever the database's locale.
-    const position = (column: string): string =>
-      getDatabaseType() === 'postgresql'
-        ? `strpos(lower(${column} COLLATE "C"), lower(${text}::text COLLATE "C"))`
-        : `instr(lower(${column}), lower(${text}))`;
-    // Subqueries, not joins: the counts read this clause too, and they join nothing.
-    whereClauses.push(`(${position('r.workflow_name')} > 0
-           OR ${position('r.user_message')} > 0
-           OR ${position('CAST(r.id AS TEXT)')} = 1
-           OR r.codebase_id IN (SELECT id FROM remote_agent_codebases WHERE ${position('name')} > 0)
-           OR r.item_id IN (SELECT id FROM remote_agent_items WHERE ${position('key')} > 0 OR ${position('title')} > 0))`);
+    whereClauses.push(
+      searchCondition(values, options.search, {
+        texts: ['r.workflow_name', 'r.user_message'],
+        id: 'CAST(r.id AS TEXT)',
+        codebaseId: 'r.codebase_id',
+        itemId: 'r.item_id',
+      })
+    );
   }
   if (options.after) {
     values.push(options.after.toISOString());

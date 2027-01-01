@@ -119,8 +119,8 @@ function offerLines(ask: Ask): string[] {
 
 /**
  * An item no run holds, such as an ask a completed run left: answered by its ref. Its
- * question and context are printed whole in every form: no other command reads an ask a
- * finished run left, so a cut here would be an answer given without knowing what was cut.
+ * question and context are printed whole in every form: a cut here would be an answer given
+ * without knowing what was cut.
  */
 function refItemLines(item: Ask): string[] {
   const lines = [item.message.trim()];

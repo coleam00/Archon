@@ -29,10 +29,25 @@ Two facts about a run are separate. The **status** says whether it ran: `complet
 One watcher covers every run, also the ones that start later:
 
 ```bash
-archon workflow attention --watch --all --json
+archon workflow attention --watch --all
 ```
 
-It prints what is open now, then one line whenever something opens, changes, closes, or a run fails. Use this in place of one `workflow wait` per run. `needs` in each line says what to do:
+It prints what is open now, then one line whenever something opens, changes, closes, or a run fails. Use this in place of one `workflow wait` per run.
+
+```text
+answer  ask:56d0c1f2  issue-8983  Should PR 9149 land, which makes container runs resume through the shared function? …
+look  stopped:4b7e90aa  issue-9012  check failed: (exec_failed) no pr input given
+nothing  ask:56d0c1f2  closed: answered via cli by operator ana (declared)
+```
+
+A line has up to four parts, two spaces apart: what to do, the ref of the entry or the id of the run, the work item if it has one, and what it is about. An entry closes under the ref it opened with. That closes only the entry: if its run still needs you, an `answer` or `look` line of its own says so. A `…` means that text was left out. Read the rest before you act:
+
+```bash
+archon workflow attention --ref <ref>   # the entry in full, with its options and commands
+archon workflow get <run-id>            # the run, when the line names a run
+```
+
+The first word is `needs` in JSON:
 
 | `needs` | Do this |
 |---|---|
@@ -41,7 +56,8 @@ It prints what is open now, then one line whenever something opens, changes, clo
 | `nothing` | Nothing. An entry you saw is closed, or the watch reads again |
 
 - A run that succeeds prints nothing. Add `--notices` to see ends and notices too.
-- While it runs, silence means that nothing needs you. When it cannot read for about 40 seconds it says so once, with `reason: "not_reading"`, and says `reading` when it has caught up. You need not restart it. [Find out why](/reference/attention-stream/#notice-when-it-is-stuck) it cannot read. If the watch itself ended, start it again.
+- While it runs, silence means that nothing needs you. When it cannot read for about 40 seconds it says so once (in JSON, `reason: "not_reading"`), and says so again when it has caught up (`reading`). You need not restart it. [Find out why](/reference/attention-stream/#notice-when-it-is-stuck) it cannot read. If the watch itself ended, start it again.
+- Add `--json` when a program reads the lines, or when you need what a line leaves out, such as the project, the labels, the options or the `cursor`.
 - It does not show `no_waker`. Read `archon workflow attention --all` once when you begin.
 - Do not pipe it through `grep`: some versions hold lines back until the stream ends. Use `--label k=v` to filter.
 - An agent that cannot keep a stream open polls instead: `archon workflow attention --wait --all --json`, then the same with `--after <cursor>`, using the cursor from the last reply.
@@ -170,7 +186,7 @@ Judge the result yourself before you merge, publish or report it. Read the outco
 
 Files of ended runs are removed after 14 days: artifacts, transcripts and the copy of the workflow. Copy what you want to keep, or change [`retention.days`](/reference/configuration/).
 
-These four commands accept the short id that `workflow runs` prints, when you are in the run's project. Commands that change a run need the full id, which `workflow runs --json` prints. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
+`workflow runs` prints the full id, which every command takes. These four commands also accept the start of it, when you are in the run's project. An agent without a shell gets the same list from the operation `runList`, and one run from `runGet`.
 
 ## Find what failed
 

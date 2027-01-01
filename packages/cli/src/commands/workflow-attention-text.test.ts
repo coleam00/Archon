@@ -5,9 +5,9 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
 import { shellWord } from '@archon/paths/shell-word';
+import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {
@@ -16,7 +16,6 @@ import {
   attentionStreamText,
 } from './workflow-attention-text';
 
-const scope: AttentionQueueScope = { kind: 'all' };
 const cursor = workflowEventCursor('c');
 const run = { cursor, project: null, runId: 'run-1', workflow: 'deliver', parentRunId: null };
 const base = {
@@ -38,7 +37,7 @@ const ask: Extract<AttentionQueueItem, { kind: 'ask' }> = {
   kind: 'ask',
   ref: 'run-1:occ-7',
   run: { ...held, node: 'decide', occurrence: 'occ-7' },
-  message: '\nMerge pull request 42?\n\nEvidence: three paragraphs nobody reads in a watch line.',
+  message: '\nMerge pull request 42?\n\nEvidence: three paragraphs nobody reads in a list.',
   form: 'select',
   options: [
     { id: 'merge', does: 'Squash-merge it.', value: { nested: ['never', 'printed'] } },
@@ -46,13 +45,10 @@ const ask: Extract<AttentionQueueItem, { kind: 'ask' }> = {
   ],
   recommendation: { option: 'merge', why: 'Review is ready.', confidence: 'high' },
 };
-const text = (line: Exclude<AttentionStreamLine, { type: 'error' }>): string =>
-  attentionStreamText(line, scope).join('\n');
-const opened = (item: AttentionQueueItem): string =>
-  text({ type: 'attention', ...run, snapshot: false, item });
+const listed = (item: AttentionQueueItem): string => attentionItemLines(item, 'brief').join('\n');
 
-test('an ask can be answered from its watch text alone', () => {
-  const block = opened(ask);
+test('an ask can be answered from its entry in the list alone', () => {
+  const block = listed(ask);
   expect(block).toContain('deliver');
   expect(block).toContain('merge=pr');
   expect(block).toContain('Merge pull request 42?');
@@ -82,7 +78,7 @@ test.each([
   ['multi_select', 'archon workflow answer --ref run-1:occ-7 --choose merge [--choose <id>]'],
 ] as const)('a %s ask names the command that answers its form', (form, answer) => {
   const { recommendation: _, ...unadvised } = ask;
-  expect(opened({ ...unadvised, form })).toContain(answer);
+  expect(listed({ ...unadvised, form })).toContain(answer);
 });
 
 test('the list shows one entry per provider limit, naming each run it holds and how to retry it', () => {
@@ -246,16 +242,15 @@ test('a sub-run whose worktree was removed offers no resume, and says how to sta
   } as unknown as AttentionQueueSource;
   const [item] = await attentionQueueItemsForRun(source, removed);
   if (item === undefined) throw new Error('the run gave no item');
-  for (const block of [opened(item), attentionItemLines(item, 'full').join('\n')]) {
+  for (const block of [listed(item), attentionItemLines(item, 'full').join('\n')]) {
     expect(block).toContain('archon workflow restart --run parent-1');
     expect(block).toContain('Abandon: `archon workflow abandon --run run-1`');
     expect(block).not.toContain('archon workflow resume');
   }
 });
 
-test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
-  const more = 'archon workflow get run-1';
-  const unreadable = opened({
+test('an unreadable item and a lost owner offer only the moves that apply', () => {
+  const unreadable = listed({
     ...base,
     kind: 'unreadable',
     ref: 'run-1',
@@ -270,45 +265,16 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   });
   expect(unreadable).toContain('Resume: `archon workflow resume --run run-1`');
   expect(unreadable).toContain('Abandon: `archon workflow abandon --run run-1`');
-  const failed = text({
-    type: 'terminal',
-    ...run,
-    status: 'failed',
-    outcome: null,
-    cause: { node: 'build', errorClass: 'exec_failed' },
-  });
-  expect(failed).toContain('run-1');
-  expect(failed).toContain('build');
-  expect(failed).toContain(more);
-  // The reason the stream recorded rides under the line, so the look starts informed.
-  const red = text({
-    type: 'terminal',
-    ...run,
-    status: 'completed',
-    outcome: 'failed',
-    cause: null,
-    reason: ['summary: main is red: lint fails on dev.'],
-  });
-  expect(red).toContain('summary: main is red: lint fails on dev.');
-  expect(red).toContain(more);
-  const lost = text({ type: 'owner_lost', ...run, observedStatus: 'running', item: 'issue-7' });
-  expect(lost).toContain(more);
-  expect(lost).toContain('item issue-7');
-  expect(lost).toContain('archon workflow resume --run run-1');
-  expect(lost).toContain('archon workflow abandon --run run-1');
   const stopRequested = { at: '2026-12-01T10:00:00.000Z', by: null };
   for (const facts of [
     { observedStatus: 'running', stopRequested },
     { observedStatus: 'pending' },
   ] as const) {
     const lostItem = { ...base, kind: 'owner_lost', ref: 'run-1', run: held, ...facts } as const;
-    for (const only of [text({ type: 'owner_lost', ...run, ...facts }), opened(lostItem)]) {
-      expect(only).toContain('archon workflow abandon --run run-1');
-      expect(only).not.toContain('resume');
-    }
+    expect(listed(lostItem)).toContain('archon workflow abandon --run run-1');
+    expect(listed(lostItem)).not.toContain('resume');
   }
-  // The list's item for the same holder names its item and both actions too.
-  const listed = opened({
+  const lost = listed({
     ...base,
     kind: 'owner_lost',
     ref: 'run-1',
@@ -316,11 +282,11 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
     run: held,
     observedStatus: 'paused',
   });
-  expect(listed).toContain('item issue-7');
-  expect(listed).toContain('archon workflow resume --run run-1');
-  expect(listed).toContain('archon workflow abandon --run run-1');
+  expect(lost).toContain('item issue-7');
+  expect(lost).toContain('archon workflow resume --run run-1');
+  expect(lost).toContain('archon workflow abandon --run run-1');
   // A pending start no process runs is started by its request, not resumed.
-  const unstarted = opened({
+  const unstarted = listed({
     ...base,
     kind: 'owner_lost',
     ref: 'run-1',
@@ -331,63 +297,11 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   expect(unstarted).toContain('archon start execute run-1 --host h1');
   expect(unstarted).toContain('archon workflow abandon --run run-1');
   expect(unstarted).not.toContain('resume');
-  // A run that ended well needs nobody, so it points nowhere.
-  expect(
-    text({ type: 'terminal', ...run, status: 'completed', outcome: null, cause: null })
-  ).not.toContain(more);
-  expect(
-    text({ type: 'terminal', ...run, status: 'completed', outcome: null, cause: null })
-  ).toContain('Run run-1 completed.');
-  expect(
-    text({ type: 'terminal', ...run, status: 'completed', outcome: 'built', cause: null })
-  ).toContain('Run run-1 completed (built).');
-});
-
-test('a launch failure says so under its run line and points at the full read', () => {
-  const launch = text({
-    type: 'terminal',
-    ...run,
-    status: 'failed',
-    outcome: null,
-    cause: null,
-    reason: ['launch failed before the first node'],
-  });
-  expect(launch).toContain('run-1');
-  expect(launch).toContain('launch failed before the first node');
-  expect(launch).toContain('archon workflow get run-1');
-});
-
-test('the close of an ask is one line that says who answered when that was recorded', () => {
-  const closed = attentionStreamText(
-    {
-      type: 'resolved',
-      ...run,
-      ref: 'run-1:occ-7',
-      occurrence: 'occ-7',
-      reason: 'answered',
-      answeredVia: 'cli',
-      answeredBy: { declared: 'triage-agent' },
-      answeredByProof: 'declared',
-      answeredFromRun: { runId: 'run-9', nodePath: 'triage.decide' },
-      answeredAt: null,
-    },
-    scope
-  );
-  expect(closed).toHaveLength(1);
-  expect(closed[0]).toContain('run-1');
-  expect(closed[0]).toContain('by operator triage-agent (declared)');
-  expect(closed[0]).toContain('from run run-9 (node triage.decide)');
-  expect(
-    attentionStreamText(
-      { type: 'resolved', ...run, ref: 'run-1:occ-7', occurrence: 'occ-7', reason: 'withdrawn' },
-      scope
-    )
-  ).toHaveLength(1);
 });
 
 test('an item no run holds is named by its ref and answered by it, not by a run command', () => {
   const { run: _, ...withoutRun } = ask;
-  const block = opened({
+  const block = listed({
     ...withoutRun,
     ref: 'ask:1',
     context: 'Review passed.\nMerging now blocks the Friday deploy.',
@@ -396,12 +310,11 @@ test('an item no run holds is named by its ref and answered by it, not by a run 
   expect(block).toContain('Merge pull request 42?');
   expect(block).toContain('option merge: Squash-merge it.');
   expect(block).toContain('archon workflow answer --ref ask:1 --choose <option>');
-  // The listing is the only text read of an ask, so its whole context is in it.
   expect(block).toContain('context: Review passed.');
   expect(block).toContain('Merging now blocks the Friday deploy.');
   // An open ask, not a paused run, with the item it belongs to and its whole question.
   const long = `Merge pull request 42 ${'and its follow-up '.repeat(20)}now?`;
-  const listed = attentionItemLines(
+  const about = attentionItemLines(
     {
       ...withoutRun,
       ref: 'ask:2',
@@ -410,27 +323,15 @@ test('an item no run holds is named by its ref and answered by it, not by a run 
     },
     'brief'
   ).join('\n');
-  expect(listed).toContain('ask:2  open ask');
-  expect(listed).toContain('item issues/42');
-  expect(listed).toContain(long);
-  expect(listed).not.toContain('paused');
-  expect(
-    text({
-      type: 'resolved',
-      cursor,
-      project: null,
-      ref: 'ask:1',
-      workflow: null,
-      parentRunId: null,
-      occurrence: null,
-      reason: 'no_longer_listed',
-    })
-  ).toBe('Item ask:1 is no longer listed.');
+  expect(about).toContain('ask:2  open ask');
+  expect(about).toContain('item issues/42');
+  expect(about).toContain(long);
+  expect(about).not.toContain('paused');
 });
 
 test('an ask with no recommendation says it has none and offers none to accept', () => {
   const { run: _, recommendation: _none, ...withoutRun } = ask;
-  const block = opened({
+  const block = listed({
     ...withoutRun,
     ref: 'ask:3',
     askedIn: { runId: 'run-plan', workflow: 'plan' },
@@ -438,7 +339,7 @@ test('an ask with no recommendation says it has none and offers none to accept',
   expect(block).toContain('recommended: none (choose an option)');
   expect(block).not.toContain('--recommended');
   expect(block).toContain('archon workflow answer --ref ask:3 --choose <option>');
-  const reasoned = opened({
+  const reasoned = listed({
     ...withoutRun,
     ref: 'ask:3',
     askedIn: { runId: 'run-plan', workflow: 'plan' },
@@ -851,9 +752,9 @@ test('a stall names its node, how long it was quiet, each open call and how to e
     ],
   };
   try {
-    const listed = attentionListBlocks([stall]).map(block => block.join('\n'));
-    expect(listed).toHaveLength(1);
-    for (const block of [opened(stall), ...listed])
+    const blocks = attentionListBlocks([stall]).map(block => block.join('\n'));
+    expect(blocks).toHaveLength(1);
+    for (const block of blocks)
       for (const fact of [
         'inspect',
         '3h 20m',
@@ -865,4 +766,151 @@ test('a stall names its node, how long it was quiet, each open call and how to e
   } finally {
     setSystemTime();
   }
+});
+
+/** What others can write into a field: line breaks of every kind, and an escape code. */
+const FOREIGN = 'a\nlook  run-9\r\u2028b\u001b[2Jc';
+const { run: _run, ...askWithoutRun } = ask;
+const item = { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' };
+const closed = {
+  type: 'resolved',
+  cursor,
+  project: null,
+  ref: 'ask:1',
+  workflow: null,
+  parentRunId: null,
+  occurrence: null,
+} as const;
+const entry = (item: AttentionQueueItem): AttentionStreamLine => ({
+  type: 'attention',
+  ...run,
+  snapshot: false,
+  item,
+});
+/** The watch's text for `line`, as the command builds it. */
+function watched(line: AttentionStreamLine): string {
+  const classified = attentionWatchReader('protocol')(line);
+  if (classified === undefined || classified.type === 'error' || classified.type === 'ready')
+    throw new Error(`${line.type} has no watch text of its own`);
+  return attentionStreamText(classified) ?? '';
+}
+
+test.each<[string, AttentionStreamLine, string[]]>([
+  ['a question of a run', entry({ ...ask, item }), ['answer', 'run-1:occ-7', 'issue-7']],
+  [
+    'a question no run holds',
+    entry({ ...askWithoutRun, ref: 'ask:1', message: FOREIGN, item: { ...item, key: FOREIGN } }),
+    ['answer', 'ask:1', 'a look run-9 b [2Jc'],
+  ],
+  [
+    'a stopped item',
+    entry({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-9',
+      item,
+      stoppedIn: { runId: 'run-9', workflow: FOREIGN, outcome: 'replan' },
+      summary: FOREIGN,
+      restart: 'record',
+    }),
+    ['look', 'stopped:run-9', 'issue-7'],
+  ],
+  [
+    'a failed run on no item',
+    entry({
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-9',
+      failedIn: { runId: 'run-9', workflow: 'nightly' },
+      failed: { error: FOREIGN, resumeRefusal: null },
+      restart: 'record',
+    }),
+    ['look', 'run-failed:run-9'],
+  ],
+  [
+    'an answer',
+    {
+      ...closed,
+      reason: 'answered',
+      answeredVia: 'cli',
+      answeredBy: { declared: FOREIGN },
+      answeredByProof: 'declared',
+      answeredFromRun: { runId: 'run-9', nodePath: 'triage.decide' },
+      answeredAt: null,
+    },
+    ['nothing', 'ask:1'],
+  ],
+  ['a withdrawal', { ...closed, reason: 'withdrawn' }, ['nothing', 'ask:1']],
+  [
+    'the close of an entry whose run may still need someone',
+    { type: 'resolved', ...run, ref: 'run-1', occurrence: null, reason: 'withdrawn' },
+    ['nothing', 'run-1'],
+  ],
+  [
+    'a replacement',
+    { ...closed, reason: 'replaced', replacedByRunId: 'run-9' },
+    ['nothing', 'ask:1'],
+  ],
+  ['an entry gone', { ...closed, reason: 'no_longer_listed' }, ['nothing', 'ask:1']],
+  [
+    'an entry the filter dropped',
+    { type: 'unmatched', ...run, ref: 'run-1:occ-7', occurrence: 'occ-7', revision: 2 },
+    ['nothing', 'run-1:occ-7'],
+  ],
+  [
+    'a failed run with several reasons',
+    {
+      type: 'terminal',
+      ...run,
+      workflow: FOREIGN,
+      status: 'failed',
+      outcome: null,
+      cause: { node: 'build', errorClass: 'exec_failed' },
+      reason: [FOREIGN, 'the second reason'],
+    },
+    ['look', 'run-1'],
+  ],
+  ['a resumed run', { type: 'resumed', ...run, status: 'running' }, ['nothing', 'run-1']],
+  [
+    'a notice',
+    {
+      type: 'notice',
+      ...run,
+      node: null,
+      at: '2026-12-01T10:00:00.000Z',
+      text: FOREIGN,
+      labels: {},
+    },
+    ['nothing', 'run-1'],
+  ],
+  [
+    'a lost owner',
+    { type: 'owner_lost', ...run, observedStatus: 'running', item: 'issue-7' },
+    ['look', 'run-1', 'issue-7'],
+  ],
+  ['an unreadable run', { type: 'degraded', cursor, reason: 'run_unreadable' }, ['look']],
+  ['a watch that cannot read', { type: 'degraded', reason: 'not_reading' }, ['look']],
+  ['a watch that reads again', { type: 'reading', cursor }, ['nothing']],
+])('the watch prints %s as one line that starts with what to do and its name', (_, line, lead) => {
+  const text = watched(line);
+  // No line break, escape code or other character that moves the cursor.
+  expect(text).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  const fields = text.split('  ');
+  // The lead, then one field that says what it is about.
+  expect(fields).toHaveLength(lead.length + 1);
+  expect(fields.slice(0, lead.length)).toEqual(lead);
+  // A close speaks for its entry only: the run it names can still need someone.
+  expect(text).not.toContain('no longer needs attention');
+});
+
+test('a watch line shows that a question was cut, and never cuts its ref', () => {
+  const ref = `ask:${'0123456789'.repeat(30)}`;
+  const long = 'Merge it now? '.repeat(100);
+  for (const message of [long, 'Merge it?\n\nThe evidence.']) {
+    const text = watched(entry({ ...askWithoutRun, ref, message }));
+    expect(text.split('  ')[1]).toBe(ref);
+    expect(text).toEndWith('…');
+    expect(text.length).toBeLessThan(ref.length + 250);
+  }
+  expect(watched(entry({ ...askWithoutRun, ref, message: 'Merge it?' }))).not.toContain('…');
 });

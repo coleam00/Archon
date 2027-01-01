@@ -181,7 +181,7 @@ function runLines(run: ItemRun | WindowItemRun, questions: WindowItem['questions
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
-    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
+    `  ${run.id}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
     ...spendLines(run.spend, 'run'),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
