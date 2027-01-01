@@ -282,7 +282,8 @@ export interface IWorkflowStore
   getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegraded | null>;
   /**
    * Record that the item `key` names merged, as the forge reported it. Recorded once: a
-   * second report keeps the first and returns it with `recorded: false`. Null when the
+   * second report keeps the first and returns it with `recorded: false`. A report of the item's
+   * current change also makes its pull request read as merged. Null when the
    * project has no item under the key; a merge never creates an item.
    */
   recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null>;

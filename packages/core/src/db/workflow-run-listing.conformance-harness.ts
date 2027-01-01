@@ -5,6 +5,7 @@
  * after `makeSqlConformanceHarness` has routed the store to that backend's database.
  */
 import { expect, spyOn, test } from 'bun:test';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   CONFORMANCE_CODEBASE_ID,
   type WorkflowStoreHarness,
@@ -195,6 +196,10 @@ export function describeRunItemListingConformance(
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+        ''
+      );
       const failedOn = async (key: string): Promise<void> => {
         const { id } = await store.createWorkflowRun({
           workflow_name: 'build',
@@ -203,6 +208,8 @@ export function describeRunItemListingConformance(
           item_key: key,
         });
         await store.failWorkflowRun(id, 'broke');
+        const change = `https://forge.test/o/r/pull/${key}`;
+        await store.recordItemChange({ projectKey, key, change, number: 1, fromRun: null });
       };
       const queriesOf = async (read: () => Promise<unknown>): Promise<number> => {
         const query = spyOn(db, 'query');
@@ -221,7 +228,8 @@ export function describeRunItemListingConformance(
       const onOneItem = [await queriesOf(listed), await queriesOf(ended)];
       expect(Math.min(...onOneItem)).toBeGreaterThan(0);
       for (const key of ['two', 'three', 'four']) await failedOn(key);
-      expect(await listed()).toHaveLength(4);
+      const { values } = splitAttentionRead((await listed()).map(({ run }) => run));
+      expect(values.map(run => run.item_pull_request?.number)).toEqual([1, 1, 1, 1]);
       expect([await queriesOf(listed), await queriesOf(ended)]).toEqual(onOneItem);
     } finally {
       await harness.close();

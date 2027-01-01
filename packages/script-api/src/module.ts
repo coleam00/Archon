@@ -570,7 +570,8 @@ export function linkItem(request: ItemLinkRequest): ItemLink & { readonly create
  * Record that this run's own item's change merged (`archon item merge-record`), as the forge
  * reported it: `change` names the change, such as a pull request URL, `at` is an ISO time
  * with an offset, `commit` the full merge commit when the forge gave one. Recorded once:
- * `recorded` is false when the item already carried a merge, and `merge` is then that one.
+ * `recorded` is false when the item already carried a merge, and `merge` is then that one; the
+ * item's current pull request reads as merged when `change` names it, first merge or not.
  * Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
  * {@link HostCommandError} when the host gives no answer, in which case the merge may or
  * may not have been recorded. A container run cannot call it, as it has no host CLI.

@@ -255,7 +255,7 @@ export const itemDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first",
+        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it",
       failure: "Failed to record the item's merge",
     },
   },

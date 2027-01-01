@@ -253,7 +253,7 @@ export const itemOpenWaitSchema = z.object({
  * (`held_start_unplaced`). The
  * rest still reads. `merged` is the merge the forge reported for the item's change, recorded once;
  * null while none is recorded or when its row could not be read. `pullRequest` is the item's current
- * pull request, open or merged, from its recorded change and merge. `landing` is the branch a fresh
+ * pull request as recorded; `merged: false` on it does not mean open. `landing` is the branch a fresh
  * run on the item is cut from and proposes against, and where it came from: the item's own record,
  * or the nearest item it is `part_of`. Null when neither records one, or when it cannot be
  * resolved. The read does not check that the branch is on the remote; a run does when it starts.

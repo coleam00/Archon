@@ -86,8 +86,9 @@ export function getItemChange(itemId: string): Promise<ItemChange | ItemChangeDe
 
 /**
  * The pull request of each of `itemIds` that has one on record: its recorded change, or, without
- * one, the change its merge names. `merged` says whether the recorded merge names that same
- * change, compared as exact text. The one owner of this rule, read in one query for any number
+ * one, the change its merge names. `merged` says whether a merge of that same change was reported,
+ * compared as exact text: the item's first merge, or a later one (`noteChangeMerged`). The one
+ * owner of this rule, read in one query for any number
  * of items.
  */
 export async function listItemPullRequests(
@@ -103,7 +104,7 @@ export async function listItemPullRequests(
   }>(
     `SELECT i.id AS item_id, COALESCE(c.change, m.change) AS url,
             ${CHANGE_NUMBER} AS change_number,
-            m.change = COALESCE(c.change, m.change) AS merged
+            (m.change = COALESCE(c.change, m.change) OR c.merged_change = c.change) AS merged
        FROM remote_agent_items i
        LEFT JOIN remote_agent_item_changes c ON c.item_id = i.id
        LEFT JOIN remote_agent_item_merges m ON m.item_id = i.id
@@ -116,6 +117,21 @@ export async function listItemPullRequests(
       item_id,
       { url, number: change_number, merged: Boolean(merged) },
     ])
+  );
+}
+
+/**
+ * Note that `change` merged when it is the item's current change. The item's merge row keeps its
+ * first merge, so without this a later pull request on the item would never read as merged.
+ */
+export async function noteChangeMerged(
+  query: TransactionQuery,
+  itemId: string,
+  change: string
+): Promise<void> {
+  await query(
+    'UPDATE remote_agent_item_changes SET merged_change = change WHERE item_id = $1 AND change = $2',
+    [itemId, change]
   );
 }
 

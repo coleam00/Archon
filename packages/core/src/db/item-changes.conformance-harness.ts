@@ -79,7 +79,7 @@ export function describeItemChangeConformance(
     }
   });
 
-  test("an item's pull request is its recorded change, merged once the merge of that same change is recorded", async () => {
+  test("an item's pull request is its recorded change, merged once a merge of that same change is reported", async () => {
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
@@ -124,6 +124,14 @@ export function describeItemChangeConformance(
       expect(await pullRequest('order')).toEqual({ url: url(5), number: 5, merged: true });
       await record('order', url(6), 6);
       expect(await pullRequest('order')).toEqual({ url: url(6), number: 6, merged: false });
+      // The item keeps its first merge, and its second pull request still reads as merged.
+      expect(await merge('order', url(6))).toMatchObject({
+        recorded: false,
+        merge: { change: url(5) },
+      });
+      expect(await pullRequest('order')).toEqual({ url: url(6), number: 6, merged: true });
+      await record('order', url(8), 8);
+      expect(await pullRequest('order')).toEqual({ url: url(8), number: 8, merged: false });
 
       // A merge recorded on an item whose change never was, and an item with neither.
       for (const key of ['merged-only', 'neither'])

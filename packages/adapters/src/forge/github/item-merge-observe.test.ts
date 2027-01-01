@@ -67,6 +67,7 @@ test('a pull request merged into a base branch deleted since is recorded with it
       fromRun: null,
     }),
     getItemMerge: async () => merges[0] ?? null,
+    listItemPullRequests: async () => new Map(),
     recordItemMerge: async ({ change, commit, at, via, fromRun }) => {
       merges.push({ change, commit, at, recordedAt: at, via, fromRun });
       return { merge: merges[0] as ItemMerge, recorded: true };
@@ -115,6 +116,7 @@ test('a pull request merged outside Archon with no recorded change is observed v
     getItem: async () => item,
     getItemChange: async () => null,
     getItemMerge: async () => merges[0] ?? null,
+    listItemPullRequests: async () => new Map(),
     recordItemMerge: async ({ change, commit, at, via, fromRun }) => {
       merges.push({ change, commit, at, recordedAt: at, via, fromRun });
       return { merge: merges[0] as ItemMerge, recorded: true };

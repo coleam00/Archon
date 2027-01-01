@@ -1249,7 +1249,8 @@ CREATE TABLE IF NOT EXISTS remote_agent_kept_messages (
 
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
 -- An append-only fact beside the item, like a ruling: the primary key on item_id makes it
--- recorded once, so a second report keeps the first. change is the forge's identity of
+-- recorded once, so a second report keeps the first; one of the item's current change is also
+-- noted in remote_agent_item_changes.merged_change. change is the forge's identity of
 -- the merged change (a pull request URL), stored and never parsed. from_run_id has no
 -- foreign key, so run cleanup keeps the fact.
 CREATE TABLE IF NOT EXISTS remote_agent_item_merges (
@@ -1328,6 +1329,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
 -- change: an older binary replaces change and leaves both columns as they were.
 ALTER TABLE remote_agent_item_changes ADD COLUMN IF NOT EXISTS number INTEGER;
 ALTER TABLE remote_agent_item_changes ADD COLUMN IF NOT EXISTS number_of TEXT;
+-- The change a merge was last reported of while it was the item's change. It counts only while it
+-- equals change, as number_of does. remote_agent_item_merges keeps the item's first merge, so
+-- this is what says that a later pull request on the item merged.
+ALTER TABLE remote_agent_item_changes ADD COLUMN IF NOT EXISTS merged_change TEXT;
 
 -- An item's priority (`archon workflow priority`): the row existing means the item has its
 -- own priority. An item `part_of` one with priority has it too. A queued start of an item

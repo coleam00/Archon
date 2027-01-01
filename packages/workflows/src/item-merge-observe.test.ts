@@ -21,6 +21,8 @@ type PrState = 'open' | 'closed' | 'merged';
 
 interface Fake {
   store: ItemMergeStore;
+  /** The change each merge was reported of. */
+  reported: string[];
   merges: ItemMerge[];
   landings: string[];
   events: ObservabilityEventInput[];
@@ -30,6 +32,8 @@ function fakeStore(
   options: {
     change?: string | 'unreadable' | null;
     merge?: ItemMerge;
+    /** Whether the item's current change reads as merged beside `merge`. */
+    currentMerged?: boolean;
     landing?: string;
     runs?: Record<string, Pick<WorkflowRun, 'id' | 'item_id' | 'started_at'>>;
   } = {}
@@ -37,6 +41,7 @@ function fakeStore(
   const merges: ItemMerge[] = options.merge ? [options.merge] : [];
   const landings: string[] = options.landing ? [options.landing] : [];
   const events: ObservabilityEventInput[] = [];
+  const reported: string[] = [];
   const change = options.change === undefined ? url : options.change;
   const runs = options.runs ?? {
     'earlier-run': {
@@ -57,7 +62,12 @@ function fakeStore(
       return { change, number: null, recordedAt: mergedAt, fromRun };
     },
     getItemMerge: async () => merges[0] ?? null,
+    listItemPullRequests: async () =>
+      new Map([
+        [item.id, { url: change ?? url, number: null, merged: options.currentMerged ?? false }],
+      ]),
     recordItemMerge: async (report: ItemMergeReport) => {
+      reported.push(report.change);
       if (merges[0]) return { merge: merges[0], recorded: false };
       const { change: merged, commit: sha, at, via, fromRun } = report;
       merges.push({ change: merged, commit: sha, at, recordedAt: at, via, fromRun });
@@ -76,7 +86,7 @@ function fakeStore(
       events.push(event);
     },
   };
-  return { store, merges, landings, events };
+  return { store, reported, merges, landings, events };
 }
 
 /** A forge that answers each typed read, and records every operation it is asked. */
@@ -198,10 +208,12 @@ describe('observeItemMerge', () => {
     fromRun: null,
   };
 
-  test('an item with its merge and landing on record, a merge of another change, no change, or a run on no item makes no forge call', async () => {
+  const earlier = { ...merge, change: 'https://forge.test/o/r/pull/6' };
+
+  test('an item with its merge and landing on record, a later change that reads as merged, no change, or a run on no item makes no forge call', async () => {
     for (const [fake, onRun] of [
       [fakeStore({ merge, landing: 'dev' }), run],
-      [fakeStore({ merge: { ...merge, change: 'https://forge.test/o/r/pull/6' } }), run],
+      [fakeStore({ merge: earlier, currentMerged: true }), run],
       [fakeStore({ change: null }), run],
       [fakeStore(), { id: 'child', item_id: null }],
     ] as const) {
@@ -210,6 +222,14 @@ describe('observeItemMerge', () => {
       expect(remote.asked).toEqual([]);
       expect(fake.events).toEqual([]);
     }
+  });
+
+  test("a change proposed after an earlier one merged is read, and its merge reported under the item's own text for it", async () => {
+    const change = `${url}/files`;
+    const fake = fakeStore({ change, merge: earlier, landing: 'dev' });
+    await observeItemMerge(fake.store, run, forge, fakeForge().call);
+    expect(fake.reported).toEqual([change]);
+    expect(fake.merges).toEqual([earlier]);
   });
 
   test("a merge of the item's change whose landing is missing gets its landing, and keeps its merge", async () => {

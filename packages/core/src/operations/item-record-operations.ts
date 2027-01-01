@@ -109,7 +109,8 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
 
 /**
  * Record that the item's change merged. Recorded once: a second report keeps the first and
- * returns it with `recorded: false`. Given the branch it landed on, the landing is recorded
+ * returns it with `recorded: false`, and one of the item's current change still makes its pull
+ * request read as merged. Given the branch it landed on, the landing is recorded
  * too when the item has none, by the rule every forge-reported merge follows
  * (`recordForgeMerge`), and `outcome` says what was written.
  */
@@ -133,7 +134,7 @@ const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
     outcome: forgeMergeRecordSchema
       .optional()
       .describe(
-        'With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)'
+        'With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)'
       ),
   }),
   refusals: {

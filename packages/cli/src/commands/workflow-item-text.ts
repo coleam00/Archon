@@ -467,14 +467,14 @@ function dependsOnLines(read: WindowItem): string[] {
   return [`Depends on: ${deps.join(', ')}`];
 }
 
-/**
- * The facts under the item's name: its end, its merge, its work order, what it depends on,
- * the branch it lands on and the run config it carries.
- */
 /** An item's pull request in one phrase. Never "open": Archon knows only what it recorded. */
 export const pullRequestText = ({ url, number, merged }: ItemPullRequest): string =>
   `${number === null ? '' : `#${String(number)} `}${url}, ${merged ? 'merged' : 'no merge recorded'}`;
 
+/**
+ * The facts under the item's name: its end, its pull request, its merge, its work order, what it
+ * depends on, the branch it lands on and the run config it carries.
+ */
 function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
   if (read.ended !== null)

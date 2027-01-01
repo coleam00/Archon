@@ -708,7 +708,8 @@ export class SqliteAdapter implements IDatabase {
         from_node_path TEXT,
         recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
         number INTEGER,
-        number_of TEXT
+        number_of TEXT,
+        merged_change TEXT
       );
       -- An item's own priority; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (

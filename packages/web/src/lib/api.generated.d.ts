@@ -6119,7 +6119,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first, and the item's pull request reads as merged when the report names it */
     post: {
       parameters: {
         query?: never;
@@ -22171,7 +22171,7 @@ export interface components {
       };
       recorded: boolean;
       /**
-       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)
        * @enum {string}
        */
       outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
