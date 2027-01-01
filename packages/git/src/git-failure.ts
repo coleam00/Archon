@@ -24,6 +24,8 @@ export interface GitRunOptions {
   env?: NodeJS.ProcessEnv;
   windowsHide?: boolean;
   killSignal?: NodeJS.Signals;
+  /** Ends the process early. The caller reads `signal.aborted`; the failure is unclassified. */
+  signal?: AbortSignal;
 }
 
 /**

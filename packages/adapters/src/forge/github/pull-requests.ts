@@ -47,8 +47,12 @@ const pullSchema = z.object({
   maintainer_can_modify: z.boolean().nullable().optional(),
   user: userSchema.optional(),
   ...prTimestampsSchema.shape,
-  head: z.object({ ref: z.string().min(1), sha: z.string().min(1), repo: repoSchema.nullable() }),
-  base: z.object({ ref: z.string().min(1), sha: z.string().min(1) }),
+  head: z.object({
+    ref: z.string().min(1),
+    sha: z.string().min(1),
+    repo: repoSchema.extend({ owner: z.object({ type: z.string() }).optional() }).nullable(),
+  }),
+  base: z.object({ ref: z.string().min(1), sha: z.string().min(1), repo: repoSchema }),
 });
 type Pull = z.infer<typeof pullSchema>;
 const draftStateResponseSchema = z.object({
@@ -527,9 +531,6 @@ async function pullsOfHeadAnywhere(
   return data.repository.pullRequests.nodes.map(node => node.number);
 }
 
-const commitPullsSchema = z.array(
-  pullSchema.extend({ base: pullSchema.shape.base.extend({ repo: repoSchema }) })
-);
 const commitObjectSchema = z.object({
   repository: z.object({
     object: z.object({ __typename: z.literal('Commit'), oid: z.string() }).nullable(),
@@ -555,14 +556,14 @@ export async function handleGithubPrOfCommit(
     path: await currentRepositoryPath(fetchImpl, token, repo),
   };
   const { root, path } = location(current);
-  let pulls: z.infer<typeof commitPullsSchema> = [];
+  let pulls: Pull[] = [];
   let rejected: GitHubError | undefined;
   try {
     pulls = await githubPages(
       fetchImpl,
       token,
       `${root}/repos/${path}/commits/${commit}/pulls`,
-      page => commitPullsSchema.parse(page)
+      page => z.array(pullSchema).parse(page)
     );
   } catch (cause) {
     if (!(cause instanceof GitHubError) || cause.status !== 422) throw cause;

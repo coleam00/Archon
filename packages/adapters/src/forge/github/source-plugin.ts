@@ -40,6 +40,7 @@ import {
 import type {
   SourceChange,
   SourceObservation,
+  SourceObservationInput,
   WebhookSourcePlugin,
   WebhookSourcePluginFactory,
   WebhookSourceResult,
@@ -328,18 +329,22 @@ async function targetEvents(
   };
 }
 
-/** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
+/**
+ * What one wait's read admits through its binding: starts, the events the binding rejected, and
+ * why it cannot meet the wait as things stand, or null when a later event can.
+ */
 function acceptancesForWait(
   sourceInstanceId: string,
   receivedAt: string,
   config: GitHubSourceConfig,
   { wait, binding, runId }: Served,
   read: Awaited<ReturnType<typeof targetEvents>>
-): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
+): { acceptances: SourceReceiptAcceptance[]; rejected: string[]; cannotMeet: string | null } {
   if (read.host !== config.host)
     return {
       acceptances: [],
-      unserved: [{ wait, reason: `the wait's repository is not on ${config.host}` }],
+      rejected: [],
+      cannotMeet: `the wait's repository is not on ${config.host}`,
     };
   const recipient = read.perRun ? `${wait.itemKey}:${runId}` : wait.itemKey;
   const result = waitAcceptances(
@@ -348,10 +353,7 @@ function acceptancesForWait(
     { wait, binding, recipient },
     read.events
   );
-  // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
-  if (result.acceptances.length === 0 && result.unserved.length === 0 && read.cannotSettle !== null)
-    result.unserved.push({ wait, reason: read.cannotSettle });
-  return result;
+  return { ...result, cannotMeet: read.cannotSettle };
 }
 
 /**
@@ -368,8 +370,9 @@ async function observeWaits(
   sourceInstanceId: string,
   config: GitHubSourceConfig,
   { waits, forge, pinnedRead }: ObserveInput
-): Promise<Omit<SourceObservation, 'labelAcceptances' | 'labelFailures' | 'openedIssueFailures'>> {
-  const { targets, unserved, failed } = await planTargets(config, waits, pinnedRead);
+): Promise<Pick<SourceObservationInput, 'acceptances' | 'unserved' | 'rejected' | 'failed'>> {
+  const { targets, unserved, failed, canEnd } = await planTargets(config, waits, pinnedRead);
+  const rejected: SourceObservation['rejected'] = [];
   const acceptances: SourceReceiptAcceptance[] = [];
   const receivedAt = new Date().toISOString();
   for (const { target, served } of targets) {
@@ -384,11 +387,23 @@ async function observeWaits(
     }
     for (const entry of served) {
       const result = acceptancesForWait(sourceInstanceId, receivedAt, config, entry, read);
+      const { wait } = entry;
       acceptances.push(...result.acceptances);
-      unserved.push(...result.unserved);
+      rejected.push(...result.rejected.map(reason => ({ wait, reason })));
+      if (result.cannotMeet === null) {
+        canEnd.add(wait);
+        continue;
+      }
+      unserved.push({ wait, reason: result.cannotMeet });
     }
   }
-  return { acceptances, unserved, failed };
+  return {
+    acceptances,
+    // A wait one binding can still meet can end, whatever keeps another from it.
+    unserved: unserved.filter(({ wait }) => !canEnd.has(wait)),
+    ...(rejected.length > 0 && { rejected }),
+    failed,
+  };
 }
 
 /**
@@ -399,11 +414,13 @@ async function observeWaits(
 async function plannedTarget(
   config: GitHubSourceConfig,
   binding: GitHubSourceBinding,
-  wait: ObservedWait & { remote: string },
+  wait: ObservedWait,
   pinnedRead: ObserveInput['pinnedRead']
 ): Promise<ObserveTarget | NotRead | null> {
+  const { remote } = wait;
+  if (remote === null) return unservedFor("the wait's project has no repository URL");
   const repo = binding.selector.repository;
-  if (repo === undefined) return targetOf(config, binding, wait);
+  if (repo === undefined) return targetOf(config, binding, { ...wait, remote });
   const read = await pinnedRead({
     wait,
     repo,
@@ -416,8 +433,9 @@ async function plannedTarget(
 }
 
 /**
- * Each read the waits need, with the waits and bindings it serves; the waits it cannot serve;
- * and those whose project's repositories could not be told.
+ * Each read the waits need, with the waits and bindings it serves; why a binding cannot serve a
+ * wait; the waits whose project's repositories could not be told; and those that a delivery can
+ * still meet though they are no longer read for it.
  */
 async function planTargets(
   config: GitHubSourceConfig,
@@ -427,9 +445,11 @@ async function planTargets(
   targets: { target: ObserveTarget; served: Served[] }[];
   unserved: SourceObservation['unserved'];
   failed: SourceObservation['failed'];
+  canEnd: Set<ObservedWaitRef>;
 }> {
   const notRead: Pick<SourceObservation, NotRead['kind']> = { unserved: [], failed: [] };
   const targets = new Map<string, { target: ObserveTarget; served: Served[] }>();
+  const canEnd = new Set<ObservedWaitRef>();
   for (const wait of waits) {
     const ref = {
       workflowName: wait.workflowName,
@@ -437,26 +457,22 @@ async function planTargets(
       about: wait.about,
       itemKey: wait.itemKey,
     };
+    // None when another source serves the wait: this one then says nothing of it.
     const bindings = config.bindings.filter(
-      binding =>
-        binding.wake?.workflow === wait.workflowName &&
-        binding.wake.wait === wait.event &&
-        // Past its deadline a wait is still read for settled checks only, of a pull request or
-        // a branch: no webhook carries them. Checks and reviews keep their cutoff at the deadline.
-        (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
+      binding => binding.wake?.workflow === wait.workflowName && binding.wake.wait === wait.event
     );
-    // Another source may serve a wait this one binds nothing to.
-    if (bindings.length === 0) continue;
-    const { remote } = wait;
-    if (remote === null) {
-      notRead.unserved.push({ wait: ref, reason: "the wait's project has no repository URL" });
-      continue;
-    }
     for (const binding of bindings) {
-      const target = await plannedTarget(config, binding, { ...wait, remote }, pinnedRead);
+      const target = await plannedTarget(config, binding, wait, pinnedRead);
       if (target === null) continue;
       if ('reason' in target) {
         notRead[target.kind].push({ wait: ref, reason: target.reason });
+        continue;
+      }
+      // Past its deadline a wait is still read for settled checks only, of a pull request or
+      // a branch: no webhook carries them. Checks and reviews keep their cutoff at the deadline,
+      // and a delivery of one still meets the wait.
+      if (wait.pastDeadline === true && !isObservedOnlyEvent(binding.selector.kind)) {
+        canEnd.add(ref);
         continue;
       }
       const key = JSON.stringify(target);
@@ -465,10 +481,10 @@ async function planTargets(
       targets.set(key, entry);
     }
   }
-  return { targets: [...targets.values()], ...notRead };
+  return { targets: [...targets.values()], ...notRead, canEnd };
 }
 
-/** The acceptances one binding makes for one wait from what its target read, or why none. */
+/** The acceptances one binding makes for one wait from what its target read, and what it rejects. */
 function waitAcceptances(
   sourceInstanceId: string,
   receivedAt: string,
@@ -478,7 +494,7 @@ function waitAcceptances(
     recipient,
   }: { wait: ObservedWaitRef; binding: GitHubSourceBinding; recipient: string },
   events: readonly ObservedEvent[]
-): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
+): { acceptances: SourceReceiptAcceptance[]; rejected: string[] } {
   const acceptances: SourceReceiptAcceptance[] = [];
   const rejections = new Set<string>();
   const { wake } = binding;
@@ -527,7 +543,7 @@ function waitAcceptances(
       ],
     });
   }
-  return { acceptances, unserved: [...rejections].map(reason => ({ wait, reason })) };
+  return { acceptances, rejected: [...rejections] };
 }
 
 /**

@@ -1,3 +1,5 @@
+import type { ArchonBuild } from '@archon/git/archon-build';
+import { archonBuildsPatch } from './schemas/archon-builds';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from './schemas/pause-cause';
@@ -86,6 +88,17 @@ export function failureReasonMetadata(options?: WorkflowRunFailureOptions): {
   };
 }
 
+/**
+ * The Archon that fails a run nobody claimed, which no claim will record. `run` is the run as the
+ * failure found it: a claimed one already names the Archon that ran it.
+ */
+export function unclaimedFailureMetadata(
+  run: Pick<WorkflowRun, 'status'>,
+  build: ArchonBuild
+): ReturnType<typeof archonBuildsPatch> {
+  return run.status === 'pending' ? archonBuildsPatch({}, build, 'start') : {};
+}
+
 /** The data of a failure's `workflow_failed` event. `eventStopReason` reads it back. */
 export function failureEventData(
   error: string,
@@ -111,6 +124,7 @@ export function eventStopReason(data: Record<string, unknown>): RunStopReason | 
 export function prepareWorkflowRunFailure(
   id: string,
   current: WorkflowRun | undefined,
+  build: ArchonBuild,
   error: string,
   options?: WorkflowRunFailureOptions
 ): WorkflowRun | null {
@@ -141,6 +155,11 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
-  Object.assign(run.metadata, runFailedMetadata(run), failureReasonMetadata(options));
+  Object.assign(
+    run.metadata,
+    runFailedMetadata(run),
+    failureReasonMetadata(options),
+    unclaimedFailureMetadata(current, build)
+  );
   return run;
 }

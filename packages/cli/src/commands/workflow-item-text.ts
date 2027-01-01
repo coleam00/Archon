@@ -33,7 +33,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { runStopRecordLines } from '@archon/workflows/attention-text';
+import { cannotEndLines, runStopRecordLines } from '@archon/workflows/attention-text';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
@@ -392,16 +392,16 @@ export function openConditionText(
 }
 
 /**
- * What the item waits for: the events its runs wait for, each with when it falls due, then the
- * conditions that hold it, its own and those of the items it is part of, then each run that is
- * ready to continue but kept out of its resource. A hold only a person ends waits for nothing; the
- * item's facts name it.
+ * What the item waits for: the events its runs wait for, each with when it falls due and why it
+ * cannot end at the moment, then the conditions that hold it, its own and those of the items it is
+ * part of, then each run that is ready to continue but kept out of its resource. A hold only a
+ * person ends waits for nothing; the item's facts name it.
  */
 function waitLines(read: WindowItem): string[] {
-  const events = read.waits.map(
-    wait =>
-      `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
-  );
+  const events = read.waits.flatMap(wait => [
+    `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`,
+    ...cannotEndLines(wait).map(line => `    ${line}`),
+  ]);
   const conditions = read.holds.flatMap(hold =>
     hold.until === null ? [] : [`  ${openConditionText(hold, hold.until)}`]
   );

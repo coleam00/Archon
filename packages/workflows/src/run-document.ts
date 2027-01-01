@@ -18,7 +18,13 @@ import { resultCommitOf, runResultReadSchema } from './run-result';
 import { runResultOf } from './run-result-document';
 import { runSummary, runSummarySchema } from './run-summary';
 import { runWaits, runWaitsSchema } from './run-waits';
+import { readInstalledPack } from './run-pack';
+import { archonBuildEntrySchema, readArchonBuilds } from './schemas/archon-builds';
 import { checkoutObservationSchema } from './schemas/checkout-observation';
+import {
+  installedFolderPackRecordSchema,
+  installedPluginRecordSchema,
+} from './schemas/installed-pack-record';
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
 import {
@@ -42,6 +48,11 @@ const requestingRunSchema = z.object({
 export type RequestingRun = z.infer<typeof requestingRunSchema>;
 
 const inputsSchema = z.record(z.string(), z.string());
+
+const installedPackSchema = z.union([
+  installedPluginRecordSchema.omit({ key: true }).extend({ tag: z.string().nullable() }),
+  installedFolderPackRecordSchema.omit({ key: true }),
+]);
 
 /** The fields a read can leave unread without failing. */
 const unreadFieldSchema = z.enum([
@@ -122,6 +133,16 @@ export const runDocumentSchema = runSummarySchema
     operatorMessages: z.array(shownOperatorMessageSchema),
     /** The keys of the workflow file that Archon does not know and ignored. */
     ignoredKeys: z.array(z.string()),
+    archonBuilds: z
+      .array(archonBuildEntrySchema.extend({ commit: z.string().nullable() }))
+      .describe(
+        'Every Archon that ran the run, in order, each as `archon version` names it. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded'
+      ),
+    installedPack: installedPackSchema
+      .nullable()
+      .describe(
+        'The installed pack its workflow came from: the `commit` and `tag` of one from GitHub, or the `digest` of one installed from a folder. Null when it came from elsewhere or the pack is not recorded'
+      ),
     throughput: runThroughputSchema.optional().describe('Only when throughput was asked for'),
     unread: z
       .array(unreadFieldSchema)
@@ -195,9 +216,21 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     notices: readWorkflowNotices(events),
     operatorMessages: shownOperatorMessages(events),
     ignoredKeys: readIgnoredKeys(events),
+    archonBuilds: readArchonBuilds(run.metadata).map(build => ({
+      ...build,
+      commit: build.commit ?? null,
+    })),
+    installedPack: installedPackOf(run),
     ...(read.throughput === undefined ? {} : { throughput: read.throughput }),
     unread: unreadFieldSchema.options.filter(field => facts[field] === undefined),
   };
+}
+
+function installedPackOf(run: WorkflowRun): RunDocument['installedPack'] {
+  const pack = readInstalledPack(run);
+  if (pack === undefined) return null;
+  const { key: _key, ...shown } = pack;
+  return 'digest' in shown ? shown : { ...shown, tag: shown.tag ?? null };
 }
 
 /** The checkout `run` was given by another, and the one its end left. */
