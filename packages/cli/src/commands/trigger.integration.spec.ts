@@ -390,7 +390,7 @@ nodes:
       import { existsSync, writeFileSync } from 'node:fs';
       import { item } from 'archon:script';
       const files = existsSync('on-feat') ? 'from-feat' : 'from-base';
-      writeFileSync('${out}', [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
+      writeFileSync(${JSON.stringify(out)}, [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
 `
     );
     expect((await fireAndRun('member')).value).toBe(true);

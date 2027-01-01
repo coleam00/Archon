@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
- * A hand start on an item is cut from the item's landing branch, or that of the item it is
- * part of, unless `--base` names another; a read-only one in place only reads the branch: real SQLite and real git, every command in process.
+ * A hand start on an item is cut from the landing branch it has or inherits, unless `--base`
+ * names another; a read-only one in place only reads it. Real SQLite, real git, in process.
  *
  * A start that runs cuts a real worktree, which takes seconds and several times longer on
  * Windows, so only one start per source of the base is run, as its `start execute` owner
@@ -160,7 +160,7 @@ nodes:
       import { existsSync, writeFileSync } from 'node:fs';
       import { item } from 'archon:script';
       const files = existsSync('on-feat') ? 'from-feat' : 'from-base';
-      writeFileSync('${out}', [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
+      writeFileSync(${JSON.stringify(out)}, [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
 `
   );
   git('add', '-A');
